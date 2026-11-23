@@ -38,6 +38,11 @@ target_sources(app PRIVATE
   ${NFC_STACK_ROOT}/tests/support/t4t_tag.c
 )
 
+if(CONFIG_NFC_STACK_TEST_CARD_MODEL)
+  # The backend against the card models of the public test support.
+  target_sources(app PRIVATE src/test_card_model.c)
+endif()
+
 if(CONFIG_NFC_STACK_NCI_TRACE)
   # The bench trace and the stored poll configuration, through the log capture.
   target_sources(app PRIVATE

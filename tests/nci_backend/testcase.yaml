@@ -44,8 +44,10 @@ tests:
   nfc_stack.nci_backend.tagcmd:
     extra_configs:
       - CONFIG_NFC_STACK_PN7160_TAGCMD=y
-  # Build only: without the backend, the chip part and the NCI core build on their own.
+  # Build only: without the backend and the card models, the chip part and the NCI core
+  # build on their own.
   nfc_stack.nci_backend.no_backend:
     build_only: true
     extra_configs:
       - CONFIG_NFC_STACK_NCI_BACKEND=n
+      - CONFIG_NFC_STACK_TEST_CARD_MODEL=n
