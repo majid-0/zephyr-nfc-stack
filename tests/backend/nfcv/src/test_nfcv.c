@@ -302,3 +302,34 @@ ZTEST(nfcv, test_option_flag_write_needs_special_frame)
 	zassert_equal(nfcs_dig_nfcv_exchange((void *)rf, &x), -ENOTSUP);
 	zassert_equal(tags[0].requests, 0U);
 }
+
+static void v_abort_fire(struct k_timer *t)
+{
+	ARG_UNUSED(t);
+	nfcs_rf_abort(rf);
+}
+
+static K_TIMER_DEFINE(v_abort_timer, v_abort_fire, NULL);
+
+/*
+ * An abort of the radio during a collision resolution of three tags (several
+ * rounds of 16 slots) ends it with -ECANCELED within 30 ms, the run model's
+ * bound.
+ */
+ZTEST(nfcv, test_resolve_aborted)
+{
+	struct nfcs_act_nfcv_result res;
+	int64_t t0;
+
+	nfcv_tag_init(&tags[0], uid_a, NULL);
+	nfcv_tag_init(&tags[1], uid_b, NULL);
+	nfcv_tag_init(&tags[2], uid_c, NULL);
+	for (size_t i = 0; i < 3; i++) {
+		zassert_ok(nfcv_tag_add(chip, &tags[i]));
+	}
+	field_up();
+	k_timer_start(&v_abort_timer, K_USEC(500), K_NO_WAIT);
+	t0 = k_uptime_get();
+	zassert_equal(nfcs_act_nfcv_resolve(rf, 4U, &res), -ECANCELED);
+	zassert_true(k_uptime_get() - t0 < 30);
+}

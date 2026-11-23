@@ -18,7 +18,9 @@
  *
  * After every SENSF_REQ the activity waits until the last time slot has
  * ended and FDTF,PP,MIN has passed (Digital 2.3 Req 8.7.2.1), whether or not
- * an answer came, so that the next command never cuts into a slot.
+ * an answer came, so that the next command never cuts into a slot. An abort
+ * of the radio (nfcs_rf_abort()) ends that wait and the call returns
+ * -ECANCELED (activity_wait.h).
  *
  * KNOWN LIMIT: nfcs_rf_transceive() returns one answer per frame, the first
  * the radio receives. Of several SENSF_RES in different time slots only the

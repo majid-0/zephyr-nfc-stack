@@ -16,6 +16,7 @@
 #include <nfc_stack/rf.h>
 
 #include "activity_nfcf.h"
+#include "activity_wait.h"
 #include "digital_nfcf.h"
 
 LOG_MODULE_REGISTER(nfc_stack_poll_f, CONFIG_NFC_STACK_POLL_F_LOG_LEVEL);
@@ -73,7 +74,12 @@ static int sensf(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint8_t rc, u
 	end = sys_timepoint_calc(K_USEC(DIV_ROUND_UP((uint64_t)window_fc * USEC_PER_SEC, FC_HZ)));
 	ret = nfcs_rf_transceive(rf, &f);
 	if ((ret == 0) || (ret == -ETIMEDOUT) || (ret == -EBADMSG) || (ret == -EMSGSIZE)) {
-		k_sleep(sys_timepoint_timeout(end));
+		/* The rest of the slots; an abort of the radio ends it with -ECANCELED. */
+		int w = nfcs_act_wait_until(rf, end);
+
+		if (w != 0) {
+			return w;
+		}
 	}
 
 	*valid = false;

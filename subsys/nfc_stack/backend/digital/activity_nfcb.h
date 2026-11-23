@@ -23,8 +23,9 @@
  * Frame delay times kept here: FDTB,PP,MIN after every ALLB_REQ, SENSB_REQ
  * and SLOT_MARKER before the next command (Digital 2.3 Reqs 7.9.2.1,
  * 7.9.2.3), and FDTB,POLL,MIN = TR2B,MIN after every other answer (Req
- * 7.9.3.1). Both are kept by sleeping in the caller's thread; neither is
- * cut short by an abort (at most 5.1 ms).
+ * 7.9.3.1). Both are kept by sleeping in the caller's thread; an abort of
+ * the radio (nfcs_rf_abort()) ends the sleep and the call returns
+ * -ECANCELED (activity_wait.h).
  *
  * A "Valid" answer (Activity 2.3 section 9.3.5) is one the radio received
  * without error (0 from nfcs_rf_transceive()) that decodes as a SENSB_RES

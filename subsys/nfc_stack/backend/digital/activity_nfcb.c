@@ -17,6 +17,7 @@
 #include <nfc_stack/rf.h>
 
 #include "activity_nfcb.h"
+#include "activity_wait.h"
 #include "digital_nfcb.h"
 
 LOG_MODULE_REGISTER(nfc_stack_poll_b, CONFIG_NFC_STACK_POLL_B_LOG_LEVEL);
@@ -37,13 +38,10 @@ void nfcs_act_nfcb_pace_init(struct nfcs_act_nfcb_pace *pace)
 	pace->next = sys_timepoint_calc(K_NO_WAIT);
 }
 
-static void pace_wait(const struct nfcs_act_nfcb_pace *pace)
+/* The pacing wait; an abort of the radio ends it with -ECANCELED. */
+static int pace_wait(const struct nfcs_rf *rf, const struct nfcs_act_nfcb_pace *pace)
 {
-	k_timeout_t left = sys_timepoint_timeout(pace->next);
-
-	if (!K_TIMEOUT_EQ(left, K_NO_WAIT)) {
-		k_sleep(left);
-	}
+	return nfcs_act_wait_until(rf, pace->next);
 }
 
 static void pace_after(struct nfcs_act_nfcb_pace *pace, uint32_t us)
@@ -75,7 +73,11 @@ static int frame(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, cons
 	};
 	int ret;
 
-	pace_wait(pace);
+	*rx_len = 0U;
+	ret = pace_wait(rf, pace);
+	if (ret != 0) {
+		return ret;
+	}
 	ret = nfcs_rf_transceive(rf, &f);
 	if ((ret == 0) && ((f.rx_bits % 8U) != 0U)) {
 		ret = -EBADMSG;
