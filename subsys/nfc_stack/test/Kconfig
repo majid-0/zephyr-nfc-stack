@@ -1,0 +1,46 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) Tables 56 and 60 (frame sizes); NFC
+#          Forum Type 4 Tag Operation 3.0 (2014-01-23) Tables 17 and 25 (short length fields)
+
+config NFC_STACK_TEST_CARD_MODEL
+	bool "Card models on the emulated chips' antennas, for tests"
+	depends on EMUL
+	depends on NFC_STACK_ST25R3916_EMUL || NFC_STACK_NCI_EMUL
+	help
+	  Test support for applications (<nfc_stack/test/card_model.h>): an
+	  NFC-A card, a Type 2 memory image or the application's own frame
+	  or APDU function, that the emulated ST25R3916 and the emulated
+	  PN7160 present to their reader. Tests only: it needs an emulated
+	  chip and is never part of a product image.
+
+if NFC_STACK_TEST_CARD_MODEL
+
+config NFC_STACK_TEST_CARD_MODEL_APDU_MAX
+	int "Longest command or response APDU of a card"
+	default 320
+	range 16 1024
+	help
+	  Bytes of the buffers in which a card joins a command APDU and
+	  keeps its response, status word included. The default holds a
+	  command with a short Lc of 255 bytes and a response of 256 bytes
+	  and its status word.
+
+config NFC_STACK_TEST_CARD_MODEL_FRAME_MAX
+	int "Longest frame of a card, CRC_A not counted"
+	default 254
+	range 16 262
+	help
+	  Bytes of the longest answer of a frame function and of the
+	  longest ISO-DEP block a card sends or takes, CRC_A not counted.
+	  The FSCI of an ATS is lowered until FSC fits it with CRC_A. The
+	  default holds a block of FSC 256 (Digital 2.3 Table 60).
+
+config NFC_STACK_TEST_CARD_MODEL_ANTENNAS
+	int "Antennas"
+	default 4
+	range 1 16
+	help
+	  Emulated reader chips that can hold a card at once.
+
+endif # NFC_STACK_TEST_CARD_MODEL

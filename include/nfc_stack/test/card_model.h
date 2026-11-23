@@ -1,0 +1,541 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.3 to 6.10 (NFC-A listen
+ *          side: Tables 6 to 22), 14.6 (RATS and ATS: Tables 54 to 63) and 16 (ISO-DEP blocks:
+ *          Tables 74 to 77); NFC Forum Activity 2.3 (2023-02-03) section 6 (listen states);
+ *          ISO/IEC 14443-3:2018 Annex B (CRC_A); ISO/IEC 14443-4:2018 section 7.6.4 and 7.6.5
+ *          (Rules C to E, 9 to 13); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) sections
+ *          5.1 to 5.4; NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4 and 5;
+ *          ISO/IEC 7816-4:2020 section 5.6 (status bytes)
+ */
+
+/**
+ * @file
+ * @brief Test support: a card on the antenna of an emulated reader chip.
+ *
+ * For an application's tests. A card model is one NFC-A card that the
+ * emulated chips present to their reader: the emulated ST25R3916 (its SPI
+ * emulator) and the emulated PN7160 (its generic NCI controller). One model
+ * serves every chip: the application writes its card once and runs the same
+ * test on each reader the image has.
+ *
+ * What a card is. Its NFC-A identity (struct nfcs_card_model_a) and one of
+ * three kinds:
+ * - NFCS_CARD_MODEL_T2T: a Type 2 tag memory image the model answers from
+ *   itself (READ, WRITE; SECTOR SELECT is refused).
+ * - NFCS_CARD_MODEL_FRAME: every frame after selection goes to the
+ *   application's frame function (CRC_A checked and removed; the answer may
+ *   be whole bytes, to which CRC_A is added, or 1 to 7 bits). For a card
+ *   family the application emulates at frame level. Its SEL_RES must not
+ *   say ISO-DEP (b6 clear, Digital 2.3 Table 20).
+ * - NFCS_CARD_MODEL_APDU: an ISO-DEP card (Type 4A). The model answers RATS
+ *   and runs the ISO-DEP blocks itself; every command APDU goes to the
+ *   application's APDU function. nfcs_card_model_t4t_apdu() is a ready-made
+ *   one: a Type 4 tag with one NDEF file. Its SEL_RES must say ISO-DEP (b6
+ *   set).
+ * Card-family logic stays in the application: the model knows only NFC-A,
+ * Type 2 memory, ISO-DEP and the NDEF Tag Application.
+ *
+ * Which card is on the antenna. nfcs_card_model_place() puts a card in the
+ * field of one reader, named by its device (DEVICE_DT_GET() of the chip
+ * node); NULL, or nfcs_card_model_remove(), leaves the field empty. One card
+ * per antenna; a card on one antenna at a time. Placing and removing work at
+ * run time, also while the reader polls: the card enters or leaves at once.
+ *
+ * Where the chip runs the protocol. The emulated ST25R3916 hands the model
+ * every frame as it goes on air: the model does SENS_REQ, ALL_REQ,
+ * collision resolution, selection, SLP_REQ, CRC_A, the Type 2 commands, RATS
+ * and the ISO-DEP blocks. The emulated NCI controller does collision
+ * resolution, selection and, on its ISO-DEP RF Interface, the ISO-DEP blocks
+ * itself (NCI 2.0 sections 7 and 8.3), from the identity and ATS the model
+ * gives it; the model sees Type 2 frames or whole APDUs. The application's
+ * functions see the same commands on both.
+ *
+ * Technologies. Only NFC-A exists. The technology field and
+ * NFCS_CARD_MODEL_TECH_B/_F/_V are the place where NFC-B, NFC-F and NFC-V
+ * cards will go; nfcs_card_model_place() refuses them today.
+ *
+ * Interpretations, where the documents leave a choice (chosen):
+ * - The card answers SENS_REQ in any state but SLEEP_A and ALL_REQ in any
+ *   state, and goes to READY_A: a reader that wakes a card it already holds
+ *   gets it back at once, where Activity 2.3 Req 6.6.1.5 makes it OTHER.
+ * - Collision resolution takes SDD_REQ with NVB 20h only (one card, so a
+ *   reader never needs a split frame); other NVB values are ignored.
+ * - A frame with a wrong CRC_A where one is due, or of other than whole
+ *   bytes after selection, is ignored and the card keeps its state.
+ * - Type 2 memory: READ BNo returns 16 bytes from block BNo, rolling over to
+ *   block 0 past the end of the image (Type 2 Tag Operation 1.1 section
+ *   5.1); a BNo past the end is NACK. WRITE of block 0 or 1, of a block past
+ *   the end, or of any block of a read-only image is NACK; block 2 keeps
+ *   bytes 0 and 1 and ORs bytes 2 and 3 (lock bits); block 3 (the CC) is
+ *   ORed; other blocks are written as they are. Lock bits are not enforced.
+ *   SECTOR SELECT is NACK. ACK is Ah and NACK 0h (Digital 1.0 Tables 53 and
+ *   55). After a NACK or an unknown command the card goes to IDLE, or SLEEP
+ *   when woken from it (Digital 2.3 Req 12.6.1.2, NOTE).
+ * - ATS: TL T0 TA(1) TB(1) TC(1) and the historical bytes; TA(1) 00h (106
+ *   kbit/s only), TB(1) FWI and SFGI 0, TC(1) 00h (no DID, no NAD). A block
+ *   that carries a DID anyway is answered with the same DID. PPS is
+ *   answered with its PPSS. S(WTX) is never sent.
+ *
+ * Context. The model's functions, and the application's functions it
+ * calls, run inside the emulator, with its spin lock held, in the thread
+ * that drives the chip: they must not block, sleep, call the stack, or call
+ * this header (but nfcs_card_model_t4t_apdu()). The calls of this header run
+ * in any thread.
+ *
+ * Needs CONFIG_NFC_STACK_TEST_CARD_MODEL, which needs an emulated chip.
+ *
+ * Usage, a Type 2 tag on the emulated reader of node @c nfc:
+ *
+ * @code{.c}
+ * static const struct nfcs_card_model_a id = {
+ *         .sens_res = {0x44, 0x00},
+ *         .sel_res = 0x00,
+ *         .nfcid1 = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66},
+ *         .nfcid1_len = 7,
+ * };
+ * static uint8_t mem[64] = {[12] = 0xE1, 0x10, 0x06, 0x00, [16] = 0x03, 0x00, 0xFE};
+ * static struct nfcs_card_model card;
+ *
+ * (void)nfcs_card_model_init_t2t(&card, &id, mem, sizeof(mem), false);
+ * (void)nfcs_card_model_place(DEVICE_DT_GET(DT_NODELABEL(nfc)), &card);
+ * // ... nfcs_start(), nfcs_process(): the reader finds the tag ...
+ * (void)nfcs_card_model_remove(DEVICE_DT_GET(DT_NODELABEL(nfc)));
+ * @endcode
+ */
+
+#ifndef NFC_STACK_TEST_CARD_MODEL_H_
+#define NFC_STACK_TEST_CARD_MODEL_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
+#include <zephyr/spinlock.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Longest NFCID1: 10 bytes. Digital 2.3 Table 17. */
+#define NFCS_CARD_MODEL_NFCID1_MAX 10U
+/** Most historical bytes of an ATS. Digital 2.3 section 14.6.2. */
+#define NFCS_CARD_MODEL_HIST_MAX   15U
+/** Longest ATS: TL, T0, TA(1), TB(1), TC(1) and the historical bytes. */
+#define NFCS_CARD_MODEL_ATS_MAX    (5U + NFCS_CARD_MODEL_HIST_MAX)
+
+/** Technologies; only NFC-A exists today (file comment). */
+enum nfcs_card_model_tech {
+	NFCS_CARD_MODEL_TECH_A,
+	NFCS_CARD_MODEL_TECH_B,
+	NFCS_CARD_MODEL_TECH_F,
+	NFCS_CARD_MODEL_TECH_V,
+};
+
+/** What answers the reader once the card is selected. */
+enum nfcs_card_model_kind {
+	/** A Type 2 tag memory image. */
+	NFCS_CARD_MODEL_T2T,
+	/** The application's frame function. */
+	NFCS_CARD_MODEL_FRAME,
+	/** ISO-DEP by the model, each command APDU to the application's APDU function. */
+	NFCS_CARD_MODEL_APDU,
+};
+
+/** What an application function tells the model to do. */
+enum nfcs_card_model_action {
+	/** Send the answer written; stay selected. */
+	NFCS_CARD_MODEL_SEND,
+	/** Send nothing; stay selected. */
+	NFCS_CARD_MODEL_SILENT,
+	/** Send nothing; go to IDLE (SLEEP when woken from it). Frame function only. */
+	NFCS_CARD_MODEL_GO_IDLE,
+	/** Send nothing; go to SLEEP. Frame function only. */
+	NFCS_CARD_MODEL_GO_SLEEP,
+};
+
+/** What happened to a card, for its event function. */
+enum nfcs_card_model_event {
+	/** The field came on, or the card was placed in a field that is on: it powers up. */
+	NFCS_CARD_MODEL_EV_FIELD_ON,
+	/** The field went off, or the card was taken out. */
+	NFCS_CARD_MODEL_EV_FIELD_OFF,
+	/** Selected (T2T, FRAME), or ISO-DEP active after RATS (APDU): commands follow. */
+	NFCS_CARD_MODEL_EV_ACTIVATED,
+	/** No longer selected: SLP_REQ, S(DESELECT), an error, or a deactivation. */
+	NFCS_CARD_MODEL_EV_DEACTIVATED,
+};
+
+/** A fault the card plays on its next commands (nfcs_card_model_fault()). */
+enum nfcs_card_model_fault_kind {
+	NFCS_CARD_MODEL_FAULT_NONE,
+	/** No answer at all, also to the reader's retries of that command. */
+	NFCS_CARD_MODEL_FAULT_SILENT,
+	/**
+	 * The answer is damaged on air: CRC_A wrong (an answer of 1 to 7 bits
+	 * inverted). On a controller: RF_FRAME_CORRUPTED on the Frame RF
+	 * Interface, RF_TRANSMISSION_EXCEPTION on the ISO-DEP RF Interface. A
+	 * reader's ISO-DEP retry gets the answer undamaged.
+	 */
+	NFCS_CARD_MODEL_FAULT_CORRUPT,
+};
+
+/**
+ * @brief The application's frame function (NFCS_CARD_MODEL_FRAME).
+ *
+ * Called once per frame of whole bytes after selection, SLP_REQ excepted.
+ *
+ * @param user     The pointer given to nfcs_card_model_init_frame().
+ * @param cmd      The frame, CRC_A checked and removed; at least 1 byte.
+ * @param cmd_len  Bytes at @p cmd.
+ * @param rsp      Where to write the answer.
+ * @param rsp_cap  Bytes at @p rsp: CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX.
+ * @param rsp_bits Out, with NFCS_CARD_MODEL_SEND: a multiple of 8 for whole
+ *                 bytes, sent with CRC_A added; 1 to 7 for a short answer
+ *                 without CRC_A, bit 0 of rsp[0] first (a 4-bit ACK or
+ *                 NACK). Any other count sends nothing.
+ *
+ * @return What to do; a value outside the enum is NFCS_CARD_MODEL_SILENT.
+ */
+typedef enum nfcs_card_model_action (*nfcs_card_model_frame_fn)(void *user, const uint8_t *cmd,
+								 size_t cmd_len, uint8_t *rsp,
+								 size_t rsp_cap, size_t *rsp_bits);
+
+/**
+ * @brief The application's APDU function (NFCS_CARD_MODEL_APDU).
+ *
+ * Called once per command APDU, all its chained blocks joined.
+ *
+ * @param user    The pointer given to nfcs_card_model_init_apdu().
+ * @param cmd     The command APDU; at least 1 byte.
+ * @param cmd_len Bytes at @p cmd.
+ * @param rsp     Where to write the response APDU, status word included.
+ * @param rsp_cap Bytes at @p rsp, at least
+ *                CONFIG_NFC_STACK_TEST_CARD_MODEL_APDU_MAX.
+ * @param rsp_len Out, with NFCS_CARD_MODEL_SEND: bytes at @p rsp, at most
+ *                @p rsp_cap (0 is an empty I-block).
+ *
+ * @return NFCS_CARD_MODEL_SEND or NFCS_CARD_MODEL_SILENT (no answer: the
+ *         reader times out); any other value is SILENT.
+ */
+typedef enum nfcs_card_model_action (*nfcs_card_model_apdu_fn)(void *user, const uint8_t *cmd,
+								size_t cmd_len, uint8_t *rsp,
+								size_t rsp_cap, size_t *rsp_len);
+
+/** An optional event function; with the same context rules as the others. */
+typedef void (*nfcs_card_model_event_fn)(void *user, enum nfcs_card_model_event ev);
+
+/** An NFC-A identity. */
+struct nfcs_card_model_a {
+	/** SENS_RES, byte 1 first (as on air). Digital 2.3 Tables 10 and 11. */
+	uint8_t sens_res[2];
+	/** SEL_RES of the last cascade level, b3 clear. Digital 2.3 Table 20. */
+	uint8_t sel_res;
+	/** NFCID1, nfcid1_0 first. */
+	uint8_t nfcid1[NFCS_CARD_MODEL_NFCID1_MAX];
+	/** 4, 7 or 10. */
+	uint8_t nfcid1_len;
+	/** APDU kind: FSCI of the ATS, 0 to 8 (Digital 2.3 Table 60); 0 is taken as 8. */
+	uint8_t fsci;
+	/** APDU kind: FWI of the ATS, 0 to 14 (Digital 2.3 Table 62). */
+	uint8_t fwi;
+	/** APDU kind: historical bytes of the ATS. */
+	uint8_t hist[NFCS_CARD_MODEL_HIST_MAX];
+	uint8_t hist_len;
+};
+
+/** What a card counted since its init or nfcs_card_model_stats_clear(). */
+struct nfcs_card_model_stats {
+	/** Field-on edges seen in the field (a controller powers its targets per poll). */
+	uint32_t field_ons;
+	/** Entries into the selected state (T2T, FRAME) or ISO-DEP (APDU). */
+	uint32_t activations;
+	/** Frames the card received over the air, any state (zero on a controller's ISO-DEP RF
+	 *  Interface, which hands over APDUs).
+	 */
+	uint32_t frames;
+	/** Commands: Type 2 commands, frame function calls, and APDUs, faulted ones included. */
+	uint32_t commands;
+	/** Commands a fault was played on. */
+	uint32_t faulted;
+};
+
+/** @cond INTERNAL_HIDDEN */
+#if defined(CONFIG_NFC_STACK_TEST_CARD_MODEL)
+#define NFCS_CARD_MODEL_APDU_BUF_  CONFIG_NFC_STACK_TEST_CARD_MODEL_APDU_MAX
+#define NFCS_CARD_MODEL_FRAME_BUF_ CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX
+#else
+#define NFCS_CARD_MODEL_APDU_BUF_  1
+#define NFCS_CARD_MODEL_FRAME_BUF_ 1
+#endif
+/** @endcond */
+
+/**
+ * @brief One card. Set up with an nfcs_card_model_init_*() call; the fields
+ *        are private, and the card is borrowed by the antenna it is on.
+ */
+struct nfcs_card_model {
+	/** @cond INTERNAL_HIDDEN */
+	struct k_spinlock lock;
+	enum nfcs_card_model_tech tech;
+	enum nfcs_card_model_kind kind;
+	struct nfcs_card_model_a a;
+	uint8_t *mem;
+	size_t mem_len;
+	bool read_only;
+	nfcs_card_model_frame_fn frame_fn;
+	nfcs_card_model_apdu_fn apdu_fn;
+	nfcs_card_model_event_fn event_fn;
+	void *user;
+	void *antenna;
+	/* NFC-A listen state. */
+	uint8_t state;
+	uint8_t level;
+	bool from_sleep;
+	/* ISO-DEP. */
+	bool iso;
+	bool pps_open;
+	bool muted;
+	bool rx_chain;
+	bool tx_chain;
+	uint8_t bn;
+	uint16_t fsd;
+	size_t cmd_len;
+	size_t rsp_len;
+	size_t rsp_off;
+	size_t last_len;
+	uint8_t cmd[NFCS_CARD_MODEL_APDU_BUF_];
+	uint8_t rsp[NFCS_CARD_MODEL_APDU_BUF_];
+	uint8_t last[NFCS_CARD_MODEL_FRAME_BUF_ + 2U];
+	/* Faults and counts. */
+	enum nfcs_card_model_fault_kind fault;
+	uint32_t fault_skip;
+	uint32_t fault_count;
+	bool fault_all;
+	struct nfcs_card_model_stats stats;
+	/** @endcond */
+};
+
+/**
+ * @brief Set @p card up as a Type 2 tag holding @p mem.
+ *
+ * @param card      The card; not on an antenna.
+ * @param a         Its identity; copied. SEL_RES b6 must be clear.
+ * @param mem       The memory, block 0 first; borrowed. READ and WRITE use it in place.
+ * @param mem_len   Bytes, a multiple of 4, 16 to 4096.
+ * @param read_only Every WRITE is NACK.
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL for a bad identity or memory.
+ */
+int nfcs_card_model_init_t2t(struct nfcs_card_model *card, const struct nfcs_card_model_a *a,
+			     uint8_t *mem, size_t mem_len, bool read_only);
+
+/**
+ * @brief Set @p card up as a frame-level card: @p fn answers after selection.
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL for a bad identity (SEL_RES b6 set) or a NULL @p fn.
+ */
+int nfcs_card_model_init_frame(struct nfcs_card_model *card, const struct nfcs_card_model_a *a,
+			       nfcs_card_model_frame_fn fn, void *user);
+
+/**
+ * @brief Set @p card up as an ISO-DEP card: @p fn answers each command APDU.
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL for a bad identity (SEL_RES b6 clear, FSCI or FWI out of
+ *                 range, too many historical bytes) or a NULL @p fn.
+ */
+int nfcs_card_model_init_apdu(struct nfcs_card_model *card, const struct nfcs_card_model_a *a,
+			      nfcs_card_model_apdu_fn fn, void *user);
+
+/**
+ * @brief Give @p card an event function (NULL for none); its context is the
+ *        @c user of the init call. Call before the card is placed.
+ */
+void nfcs_card_model_set_event_fn(struct nfcs_card_model *card, nfcs_card_model_event_fn fn);
+
+/**
+ * @brief Put @p card on the antenna of @p reader, in place of the card there.
+ *
+ * The card powers up when the field is on (NFCS_CARD_MODEL_EV_FIELD_ON); the
+ * card it replaces leaves the field. A card placed again starts from
+ * power-up.
+ *
+ * @param reader The reader chip's device; its emulator presents the card.
+ * @param card   The card, set up; NULL leaves the antenna empty.
+ *
+ * @retval 0        on success.
+ * @retval -ENODEV  @p reader has no emulated antenna in this image.
+ * @retval -ENOTSUP the card's technology is not modelled on that reader.
+ * @retval -EBUSY   @p card is on another antenna.
+ * @retval -ENOMEM  the emulator has no room for one more listener or target.
+ */
+int nfcs_card_model_place(const struct device *reader, struct nfcs_card_model *card);
+
+/** @brief nfcs_card_model_place() with NULL: the antenna of @p reader empty. */
+int nfcs_card_model_remove(const struct device *reader);
+
+/** @brief The card on the antenna of @p reader, or NULL. */
+struct nfcs_card_model *nfcs_card_model_on(const struct device *reader);
+
+/**
+ * @brief Play @p kind on commands of @p card: the next @p skip commands go
+ *        through, then @p count commands get the fault (0: every command
+ *        until the next call). NFCS_CARD_MODEL_FAULT_NONE clears it.
+ */
+void nfcs_card_model_fault(struct nfcs_card_model *card, enum nfcs_card_model_fault_kind kind,
+			   uint32_t skip, uint32_t count);
+
+/** @brief The counts of @p card. */
+void nfcs_card_model_stats_get(struct nfcs_card_model *card, struct nfcs_card_model_stats *out);
+
+/** @brief Counts of @p card back to 0. */
+void nfcs_card_model_stats_clear(struct nfcs_card_model *card);
+
+/**
+ * @name A ready-made APDU function: a Type 4 tag with one NDEF file
+ *
+ * Type 4 Tag Operation 3.0, mapping version 2.0, short length fields: the
+ * NDEF Tag Application (D2760000850101h), the CC file E103h and the NDEF
+ * file E104h, whose first two bytes are NLEN. SELECT by name and by file
+ * identifier, ReadBinary, UpdateBinary; MLe and MLc are FFh. Status words
+ * (ISO/IEC 7816-4 section 5.6): 9000h, 6A82h no such application or file,
+ * 6986h no file selected, 6B00h offset out of the file, 6A84h data past its
+ * end, 6982h writing the CC or a read-only file, 6700h wrong length, 6A86h
+ * other P1-P2, 6D00h other INS, 6E00h CLA not 00h.
+ * @{
+ */
+
+/** One Type 4 tag. Set up with nfcs_card_model_t4t_init(); fields private. */
+struct nfcs_card_model_t4t {
+	/** @cond INTERNAL_HIDDEN */
+	uint8_t *file;
+	size_t file_len;
+	bool read_only;
+	bool app;
+	uint8_t selected;
+	uint32_t updates;
+	/** @endcond */
+};
+
+/**
+ * @brief Set @p t4t up on @p file: NLEN (big endian) then the message.
+ *
+ * @param t4t       The tag.
+ * @param file      The NDEF file; borrowed and written in place by UpdateBinary.
+ * @param file_len  Its size, the maximum NDEF file size of the CC: 3 to 32767.
+ * @param read_only The CC says write access FFh and UpdateBinary is refused.
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL for a size out of range.
+ */
+int nfcs_card_model_t4t_init(struct nfcs_card_model_t4t *t4t, uint8_t *file, size_t file_len,
+			     bool read_only);
+
+/** @brief The APDU function of a Type 4 tag; @p user is a struct nfcs_card_model_t4t. */
+enum nfcs_card_model_action nfcs_card_model_t4t_apdu(void *user, const uint8_t *cmd,
+						     size_t cmd_len, uint8_t *rsp, size_t rsp_cap,
+						     size_t *rsp_len);
+
+/** @brief UpdateBinary commands the tag took since its init. */
+uint32_t nfcs_card_model_t4t_updates(const struct nfcs_card_model_t4t *t4t);
+
+/** @} */
+
+/**
+ * @name For emulated chips: an antenna and the model's entry points
+ *
+ * An emulated chip that presents cards registers one antenna per instance;
+ * the entry points below are what it calls, with its own lock held, from
+ * its frame path. Applications do not call them.
+ * @{
+ */
+
+/** How an emulator puts a card in its field. */
+struct nfcs_card_model_antenna_api {
+	/** Technologies it models, a bit per enum nfcs_card_model_tech. */
+	uint32_t techs;
+	/** Put @p card (NULL: none) in the field, in place of the one there. */
+	int (*place)(void *ctx, struct nfcs_card_model *card);
+};
+
+/** One antenna: a reader device and its emulator. */
+struct nfcs_card_model_antenna {
+	const struct device *reader;
+	const struct nfcs_card_model_antenna_api *api;
+	void *ctx;
+	/** @cond INTERNAL_HIDDEN */
+	struct nfcs_card_model *card;
+	/** @endcond */
+};
+
+/**
+ * @brief Register @p ant; at boot, before any placement.
+ *
+ * @retval 0       on success.
+ * @retval -ENOMEM CONFIG_NFC_STACK_TEST_CARD_MODEL_ANTENNAS are registered.
+ */
+int nfcs_card_model_antenna_register(struct nfcs_card_model_antenna *ant);
+
+/** What the model does with a frame or APDU from a controller. */
+enum nfcs_card_model_reply {
+	/** No answer. */
+	NFCS_CARD_MODEL_REPLY_NONE,
+	/** The answer written. */
+	NFCS_CARD_MODEL_REPLY_SEND,
+	/** An answer damaged on air. */
+	NFCS_CARD_MODEL_REPLY_CORRUPT,
+};
+
+/** @brief The field went on or off at the card's antenna. */
+void nfcs_card_model_field(struct nfcs_card_model *card, bool on);
+
+/**
+ * @brief One NFC-A frame at 106 kbit/s as it went on air, and the answer.
+ *
+ * @param card    The card.
+ * @param rx      The frame's bits, bit 0 of rx[0] first, CRC_A as sent.
+ * @param rx_bits Bits at @p rx; below 8 is a short frame.
+ * @param tx      Out: the answer's bits, CRC_A included.
+ * @param tx_cap  Bytes at @p tx: at least CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX + 2.
+ * @param tx_bits Out: bits of the answer, with true.
+ *
+ * @return true to answer.
+ */
+bool nfcs_card_model_rf_a(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits,
+			  uint8_t *tx, size_t tx_cap, size_t *tx_bits);
+
+/** @brief A controller selected the card (it ran collision resolution, and RATS for APDU). */
+void nfcs_card_model_activated(struct nfcs_card_model *card);
+
+/** @brief A controller deactivated the card: sleep. */
+void nfcs_card_model_deactivated(struct nfcs_card_model *card);
+
+/**
+ * @brief One frame after selection from a controller's Frame RF Interface,
+ *        CRC_A not included; @p rsp_bits as for nfcs_card_model_frame_fn.
+ */
+enum nfcs_card_model_reply nfcs_card_model_frame_a(struct nfcs_card_model *card,
+						   const uint8_t *cmd, size_t cmd_len,
+						   uint8_t *rsp, size_t rsp_cap,
+						   size_t *rsp_bits);
+
+/** @brief One command APDU from a controller's ISO-DEP RF Interface. */
+enum nfcs_card_model_reply nfcs_card_model_apdu(struct nfcs_card_model *card, const uint8_t *cmd,
+						size_t cmd_len, uint8_t *rsp, size_t rsp_cap,
+						size_t *rsp_len);
+
+/** @brief The ATS of an APDU card from its byte 2 (T0), for a controller's RATS response. */
+size_t nfcs_card_model_ats(const struct nfcs_card_model *card, uint8_t *ats, size_t cap);
+
+/** @} */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NFC_STACK_TEST_CARD_MODEL_H_ */

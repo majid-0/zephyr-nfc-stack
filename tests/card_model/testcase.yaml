@@ -1,0 +1,22 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The card model of <nfc_stack/test/card_model.h> on its own: the frames it
+# answers, its faults and counts, the Type 4 tag, and its placement on the
+# antennas of the emulated chips of the image.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+  timeout: 600
+tests:
+  nfc_stack.card_model: {}
+  # Small buffers: an APDU and a frame of 64 bytes.
+  nfc_stack.card_model.small:
+    extra_configs:
+      - CONFIG_NFC_STACK_TEST_CARD_MODEL_APDU_MAX=64
+      - CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX=64
+      - CONFIG_TEST_SMALL_BUFFERS=y

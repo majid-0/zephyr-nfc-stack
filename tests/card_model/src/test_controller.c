@@ -1,0 +1,113 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum NCI 2.0 sections 8.2 and 8.3 (what the Frame and ISO-DEP RF Interfaces
+ *          carry); NFC Forum Digital Protocol 2.3 (2021-08-03) Table 21
+ */
+
+/* The entry points a controller emulator calls: frames without CRC_A, whole APDUs. */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include "air.h"
+
+static struct nfcs_card_model card;
+static uint8_t mem[64];
+static const struct nfcs_card_model_a t2_id = {
+	.sens_res = {0x44U, 0x00U},
+	.sel_res = 0x00U,
+	.nfcid1 = {0x04U, 0x01U, 0x02U, 0x03U, 0x04U, 0x05U, 0x06U},
+	.nfcid1_len = 7U,
+};
+static const struct nfcs_card_model_a iso_id = {
+	.sens_res = {0x04U, 0x00U},
+	.sel_res = 0x20U,
+	.nfcid1 = {0x08U, 0x01U, 0x02U, 0x03U},
+	.nfcid1_len = 4U,
+	.fwi = 4U,
+};
+
+static enum nfcs_card_model_action sw(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				      size_t rsp_cap, size_t *rsp_len)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(rsp_cap);
+	rsp[0] = 0x90U;
+	rsp[1] = (uint8_t)cmd_len;
+	*rsp_len = 2U;
+	return NFCS_CARD_MODEL_SEND;
+}
+
+ZTEST(card_model_controller, test_t2t_frames)
+{
+	uint8_t rsp[CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX];
+	size_t bits = 0U;
+
+	for (size_t i = 0U; i < sizeof(mem); i++) {
+		mem[i] = (uint8_t)~i;
+	}
+	zassert_ok(nfcs_card_model_init_t2t(&card, &t2_id, mem, sizeof(mem), false));
+	zassert_equal(nfcs_card_model_frame_a(&card, (const uint8_t[]){0x30U, 0x00U}, 2U, rsp,
+					      sizeof(rsp), &bits),
+		      NFCS_CARD_MODEL_REPLY_NONE, "not selected");
+	nfcs_card_model_field(&card, true);
+	nfcs_card_model_activated(&card);
+	zassert_equal(nfcs_card_model_frame_a(&card, (const uint8_t[]){0x30U, 0x01U}, 2U, rsp,
+					      sizeof(rsp), &bits),
+		      NFCS_CARD_MODEL_REPLY_SEND);
+	zassert_equal(bits, 128U);
+	zassert_mem_equal(rsp, &mem[4], 16);
+	nfcs_card_model_fault(&card, NFCS_CARD_MODEL_FAULT_CORRUPT, 0U, 1U);
+	zassert_equal(nfcs_card_model_frame_a(&card, (const uint8_t[]){0x30U, 0x01U}, 2U, rsp,
+					      sizeof(rsp), &bits),
+		      NFCS_CARD_MODEL_REPLY_CORRUPT);
+	/* SLP_REQ on the Frame RF Interface: no answer, asleep. */
+	zassert_equal(nfcs_card_model_frame_a(&card, (const uint8_t[]){0x50U, 0x00U}, 2U, rsp,
+					      sizeof(rsp), &bits),
+		      NFCS_CARD_MODEL_REPLY_NONE);
+	zassert_equal(nfcs_card_model_frame_a(&card, (const uint8_t[]){0x30U, 0x01U}, 2U, rsp,
+					      sizeof(rsp), &bits),
+		      NFCS_CARD_MODEL_REPLY_NONE);
+	nfcs_card_model_activated(&card);
+	zassert_equal(nfcs_card_model_frame_a(&card, (const uint8_t[]){0x30U, 0x01U}, 2U, rsp,
+					      sizeof(rsp), &bits),
+		      NFCS_CARD_MODEL_REPLY_SEND);
+}
+
+ZTEST(card_model_controller, test_apdus)
+{
+	uint8_t rsp[CONFIG_NFC_STACK_TEST_CARD_MODEL_APDU_MAX];
+	uint8_t ats[NFCS_CARD_MODEL_ATS_MAX];
+	size_t n = 0U;
+	struct nfcs_card_model_stats st;
+
+	zassert_ok(nfcs_card_model_init_apdu(&card, &iso_id, sw, NULL));
+	zassert_equal(nfcs_card_model_ats(&card, ats, sizeof(ats)), 4U);
+	zassert_equal(ats[2], 0x40U, "TB(1): FWI 4, SFGI 0");
+	nfcs_card_model_field(&card, true);
+	zassert_equal(nfcs_card_model_apdu(&card, (const uint8_t[]){1U, 2U, 3U}, 3U, rsp,
+					   sizeof(rsp), &n),
+		      NFCS_CARD_MODEL_REPLY_NONE, "not activated");
+	nfcs_card_model_activated(&card);
+	zassert_equal(nfcs_card_model_apdu(&card, (const uint8_t[]){1U, 2U, 3U}, 3U, rsp,
+					   sizeof(rsp), &n),
+		      NFCS_CARD_MODEL_REPLY_SEND);
+	zassert_equal(n, 2U);
+	zassert_equal(rsp[1], 3U);
+	nfcs_card_model_fault(&card, NFCS_CARD_MODEL_FAULT_SILENT, 0U, 1U);
+	zassert_equal(nfcs_card_model_apdu(&card, (const uint8_t[]){1U}, 1U, rsp, sizeof(rsp), &n),
+		      NFCS_CARD_MODEL_REPLY_NONE);
+	nfcs_card_model_deactivated(&card);
+	zassert_equal(nfcs_card_model_apdu(&card, (const uint8_t[]){1U}, 1U, rsp, sizeof(rsp), &n),
+		      NFCS_CARD_MODEL_REPLY_NONE);
+	nfcs_card_model_stats_get(&card, &st);
+	zassert_equal(st.commands, 2U);
+	zassert_equal(st.activations, 1U);
+	zassert_equal(st.frames, 0U);
+}
+
+ZTEST_SUITE(card_model_controller, NULL, NULL, NULL, NULL, NULL);

@@ -1,0 +1,45 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NXP UM11495 Rev 1.8 section 4.2.1, Table 5 (I2C address 0x28)
+ */
+
+/* Two antennas: an emulated ST25R3916B on the emulated SPI bus and an
+ * emulated PN7160 on the emulated I2C bus.
+ */
+
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+#include "../../support/emul_buses.dtsi"
+
+/ {
+	nfc-test-buses {
+		emul_i2c: i2c@400 {
+			compatible = "zephyr,i2c-emul-controller";
+			reg = <0x400 4>;
+			clock-frequency = <I2C_BITRATE_FAST>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			nfc_nci: pn7160@28 {
+				compatible = "nxp,pn7160";
+				reg = <0x28>;
+				irq-gpios = <&emul_gpio 10 GPIO_ACTIVE_HIGH>;
+				ven-gpios = <&emul_gpio 11 GPIO_ACTIVE_HIGH>;
+				dwl-req-gpios = <&emul_gpio 12 GPIO_ACTIVE_HIGH>;
+			};
+		};
+	};
+};
+
+&emul_spi {
+	nfc_st: st25r3916b@0 {
+		compatible = "st,st25r3916b";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&emul_gpio 2 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		st,strong-io-drive;
+	};
+};

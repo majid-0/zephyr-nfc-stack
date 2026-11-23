@@ -1,0 +1,11 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+config TEST_SMALL_BUFFERS
+	bool "The model's buffers are set small"
+	help
+	  The cases that need an APDU or a frame longer than the small
+	  buffers are skipped, and the ones about the limits use them.
+
+source "Kconfig.zephyr"

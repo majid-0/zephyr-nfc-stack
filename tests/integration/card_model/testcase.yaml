@@ -1,0 +1,20 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# NDEF read and write from the public API, through the emulated ST25R3916B and
+# the emulated PN7160, on card models of <nfc_stack/test/card_model.h>: a Type
+# 2 tag and a Type 4 tag. Only public headers, as an application's test.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+  timeout: 600
+tests:
+  nfc_stack.integration.card_model: {}
+  # At a 10 ms tick: every wait is a tick or more.
+  nfc_stack.integration.card_model.tick_100hz:
+    extra_configs:
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100

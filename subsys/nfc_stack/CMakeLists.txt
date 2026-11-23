@@ -44,4 +44,6 @@ if(CONFIG_NFC_STACK_NCI_BACKEND)
   zephyr_library_sources(backend/nci_dt.c)
 endif()
 
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_TEST_CARD_MODEL test/card_model.c test/card_model_t4t.c)
+
 add_subdirectory_ifdef(CONFIG_NFC_STACK_NCI nci)

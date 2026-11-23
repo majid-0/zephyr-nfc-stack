@@ -162,6 +162,8 @@ rsource "drivers/nfc/Kconfig"
 
 rsource "subsys/nfc_stack/nci/Kconfig"
 
+rsource "subsys/nfc_stack/test/Kconfig"
+
 config NFC_STACK_DIGITAL
 	bool "Digital backend: NFC-A poll on the host, over a radio of rf.h"
 	default y if NFC_STACK_POLL_RADIO
