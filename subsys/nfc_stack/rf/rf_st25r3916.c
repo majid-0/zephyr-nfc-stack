@@ -591,7 +591,6 @@ static int crc_strip(struct nfcs_rf_frame *frame, size_t *len)
 	return 0;
 }
 
-/* A frame of NFC-B, NFC-F or NFC-V, through the chip layer's poll frames. */
 /*
  * -ECANCELED from the chip layer with no abort pending: a mark that such an
  * abort left landed during the frame. The chip layer has stopped the frame
@@ -608,6 +607,7 @@ static int stale_mark(const struct nfcs_rf *rf, int ret)
 	return ret;
 }
 
+/* A frame of NFC-B, NFC-F or NFC-V, through the chip layer's poll frames. */
 static int rf_st_transceive_bfv(const struct nfcs_rf *rf, struct nfcs_rf_frame *frame)
 {
 	bool no_rx = (frame->flags & NFCS_RF_NO_RX) != 0U;
