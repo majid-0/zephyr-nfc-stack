@@ -59,6 +59,17 @@
 /* Register file: offsets 0 to PADCONFIG. */
 #define REG_COUNT ((NFCT_PADCONFIG / 4U) + 1U)
 
+/* SELRES bits the model refuses: the RFU fields, less those the departure option allows. */
+static uint32_t selres_refused(void)
+{
+	uint32_t m = NFCT_SELRES_RFU_MASK;
+
+	if (IS_ENABLED(CONFIG_NFC_STACK_NFCT_SELRES_RFU)) {
+		m &= ~NFCT_SELRES_RFU_BENCH_MASK;
+	}
+	return m;
+}
+
 static const struct {
 	uint32_t reg;
 	uint32_t bit;
@@ -589,7 +600,11 @@ static void write_locked(uint32_t off, uint32_t val)
 		*reg(off) = val;
 		break;
 	case NFCT_SELRES:
-		if ((val & (NFCT_SELRES_RFU_MASK | NFCT_SELRES_CASCADE)) != 0U) {
+		/*
+		 * With CONFIG_NFC_STACK_NFCT_SELRES_RFU the model takes the RFU bits the
+		 * bench run presented, as that silicon did (driver Kconfig help).
+		 */
+		if ((val & (selres_refused() | NFCT_SELRES_CASCADE)) != 0U) {
 			violation("SELRES RFU or CASCADE bits set (8.13.14.73)");
 		}
 		*reg(off) = val;

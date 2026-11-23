@@ -120,7 +120,8 @@ struct nfct_id {
 	 * SEL_RES of the last cascade level (Digital 2.3 section 6.8.2). The
 	 * peripheral presents b7-b6 (protocol); every other bit must be 0, the
 	 * cascade bit included, which it sets itself (SELRES, section
-	 * 8.13.14.73).
+	 * 8.13.14.73). With CONFIG_NFC_STACK_NFCT_SELRES_RFU, bits 0, 3 and 4 too
+	 * (a departure from that section; the option's help).
 	 */
 	uint8_t sel_res;
 	/** 4, 7 or 10, matching the size bits of @c sens_res. */

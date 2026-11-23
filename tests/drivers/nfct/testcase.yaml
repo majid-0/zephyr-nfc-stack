@@ -17,6 +17,7 @@ tests:
       - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=y
       - CONFIG_NFC_STACK_NFCT_TRACE=n
       - CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD=n
+      - CONFIG_NFC_STACK_NFCT_SELRES_RFU=n
   # Device PM: suspend refused while open, allowed when closed.
   nfc_stack.drivers.nfct.pm_device:
     extra_configs:
@@ -45,6 +46,10 @@ tests:
     extra_configs:
       - CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US=1000
       - CONFIG_NFC_STACK_NFCT_TRACE=y
+  # SEL_RES RFU bits 0, 3 and 4 presented (departure from section 8.13.14.73).
+  nfc_stack.drivers.nfct.selres_rfu:
+    extra_configs:
+      - CONFIG_NFC_STACK_NFCT_SELRES_RFU=y
   # Build only: an NFCT node in the devicetree and the chip layer switched off.
   nfc_stack.drivers.nfct.off:
     build_only: true

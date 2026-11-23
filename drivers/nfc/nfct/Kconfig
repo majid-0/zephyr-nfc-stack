@@ -41,6 +41,20 @@ config NFC_STACK_NFCT_INIT_PRIORITY
 	help
 	  Device init priority, in the POST_KERNEL level.
 
+config NFC_STACK_NFCT_SELRES_RFU
+	bool "Present SEL_RES bits the datasheet marks RFU (departure)"
+	help
+	  A departure from the nRF54LM20 datasheet, section 8.13.14.73, which
+	  says the RFU10, RFU43 and RFU7 fields of SELRES "shall be 0". Off
+	  (the default): a listen identity whose SEL_RES has any bit but
+	  PROTOCOL (b7-b6) set is refused with -ENOTSUP. On: SEL_RES bits 0,
+	  3 and 4 (01h, 08h, 10h and their combinations) are written to
+	  SELRES as given and presented in collision resolution; bits 1 and
+	  7 stay refused. Bench-verified, not documented: on the owner's
+	  nRF54LM20 DK (2026-11-22 stress and soak run) the peripheral sent
+	  SEL_RES 08h, 09h, 18h and 19h written this way, and two readers
+	  took them. CASCADE stays the peripheral's.
+
 config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	bool "Keep automatic collision resolution on while selected"
 	default y

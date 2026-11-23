@@ -42,7 +42,8 @@
  * NCI 2.0 Table 33 lets a host set. Bit b6 of SENS_RES byte 1 (RFU5),
  * b8-b5 of byte 2 (RFU74) and every SEL_RES bit but b7-b6 "shall be 0"
  * (sections 8.13.14.72, 8.13.14.73); the cascade bit is the peripheral's.
- * Such an identity is -ENOTSUP. No poll, no LPCD.
+ * Such an identity is -ENOTSUP, except SEL_RES bits 0, 3 and 4 with the
+ * driver's CONFIG_NFC_STACK_NFCT_SELRES_RFU (a departure). No poll, no LPCD.
  *
  * Bounds: claim, release, set_mode, reset and chip_reset each disable the
  * peripheral and wait at most 1 ms for NFCTAGSTATE to read Disabled.

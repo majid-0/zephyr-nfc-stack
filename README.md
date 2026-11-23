@@ -1079,7 +1079,9 @@ section 8.13.
   with an NFCID1 of 4, 7 or 10 bytes. SENS_RES and SEL_RES are not exact:
   the registers hold the size, bit frame SDD and platform bits of SENS_RES
   and the two protocol bits of SEL_RES; an identity with any other bit set
-  is refused with `-ENOTSUP`.
+  is refused with `-ENOTSUP`. `CONFIG_NFC_STACK_NFCT_SELRES_RFU` (off by
+  default) also lets SEL_RES bits 0, 3 and 4 through: a departure from the
+  datasheet (section 8.13.14.73, "shall be 0"), seen to work on the bench.
 - **Events**: field on and off, activated, a frame, and deactivated (field
   lost, or SLP_REQ, which the radio handles itself: the listener goes to
   sleep). Damaged frames are dropped.

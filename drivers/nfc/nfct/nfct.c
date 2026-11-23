@@ -1149,6 +1149,17 @@ static int sleep_until(const struct device *dev, k_timepoint_t end)
 	return (ret == 0) ? 0 : -EAGAIN;
 }
 
+/*
+ * SEL_RES bits the listener presents: PROTOCOL (section 8.13.14.73), and with
+ * CONFIG_NFC_STACK_NFCT_SELRES_RFU also the RFU bits of NFCT_SELRES_RFU_BENCH_MASK,
+ * which the section says shall be 0 (a departure, Kconfig help).
+ */
+static uint32_t selres_allowed(void)
+{
+	return NFCT_SELRES_PROTOCOL_MASK |
+	       (IS_ENABLED(CONFIG_NFC_STACK_NFCT_SELRES_RFU) ? NFCT_SELRES_RFU_BENCH_MASK : 0U);
+}
+
 int nfct_check_id(const struct nfct_id *id)
 {
 	static const uint8_t len_of_size[] = {4U, 7U, 10U};
@@ -1166,7 +1177,7 @@ int nfct_check_id(const struct nfct_id *id)
 	}
 	if (((id->sens_res[0] & NFCT_SENSRES_RFU5) != 0U) ||
 	    ((((uint32_t)id->sens_res[1] << 8) & NFCT_SENSRES_RFU74_MASK) != 0U) ||
-	    ((id->sel_res & ~NFCT_SELRES_PROTOCOL_MASK) != 0U)) {
+	    ((id->sel_res & ~selres_allowed()) != 0U)) {
 		return -ENOTSUP;
 	}
 	return 0;

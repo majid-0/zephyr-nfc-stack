@@ -64,6 +64,29 @@ ZTEST(nfct, test_calls_need_open)
 	zassert_equal(nfct_model_accesses(), 0U, "a refused call touched the peripheral");
 }
 
+/*
+ * CONFIG_NFC_STACK_NFCT_SELRES_RFU: SEL_RES 08h, 09h, 18h and 19h go on air in collision
+ * resolution, and the model sees no register violation.
+ */
+ZTEST(nfct, test_selres_rfu_bits_presented)
+{
+	static const uint8_t values[] = {0x08, 0x09, 0x18, 0x19};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_NFCT_SELRES_RFU);
+	for (size_t i = 0U; i < ARRAY_SIZE(values); i++) {
+		struct nfct_id id = t_id4;
+
+		id.sel_res = values[i];
+		t_selected(&id);
+		zassert_equal(nfct_model_violations(), 0U, "%s", nfct_model_violation_reason());
+		nfct_model_field(false);
+		t_expect(NFCT_EVT_DESELECTED);
+		t_expect(NFCT_EVT_FIELD_OFF);
+		zassert_equal(nfct_listen_stop(t_dev), 0);
+		(void)nfct_close(t_dev);
+	}
+}
+
 ZTEST(nfct, test_check_id)
 {
 	struct nfct_id id = t_id4;
@@ -92,7 +115,11 @@ ZTEST(nfct, test_check_id)
 	for (uint8_t bit = 0U; bit < 8U; bit++) {
 		id = t_id4;
 		id.sel_res = BIT(bit);
-		zassert_equal(nfct_check_id(&id), ((bit == 5U) || (bit == 6U)) ? 0 : -ENOTSUP,
+		const bool rfu_ok = IS_ENABLED(CONFIG_NFC_STACK_NFCT_SELRES_RFU) &&
+				    ((bit == 0U) || (bit == 3U) || (bit == 4U));
+
+		zassert_equal(nfct_check_id(&id),
+			      ((bit == 5U) || (bit == 6U) || rfu_ok) ? 0 : -ENOTSUP,
 			      "SEL_RES bit %u", bit);
 	}
 	/* Bit frame SDD 00000b is a value the register takes. */
@@ -172,7 +199,7 @@ ZTEST(nfct, test_listen_start_failures)
 	struct nfct_id bad = t_id4;
 
 	t_open();
-	bad.sel_res = 0x01;
+	bad.sel_res = 0x02; /* RFU, refused also with CONFIG_NFC_STACK_NFCT_SELRES_RFU */
 	zassert_equal(nfct_listen_start(t_dev, &bad), -ENOTSUP);
 	bad = t_id4;
 	bad.nfcid1_len = 5U;
