@@ -159,3 +159,38 @@ ZTEST(nfct, test_maxlen_back_after_a_short_answer_while_the_thread_is_late)
 	/* A WRITE (Type 2 Tag Operation 1.1 section 5.2), longer than the answer, fits. */
 	t_frame(write4, sizeof(write4));
 }
+
+/* The interrupt line of the peripheral, held off from STARTED on. */
+#define NFCT_IRQN DT_IRQN(DT_NODELABEL(nfct))
+
+static void irq_off_at_started(void)
+{
+	irq_disable(NFCT_IRQN);
+}
+
+ZTEST(nfct, test_maxlen_back_after_a_short_answer_while_the_handler_is_late)
+{
+	static const uint8_t write4[6] = {0xA2, 0x04, 0x01, 0x02, 0x03, 0x04};
+
+	t_selected(&t_id4);
+	t_frame(read4, sizeof(read4));
+	/*
+	 * The handler cannot run between STARTED and TXFRAMEEND (a more urgent
+	 * interrupt): the TXFRAMEEND_ENABLERXDATA shortcut arms the receiver
+	 * with MAXLEN still at the answer's length (8.13.4, 8.13.6).
+	 */
+	nfct_model_tx_started_hook(irq_off_at_started);
+	(void)k_thread_create(&sender, sender_stack, K_THREAD_STACK_SIZEOF(sender_stack),
+			      sender_entry, NULL, NULL, NULL, SENDER_PRIO, 0, K_NO_WAIT);
+	for (unsigned int i = 0U; (i < 1000U) && !nfct_model_rx_ready(); i++) {
+		k_sleep(K_USEC(100));
+	}
+	zassert_true(nfct_model_rx_ready(), "the answer did not end");
+	irq_enable(NFCT_IRQN);
+	zassert_equal(k_thread_join(&sender, K_MSEC(100)), 0);
+	nfct_model_tx_started_hook(NULL);
+	zassert_equal(sender_ret, 0);
+	zassert_true(nfct_model_rx_ready());
+	/* A WRITE (Type 2 Tag Operation 1.1 section 5.2), longer than the answer, fits. */
+	t_frame(write4, sizeof(write4));
+}

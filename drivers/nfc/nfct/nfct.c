@@ -405,6 +405,18 @@ static void nfct_isr(const struct device *dev)
 	if (((seen & NFCT_INT_STARTED) != 0U) && atomic_test_and_clear_bit(&data->isr, ISR_TX)) {
 		/* For the receive the TXFRAMEEND_ENABLERXDATA shortcut starts (8.13.4). */
 		wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
+		if ((((seen & NFCT_INT_TXFRAMEEND) != 0U) ||
+		     (rd(dev, NFCT_EVENTS_TXFRAMEEND) != 0U)) &&
+		    (rd(dev, NFCT_EVENTS_RXFRAMESTART) == 0U)) {
+			/*
+			 * Served after the answer ended: the shortcut has
+			 * started the receive with the answer's MAXLEN. No
+			 * frame has started yet (8.13.4: no EasyDMA operation
+			 * under way), so it is started again with the whole
+			 * buffer.
+			 */
+			arm_rx_regs(dev);
+		}
 	}
 	if (KEEP_AUTOCOLRES && ((seen & NFCT_INT_AUTOCOLRESSTARTED) != 0U)) {
 		/* Restarted from ACTIVE_A (8.13.8): no shortcut during collision resolution. */
@@ -1508,6 +1520,8 @@ static int send_buf(const struct device *dev, size_t bits, uint32_t cfg, size_t 
 	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
 	/* A STARTED of the receive armed before is not this transmission's. */
 	wr(dev, NFCT_EVENTS_STARTED, 0U);
+	/* Nor is a frame start before it (the handler reads it, nfct_isr()). */
+	wr(dev, NFCT_EVENTS_RXFRAMESTART, 0U);
 	(void)atomic_and(&data->fired, ~(atomic_val_t)(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND));
 	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
 	wr(dev, NFCT_MAXLEN, DIV_ROUND_UP(bits, 8U));
