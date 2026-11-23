@@ -1,0 +1,16 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# NFC-B, NFC-F and NFC-V targets found by the digital backend through the
+# stack on the emulated ST25R3916B, and NDEF on a Type 5 tag through the
+# public calls.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+  timeout: 600
+tests:
+  nfc_stack.integration.bfv_poll: {}

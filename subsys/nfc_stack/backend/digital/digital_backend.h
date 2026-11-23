@@ -23,7 +23,14 @@
  *
  * Scope: poll, NFC-A, 106 kbit/s, Type 2 Tag platform and, with
  * CONFIG_NFC_STACK_DIGITAL_ISODEP, ISO-DEP devices (Type 4A,
- * digital_isodep.h). No listen side.
+ * digital_isodep.h). With CONFIG_NFC_STACK_POLL_B (and ISO-DEP), _POLL_F and
+ * _POLL_V also NFC-B, NFC-F and NFC-V, polled after NFC-A in that order
+ * (activity_nfcb.h, activity_nfcf.h, activity_nfcv.h): the first device of
+ * the first technology that has one is activated and reported, a Type 4B
+ * device as ISO-DEP, a Type 3 device (exchange: command and answer without
+ * LEN), a Type 5 device; they are released as with DROP, and are never
+ * candidates or on the sleep list (digital_backend.c, poll_one_tech()). No
+ * listen side.
  *
  * Known departure: Initial RF Collision Avoidance before the field is
  * switched on (Activity 2.3 Reqs 3.1.1.1, 3.3.1.1 to 3.3.1.3, 7.1.1.4 and
@@ -229,6 +236,10 @@ struct nfcs_digital_data {
 	bool attached;
 	/** The backend holds the radio: nfcs_rf_claim_attached() succeeded. */
 	bool held;
+	/** Technologies polled, from discovery_start(): NFCS_TECH_BIT() values. */
+	uint8_t poll_techs;
+	/** Technology of the active target (an enum nfcs_tech); NFC-A unless one of B, F, V. */
+	uint8_t active_tech;
 	/** A release of the radio failed and is owed (header, A failed release). */
 	bool release_owed;
 	/** Devices kept in @c devs (Type 2 or ISO-DEP): candidates, or 1 with the active one. */
