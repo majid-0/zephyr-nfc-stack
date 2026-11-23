@@ -16,7 +16,6 @@
 #include <string.h>
 
 #include <zephyr/device.h>
-#include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
 #include <nfc_stack/rw.h>

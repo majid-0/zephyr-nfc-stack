@@ -112,12 +112,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/device.h>
 #include <zephyr/spinlock.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+struct device;
 
 /** Longest NFCID1: 10 bytes. Digital 2.3 Table 17. */
 #define NFCS_CARD_MODEL_NFCID1_MAX 10U
