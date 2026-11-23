@@ -47,6 +47,7 @@
 #include <zephyr/sys/util.h>
 
 #include "nci.h"
+#include "nci_trace.h"
 
 LOG_MODULE_REGISTER(nfc_stack_nci, CONFIG_NFC_STACK_NCI_LOG_LEVEL);
 
@@ -438,6 +439,8 @@ static bool ntf_complete(const struct device *dev, size_t o)
 			LOG_ERR("%s: the controller reset itself (CORE_RESET_NTF); "
 				"initialise it again",
 				dev->name);
+			nfcs_nci_tracef("%s: reset by the controller, trigger 0x%02x", dev->name,
+					(len > 0U) ? p[0] : 0xFFU);
 			d->chip_reset = true;
 			d->conn_open = false;
 			d->rsp_owed = false;
@@ -749,6 +752,7 @@ static int service_one(const struct device *dev)
 	}
 
 	LOG_HEXDUMP_DBG(d->pkt, len, "rx");
+	nfcs_nci_trace_pkt(dev, false, d->pkt, len);
 	rx_packet(dev);
 
 	return 1;
@@ -869,8 +873,10 @@ static int send_pkt(const struct device *dev, size_t len, bool fail_on_reset, bo
 		LOG_HEXDUMP_DBG(d->tx, len, "tx");
 		ret = api->write(dev, d->tx, len);
 		if (ret == 0) {
+			nfcs_nci_trace_pkt(dev, true, d->tx, len);
 			return 0;
 		}
+		nfcs_nci_tracef("%s: write of %zu bytes refused (%d)", dev->name, len, ret);
 		if (ret != -EAGAIN) {
 			LOG_ERR("%s: packet write failed: %d", dev->name, ret);
 			return -EIO;
@@ -1122,6 +1128,7 @@ static int reset_and_init(const struct device *dev, bool keep_config, struct nfc
 	d->want_reset_ntf = true;
 	ret = wait_until(dev, WAIT_RESET_NTF, deadline_ms(core_desc(dev)->rsp_timeout_ms), false);
 	d->want_reset_ntf = false;
+	nfcs_nci_tracef("%s: init: CORE_RESET_NTF wait ended (%d)", dev->name, ret);
 	if (ret == -EAGAIN) {
 		LOG_ERR("%s: no CORE_RESET_NTF within %u ms", dev->name,
 			core_desc(dev)->rsp_timeout_ms);
@@ -1225,6 +1232,7 @@ int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_in
 	const struct nfcs_nci_chip_api *api = core_api(dev);
 	struct nfcs_nci_info found = {0};
 	unsigned int pass = 0U;
+	int64_t t0 = k_uptime_get();
 	int ret;
 
 	if (info == NULL) {
@@ -1247,6 +1255,8 @@ int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_in
 	ring_clear(d);
 
 	/* Step 2. */
+	nfcs_nci_tracef("%s: init: hard reset, then %u us boot time; reset type %s", dev->name,
+			core_desc(dev)->boot_time_us, keep_config ? "keep" : "reset configuration");
 	ret = api->hard_reset(dev);
 	if (ret < 0) {
 		LOG_ERR("%s: hard reset failed: %d", dev->name, ret);
@@ -1265,6 +1275,8 @@ int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_in
 	if (ret < 0) {
 		goto fail;
 	}
+	nfcs_nci_tracef("%s: init: boot over, offered packets dropped, after %u ms", dev->name,
+			(unsigned int)(k_uptime_get() - t0));
 
 	for (;;) {
 		ret = reset_and_init(dev, keep_config, &found);
@@ -1299,9 +1311,13 @@ int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_in
 
 	d->state = STATE_READY;
 	*info = found;
+	nfcs_nci_tracef("%s: init: ready after %u ms, %u passes", dev->name,
+			(unsigned int)(k_uptime_get() - t0), pass + 1U);
 	return 0;
 
 fail:
+	nfcs_nci_tracef("%s: init: failed (%d) after %u ms", dev->name, ret,
+			(unsigned int)(k_uptime_get() - t0));
 	d->state = STATE_NOT_INIT;
 	d->init_filter = false;
 	d->want_rsp = false;

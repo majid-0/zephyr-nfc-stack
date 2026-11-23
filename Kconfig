@@ -181,6 +181,15 @@ config NFC_STACK_DIGITAL_ISODEP
 	  the Type 4 tag layer (NFC_STACK_TAG_T4T) is still built unless it is
 	  switched off too. Logs go to the backend's log module.
 
+config NFC_STACK_DIGITAL_FIELD_TRACE
+	bool "Log each field on and off, for a bench run"
+	help
+	  One line each time the digital backend switches the chip's field
+	  on or off, with the state it is in and the result of the register
+	  write, in the log module nfc_stack_digital_trace at debug level,
+	  whatever the level of the backend's module. Two lines per poll:
+	  off for a product.
+
 module = NFC_STACK_DIGITAL
 module-str = nfc_stack_digital
 source "subsys/logging/Kconfig.template.log_config"

@@ -44,6 +44,19 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # NFC_STACK_NCI_BACKEND
 
+config NFC_STACK_NCI_TRACE
+	bool "Trace of the NCI control traffic, for a bench run"
+	help
+	  Logs every NCI control packet written and read, with its message
+	  name (NCI 2.0 Table 139) and payload, and every data packet with
+	  its connection and length only: a tag's bytes are never printed.
+	  The core adds each reset with its timing, the backend the
+	  discovery configuration it sends, the sleep list when a discovery
+	  starts, and each notification it acts on or drops. The lines go to
+	  the log module nfc_stack_nci_trace at debug level, whatever the
+	  level of the other modules. Off for a product: it costs a log
+	  line per packet.
+
 config NFC_STACK_NCI_EMUL
 	bool
 	help

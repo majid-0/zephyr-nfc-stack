@@ -1,9 +1,9 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.2, 6.3.1, 6.4, 6.5, 11 (preamble), Tables 22,
- *          35-38, 98; NXP PN7160/PN7161 data sheet Rev 4.2 section 6.1;
- *          NFC Forum NCI 2.0 sections 1.11, 4.3, Tables 11, 12
+ * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.4, 10.5.1, 11
+ *          (preamble), 11.2.1, Tables 22, 34-38, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
+ *          section 6.1; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11, 12, 46
  */
 
 /*
@@ -311,6 +311,114 @@ static void log_diff(const struct device *dev, uint8_t which, const char *what)
 	}
 }
 
+#if defined(CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG)
+/* The stored values that shape discovery (Kconfig NFC_STACK_PN7160_POLL_CFG_LOG). */
+struct poll_param {
+	/* 0x00 for an NCI tag; the second octet of a 0xA0 tag otherwise. */
+	uint8_t tag;
+	bool prop;
+	const char *name;
+};
+
+static const struct poll_param poll_params[] = {
+	/* NCI 2.0 section 6.1, Table 46: 2 octets, ms; UM11495 Table 14: default 1000 ms. */
+	{0x00U, false, "TOTAL_DURATION"},
+	/* UM11495 section 11.2.1, Table 99. */
+	{0x40U, true, "TAG_DETECTOR_CFG"},
+	{0x41U, true, "TAG_DETECTOR_THRESHOLD_CFG"},
+	{0x43U, true, "TAG_DETECTOR_FALLBACK_CNT_CFG"},
+	{0x44U, true, "POLL_PROFILE_SEL_CFG"},
+	{0x47U, true, "GT_NFC-AP_CFG"},
+	{0x61U, true, "TechDet_AFTER_LPCD_CFG"},
+};
+
+/* TAG_DETECTOR_CFG b0: tag detector on. UM11495 Table 99. */
+#define TAG_DETECTOR_ON BIT(0)
+
+static void poll_cfg_one(const struct device *dev, const uint8_t *tlv, size_t tag_len, size_t vlen)
+{
+	const uint8_t *v = &tlv[tag_len + 1U];
+	uint8_t tag = (tag_len == 2U) ? tlv[1] : tlv[0];
+	const char *name = "?";
+
+	for (size_t i = 0U; i < ARRAY_SIZE(poll_params); i++) {
+		if ((poll_params[i].tag == tag) && (poll_params[i].prop == (tag_len == 2U))) {
+			name = poll_params[i].name;
+		}
+	}
+	if (vlen == 1U) {
+		LOG_INF("%s: stored %s = 0x%02x", dev->name, name, v[0]);
+	} else if (vlen == 2U) {
+		/* Little endian on the wire. NCI 2.0 section 1.11. */
+		LOG_INF("%s: stored %s = 0x%04x", dev->name, name, sys_get_le16(v));
+	} else {
+		LOG_INF("%s: stored %s, %u octets", dev->name, name, (unsigned int)vlen);
+	}
+
+	if ((tag_len == 2U) && (tag == 0x40U) && (vlen == 1U) && ((v[0] & TAG_DETECTOR_ON) != 0U)) {
+		/* UM11495 section 10.4: detection by a change of the antenna's load. */
+		LOG_WRN("%s: the tag detector is on: a tag already lying on the antenna may start "
+			"no technology detection",
+			dev->name);
+	}
+	if ((tag_len == 2U) && (tag == 0x44U) && (vlen == 1U) && (v[0] != 0x00U)) {
+		/* UM11495 section 10.5.1: 0x01 is the EMVCo poll profile. */
+		LOG_WRN("%s: the poll profile is 0x%02x, not the NFC Forum one", dev->name, v[0]);
+	}
+}
+
+/* One CORE_GET_CONFIG_CMD for poll_params; logged, never fatal. NCI 2.0 Table 12. */
+static void poll_cfg_log(const struct device *dev)
+{
+	struct pn7160_data *data = dev->data;
+	uint8_t cmd[1U + (2U * ARRAY_SIZE(poll_params))];
+	size_t cmd_len = 1U;
+	size_t len = 0U;
+	size_t at;
+	int ret;
+
+	cmd[0] = (uint8_t)ARRAY_SIZE(poll_params);
+	for (size_t i = 0U; i < ARRAY_SIZE(poll_params); i++) {
+		if (poll_params[i].prop) {
+			cmd[cmd_len++] = PN7160_CFG_TAG_PREFIX;
+		}
+		cmd[cmd_len++] = poll_params[i].tag;
+	}
+
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_CORE, NFCS_NCI_OID_CORE_GET_CONFIG, cmd, cmd_len,
+			   data->rsp, sizeof(data->rsp), &len);
+	if (ret < 0) {
+		LOG_WRN("%s: poll configuration not read (%d)", dev->name, ret);
+		return;
+	}
+	if ((len < 2U) || (data->rsp[0] != NFCS_NCI_STATUS_OK)) {
+		LOG_WRN("%s: poll configuration: CORE_GET_CONFIG_RSP status 0x%02x", dev->name,
+			(len > 0U) ? data->rsp[0] : 0xFFU);
+	}
+
+	/* Status, Number of Parameters, then tag, Len, Val; what is cut short is not read. */
+	at = 2U;
+	for (unsigned int n = 0U; (len >= 2U) && (n < data->rsp[1]); n++) {
+		size_t tag_len;
+		size_t vlen;
+
+		if (at >= len) {
+			break;
+		}
+		tag_len = (data->rsp[at] == PN7160_CFG_TAG_PREFIX) ? 2U : 1U;
+		if ((at + tag_len + 1U) > len) {
+			break;
+		}
+		vlen = data->rsp[at + tag_len];
+		if ((at + tag_len + 1U + vlen) > len) {
+			break;
+		}
+		poll_cfg_one(dev, &data->rsp[at], tag_len, vlen);
+		at += tag_len + 1U + vlen;
+	}
+}
+#endif /* CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG */
+
 int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *info,
 		       unsigned int pass)
 {
@@ -379,6 +487,10 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		/* The values take effect after another reset and init. UM11495 chapter 11. */
 		return NFCS_NCI_VENDOR_INIT_AGAIN;
 	}
+
+#if defined(CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG)
+	poll_cfg_log(dev);
+#endif
 
 	data->version_valid = true;
 

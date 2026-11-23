@@ -36,3 +36,11 @@ target_sources(app PRIVATE
   ${NFC_STACK_ROOT}/tests/support/t2t_tag.c
   ${NFC_STACK_ROOT}/tests/support/t4t_tag.c
 )
+
+if(CONFIG_NFC_STACK_NCI_TRACE)
+  # The bench trace and the stored poll configuration, through the log capture.
+  target_sources(app PRIVATE
+    src/test_trace.c
+    ${NFC_STACK_ROOT}/tests/support/log_capture.c
+  )
+endif()

@@ -2,8 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.3.5, 5.4.4,
- *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 13.2.1, Tables 5, 7, 10, 13, 14, 18, 35-38, 73,
- *          98; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.2.2.1,
+ *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 11.2.1, 13.2.1, Tables 5, 7, 10, 13, 14, 18, 35-38,
+ *          73, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.2.2.1,
  *          11.5.4, 15.2.1, Tables 15, 36, 42; NFC Forum NCI 2.0 sections 1.11, 3.4, 4.1,
  *          Tables 5, 8
  */
@@ -222,6 +222,12 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 	static const uint8_t pll[] = {0xB8U, 0x21U, 0xE1U, 0x02U, 0x88U, 0x51U, 0xE3U, 0x02U};
 	/* 0x02E2018801A200F0, 19.2 MHz. */
 	static const uint8_t dpll[] = {0xF0U, 0x00U, 0xA2U, 0x01U, 0x88U, 0x01U, 0xE2U, 0x02U};
+	static const uint8_t total_duration[] = {0xE8U, 0x03U};
+	static const uint8_t zero[] = {0x00U};
+	static const uint8_t td_threshold[] = {0x04U};
+	static const uint8_t td_fallback[] = {0x50U};
+	/* 0x21C4, 5.1 ms. */
+	static const uint8_t gt_a[] = {0xC4U, 0x21U};
 	struct nfcs_nci_emul_reset_info ri;
 	struct nfcs_nci_emul_init_info ii;
 
@@ -256,6 +262,17 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_PMU, pmu, sizeof(pmu), true);
 	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_PLL, pll, sizeof(pll), true);
 	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_DPLL, dpll, sizeof(dpll), true);
+
+	/* TOTAL_DURATION 1000 ms, little endian. UM11495 section 5.3.5, Table 14. */
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x00U, total_duration, sizeof(total_duration),
+				       true);
+	/* Poll Mode configuration defaults. UM11495 section 11.2.1, Table 99. */
+	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_TAG_DETECTOR, zero, 1U, true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA041U, td_threshold, 1U, true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA043U, td_fallback, 1U, true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_POLL_PROFILE, zero, 1U, true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA047U, gt_a, sizeof(gt_a), true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA061U, zero, 1U, true);
 }
 
 static void frame_reset(struct pn7160_emul_data *data)

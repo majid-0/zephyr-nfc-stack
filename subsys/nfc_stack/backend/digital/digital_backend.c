@@ -35,6 +35,7 @@
 #include "digital_isodep.h"
 #include "digital_nfca.h"
 #include "digital_t2t.h"
+#include "digital_trace.h"
 
 LOG_MODULE_REGISTER(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
@@ -100,6 +101,7 @@ static int field_off(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 {
 	int err = st25r3916_field_off(cfg->chip);
 
+	nfcs_digital_trace_field(cfg->chip, false, state_name[data->state], err);
 	data->field_on_ok = after_us(NFCS_ACT_FIELD_OFF_US);
 	if (err != 0) {
 		LOG_DBG("field off failed (%d)", err);
@@ -400,6 +402,7 @@ static int poll_once(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 	}
 
 	ret = st25r3916_field_on(cfg->chip);
+	nfcs_digital_trace_field(cfg->chip, true, "poll", ret);
 	if (ret != 0) {
 		return chip_error(cfg, data, "field on", ret);
 	}

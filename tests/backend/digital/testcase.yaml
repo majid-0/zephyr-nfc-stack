@@ -12,8 +12,16 @@ common:
     - mps2/an385
   timeout: 600
 tests:
-  # No device PM: the chip stays in Ready mode, the field off between polls.
-  nfc_stack.backend.digital: {}
+  # No device PM: the chip stays in Ready mode, the field off between polls. No field trace.
+  nfc_stack.backend.digital:
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE=n
+  # Every case again with the field trace on, the log kept by the log capture.
+  nfc_stack.backend.digital.field_trace:
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE=y
+      - CONFIG_LOG=y
+      - CONFIG_LOG_MODE_IMMEDIATE=y
   # Device PM without runtime PM: the same, the device ACTIVE from init.
   nfc_stack.backend.digital.pm_device:
     extra_configs:

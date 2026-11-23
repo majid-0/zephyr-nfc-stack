@@ -53,6 +53,18 @@ config NFC_STACK_PN7160_WRITE_CLOCK_CFG
 	  only reads and compares them, and logs a warning when they differ:
 	  a board whose stored clock setting is wrong then cannot start RF.
 
+config NFC_STACK_PN7160_POLL_CFG_LOG
+	bool "Read and log the chip's stored poll configuration at each start"
+	help
+	  At each initialisation, one more CORE_GET_CONFIG_CMD reads the
+	  stored values that shape the chip's discovery and that a Reset
+	  Configuration keeps (UM11495 section 6.1, Table 34): TOTAL_DURATION,
+	  the tag detector parameters, the poll profile, the NFC-A guard time
+	  and TechDet_AFTER_LPCD_CFG. Each is logged at the info level, with a
+	  warning for a tag detector that is on or a poll profile that is not
+	  the NFC Forum one. Nothing is written. For a bench run; a chip that
+	  does not answer the read is logged and initialisation goes on.
+
 config NFC_STACK_PN7160_EMUL
 	bool "PN7160 emulator"
 	default y

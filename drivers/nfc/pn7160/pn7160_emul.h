@@ -2,8 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.4.7, 5.4.9, 6.1-6.3,
- *          13.2.1, Tables 5, 7, 10, 14, 35-38, 73, 98; NXP PN7160/PN7161 data sheet Rev 4.2
- *          sections 6.1, 11.1.2.1, 11.2, 11.5.4, 15.2.1, Tables 15, 36, 42
+ *          11.2.1, 13.2.1, Tables 5, 7, 10, 14, 35-38, 73, 98, 99; NXP PN7160/PN7161 data
+ *          sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.2, 11.5.4, 15.2.1, Tables 15, 36, 42
  */
 
 /*
@@ -61,13 +61,17 @@
 #include "nci_emul.h"
 
 /** Configuration tags, 0xA0 then one octet. UM11495 section 5.4.7, Table 98. */
-#define PN7160_EMUL_TAG_CLOCK_SEL 0xA003U
+#define PN7160_EMUL_TAG_CLOCK_SEL    0xA003U
 /** See PN7160_EMUL_TAG_CLOCK_SEL. */
-#define PN7160_EMUL_TAG_PMU       0xA00EU
+#define PN7160_EMUL_TAG_PMU          0xA00EU
 /** See PN7160_EMUL_TAG_CLOCK_SEL. */
-#define PN7160_EMUL_TAG_PLL       0xA020U
+#define PN7160_EMUL_TAG_PLL          0xA020U
 /** See PN7160_EMUL_TAG_CLOCK_SEL. */
-#define PN7160_EMUL_TAG_DPLL      0xA026U
+#define PN7160_EMUL_TAG_DPLL         0xA026U
+/** TAG_DETECTOR_CFG, default 0x00. UM11495 section 11.2.1, Table 99. */
+#define PN7160_EMUL_TAG_TAG_DETECTOR 0xA040U
+/** POLL_PROFILE_SEL_CFG, default 0x00. UM11495 section 11.2.1, Table 99. */
+#define PN7160_EMUL_TAG_POLL_PROFILE 0xA044U
 
 /** Read transfer lengths the emulator keeps. Test sizing. */
 #define PN7160_EMUL_READ_LOG 16U

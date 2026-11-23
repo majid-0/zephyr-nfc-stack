@@ -10,6 +10,7 @@
 /* The NCI backend; see nci_backend.h. */
 
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <zephyr/device.h>
@@ -24,6 +25,7 @@
 #include "backend.h"
 #include "nci.h"
 #include "nci_backend.h"
+#include "nci_trace.h"
 
 LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVEL);
 
@@ -146,6 +148,7 @@ static void set_state(struct nfcs_nci_backend_data *d, enum nfcs_nci_backend_sta
 {
 	if (d->state != (uint8_t)s) {
 		LOG_DBG("state %u -> %u", d->state, s);
+		nfcs_nci_tracef("backend: state %u -> %u", d->state, s);
 		if (s == NFCS_NCI_BE_DISCOVERY) {
 			/* A new series starts: RF Discovery IDs are valid within one (NCI 2.0 7.1).
 			 */
@@ -221,14 +224,36 @@ static int discover(const struct nfcs_backend *be)
 	return 0;
 }
 
+/* The sleep list, for the trace (nci_trace.h): identifiers and times only. */
+static void trace_slept(const struct nfcs_nci_backend_data *d, const char *when)
+{
+	if (!IS_ENABLED(CONFIG_NFC_STACK_NCI_TRACE)) {
+		return;
+	}
+	nfcs_nci_tracef("backend: %s: sleep list, %u entries", when, d->slept_count);
+	for (uint8_t i = 0U; i < d->slept_count; i++) {
+		const struct nfcs_nci_backend_slept *e = &d->slept[i];
+		char id[3U * NFCS_NCI_BACKEND_NFCID1_MAX + 1U];
+		size_t at = 0U;
+
+		id[0] = '\0';
+		for (uint8_t k = 0U; (k < e->nfcid1_len) && ((at + 4U) <= sizeof(id)); k++) {
+			at += (size_t)snprintf(&id[at], sizeof(id) - at, " %02x", e->nfcid1[k]);
+		}
+		nfcs_nci_tracef("backend:   entry %u: NFCID1%s, absent %u ms", i, id, e->absent_ms);
+	}
+}
+
 /* From RFST_W4_HOST_SELECT: Idle Mode, then discovery again (nci_backend.h, Restart). */
-static int restart(const struct nfcs_backend *be)
+static int restart(const struct nfcs_backend *be, const char *why)
 {
 	static const uint8_t idle[] = {DEACT_IDLE};
 	struct nfcs_nci_backend_data *d = be->data;
 	int ret;
 
 	LOG_DBG("discovery started again");
+	nfcs_nci_tracef("backend: discovery started again: %s", why);
+	trace_slept(d, "discovery again");
 	d->cand_count = 0U;
 	d->report_count = 0U;
 	ret = rf_cmd(be, OID_RF_DEACTIVATE, idle, sizeof(idle));
@@ -276,6 +301,8 @@ static void lost(struct nfcs_nci_backend_data *d, const struct nfcs_nci_msg *m)
 
 	LOG_DBG("target deactivated by the controller, type %u reason %u", type,
 		(m->len >= DEACT_NTF_LEN) ? m->payload[1] : 0U);
+	nfcs_nci_tracef("backend: deactivated by the controller, type %u reason %u", type,
+			(m->len >= DEACT_NTF_LEN) ? m->payload[1] : 0U);
 	d->rf_idle = (type == DEACT_IDLE);
 	set_state(d, NFCS_NCI_BE_DISCOVERY);
 }
@@ -306,6 +333,7 @@ static int drain(const struct nfcs_backend *be)
 			return -ENOTCONN;
 		}
 		LOG_DBG("dropped: MT %u GID %u OID 0x%02x, %zu bytes", m.mt, m.gid, m.oid, m.len);
+		nfcs_nci_tracef("backend: dropped: MT %u GID %u OID 0x%02x", m.mt, m.gid, m.oid);
 	}
 }
 
@@ -337,6 +365,8 @@ static int wait_deactivate_ntf(const struct nfcs_backend *be, uint8_t *reason)
 			return m.payload[0];
 		}
 		LOG_DBG("dropped while deactivating: MT %u GID %u OID 0x%02x", m.mt, m.gid, m.oid);
+		nfcs_nci_tracef("backend: dropped while deactivating: MT %u GID %u OID 0x%02x",
+				m.mt, m.gid, m.oid);
 	}
 }
 
@@ -599,6 +629,8 @@ static int report_open(const struct nfcs_backend *be, struct nfcs_backend_event 
 		if (!reportable(d, c->protocol) || slept_hides(be, c)) {
 			LOG_DBG("candidate %u (protocol 0x%02x) not reported", c->disc_id,
 				c->protocol);
+			nfcs_nci_tracef("backend: candidate %u (protocol 0x%02x) not reported",
+					c->disc_id, c->protocol);
 			c->open = false;
 			continue;
 		}
@@ -635,6 +667,10 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	    (!selected && slept_hides(be, &c))) {
 		LOG_DBG("activation of protocol 0x%02x on interface 0x%02x not reported",
 			c.protocol, intf);
+		nfcs_nci_tracef(
+			"backend: activation not reported: protocol 0x%02x, interface 0x%02x, "
+			"max payload %u, selected %d, sleep list %u",
+			c.protocol, intf, max_payload, selected, d->slept_count);
 		ret = to_discovery(be);
 		return (ret < 0) ? ret : 0;
 	}
@@ -655,6 +691,8 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	evt->iso_dep = d->isodep ? ats : (struct nfcs_iso_dep_params){0};
 	LOG_DBG("activated: protocol 0x%02x, NFCID1 of %u bytes, max_xfer %u", c.protocol,
 		c.nfcid1_len, d->target.max_xfer);
+	nfcs_nci_tracef("backend: activated and reported: protocol 0x%02x, NFCID1 of %u bytes",
+			c.protocol, c.nfcid1_len);
 
 	return 1;
 }
@@ -689,15 +727,19 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 		if (report_open(be, evt) > 0) {
 			return 1;
 		}
-		return restart(be);
+		return restart(be, "no candidate of the series to report");
 	}
 	if ((d->state == NFCS_NCI_BE_SELECTING) && is_ntf(m, GID_CORE, OID_CORE_GENERIC_ERROR) &&
 	    (m->len >= 1U) && (m->payload[0] == ST_ACTIVATION_FAILED)) {
 		/* Still RFST_W4_HOST_SELECT. NCI 2.0 section 5.2.4. */
 		LOG_DBG("activation of the selected target failed");
-		return restart(be);
+		return restart(be, "activation of the selected target failed");
 	}
 	LOG_DBG("dropped: MT %u GID %u OID 0x%02x, %zu bytes", m->mt, m->gid, m->oid, m->len);
+	nfcs_nci_tracef("backend: dropped in state %u: MT %u GID %u OID 0x%02x, %zu bytes, first "
+			"0x%02x",
+			d->state, m->mt, m->gid, m->oid, m->len,
+			(m->len > 0U) ? m->payload[0] : 0U);
 
 	return 0;
 }
@@ -748,6 +790,8 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		d->pm_held = true;
 	}
 
+	/* Every start resets the controller, with Reset Configuration. */
+	nfcs_nci_tracef("backend: start: %s reset and initialised for this discovery", dev->name);
 	ret = nfcs_nci_init(dev, false, &info);
 	if (ret < 0) {
 		LOG_DBG("start: initialisation: %d", ret);
@@ -779,6 +823,11 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		goto fail;
 	}
 	LOG_DBG("discovery started, ISO-DEP RF Interface %s", d->isodep_intf ? "mapped" : "absent");
+	nfcs_nci_tracef("backend: discovery: map T2T to Frame%s; NFC-A passive poll, every "
+			"period; period %u ms (chip default, not written)",
+			d->isodep_intf ? ", ISO-DEP to ISO-DEP" : "",
+			desc_of(dev)->discovery_period_ms);
+	trace_slept(d, "discovery start");
 
 	return 0;
 
@@ -805,14 +854,14 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 		if (report_open(be, evt) > 0) {
 			return 0;
 		}
-		ret = restart(be);
+		ret = restart(be, "after Sleep Mode, no candidate to report");
 		if (ret < 0) {
 			return ret;
 		}
 	}
 	if (d->state == NFCS_NCI_BE_CANDIDATES) {
 		/* select() was not called: the candidates are no longer valid (backend.h). */
-		ret = restart(be);
+		ret = restart(be, "candidates not selected");
 		if (ret < 0) {
 			return ret;
 		}
@@ -1006,6 +1055,7 @@ static int xfer_run(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 			return interface_error(&m);
 		}
 		LOG_DBG("dropped: MT %u GID %u OID 0x%02x, %zu bytes", m.mt, m.gid, m.oid, m.len);
+		nfcs_nci_tracef("backend: dropped: MT %u GID %u OID 0x%02x", m.mt, m.gid, m.oid);
 	}
 }
 
@@ -1228,6 +1278,8 @@ static int nci_stop(const struct nfcs_backend *be)
 		}
 		d->pm_held = false;
 	}
+	nfcs_nci_tracef("backend: stop in state %u: %d; sleep list of %u emptied", d->state, ret,
+			d->slept_count);
 	d->cand_count = 0U;
 	d->report_count = 0U;
 	d->slept_count = 0U;

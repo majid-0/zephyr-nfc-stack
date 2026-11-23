@@ -12,8 +12,19 @@ common:
   integration_platforms:
     - mps2/an385
 tests:
-  # No device PM: the controller stays initialised, RF idle, after stop().
-  nfc_stack.nci_backend: {}
+  # No device PM: the controller stays initialised, RF idle, after stop(). No trace.
+  nfc_stack.nci_backend:
+    extra_configs:
+      - CONFIG_NFC_STACK_NCI_TRACE=n
+      - CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG=n
+  # The bench trace and the stored poll configuration read at each start, the
+  # log kept by the log capture: every case again with them on.
+  nfc_stack.nci_backend.trace:
+    extra_configs:
+      - CONFIG_NFC_STACK_NCI_TRACE=y
+      - CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG=y
+      - CONFIG_LOG=y
+      - CONFIG_LOG_MODE_IMMEDIATE=y
   # Runtime PM, zephyr,pm-device-runtime-auto: the controller is powered down (VEN low)
   # between stop() and the next start.
   nfc_stack.nci_backend.pm_device_runtime:

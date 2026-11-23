@@ -48,6 +48,14 @@ target_sources(app PRIVATE
 # The ISO-DEP suites call digital_isodep.h, which is built only with
 # CONFIG_NFC_STACK_DIGITAL_ISODEP; without it one suite checks that ISO-DEP
 # cards are found and left alone.
+if(CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE)
+  # The bench field trace, through the log capture.
+  target_sources(app PRIVATE
+    src/test_field_trace.c
+    ${NFC_STACK_ROOT}/tests/support/log_capture.c
+  )
+endif()
+
 if(CONFIG_NFC_STACK_DIGITAL_ISODEP)
   target_sources(app PRIVATE
     src/test_isodep_pure.c
