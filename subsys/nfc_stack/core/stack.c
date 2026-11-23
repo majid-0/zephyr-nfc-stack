@@ -16,6 +16,13 @@
  * second; nfcs_stop() sets the flag first and reads `in_backend` second. One
  * of the two therefore always sees the other, so the backend's stop op never
  * runs while another thread is inside the backend.
+ *
+ * Two kinds of stack. One on a backend polls (the backend's ops). One on a
+ * radio of rf.h emulates a card (core/listen.c): there the pump holds the
+ * radio's claim. A pump blocked in the stack stops the listener and
+ * releases the radio itself once the abort ends its wait; once no thread is
+ * inside the stack, the stopping thread does it, taking the claim from the
+ * idle pump (rf.h, Run context; stack.h, nfcs_stop()).
  */
 
 #include <errno.h>
@@ -24,6 +31,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 
+#include <nfc_stack/rf.h>
 #include <nfc_stack/stack.h>
 
 #include "stack_priv.h"
@@ -58,38 +66,116 @@ void nfcs_backend_leave(struct nfcs_stack *stack)
 	}
 }
 
+#if defined(CONFIG_NFC_STACK_CE)
+/* The stack runs on a radio of rf.h: it emulates. */
+static bool on_radio(const struct nfcs_stack *stack)
+{
+	return (stack->backend == NULL) && (stack->rf != NULL);
+}
+
+/*
+ * A stop that could not release the radio (the release found a call in
+ * progress on it, which the stop protocol rules out) left it claimed:
+ * release it now, from the pump. Only while the stack is not started.
+ */
+static void release_owed(struct nfcs_stack *stack)
+{
+	if (atomic_test_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED) &&
+	    !atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) &&
+	    (stack->ce.pump == k_current_get())) {
+		LOG_DBG("releasing the radio a stop left claimed");
+		(void)nfcs_listen_release(stack);
+	}
+}
+#endif
+
+static int start_poll(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
+{
+	const struct nfcs_backend *be = stack->backend;
+	struct nfcs_backend_caps caps = {0};
+	int ret;
+
+	if (be == NULL) {
+		LOG_DBG("start: a stack on a radio does not poll");
+		return -ENOTSUP;
+	}
+	ret = be->api->get_caps(be, &caps);
+	if ((ret == 0) && ((cfg->poll_techs & ~caps.poll_techs) != 0U)) {
+		ret = -ENOTSUP;
+	}
+	if (ret == 0) {
+		ret = be->api->discovery_start(be, cfg);
+	}
+	if (ret == 0) {
+		stack->state = NFCS_STATE_DISCOVERY;
+		LOG_DBG("discovery started, poll techs 0x%x", cfg->poll_techs);
+	}
+	return ret;
+}
+
+static int start_listen(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
+{
+#if defined(CONFIG_NFC_STACK_CE)
+	int ret;
+
+	if (!on_radio(stack)) {
+		LOG_DBG("start: a stack on a backend does not emulate");
+		return -ENOTSUP;
+	}
+	ret = nfcs_listen_start(stack, cfg->listen);
+	if (ret == 0) {
+		stack->state = NFCS_STATE_LISTEN;
+	}
+	return ret;
+#else
+	ARG_UNUSED(stack);
+	ARG_UNUSED(cfg);
+	LOG_DBG("start: card emulation is not built");
+	return -ENOTSUP;
+#endif
+}
+
 int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 {
-	const struct nfcs_backend *be;
-	struct nfcs_backend_caps caps = {0};
 	int ret;
 
 	if ((stack == NULL) || (cfg == NULL)) {
 		return -EINVAL;
 	}
 
-	if ((cfg->poll_techs == 0U) || ((cfg->poll_techs & ~NFCS_TECH_MASK) != 0U)) {
+	if (((cfg->poll_techs & ~NFCS_TECH_MASK) != 0U) ||
+	    ((cfg->poll_techs == 0U) && (cfg->listen == NULL))) {
 		return -EINVAL;
 	}
+
+	if ((cfg->poll_techs != 0U) && (cfg->listen != NULL)) {
+		LOG_DBG("start: poll and listen at once is not built");
+		return -ENOTSUP;
+	}
+
+#if defined(CONFIG_NFC_STACK_CE)
+	release_owed(stack);
+#endif
 
 	if (atomic_test_and_set_bit(&stack->flags, NFCS_FLAG_STARTED)) {
 		return -EALREADY;
 	}
 
-	be = stack->backend;
+	if ((stack->backend == NULL) && (stack->rf == NULL)) {
+		LOG_DBG("start: the node has neither a backend nor a radio");
+		ret = -ENODEV;
+		goto fail;
+	}
 
 	ret = nfcs_backend_enter(stack);
 	if (ret != 0) {
 		goto fail;
 	}
 
-	ret = be->api->get_caps(be, &caps);
-	if ((ret == 0) && ((cfg->poll_techs & ~caps.poll_techs) != 0U)) {
-		ret = -ENOTSUP;
-	}
-
-	if (ret == 0) {
-		ret = be->api->discovery_start(be, cfg);
+	if (cfg->listen != NULL) {
+		ret = start_listen(stack, cfg);
+	} else {
+		ret = start_poll(stack, cfg);
 	}
 
 	nfcs_backend_leave(stack);
@@ -97,9 +183,6 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 	if (ret != 0) {
 		goto fail;
 	}
-
-	stack->state = NFCS_STATE_DISCOVERY;
-	LOG_DBG("discovery started, poll techs 0x%x", cfg->poll_techs);
 
 	return 0;
 
@@ -112,9 +195,40 @@ fail:
 	return ret;
 }
 
+static void abort_all(struct nfcs_stack *stack)
+{
+	if (stack->backend != NULL) {
+		stack->backend->api->abort(stack->backend);
+	} else {
+#if defined(CONFIG_NFC_STACK_CE)
+		/* A stack on a radio runs only with card emulation built. */
+		nfcs_rf_abort(stack->rf);
+#endif
+	}
+}
+
+static int stop_idle(struct nfcs_stack *stack)
+{
+	if (stack->backend != NULL) {
+		return stack->backend->api->stop(stack->backend);
+	}
+#if defined(CONFIG_NFC_STACK_CE)
+	if (atomic_test_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED)) {
+		/* No thread is inside the stack: any thread may release (rf.h). */
+		int ret = nfcs_listen_release(stack);
+
+		if (ret == -EBUSY) {
+			LOG_DBG("stop: the pump releases the radio at its next call");
+			ret = 0;
+		}
+		return ret;
+	}
+#endif
+	return 0;
+}
+
 int nfcs_stop(struct nfcs_stack *stack)
 {
-	const struct nfcs_backend *be;
 	int ret;
 
 	if (stack == NULL) {
@@ -129,14 +243,13 @@ int nfcs_stop(struct nfcs_stack *stack)
 		return -EALREADY;
 	}
 
-	be = stack->backend;
-	be->api->abort(be);
+	abort_all(stack);
 
 	while (atomic_get(&stack->in_backend) != 0) {
 		(void)k_sem_take(stack->idle, NFCS_STOP_POLL);
 	}
 
-	ret = be->api->stop(be);
+	ret = stop_idle(stack);
 	if (ret != 0) {
 		LOG_ERR("backend stop failed (%d)", ret);
 	}
@@ -152,6 +265,24 @@ int nfcs_stop(struct nfcs_stack *stack)
 	return ret;
 }
 
+#if defined(CONFIG_NFC_STACK_CE)
+static int process_listen(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout)
+{
+	int ret = nfcs_backend_enter(stack);
+
+	if (ret != 0) {
+		return ret;
+	}
+	ret = nfcs_listen_process(stack, event, timeout);
+	if ((ret == -ECANCELED) && atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
+		/* Released here, by the pump, before nfcs_stop() can go on. */
+		(void)nfcs_listen_release(stack);
+	}
+	nfcs_backend_leave(stack);
+	return ret;
+}
+#endif
+
 int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout)
 {
 	const struct nfcs_backend *be;
@@ -163,6 +294,10 @@ int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t
 		return -EINVAL;
 	}
 
+#if defined(CONFIG_NFC_STACK_CE)
+	release_owed(stack);
+#endif
+
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
 		return -EBUSY;
 	}
@@ -170,6 +305,15 @@ int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
 		return -ECANCELED;
 	}
+
+	event->target = NULL;
+	event->field_present = false;
+
+#if defined(CONFIG_NFC_STACK_CE)
+	if (stack->state == NFCS_STATE_LISTEN) {
+		return process_listen(stack, event, timeout);
+	}
+#endif
 
 	if (stack->state != NFCS_STATE_DISCOVERY) {
 		return -EBUSY;

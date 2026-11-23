@@ -1,0 +1,68 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/** @file Fixture of the card emulation suite: stacks on scripted radios. */
+
+#ifndef NFC_STACK_TEST_CE_COMMON_H_
+#define NFC_STACK_TEST_CE_COMMON_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <nfc_stack/ce.h>
+#include <nfc_stack/rf.h>
+#include <nfc_stack/stack.h>
+
+#include "fake_backend.h"
+#include "rf_fake.h"
+
+/** Reply time of the fake radios, in microseconds (the fake's own choice). */
+#define CE_REPLY_US 2000U
+
+/** The fake behind every radio of the suite. */
+extern struct fake_rf ce_fake;
+/** The fake backend of node ce_both. */
+extern struct fake_backend *const ce_both_fake;
+
+/** On node ce_radio: listen NFC-A at the RF and frame tiers, collision resolution, field info. */
+extern struct nfcs_stack ce_stack;
+/** On node ce_frame: as ce_radio, but the frame tier only. */
+extern struct nfcs_stack ce_frame_stack;
+/** On node ce_nosdd: the RF tier but no collision resolution of its own. */
+extern struct nfcs_stack ce_nosdd_stack;
+/** On node ce_both: a backend and a radio. */
+extern struct nfcs_stack ce_both_stack;
+/** On node ce_bare: neither. */
+extern struct nfcs_stack ce_bare_stack;
+
+/** NFC-A identity of a Type 2 tag, double-size NFCID1. */
+extern const struct nfcs_listen_a ce_id_t2t;
+
+/** ztest `before`: stop every stack, reset the fakes. */
+void ce_before(void *fixture);
+/** ztest `after`: the fake saw no provider precondition broken. */
+void ce_after(void *fixture);
+
+/** Queue a listen step of @p kind with @p len bytes of @p data (@p bits when not whole). */
+void ce_step(enum fake_rf_step_kind kind, const uint8_t *data, size_t bits);
+
+/** Run nfcs_process() on @p stack with K_NO_WAIT and expect event @p type. */
+void ce_expect_event(struct nfcs_stack *stack, enum nfcs_event_type type);
+
+/** Queue an activation and expect @ref NFCS_EVT_CE_ACTIVATED. */
+void ce_activate(struct nfcs_stack *stack);
+
+/**
+ * Send one frame of @p bits bits to @p stack as the reader and run it.
+ *
+ * @param left Out: the stack reported @ref NFCS_EVT_CE_DEACTIVATED.
+ * @return The frame the stack sent, or NULL when it sent none.
+ */
+const struct fake_rf_sent *ce_frame(struct nfcs_stack *stack, const uint8_t *data, size_t bits,
+				    bool *left);
+
+#endif /* NFC_STACK_TEST_CE_COMMON_H_ */

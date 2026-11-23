@@ -77,6 +77,37 @@ endif # NFC_STACK_NDEF
 
 rsource "subsys/nfc_stack/rf/Kconfig"
 
+config NFC_STACK_CE
+	bool "Card emulation"
+	default y
+	depends on NFC_STACK_RF
+	help
+	  NFC-A card emulation over a radio of include/nfc_stack/rf.h that
+	  answers collision resolution itself (include/nfc_stack/ce.h): a
+	  Type 2 tag answered from a memory image, or a frame handler of the
+	  application. Runs in the thread that calls nfcs_process(); allocates
+	  nothing at run time. Needs the frame-level radio interface. Without
+	  it nfcs_start() returns -ENOTSUP for a profile to emulate.
+
+if NFC_STACK_CE
+
+config NFC_STACK_CE_FRAME_MAX
+	int "Largest emulated frame, in bytes"
+	default 64
+	range 16 256
+	help
+	  Size of each of the two frame buffers a stack keeps for card
+	  emulation: the frame received, without CRC_A, and the answer a frame
+	  handler writes. A longer frame is dropped by the radio unanswered. At
+	  least 16, the READ Response of a Type 2 tag. The default is chosen,
+	  not taken from a document.
+
+module = NFC_STACK_CE
+module-str = nfc_stack_ce
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_CE
+
 rsource "drivers/nfc/Kconfig"
 
 config NFC_STACK_DIGITAL

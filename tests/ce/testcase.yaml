@@ -1,0 +1,24 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# Card emulation (ce.h) over the scripted fake radio of subsys/nfc_stack/rf,
+# and NFCS_STACK_DT_DEFINE() on nodes with a radio, a backend, both or neither.
+common:
+  tags: nfc_stack
+  # Wall-clock limit for the whole suite in QEMU on a loaded host.
+  timeout: 600
+  platform_allow:
+    - qemu_cortex_m3
+    - mps2/an385
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  # Small frame buffers, so that a frame longer than them can be tested.
+  nfc_stack.ce:
+    extra_configs:
+      - CONFIG_NFC_STACK_CE_FRAME_MAX=32
+  # Without card emulation: a profile to emulate is -ENOTSUP, the stack still builds on a radio.
+  nfc_stack.ce.no_ce:
+    extra_configs:
+      - CONFIG_NFC_STACK_CE=n

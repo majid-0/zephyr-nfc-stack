@@ -24,6 +24,8 @@ enum nfcs_state {
 	NFCS_STATE_DISCOVERY,
 	/** A polled target is active. */
 	NFCS_STATE_POLL_ACTIVE,
+	/** Card emulation is running (core/listen.c). */
+	NFCS_STATE_LISTEN,
 };
 
 /** Bit numbers in `struct nfcs_stack.flags`. */
@@ -32,6 +34,12 @@ enum nfcs_flag {
 	NFCS_FLAG_STARTED,
 	/** Set while nfcs_stop() is bringing the stack down. */
 	NFCS_FLAG_STOPPING,
+	/**
+	 * Card emulation: the pump holds the claim of the stack's radio. Set
+	 * and cleared by the pump only; read by nfcs_stop() once no thread is
+	 * inside the stack.
+	 */
+	NFCS_FLAG_RF_CLAIMED,
 };
 
 /**
@@ -57,5 +65,38 @@ static inline bool nfcs_is_running(struct nfcs_stack *stack)
 	return atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) &&
 	       !atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING);
 }
+
+#if defined(CONFIG_NFC_STACK_CE)
+
+/**
+ * @brief Claim the stack's radio for the calling thread and start emulating @p p.
+ *
+ * Pump thread, inside nfcs_backend_enter(). On failure the radio is released.
+ *
+ * @retval 0 Emulating. Other codes: those of nfcs_start() for card emulation.
+ */
+int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p);
+
+/**
+ * @brief Emulate until one event; see nfcs_process().
+ *
+ * Pump thread, inside nfcs_backend_enter().
+ */
+int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout);
+
+/**
+ * @brief Stop listening and release the radio.
+ *
+ * Pump thread, or the thread of nfcs_stop() once no thread is inside the
+ * stack, which then takes the claim from the idle pump (rf.h, Run context).
+ * Works with an abort pending, and clears it (rf.h, nfcs_rf_release()).
+ *
+ * @retval 0      Released.
+ * @retval -EBUSY A call on the radio is in progress; still claimed.
+ * @retval -EIO   The chip did not behave; released all the same.
+ */
+int nfcs_listen_release(struct nfcs_stack *stack);
+
+#endif /* CONFIG_NFC_STACK_CE */
 
 #endif /* NFC_STACK_STACK_PRIV_H_ */

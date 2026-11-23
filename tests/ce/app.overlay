@@ -1,0 +1,37 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * Nodes for the stacks of the suite. The tests define, by name, a radio
+ * (nfcs_rf_dt_<N>) or a backend (nfcs_backend_dt_<N>) for each, as a
+ * provider does.
+ */
+/ {
+	ce_radio: ce-radio {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
+	ce_frame: ce-frame {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
+	ce_nosdd: ce-nosdd {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
+	ce_both: ce-both {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
+	ce_bare: ce-bare {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+};

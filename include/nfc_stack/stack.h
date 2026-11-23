@@ -25,8 +25,8 @@
  * at run time. Buffers passed to it are owned by the caller and borrowed for
  * the duration of the call, unless a parameter says otherwise.
  *
- * Getting a stack. A chip's devicetree node names its backend; the
- * application defines a stack on it once, at file scope, and starts it:
+ * Getting a stack. The application defines a stack once, at file scope, on
+ * the devicetree node of its radio, and starts it:
  *
  * @code{.c}
  * NFCS_STACK_DT_DEFINE(reader, DT_NODELABEL(nfc));
@@ -35,8 +35,9 @@
  * int ret = nfcs_start(&reader, &cfg);
  * @endcode
  *
- * Here @c nfc is the label of an enabled node with compatible st,st25r3916
- * or st,st25r3916b, built with CONFIG_NFC_STACK_DIGITAL.
+ * Here @c nfc is the label of an enabled node for which the build has a
+ * backend (it polls) or a radio of rf.h (it emulates a card, ce.h). The
+ * README lists which nodes have which.
  *
  * Error codes have one meaning across the stack:
  *
@@ -104,12 +105,14 @@
 #ifndef NFC_STACK_STACK_H_
 #define NFC_STACK_STACK_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
+#include <zephyr/toolchain.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -196,6 +199,19 @@ struct nfcs_target {
 enum nfcs_event_type {
 	/** A target was activated; @c target is valid. */
 	NFCS_EVT_TARGET_FOUND,
+	/**
+	 * Card emulation: the reader's field came or went; @c field_present
+	 * says which. Only on a radio that reports it
+	 * (@ref NFCS_RF_FEAT_FIELD_INFO of rf.h).
+	 */
+	NFCS_EVT_FIELD,
+	/** Card emulation: a reader activated the emulated card (ce.h). */
+	NFCS_EVT_CE_ACTIVATED,
+	/**
+	 * Card emulation: the card left the activated state, to the idle or
+	 * the sleep state, or the field went away (ce.h).
+	 */
+	NFCS_EVT_CE_DEACTIVATED,
 };
 
 /** One event. */
@@ -204,15 +220,41 @@ struct nfcs_event {
 	enum nfcs_event_type type;
 	/** The activated target; @ref NFCS_EVT_TARGET_FOUND only. */
 	const struct nfcs_target *target;
+	/** A field is present; @ref NFCS_EVT_FIELD only. */
+	bool field_present;
 };
 
-/** What to discover. */
+struct nfcs_ce_profile;
+
+/** What to discover: either technologies to poll for, or one card to emulate. */
 struct nfcs_discovery_cfg {
 	/** Technologies to poll for; a mask of NFCS_TECH_BIT() values. */
 	uint32_t poll_techs;
+	/**
+	 * A card to emulate instead (ce.h); NULL to poll. With it,
+	 * @c poll_techs must be 0. Borrowed until nfcs_stop().
+	 */
+	const struct nfcs_ce_profile *listen;
 };
 
 struct nfcs_backend;
+struct nfcs_rf;
+
+/** @cond INTERNAL_HIDDEN */
+
+#if defined(CONFIG_NFC_STACK_CE)
+/* Internal: the card emulation state of a stack (ce.h). Written by the pump only. */
+struct nfcs_stack_ce {
+	const struct nfcs_ce_profile *profile;
+	k_tid_t pump;
+	bool asleep;
+	bool from_sleep;
+	uint8_t rx[CONFIG_NFC_STACK_CE_FRAME_MAX];
+	uint8_t tx[CONFIG_NFC_STACK_CE_FRAME_MAX];
+};
+#endif
+
+/** @endcond */
 
 /**
  * @brief One stack instance. Define with NFCS_STACK_DT_DEFINE() or NFCS_STACK_DEFINE().
@@ -222,11 +264,15 @@ struct nfcs_backend;
 struct nfcs_stack {
 	/** @cond INTERNAL_HIDDEN */
 	const struct nfcs_backend *backend;
+	const struct nfcs_rf *rf;
 	struct k_sem *idle;
 	atomic_t flags;
 	atomic_t in_backend;
 	uint8_t state;
 	struct nfcs_target target;
+#if defined(CONFIG_NFC_STACK_CE)
+	struct nfcs_stack_ce ce;
+#endif
 	/** @endcond */
 };
 
@@ -254,66 +300,98 @@ struct nfcs_stack {
 #define NFCS_BACKEND_DT_NAME(_node_id) UTIL_CAT(nfcs_backend_dt_, DT_DEP_ORD(_node_id))
 
 /*
+ * Internal: the name of the radio a provider defines for node @p _node_id;
+ * the same name as NFCS_RF_DT_NAME() of rf.h, which this header cannot
+ * include.
+ */
+#define NFCS_STACK_RF_DT_NAME(_node_id) UTIL_CAT(nfcs_rf_dt_, DT_DEP_ORD(_node_id))
+
+/*
  * Internal: the name of the object NFCS_STACK_DT_DEFINE() defines once per
  * node, so that a second use on the same node is a link error that names it.
  */
 #define NFCS_STACK_DT_ONCE_NAME(_node_id)                                                          \
 	UTIL_CAT(nfcs_stack_dt_define_used_twice_on_node_, DT_DEP_ORD(_node_id))
 
-/* Internal: 1 when this build defines a backend for node @p _node_id. */
-#define NFCS_BACKEND_DT_EXISTS(_node_id)                                                           \
-	(IS_ENABLED(CONFIG_NFC_STACK_DIGITAL) && DT_NODE_HAS_STATUS_OKAY(_node_id) &&              \
-	 (DT_NODE_HAS_COMPAT(_node_id, st_st25r3916) ||                                            \
-	  DT_NODE_HAS_COMPAT(_node_id, st_st25r3916b)))
+/*
+ * Internal: a weak reference to @p _sym. When no file of the build defines
+ * it, its address is NULL; that is how NFCS_STACK_DT_DEFINE() tells which
+ * provider a node has.
+ */
+#define NFCS_STACK_DT_WEAK_EXTERN(_type, _sym) extern _type __weak _sym
 
 /** @endcond */
 
 /**
- * @brief Define a stack instance on the backend of a devicetree node.
+ * @brief Define a stack instance on the radio of a devicetree node.
  *
- * The node is a chip: an enabled node with compatible st,st25r3916 or
- * st,st25r3916b, in a build with CONFIG_NFC_STACK_DIGITAL. Its backend is
- * defined by the stack; this macro declares it and defines the stack on it,
- * as NFCS_STACK_DEFINE() does. Any other node is a build error that names
- * the node. Use it once per node, at file scope.
+ * The node must be enabled (status "okay"); any other node is a build error
+ * that names it. What the stack runs on is chosen at link time, by name,
+ * without the macro knowing any chip: a backend defined for the node (the
+ * one a backend registers as `nfcs_backend_dt_<N>`) when the build has one,
+ * so the stack polls; otherwise the node's radio of rf.h (`nfcs_rf_dt_<N>`,
+ * NFCS_RF_DT_GET()), so the stack emulates a card (ce.h) and cannot poll.
+ * N is the node's dependency ordinal (DT_DEP_ORD()) in the build's
+ * devicetree_generated.h. A node for which the build defines neither is not
+ * a build error: nfcs_start() returns @c -ENODEV. Use it once per node, at
+ * file scope.
  *
- * Only one stack may run on a backend, since the stack is what keeps a
- * second thread out of it. So the macro also defines one object, not static,
- * named after the node's dependency ordinal (DT_DEP_ORD(), the same number
- * the backend's own name carries). A second use on the same node, in the
+ * Only one stack may run on a node, since the stack is what keeps a second
+ * thread out of it. So the macro also defines one object, not static, named
+ * after the node's dependency ordinal. A second use on the same node, in the
  * same file or in another, fails to link with a multiple definition of
- * `nfcs_stack_dt_define_used_twice_on_node_<N>`; N is the node's ordinal in
- * the build's devicetree_generated.h. NFCS_STACK_DEFINE() has no such check.
+ * `nfcs_stack_dt_define_used_twice_on_node_<N>`. NFCS_STACK_DEFINE() has no
+ * such check.
  *
  * @param _name    Name of the `struct nfcs_stack` variable.
  * @param _node_id Devicetree node identifier, for example
  *                 `DT_NODELABEL(nfc)`.
  */
 #define NFCS_STACK_DT_DEFINE(_name, _node_id)                                                      \
-	BUILD_ASSERT(                                                                              \
-		NFCS_BACKEND_DT_EXISTS(_node_id),                                                  \
-		"NFCS_STACK_DT_DEFINE: node " DT_NODE_PATH(                                        \
-			_node_id) " has no NFC stack "                                             \
-				  "backend: it needs status \"okay\", compatible st,st25r3916 or " \
-				  "st,st25r3916b, and CONFIG_NFC_STACK_DIGITAL=y");                \
-	extern const struct nfcs_backend NFCS_BACKEND_DT_NAME(_node_id);                           \
+	BUILD_ASSERT(DT_NODE_HAS_STATUS_OKAY(_node_id),                                            \
+		     "NFCS_STACK_DT_DEFINE: node " DT_NODE_PATH(_node_id) " is not enabled");      \
+	NFCS_STACK_DT_WEAK_EXTERN(const struct nfcs_backend, NFCS_BACKEND_DT_NAME(_node_id));      \
+	NFCS_STACK_DT_WEAK_EXTERN(const struct nfcs_rf, NFCS_STACK_RF_DT_NAME(_node_id));          \
 	extern const uint8_t NFCS_STACK_DT_ONCE_NAME(_node_id);                                    \
 	const uint8_t NFCS_STACK_DT_ONCE_NAME(_node_id) = 0U;                                      \
-	NFCS_STACK_DEFINE(_name, &NFCS_BACKEND_DT_NAME(_node_id))
+	static K_SEM_DEFINE(_name##_idle, 0, 1);                                                   \
+	struct nfcs_stack _name = {                                                                \
+		.backend = &NFCS_BACKEND_DT_NAME(_node_id),                                        \
+		.rf = &NFCS_STACK_RF_DT_NAME(_node_id),                                            \
+		.idle = &_name##_idle,                                                             \
+	}
 
 /**
- * @brief Start discovery.
+ * @brief Start discovery, or card emulation.
+ *
+ * Thread only; blocks for the chip. With @c listen of @p cfg set the stack
+ * emulates that card (ce.h): it claims the radio for the calling thread,
+ * which becomes the pump, sets listen NFC-A at 106 kbit/s and presents the
+ * profile's identity. The arguments are checked in this order: NULL
+ * pointers, a mask bit outside @ref NFCS_TECH_MASK, nothing asked for
+ * (@c -EINVAL); both asked for (@c -ENOTSUP); a started stack
+ * (@c -EALREADY); a stack with neither backend nor radio (@c -ENODEV);
+ * then the role and the profile.
  *
  * @param stack The stack.
- * @param cfg   What to discover. Read during the call only.
+ * @param cfg   What to discover. Read during the call only; its profile is
+ *              borrowed until nfcs_stop().
  *
- * @retval 0          Discovery is running.
- * @retval -EINVAL    An argument is wrong, or @p cfg asks for nothing.
- * @retval -ENOTSUP   The backend cannot poll for a technology @p cfg names.
+ * @retval 0          Discovery, or emulation, is running.
+ * @retval -EINVAL    An argument is wrong, or @p cfg asks for nothing; or the
+ *                    profile is malformed (ce.h).
+ * @retval -ENOTSUP   The backend cannot poll for a technology @p cfg names;
+ *                    @p cfg asks to poll and to emulate; it asks to emulate on
+ *                    a stack that runs on a backend, in a build without
+ *                    CONFIG_NFC_STACK_CE, or on a radio that cannot emulate
+ *                    the profile (ce.h); or it asks to poll on a stack that
+ *                    runs on a radio.
  * @retval -EALREADY  The stack is already started.
  * @retval -ECANCELED nfcs_stop() was called during the start.
+ * @retval -EBUSY     Card emulation: another thread holds the radio.
  * @retval -EIO       The chip did not behave.
- * @retval -ENODEV    The device is not ready.
+ * @retval -ENODEV    The device is not ready, or the build defines neither a
+ *                    backend nor a radio for the stack's node.
  */
 int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg);
 
@@ -327,6 +405,15 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg);
  * instead; an NDEF call then sends no further exchange. The
  * call returns once no thread is inside the chip backend and the chip is
  * idle. An active target is dropped.
+ *
+ * Card emulation: the radio's claim belongs to the pump thread (rf.h). A
+ * pump blocked in nfcs_process() stops the listener and releases the radio
+ * before it returns @c -ECANCELED; a stop from the pump does it in the
+ * call; a stop from another thread while the pump is not inside the stack
+ * takes the claim from the idle pump and does it itself (rf.h, Run
+ * context). In each case the call returns once the listener is stopped and
+ * the radio released, so the identity is no longer presented; the pump's
+ * next nfcs_process() returns @c -EBUSY.
  *
  * @param stack The stack.
  *
@@ -353,11 +440,15 @@ int nfcs_stop(struct nfcs_stack *stack);
  *
  * Thread only; it blocks. A poll that has started runs to its end, so the
  * call can return after @p timeout by up to the length of one poll. The
- * backend bounds that length: for the digital backend (ST25R3916 and
- * ST25R3916B) a poll sends at most 422 frames, each within the chip layer's
- * bound for one frame, plus the start-up guard time of an ISO-DEP card it
- * activates (subsys/nfc_stack/backend/digital/digital_backend.h,
- * wait_event(), gives the whole sum).
+ * backend bounds that length, and its documentation states the bound (for
+ * the digital backend: subsys/nfc_stack/backend/digital/digital_backend.h,
+ * wait_event()).
+ *
+ * Card emulation (ce.h): the call waits for the reader, answers every frame
+ * inside the call, and returns for @ref NFCS_EVT_FIELD,
+ * @ref NFCS_EVT_CE_ACTIVATED and @ref NFCS_EVT_CE_DEACTIVATED only. It
+ * returns after @p timeout by at most the radio's
+ * @ref NFCS_RF_LIMIT_TRANSPORT_MS and the answer to a frame under way.
  *
  * @param stack   The stack.
  * @param event   Where to store the event.

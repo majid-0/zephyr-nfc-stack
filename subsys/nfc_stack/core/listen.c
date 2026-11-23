@@ -1,0 +1,361 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum Activity 2.3 sections 6.6 and 6.7 (ACTIVE_A, SLEEP_A);
+ *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.8.2 (Req 6.8.2.3), 6.9
+ *          (SLP_REQ, Table 21) and 12.6 (Req 12.6.1.2 and its NOTE);
+ *          NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) Appendix D
+ */
+
+/*
+ * The listen engine: card emulation over the listen calls of rf.h (ce.h).
+ *
+ * It runs in the pump thread, inside nfcs_start() and nfcs_process(),
+ * between nfcs_backend_enter() and nfcs_backend_leave() as the poll path
+ * does, so nfcs_stop() finds it through `in_backend` and ends a wait with
+ * nfcs_rf_abort(). The radio's claim belongs to the pump (rf.h). The pump
+ * releases it with nfcs_listen_release(), or nfcs_stop() does from another
+ * thread once no thread is inside the stack, taking the claim from the idle
+ * pump (rf.h, Run context).
+ *
+ * Listen state. The radio answers collision resolution and reports
+ * activation; from then on the engine applies the rules of Activity 2.3
+ * sections 6.6 and 6.7 for a Type 2 tag: SLP_REQ to sleep, OTHER to idle,
+ * or to sleep when the activation came from sleep (ACTIVE_A*). No radio
+ * event says where an activation came from: the engine takes it as from
+ * sleep when the card went to sleep and no field-off or deactivation
+ * without sleep was reported since.
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
+
+#include <nfc_stack/ce.h>
+#include <nfc_stack/rf.h>
+#include <nfc_stack/stack.h>
+
+#include "ce_t2t.h"
+#include "stack_priv.h"
+
+LOG_MODULE_REGISTER(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
+
+BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= 16, "a Type 2 READ Response is 16 bytes");
+
+/* SLP_REQ: 50h 00h. Digital 2.3 section 6.9.1, Table 21. */
+#define SLP_REQ_0    0x50U
+#define SLP_REQ_1    0x00U
+#define SLP_REQ_BITS 16U
+
+/* SEL_RES b7 and b6 are 00b for a Type 2 tag. Digital 2.3 Req 6.8.2.3 (Table 20). */
+#define SEL_RES_PROTOCOL GENMASK(6, 5)
+
+/* The engine moved the card out of the activated state: report it. */
+#define LEFT 1
+
+static int check_profile(const struct nfcs_ce_profile *p)
+{
+	if (p->listen_a == NULL) {
+		return -EINVAL;
+	}
+	switch (p->kind) {
+	case NFCS_CE_T2T:
+		/* The image size is checked at build time (NFCS_CE_T2T_DEFINE()). */
+		return ((p->listen_a->sel_res & SEL_RES_PROTOCOL) != 0U) ? -EINVAL : 0;
+	case NFCS_CE_FRAME:
+		return (p->fn == NULL) ? -EINVAL : 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
+{
+	const struct nfcs_rf *rf = stack->rf;
+	uint8_t tiers;
+	int ret;
+
+	ret = check_profile(p);
+	if (ret != 0) {
+		LOG_DBG("start: malformed profile");
+		return ret;
+	}
+	tiers = nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A);
+	if (!nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_AUTO_SDD) ||
+	    ((tiers & (NFCS_TIER_RF | NFCS_TIER_FRAME)) == 0U) ||
+	    ((p->kind == NFCS_CE_T2T) && ((tiers & NFCS_TIER_RF) == 0U))) {
+		LOG_DBG("start: radio cannot emulate kind %d (tiers 0x%x)", (int)p->kind, tiers);
+		return -ENOTSUP;
+	}
+
+	ret = nfcs_rf_claim(rf);
+	if (ret != 0) {
+		LOG_DBG("start: claim %d", ret);
+		return ret;
+	}
+	atomic_set_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED);
+	stack->ce.pump = k_current_get();
+
+	/* A stop that began before the claim: its abort was cleared by it. */
+	ret = nfcs_is_running(stack) ? 0 : -ECANCELED;
+	if (ret == 0) {
+		ret = nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A, NFCS_BITRATE_106,
+				       NFCS_BITRATE_106);
+	}
+	if (ret == 0) {
+		ret = nfcs_rf_listen_start_a(rf, p->listen_a, 0U);
+	}
+	if (ret != 0) {
+		LOG_DBG("start: %d", ret);
+		(void)nfcs_listen_release(stack);
+		return ret;
+	}
+
+	stack->ce.profile = p;
+	stack->ce.asleep = false;
+	stack->ce.from_sleep = false;
+	LOG_DBG("emulating kind %d", (int)p->kind);
+	return 0;
+}
+
+int nfcs_listen_release(struct nfcs_stack *stack)
+{
+	const struct nfcs_rf *rf = stack->rf;
+	int ret;
+
+	(void)nfcs_rf_listen_stop(rf);
+	ret = nfcs_rf_release(rf);
+	if (ret == -EBUSY) {
+		/* A call on the radio is in progress: still claimed, released later. */
+		LOG_DBG("radio release: a call is in progress");
+		return ret;
+	}
+	if (ret != 0) {
+		LOG_ERR("radio release failed (%d)", ret);
+	}
+	stack->ce.profile = NULL;
+	atomic_clear_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED);
+	LOG_DBG("radio released");
+	return ret;
+}
+
+/* The listener left the activated state, to sleep or to idle. */
+static void left(struct nfcs_stack *stack, bool to_sleep)
+{
+	stack->ce.asleep = to_sleep;
+	LOG_DBG("deactivated, to %s", to_sleep ? "sleep" : "idle");
+}
+
+/* Where OTHER sends the card: SLEEP_A from ACTIVE_A*, IDLE otherwise (Activity 6.6.1.5). */
+static enum nfcs_rf_listen_next leave_to(const struct nfcs_stack *stack)
+{
+	return stack->ce.from_sleep ? NFCS_RF_LISTEN_GO_SLEEP : NFCS_RF_LISTEN_GO_IDLE;
+}
+
+/* Leave the frame unanswered and go to @p next; LEFT when the card left the activated state. */
+static int skip(struct nfcs_stack *stack, enum nfcs_rf_listen_next next)
+{
+	int ret = nfcs_rf_listen_skip(stack->rf, next);
+
+	if (ret != 0) {
+		LOG_DBG("frame left unanswered: %d", ret);
+		return ret;
+	}
+	if (next == NFCS_RF_LISTEN_KEEP) {
+		return 0;
+	}
+	left(stack, next == NFCS_RF_LISTEN_GO_SLEEP);
+	return LEFT;
+}
+
+static uint32_t elapsed_us(uint32_t since)
+{
+	return k_cyc_to_us_floor32(k_cycle_get_32() - since);
+}
+
+/*
+ * Send @p bits of the answer at the stack's tx buffer, then go to @p next.
+ * An answer that can no longer start within the radio's reply time is not
+ * sent. LEFT when the card left the activated state.
+ */
+static int answer(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next, uint32_t t0)
+{
+	const struct nfcs_rf *rf = stack->rf;
+	const uint32_t reply_us = nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A);
+	struct nfcs_rf_frame frame = {
+		.flags = (bits < 8U) ? NFCS_RF_SHORT_FRAME : NFCS_RF_TX_CRC,
+		.tx = stack->ce.tx,
+		.tx_bits = bits,
+	};
+	int ret;
+
+	if ((reply_us != 0U) && (elapsed_us(t0) > reply_us)) {
+		LOG_DBG("past the reply time of %u us, not sent", reply_us);
+		return skip(stack, next);
+	}
+	if (next == NFCS_RF_LISTEN_GO_SLEEP) {
+		frame.flags |= NFCS_RF_THEN_SLEEP;
+	} else if (next == NFCS_RF_LISTEN_GO_IDLE) {
+		frame.flags |= NFCS_RF_THEN_IDLE;
+	} else {
+		/* NFCS_RF_LISTEN_KEEP: stay activated. */
+	}
+	ret = nfcs_rf_listen_send(rf, &frame);
+	LOG_HEXDUMP_DBG(stack->ce.tx, DIV_ROUND_UP(bits, 8U), "sent");
+	if (ret == -ETIMEDOUT) {
+		/* The radio's reply time had passed; nothing sent, the session goes on. */
+		LOG_DBG("radio reply time passed, not sent");
+		return 0;
+	}
+	if (ret != 0) {
+		LOG_DBG("listen send: %d", ret);
+		return ret;
+	}
+	if (next == NFCS_RF_LISTEN_KEEP) {
+		return 0;
+	}
+	left(stack, next == NFCS_RF_LISTEN_GO_SLEEP);
+	return LEFT;
+}
+
+static int t2t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
+{
+	size_t bits = 0U;
+
+	switch (nfcs_ce_t2t_command(stack->ce.profile, stack->ce.rx, rx_bits, stack->ce.tx,
+				    &bits)) {
+	case NFCS_CE_T2T_ANSWER:
+		return answer(stack, bits, NFCS_RF_LISTEN_KEEP, t0);
+	case NFCS_CE_T2T_ANSWER_LEAVE:
+		return answer(stack, bits, leave_to(stack), t0);
+	case NFCS_CE_T2T_OTHER:
+	default:
+		return skip(stack, leave_to(stack));
+	}
+}
+
+static bool answer_bits_valid(const struct nfcs_stack *stack, size_t bits)
+{
+	if ((bits >= 1U) && (bits <= 7U)) {
+		/* A short frame needs the RF tier (rf.h, nfcs_rf_listen_send()). */
+		return (nfcs_rf_tiers(stack->rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A) &
+			NFCS_TIER_RF) != 0U;
+	}
+	return (bits >= 8U) && ((bits % 8U) == 0U) && ((bits / 8U) <= sizeof(stack->ce.tx));
+}
+
+static int handler_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
+{
+	const struct nfcs_ce_profile *p = stack->ce.profile;
+	size_t bits = 0U;
+	enum nfcs_ce_action action;
+
+	if ((rx_bits % 8U) != 0U) {
+		LOG_DBG("frame of %zu bits: OTHER", rx_bits);
+		return skip(stack, leave_to(stack));
+	}
+	action = p->fn(p->user, stack->ce.rx, rx_bits / 8U, stack->ce.tx, sizeof(stack->ce.tx),
+		       &bits);
+	switch (action) {
+	case NFCS_CE_SEND:
+		if (!answer_bits_valid(stack, bits)) {
+			LOG_ERR("handler answer of %zu bits cannot be sent", bits);
+			return skip(stack, NFCS_RF_LISTEN_KEEP);
+		}
+		return answer(stack, bits, NFCS_RF_LISTEN_KEEP, t0);
+	case NFCS_CE_GO_IDLE:
+		return skip(stack, NFCS_RF_LISTEN_GO_IDLE);
+	case NFCS_CE_GO_SLEEP:
+		return skip(stack, NFCS_RF_LISTEN_GO_SLEEP);
+	case NFCS_CE_SILENT:
+		return skip(stack, NFCS_RF_LISTEN_KEEP);
+	default:
+		LOG_ERR("handler action %d unknown: silent", (int)action);
+		return skip(stack, NFCS_RF_LISTEN_KEEP);
+	}
+}
+
+static int on_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
+{
+	const uint8_t *rx = stack->ce.rx;
+	int ret;
+
+	if ((rx_bits == SLP_REQ_BITS) && (rx[0] == SLP_REQ_0) && (rx[1] == SLP_REQ_1)) {
+		/* Activity 2.3 Req 6.6.1.1; Digital 2.3 Req 6.9.2.2: no answer. */
+		LOG_DBG("SLP_REQ");
+		return skip(stack, NFCS_RF_LISTEN_GO_SLEEP);
+	}
+	if (stack->ce.profile->kind == NFCS_CE_T2T) {
+		ret = t2t_frame(stack, rx_bits, t0);
+	} else {
+		ret = handler_frame(stack, rx_bits, t0);
+	}
+	LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
+	return ret;
+}
+
+int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout)
+{
+	const k_timepoint_t end = sys_timepoint_calc(timeout);
+	struct nfcs_rf_listen_evt evt;
+	uint32_t t0;
+	int ret;
+
+	while (true) {
+		evt = (struct nfcs_rf_listen_evt){
+			.rx = stack->ce.rx,
+			.rx_cap = sizeof(stack->ce.rx),
+		};
+		ret = nfcs_rf_listen_wait(stack->rf, &evt, sys_timepoint_timeout(end));
+		t0 = k_cycle_get_32();
+		if (ret == -EMSGSIZE) {
+			LOG_DBG("frame longer than %zu bytes dropped", sizeof(stack->ce.rx));
+			continue;
+		}
+		if (ret != 0) {
+			if (ret != -EAGAIN) {
+				LOG_DBG("wait: %d", ret);
+			}
+			return ret;
+		}
+
+		switch (evt.type) {
+		case NFCS_RF_LISTEN_FIELD:
+			if (!evt.field_present) {
+				stack->ce.asleep = false;
+			}
+			event->type = NFCS_EVT_FIELD;
+			event->field_present = evt.field_present;
+			LOG_DBG("field %s", evt.field_present ? "on" : "off");
+			return 0;
+		case NFCS_RF_LISTEN_ACTIVATED:
+			stack->ce.from_sleep = stack->ce.asleep;
+			stack->ce.asleep = false;
+			event->type = NFCS_EVT_CE_ACTIVATED;
+			LOG_DBG("activated%s", stack->ce.from_sleep ? " from sleep" : "");
+			return 0;
+		case NFCS_RF_LISTEN_DEACTIVATED:
+			left(stack, evt.to_sleep);
+			event->type = NFCS_EVT_CE_DEACTIVATED;
+			return 0;
+		case NFCS_RF_LISTEN_DATA:
+			ret = on_frame(stack, evt.rx_bits, t0);
+			if (ret == LEFT) {
+				event->type = NFCS_EVT_CE_DEACTIVATED;
+				return 0;
+			}
+			if (ret != 0) {
+				return ret;
+			}
+			break;
+		default:
+			LOG_ERR("unexpected listen event %d", (int)evt.type);
+			return -EIO;
+		}
+	}
+}

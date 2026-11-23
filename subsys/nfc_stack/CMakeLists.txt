@@ -4,7 +4,7 @@
 
 
 zephyr_library()
-zephyr_library_include_directories(backend core tag)
+zephyr_library_include_directories(backend core tag ce rf)
 zephyr_library_sources(
   core/stack.c
   core/xfer_check.c
@@ -16,6 +16,7 @@ zephyr_library_sources_ifdef(CONFIG_NFC_STACK_NDEF ndef/ndef.c ndef/wkt.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RF rf/rf.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RF_ST25R3916 rf/rf_st25r3916.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_NFCT rf/rf_nfct.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_CE core/listen.c ce/ce_t2t.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL
   backend/digital/activity_nfca.c
   backend/digital/digital_backend.c

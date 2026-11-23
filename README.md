@@ -117,8 +117,16 @@ check application; the ST25R3916 (without B); the PN7160.
   `nfcs_process()`. All other calls come from that thread, except
   `nfcs_stop()`, which may come from any thread.
 - **No allocation at run time.** A stack is one static object, defined with
-  `NFCS_STACK_DT_DEFINE()` on the devicetree node of its chip. Buffers
+  `NFCS_STACK_DT_DEFINE()` on the devicetree node of its radio. Buffers
   belong to the caller and are borrowed for the call.
+- **One macro for every radio.** `NFCS_STACK_DT_DEFINE()` names no chip. A
+  backend and a radio of `rf.h` each register for a node under a name made
+  from the node's devicetree ordinal; the stack is put on the backend when
+  the build has one for the node (it polls), otherwise on the node's radio
+  (it emulates a card). Today the ST25R3916 nodes have a backend (and a
+  radio, so a stack on them polls), and NFCT nodes have a radio (a stack on
+  them emulates a card). Card emulation is tested against the scripted fake
+  radio; it has not run on the NFCT radio or on hardware.
 - **One meaning per error code.** The table is at the top of
   `include/nfc_stack/stack.h`.
 
@@ -139,6 +147,27 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 }
 ```
 
+Card emulation (`include/nfc_stack/ce.h`, NFC-A only): a Type 2 tag the
+stack answers from a memory image, or a handler that gets every frame after
+activation. It runs inside `nfcs_process()` of the thread that started it:
+
+```c
+NFCS_STACK_DT_DEFINE(card, DT_NODELABEL(nfc_card));
+NFCS_CE_T2T_DEFINE(tag, &id, mem, sizeof(mem), false);
+
+const struct nfcs_discovery_cfg cfg = {.listen = &tag};
+
+nfcs_start(&card, &cfg);
+while (nfcs_process(&card, &event, K_FOREVER) == 0) {
+	/* NFCS_EVT_FIELD, NFCS_EVT_CE_ACTIVATED or NFCS_EVT_CE_DEACTIVATED */
+}
+```
+
+Not built yet: Type 4 emulation, ISO-DEP in listen, NFC-B, NFC-F and NFC-V
+emulation, a thread of the stack's own for emulation, emulation on a stack
+that runs on a backend. Lock Control and Memory Control TLVs of an emulated
+Type 2 image are not read (`ce.h`).
+
 ## What is here
 
 | Path | Contents |
@@ -148,6 +177,10 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `include/nfc_stack/xfer.h` | One command to a tag and its answer |
 | `include/nfc_stack/ndef.h` | The NDEF record codec: check and walk the records of a message, build one record by record |
 | `include/nfc_stack/ndef_wkt.h` | The payloads of the well-known Text and URI records: read their fields, build one |
+| `include/nfc_stack/ce.h` | Card emulation, NFC-A: a Type 2 tag profile answered from a memory image, a frame handler profile, and the listen rules the stack applies |
+| `subsys/nfc_stack/core/listen.c` | The listen engine behind `ce.h`: claims the radio, presents the identity, answers frames inside `nfcs_process()` within the radio's reply time, applies SLP_REQ and the idle and sleep rules after activation |
+| `subsys/nfc_stack/ce/` | The emulated Type 2 tag (`ce_t2t.c`): READ, WRITE, SECTOR SELECT, ACK and NACK, static and default dynamic lock bits, from Type 2 Tag Operation 1.1 |
+| `tests/ce/` | Tests of card emulation against the scripted fake radio: the Type 2 rules command by command, a reader (the stack's own Type 2 tag layer) writing and reading the emulated tag end to end, every listen state and radio error, the frame handler, stops during a wait, from the pump and from another thread, `NFCS_STACK_DT_DEFINE()` on nodes with a radio, a backend, both and neither, and a build without `CONFIG_NFC_STACK_CE` |
 | `include/nfc_stack/rf.h` | Frame-level access to one radio: capability queries, claim and release, mode, field, one frame and its answer, low-power card detection, listening with an identity per technology, abort |
 | `subsys/nfc_stack/rf/` | The dispatch layer behind `rf.h` (`rf.c`): owner thread, state, frame options and capabilities checked before a radio provider is called; the internal provider interface (`rf_provider.h`); the radio provider for the ST25R3916 and ST25R3916B (`rf_st25r3916.c`), poll NFC-A at 106 kbit/s over the chip layer |
 | `subsys/nfc_stack/backend/backend.h` | The internal interface a chip backend implements |
@@ -849,8 +882,9 @@ ST25R3916B (`subsys/nfc_stack/rf/rf_st25r3916.c`,
 layer are both on), poll only, and the NFCT peripheral (below), listen
 only. `NFCS_RF_DT_GET()` gives a radio for every enabled `st,st25r3916`,
 `st,st25r3916b`, `nordic,nrf-nfct` or `nordic,nrf-nfct-v2` node whose
-provider is built, and is a build error for any other. The stack and the
-digital backend do not use the interface yet.
+provider is built, and is a build error for any other. The stack uses the
+interface for card emulation (`ce.h`); the digital backend does not use it
+yet.
 
 - **What a radio carries is advertised in advance**, per role and
   technology, as tiers, features and limits. A call the radio cannot carry
