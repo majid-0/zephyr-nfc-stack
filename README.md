@@ -910,6 +910,10 @@ backend reports NFC-V targets, and no backend does today. Its contract is
   Terminator, and writes the length last, so the tag reads as empty until
   the last command is accepted. A TLV after the NDEF message is never
   changed: a message that would reach it is refused with `-ENOSPC`.
+- **A length below 4 is an empty message**: as Type 5 Tag 1.0 Requirement
+  41 has it, a message of 1 to 3 bytes is not read and the read returns
+  `-ENOENT`, as for a length of 0. Such a message can still be written; a
+  reader that follows the specification then takes the tag as empty.
 - **Not there**: writing a tag that needs the Special Frame (it is read but
   not written, `-ENOTSUP`), making a tag read-only, formatting a blank tag,
   and the move from a written tag back to an empty NDEF message.

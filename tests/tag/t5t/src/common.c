@@ -229,7 +229,8 @@ int oracle_read(const struct t5t_tag *m, size_t cap, struct oracle *o)
 	if (o->ret != 0) {
 		return o->ret;
 	}
-	if (o->n == 0U) {
+	/* T5T Req 41 symbols 3 and 4: a length below 04h is an empty NDEF message. */
+	if (o->n < 4U) {
 		return -ENOENT;
 	}
 	if (o->n > cap) {
@@ -468,7 +469,7 @@ static bool set_in_full(const struct exp_wr *x, uint32_t b)
 	return (lo >= x->o.t + 1U) && (hi <= last);
 }
 
-void check_write(const struct t5t_tag *m, const struct t5t_tag *before, const struct exp_wr *x)
+void check_exp_wr(const struct t5t_tag *m, const struct t5t_tag *before, const struct exp_wr *x)
 {
 	const struct oracle *o = &x->o;
 	uint32_t b = blocks_b(o->e, o->blen);

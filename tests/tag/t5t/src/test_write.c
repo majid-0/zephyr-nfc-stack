@@ -39,7 +39,7 @@ static int write_checked(const uint8_t *m, size_t len)
 	ret = nfcs_t5t_write_ndef(t5t_tag_exchange, &tag, test_uid, m, len);
 	zassert_equal(ret, x.ret, "write returned %d, expected %d", ret, x.ret);
 	if (ret == 0) {
-		check_write(&tag, &pristine, &x);
+		check_exp_wr(&tag, &pristine, &x);
 	} else {
 		check_xfers(&tag);
 		zassert_equal(tag.writes, 0U, "%u WRITEs before %d", tag.writes, ret);
@@ -50,7 +50,7 @@ static int write_checked(const uint8_t *m, size_t len)
 }
 
 /* Read the tag back with the layer; it must hold @p len bytes of @p m. */
-static void read_back(const uint8_t *m, size_t len)
+static void expect_tag_holds(const uint8_t *m, size_t len)
 {
 	size_t got = 0U;
 
@@ -124,7 +124,7 @@ ZTEST(t5t_write, test_appendix_c3_byte_for_byte)
 		j++;
 	}
 	zassert_equal(j, ARRAY_SIZE(writes));
-	read_back(url, sizeof(url));
+	expect_tag_holds(url, sizeof(url));
 }
 
 ZTEST(t5t_write, test_terminator_rules)
@@ -162,7 +162,7 @@ ZTEST(t5t_write, test_offsets_lengths_and_block_sizes)
 	/*
 	 * Every t position within a block and every message end: whole-block
 	 * WRITEs with the untouched bytes resent as read (T5T Req 20.5), passes
-	 * a and b, the bounds (check_write).
+	 * a and b, the bounds (check_exp_wr).
 	 */
 	for (size_t bi = 0U; bi < ARRAY_SIZE(blens); bi++) {
 		struct fx f = fx_t64;
@@ -184,7 +184,7 @@ ZTEST(t5t_write, test_offsets_lengths_and_block_sizes)
 		load_old(&f, 5U, 7U, 1U);
 		msg_fill(msg, 50U, 3U);
 		zassert_equal(write_checked(msg, 50U), 0, "BLEN %u MBREAD", blens[bi]);
-		read_back(msg, 50U);
+		expect_tag_holds(msg, 50U);
 	}
 }
 
@@ -222,19 +222,19 @@ ZTEST(t5t_write, test_3_byte_l_across_a_block_boundary)
 	zassert_mem_equal(x.w[1].data, ((uint8_t[]){0x01, 0x2C}), 2);
 	zassert_equal(x.w[x.count - 1U].block, 2U);
 	zassert_equal(x.w[x.count - 1U].data[3], 0xFFU);
-	read_back(msg, 300U);
+	expect_tag_holds(msg, 300U);
 
 	/* From a 3-byte L to a 1-byte L, and back. */
 	load_old(&fx_t512, 2U, 400U, 3U);
 	msg_fill(msg, 20U, 9U);
 	zassert_equal(write_checked(msg, 20U), 0);
-	read_back(msg, 20U);
+	expect_tag_holds(msg, 20U);
 	load_old(&fx_t512, 0U, 20U, 1U);
 	msg_fill(msg, 255U, 1U);
 	zassert_equal(write_checked(msg, 255U), 0);
 	zassert_equal(tag.mem[9], 0xFFU);
 	zassert_mem_equal(&tag.mem[10], ((uint8_t[]){0x00, 0xFF}), 2);
-	read_back(msg, 255U);
+	expect_tag_holds(msg, 255U);
 	/* 254 bytes still take a 1-byte L (T5T Req 42 symbol 5). */
 	msg_fill(msg, 254U, 1U);
 	zassert_equal(write_checked(msg, 254U), 0);
@@ -273,7 +273,7 @@ ZTEST(t5t_write, test_extended_writes_above_block_255)
 		}
 		zassert_true(low && high);
 	}
-	read_back(msg, 200U);
+	expect_tag_holds(msg, 200U);
 
 	/* With MBREAD. */
 	pristine.mem[3] = 0x01U;
@@ -307,7 +307,7 @@ ZTEST(t5t_write, test_blen_32_rewrites_the_cc_block_unchanged)
 	zassert_equal(x.w[0].block, 0U);
 	zassert_equal(x.w[x.count - 1U].block, 0U);
 	zassert_mem_equal(tag.mem, ((uint8_t[]){0xE1, 0x40, 0xFF, 0x01}), 4);
-	read_back(msg, 100U);
+	expect_tag_holds(msg, 100U);
 
 	/* A message to the last byte of the area, E - 1 = 2043, in block 63. */
 	msg_fill(msg, 2043U - 4U - 3U, 5U);
@@ -422,14 +422,26 @@ ZTEST(t5t_write, test_no_room)
 {
 	/* t5t.h steps 4 and 6: -ENOSPC, nothing written. */
 	load_old(&fx_t64, 0U, 10U, 1U);
+	/*
+	 * Step 4 comes before step 5: FFFFh is refused after detection's READs
+	 * of blocks 0 and 1 (TLV at 4, L at 5), without the READ of byte o =
+	 * 16 (block 4) that step 5 sends. FFFEh passes step 4, so that READ is
+	 * sent and step 6 refuses it.
+	 */
 	zassert_equal(write_checked(big, 0xFFFFU), -ENOSPC);
+	zassert_equal(tag.exchanges, 2U, "FFFFh: a READ after detection");
 	zassert_equal(write_checked(big, 0xFFFEU), -ENOSPC);
+	zassert_equal(tag.exchanges, 3U, "FFFEh: no READ of byte o");
+	zassert_equal(tag.log[2].block, 4U);
 	zassert_equal(write_checked(big, 300U), -ENOSPC);
 	zassert_equal(write_checked(big, 247U), -ENOSPC);
-	zassert_equal(tag.exchanges, x.o.nreads, "only the READs of detection and room");
-	/* 0xFFFF with room for it would still be refused: no L field codes it. */
+	zassert_equal(tag.exchanges, 3U, "only the READs of detection and room");
+	/* The same on a larger area (2040 bytes, still short of FFFEh). */
 	load_old(&fx_t512, 0U, 10U, 1U);
 	zassert_equal(write_checked(big, 0xFFFFU), -ENOSPC);
+	zassert_equal(tag.exchanges, 3U, "FFFFh: blocks 0, 1 and 2 of detection only");
+	zassert_equal(write_checked(big, 0xFFFEU), -ENOSPC);
+	zassert_equal(tag.exchanges, 4U, "FFFEh: and the READ of byte o");
 }
 
 ZTEST(t5t_write, test_tlv_after_the_ndef_tlv_is_kept)
@@ -473,6 +485,32 @@ ZTEST(t5t_write, test_tlv_after_the_ndef_tlv_is_kept)
 	zassert_equal(x.r, 252U);
 }
 
+ZTEST(t5t_write, test_short_message_written_reads_as_empty)
+{
+	size_t got = 0xDEADU;
+
+	/*
+	 * t5t.h KNOWN LIMIT: 1 to 3 bytes are written as given; the layer's read
+	 * then takes the length below 04h as an empty NDEF message (T5T Req 41
+	 * symbols 3 and 4).
+	 */
+	load_old(&fx_t64, 0U, 10U, 1U);
+	for (size_t n = 1U; n < 4U; n++) {
+		msg_fill(msg, n, 0U);
+		zassert_equal(write_checked(msg, n), 0, "%zu bytes", n);
+		zassert_equal(tag.mem[5], n);
+		zassert_mem_equal(&tag.mem[6], msg, n);
+		t5t_tag_clear_log(&tag);
+		zassert_equal(nfcs_t5t_read_ndef(t5t_tag_exchange, &tag, test_uid, back,
+						 sizeof(back), &got),
+			      -ENOENT, "%zu bytes", n);
+		zassert_equal(got, 0xDEADU);
+	}
+	msg_fill(msg, 4U, 0U);
+	zassert_equal(write_checked(msg, 4U), 0);
+	expect_tag_holds(msg, 4U);
+}
+
 ZTEST(t5t_write, test_initialized_tag_written)
 {
 	/* T5T Req 44: INITIALIZED (03h 00h FEh) to READ/WRITE. */
@@ -481,13 +519,13 @@ ZTEST(t5t_write, test_initialized_tag_written)
 	fx_load(&fx_t64, &tlvs);
 	msg_fill(msg, 33U, 0U);
 	zassert_equal(write_checked(msg, 33U), 0);
-	read_back(msg, 33U);
+	expect_tag_holds(msg, 33U);
 
 	/* T5T Table 8 form tag, BLEN 8, MBREAD. */
 	fx_load(&fx_t256x8, &tlvs);
 	msg_fill(msg, 1000U, 0U);
 	zassert_equal(write_checked(msg, 1000U), 0);
-	read_back(msg, 1000U);
+	expect_tag_holds(msg, 1000U);
 }
 
 ZTEST(t5t_write, test_arguments_and_detection_errors)
@@ -541,10 +579,33 @@ static void clean_run(const uint8_t *m, size_t len, unsigned int *first_write, u
 }
 
 /*
+ * True when t5t.h promises that the tag's refusal of a WRITE with fault
+ * @p f changed nothing: error codes 01h, 02h, 03h, 10h, 12h and 15h (T5T
+ * Table 18). Any other fault is not a refusal and is judged by the sweep.
+ */
+static bool refusal_wrote_nothing(const struct t5t_fault *f)
+{
+	static const uint8_t codes[] = {0x01, 0x02, 0x03, 0x10, 0x12, 0x15};
+
+	if (f->kind != T5T_FAULT_ERROR) {
+		return true;
+	}
+	for (size_t k = 0U; k < ARRAY_SIZE(codes); k++) {
+		if (f->code == codes[k]) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/*
  * t5t.h, last paragraph of nfcs_t5t_write_ndef(): after a failed exchange,
  * nothing was written when it came before the first WRITE or was the
  * first WRITE not carried out; otherwise the tag reads as holding no
- * message, unless it was the last WRITE and the tag carried it out.
+ * message, unless it was the last WRITE and the tag carried it out. After
+ * a refusal with another error code (13h, 0Fh) the block of the first or
+ * the last WRITE may hold anything, so the image is not judged there.
  */
 static void sweep(struct t5t_fault f, int want_read, int want_write)
 {
@@ -574,6 +635,9 @@ static void sweep(struct t5t_fault f, int want_read, int want_write)
 		zassert_equal(tag.exchanges, at, "fault at %u: %u exchanges", at, tag.exchanges);
 		check_xfers(&tag);
 
+		if (is_write && ((at == first) || (at == total)) && !refusal_wrote_nothing(&f)) {
+			continue;
+		}
 		if ((at < first) || ((at == first) && !f.performed)) {
 			zassert_mem_equal(tag.mem, pristine.mem, sizeof(tag.mem),
 					  "fault at %u: image changed", at);
@@ -610,6 +674,8 @@ ZTEST(t5t_write, test_bad_answers_at_every_exchange)
 	load_old(&fx_t64_mb, 3U, 10U, 1U);
 	msg_fill(msg, 90U, 0U);
 	/* Error flag: a refused READ is -EPROTO, a refused WRITE -EACCES (T5T Table 18). */
+	sweep((struct t5t_fault){.kind = T5T_FAULT_ERROR, .code = 0x12U}, -EPROTO, -EACCES);
+	sweep((struct t5t_fault){.kind = T5T_FAULT_ERROR, .code = 0x10U}, -EPROTO, -EACCES);
 	sweep((struct t5t_fault){.kind = T5T_FAULT_ERROR, .code = 0x13U}, -EPROTO, -EACCES);
 	sweep((struct t5t_fault){.kind = T5T_FAULT_ERROR, .code = 0x0FU}, -EPROTO, -EACCES);
 	/* Malformed answers: -EPROTO for both. */

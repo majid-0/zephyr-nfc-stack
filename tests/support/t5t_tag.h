@@ -43,11 +43,13 @@
  *    ISO/IEC 15693-3 clause 7.2.3). Both are counted in @c not_addressed.
  * 2. A request in Addressed mode whose UID is not the tag's gets no answer
  *    (T5T Req 17.6; ISO/IEC 15693-3 clause 7.2.2) and is counted in
- *    @c uid_mismatch. A request with AMS and SMS both set, the Inventory
- *    flag, the Protocol Extension flag or the RFU bit b7 set gets no answer
- *    (T5T Req 17.12 MAY ignore; ISO/IEC 15693-3 clause 7.1 i: disregarded)
- *    and is counted in @c bad_cmds. The Data_rate and Sub-carrier flags are
- *    recorded in the log and otherwise not acted on (no air interface here).
+ *    @c uid_mismatch. A request with AMS and SMS both set gets no answer
+ *    (T5T Req 17.12 MAY ignore). A request with the Inventory flag, the
+ *    Protocol Extension flag or the RFU bit b7 set is taken as incorrectly
+ *    formatted and gets no answer (T5T Req 18.4: ignore it or answer with an
+ *    error code; the model picks silence). Both are counted in @c bad_cmds.
+ *    The Data_rate and Sub-carrier flags are recorded in the log and
+ *    otherwise not acted on (no air interface here).
  * 3. A command whose code the model does not carry (any code other than
  *    those above; 23h and 33h when @c multi is false; 30h, 31h and 33h when
  *    @c ext is false) is answered with error 01h, and one of the wrong length

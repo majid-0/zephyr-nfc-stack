@@ -7,7 +7,7 @@
  *          and Appendix C; NFC Forum Digital Protocol 2.3 (2021-08-03) sections 9.3.1, 9.3.3,
  *          9.4, 9.5.2, 9.7.1, 9.7.6, 18.6 and Appendix B.5 Table 112, B.11 Table 118;
  *          ISO/IEC 15693-3:2019 clauses 4.1, 7.1, 7.4.2, 9.6, 10.3.1, 10.4.4, 10.4.15, 10.4.16,
- *          10.4.18
+ *          10.4.18 and Annex E
  */
 
 /**
@@ -30,7 +30,13 @@
  * CC and the 2-byte length of a 3-byte L field.
  *
  * Editions. T5T 1.0 refers to ISO/IEC 15693-3:2009; the clauses and tables
- * of ISO/IEC 15693-3 cited here are those of the 2019 edition.
+ * of ISO/IEC 15693-3 cited here are those of the 2019 edition. One
+ * difference bears on this layer: the 2019 edition lists every command sent
+ * here (20h, 21h, 23h, 30h, 31h, 33h) as a legacy command whose RFU bits a
+ * tag of an earlier edition may have used in its own way (Annex E, Table
+ * E.1), and so exempts these commands from the rule that an answer with an
+ * RFU bit set is disregarded (clause 7.1 i), clause 7.4.2 for RES_FLAG).
+ * Such an answer is -EPROTO here (nfcs_t5t_resp_check() step 4).
  *
  * Scope. A reader and writer of mapping version 1.x (T5T section 7.2): block
  * sizes of 4, 8, 16 and 32 bytes (Req 6.1), a 4-byte and an 8-byte
@@ -56,7 +62,9 @@
  * - The layer never formats a tag: a tag without a CC is reported as holding
  *   no NDEF data (-ENOENT).
  * - Memory outside the T5T_Area is never read or written (T5T section 4.2,
- *   NOTE), except the CC itself and, in its block, the bytes around it.
+ *   NOTE), except the CC itself and, in its block, the bytes around it; and,
+ *   when E lies inside a block, the bytes of that block from E on: they are
+ *   read and, in a write, sent back unchanged.
  *
  * Terms used below.
  * - Byte address: a byte's position counted from byte 0 of block 0. Block
@@ -168,7 +176,7 @@
  *   blocks left up to block 255 when it starts below 256); k = 1 is sent as
  *   a single-block READ. CHOSEN: T5T gives no limit on the blocks of one
  *   READ_MULTIPLE_BLOCK; NFCS_T5T_WIN_MAX bounds the answer buffer.
- * - No READ asks for a block at or past the block of byte E (CHOSEN: T5T
+ * - No READ asks for a block past the block of byte E - 1 (CHOSEN: T5T
  *   section 4.2 NOTE puts memory outside the area out of scope).
  * - Detection, the message read and the walk of a write go through the
  *   memory in ascending order, so each block is fetched at most once by
@@ -188,11 +196,13 @@
  *
  * Memory. The layer has no mutable static state. A call keeps on the calling
  * thread's stack, besides what the exchange function uses: one struct
- * nfcs_t5t_tag (it holds the window), one struct nfcs_xfer, one command
- * buffer of NFCS_T5T_CMD_MAX bytes and one answer buffer of NFCS_T5T_RX_MAX
- * bytes; a write also keeps the first-pass content of the block of t + 1,
- * NFCS_T5T_BLEN_MAX bytes, for its final WRITE. The caller's buffers are
- * borrowed for the call.
+ * nfcs_t5t_tag (it holds the window of NFCS_T5T_WIN_MAX bytes), one struct
+ * nfcs_xfer, one command buffer of NFCS_T5T_CMD_MAX bytes, one answer buffer
+ * of NFCS_T5T_RX_MAX bytes and, while detection reads the CC, a copy of it
+ * of NFCS_T5T_CC_LEN_LONG bytes. A write also keeps two buffers of
+ * NFCS_T5T_BLEN_MAX bytes: the first-pass content of the block of t + 1,
+ * for its final WRITE, and the image of the block being built. The caller's
+ * buffers are borrowed for the call.
  *
  * Logging. Log module nfc_stack_t5t (Kconfig NFC_STACK_TAG_T5T). A debug line
  * gives the cause of every error return, with the tag's error code when it
@@ -340,6 +350,12 @@ extern "C" {
 #define NFCS_T5T_LEN_MAX 0xFFFEU
 
 /**
+ * Shortest NDEF Message TLV length the read procedure reads; a length below
+ * it is an empty NDEF message. T5T Req 41 symbols 3 to 5.
+ */
+#define NFCS_T5T_MSG_LEN_MIN 4U
+
+/**
  * CHOSEN, not from a document: timeout of every exchange, in milliseconds.
  * Longer than the longest wait Digital 2.3 gives the poller for an answer,
  * that of a Write-Alike command, FDTV,LISTEN,MAX2 + Delta TV,POLL (Req
@@ -427,7 +443,7 @@ struct nfcs_t5t_tag {
 };
 
 /**
- * @brief Parse a capability container.
+ * @brief Take the CC fields this layer uses from the CC bytes.
  *
  * Pure. In this order:
  * 1. @p cc or @p out NULL, or @p len below NFCS_T5T_CC_LEN_SHORT: -EINVAL.
@@ -546,8 +562,10 @@ int nfcs_t5t_build_write(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T
  *    Table 18), whatever its error code (it is logged): -EPROTO for
  *    NFCS_T5T_READ and -EACCES for NFCS_T5T_WRITE (stack.h: a refused READ
  *    is -EPROTO, a refused write of nfcs_rw_write_ndef() -EACCES).
- * 4. RES_FLAG not 00h (an RFU bit set, T5T Table 17; ISO/IEC 15693-3 clause
- *    7.1 i) has such an answer disregarded): -EPROTO.
+ * 4. RES_FLAG not 00h (an RFU bit set, T5T Table 17): -EPROTO. CHOSEN: T5T
+ *    shows bits b1 to b7 as RFU 0 and does not say what a reader does with an
+ *    answer that has one set (the editions of ISO/IEC 15693-3: file
+ *    description, "Editions").
  * 5. NFCS_T5T_READ: with @p data_len 0 (the READ of block 0, BLEN not yet
  *    known), rx_len - 1 must be 4, 8, 16 or 32 (T5T Req 6.1, 6.3), else
  *    -EPROTO; with @p data_len not 0, rx_len must be 1 + @p data_len, else
@@ -629,15 +647,16 @@ int nfcs_t5t_detect(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5T_U
  *
  * T5T section 7.5.2, Req 41, in this order:
  * 1. nfcs_t5t_detect(); its errors are returned.
- * 2. Length 0: -ENOENT (an empty NDEF Message TLV, T5T Req 41 symbol 3).
+ * 2. n below NFCS_T5T_MSG_LEN_MIN (0 to 3): -ENOENT. T5T Req 41 symbols 3
+ *    and 4: a length below 04h is an empty NDEF message (00h: an empty NDEF
+ *    Message TLV; 03h: the empty NDEF message D0h 00h 00h, Appendix B). No
+ *    READ for the message is sent, @p msg and *len are not written, whatever
+ *    @p cap is.
  * 3. n > @p cap: *len = n, -EMSGSIZE. No READ for the message is sent and
  *    @p msg is not written.
  * 4. The message bytes, byte addresses t + 1 + Lf to t + Lf + n, are read
- *    (T5T Req 41 symbol 5) and copied to @p msg in order; *len = n.
- * CHOSEN: a length of 1 to 3 is read and returned like any other. T5T Req 41
- * symbols 3 and 4 call a length below 04h an empty NDEF message (D0h 00h
- * 00h, Appendix B, is 3 bytes); the message content is not judged here,
- * as on the other tag types.
+ *    (T5T Req 41 symbol 5, only for a length above 03h) and copied to @p msg
+ *    in order; *len = n.
  *
  * Thread only; blocks for at most NFCS_T5T_READ_MAX_READS(b) READs.
  *
@@ -654,7 +673,8 @@ int nfcs_t5t_detect(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5T_U
  *                   or @p uid's byte 8 is not NFCS_T5T_UID_MSB. Nothing was
  *                   sent.
  * @retval -ENOENT   The tag holds no NDEF message: not an NDEF tag, read
- *                   access is not granted, or the length is 0.
+ *                   access is not granted, or the length is below
+ *                   NFCS_T5T_MSG_LEN_MIN.
  * @retval -ENOTSUP  The major mapping version is not 1.
  * @retval -EPROTO   As for nfcs_t5t_detect(), for the message READs too.
  * @retval -EMSGSIZE The message is longer than @p cap; *len holds its
@@ -665,7 +685,7 @@ int nfcs_t5t_read_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5
 		       uint8_t *msg, size_t cap, size_t *len);
 
 /**
- * @brief Write an NDEF message to a Type 5 tag.
+ * @brief Replace the tag's NDEF message with the caller's bytes.
  *
  * T5T section 7.5.3, Req 42, in this order:
  * 1. nfcs_t5t_detect(); its errors are returned.
@@ -698,6 +718,9 @@ int nfcs_t5t_read_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5
  * KNOWN LIMIT: when R < E (a TLV follows the NDEF Message TLV) and e + 1 < R,
  * the Terminator written at e + 1 hides that TLV from a reader (T5T Req
  * 16.3), although none of its bytes changes.
+ * KNOWN LIMIT: a message of 1 to 3 bytes is written as given, but a reader
+ * that follows T5T Req 41 symbols 3 and 4, nfcs_t5t_read_ndef() included,
+ * takes a length below 04h as an empty NDEF message and does not read it.
  *
  * The WRITEs, each of a whole block; every byte of a block that is not
  * being set is sent with the value the tag returned for it during this
@@ -743,18 +766,27 @@ int nfcs_t5t_read_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5
  *                   (nfcs_t5t_resp_check()).
  * @retval -EACCES   Write access is not granted (nothing was written), or
  *                   the tag refused a WRITE (error flag). When that was the
- *                   first WRITE, nothing was written.
+ *                   first WRITE and its error code one of those listed
+ *                   below, nothing was written.
  * @retval -ENOSPC   The message does not fit. Nothing was written.
  * @retval <0        Any other error of the exchange, unchanged.
  *
  * After an error before the first WRITE, nothing was written. After the
- * tag's refusal of the first WRITE nothing was written either (ASSUMED: T5T
- * does not say what a tag that answers with the error flag has done; a
- * refused WRITE is taken as not carried out). After an error that follows
- * the first accepted WRITE, or any other error of the first WRITE (the tag
- * may have carried it out), the old message may be gone and the tag reads
- * as holding no message (byte t + 1 is 00h), unless the failed exchange was
- * the last WRITE and the tag carried it out without its answer arriving.
+ * tag's refusal of the first WRITE with error code 01h, 02h, 03h, 10h, 12h
+ * or 15h nothing was written either (ASSUMED: T5T Table 18 names for these
+ * a command or option the tag does not carry out, a block that does not
+ * exist, or one that is locked or protected; T5T does not say in so many
+ * words that the block is unchanged). After an error that follows the first
+ * accepted WRITE, or any other error of the first WRITE (the tag may have
+ * carried it out), the old message may be gone and the tag reads as holding
+ * no message (byte t + 1 is 00h), unless the failed exchange was the last
+ * WRITE and the tag carried it out without its answer arriving. Except:
+ * after a refusal with any other error code (13h, "not successfully
+ * programmed", which says the tag tried; 0Fh, no information; a code T5T
+ * Table 18 does not list), the block of that WRITE may hold anything. For
+ * the first and the last WRITE that is the block of t + 1, so the NDEF
+ * Message TLV may then read as anything; when that block is block 0, the CC
+ * may be changed too.
  */
 int nfcs_t5t_write_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5T_UID_LEN],
 			const uint8_t *msg, size_t len);

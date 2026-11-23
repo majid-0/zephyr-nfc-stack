@@ -189,7 +189,7 @@ void check_reads_in_area(const struct t5t_tag *m, uint32_t e, uint8_t blen);
  * in full, and that after every WRITE but the last the TLV reads as empty
  * (replayed on @p before).
  */
-void check_write(const struct t5t_tag *m, const struct t5t_tag *before, const struct exp_wr *x);
+void check_exp_wr(const struct t5t_tag *m, const struct t5t_tag *before, const struct exp_wr *x);
 
 /** Number of READs, and of WRITEs, in the log. */
 unsigned int log_reads(const struct t5t_tag *m);

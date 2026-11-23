@@ -4,7 +4,7 @@
  * Sources: NFC Forum Type 5 Tag Technical Specification 1.0 (T5T, 2018-04-27) sections 4.1,
  *          4.3.1, 5.1.1, 5.1.2, 7.2, Tables 3 to 9, 14, 15, 16 to 21, 25, 27, 29, 33, Reqs 6,
  *          9, 11, 35, 40; Digital Protocol 2.3 Reqs 9.3.1.3, 9.3.1.5; ISO/IEC 15693-3:2019
- *          clauses 7.1, 10.4.4, 10.4.18; subsys/nfc_stack/tag/t5t.h
+ *          clauses 10.4.4, 10.4.18; subsys/nfc_stack/tag/t5t.h
  */
 
 /*
@@ -367,7 +367,7 @@ ZTEST(t5t_pure, test_resp_check_error_flag)
 
 ZTEST(t5t_pure, test_resp_check_rfu_bits)
 {
-	/* Step 4: T5T Table 17 b1 to b7 RFU; ISO/IEC 15693-3 clause 7.1 i: disregarded. */
+	/* Step 4, CHOSEN in t5t.h: T5T Table 17 shows b1 to b7 as RFU 0. */
 	for (unsigned int bit = 1U; bit < 8U; bit++) {
 		const uint8_t rd[5] = {(uint8_t)BIT(bit), 1, 2, 3, 4};
 		const uint8_t wr[1] = {(uint8_t)BIT(bit)};

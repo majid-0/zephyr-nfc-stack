@@ -162,8 +162,8 @@ static int log_ret(struct t5t_tag *tag, const struct nfcs_xfer *xfer, int ret)
 	return ret;
 }
 
-static void log_cmd(struct t5t_tag *tag, enum t5t_log_kind kind, uint8_t code, uint32_t block,
-		    uint32_t count)
+static void log_fill_cmd(struct t5t_tag *tag, enum t5t_log_kind kind, uint8_t code, uint32_t block,
+			 uint32_t count)
 {
 	struct t5t_log_entry *e = cur(tag);
 
@@ -291,7 +291,7 @@ static int do_read(struct t5t_tag *tag, struct nfcs_xfer *xfer, uint8_t code, ui
 	uint8_t *o;
 
 	tag->reads++;
-	log_cmd(tag, T5T_LOG_READ, code, block, count);
+	log_fill_cmd(tag, T5T_LOG_READ, code, block, count);
 	fault = fault_hits(tag, T5T_LOG_READ);
 
 	if (fault && ((tag->fault.kind == T5T_FAULT_ERRNO) ||
@@ -332,7 +332,7 @@ static int do_write(struct t5t_tag *tag, struct nfcs_xfer *xfer, uint8_t code, u
 	int err;
 
 	tag->writes++;
-	log_cmd(tag, T5T_LOG_WRITE, code, block, 1U);
+	log_fill_cmd(tag, T5T_LOG_WRITE, code, block, 1U);
 	fault = fault_hits(tag, T5T_LOG_WRITE);
 
 	/* Assumption 8: the error answer, the longest, must fit. */

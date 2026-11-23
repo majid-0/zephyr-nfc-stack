@@ -71,15 +71,35 @@ ZTEST(t5t_detect, test_first_exchange_reads_block_0_addressed)
 
 ZTEST(t5t_detect, test_every_call_starts_at_block_0)
 {
+	static struct oracle o2;
+
 	tlvs_ndef_term(30U, 1U);
 	fx_load(&fx_t64, &tlvs);
 
 	zassert_equal(detect_checked(), 0);
-	/* t5t.h: nothing is kept between calls; a second call reads block 0 again. */
+	zassert_equal(found.msg_len, 30U);
+
+	/*
+	 * t5t.h: nothing is kept between calls, not even in the struct the
+	 * caller passes again. The tag changes in between (another CC, MBREAD
+	 * set; a TLV in front and another length); a second call with the same
+	 * struct reads block 0 again and finds what the tag now holds.
+	 */
+	t5t_tlvs_reset(&tlvs);
+	t5t_tlvs_raw(&tlvs, (uint8_t[]){0xFD, 0x01, 0x77}, 3U);
+	t5t_tlvs_tlv(&tlvs, 0x03U, 12U, 1U, NULL, 0U);
+	t5t_tag_put(&tag, 4U, tlvs.b, tlvs.len);
+	tag.mem[3] = 0x01U;
+	tag.multi = true;
+	t5t_tag_clear_log(&tag);
+	oracle_detect(&tag, &o2);
 	zassert_equal(nfcs_t5t_detect(t5t_tag_exchange, &tag, test_uid, &found), 0);
-	zassert_equal(tag.log[o.nreads].code, T5T_TAG_READ_SINGLE);
-	zassert_equal(tag.log[o.nreads].block, 0U);
-	zassert_equal(tag.exchanges, 2U * o.nreads);
+	check_xfers(&tag);
+	check_reads_exact(&tag, &o2);
+	zassert_equal(tag.log[0].block, 0U);
+	zassert_equal(found.cc.features, 0x01U);
+	zassert_equal(found.tlv, 7U);
+	zassert_equal(found.msg_len, 12U);
 }
 
 ZTEST(t5t_detect, test_blen_learned_from_the_answer)
@@ -399,19 +419,26 @@ ZTEST(t5t_detect, test_uid_checked_before_anything_is_sent)
 	zassert_mem_equal(&tag.log[0].tx[2], rev, 8, "the UID copied unchanged");
 }
 
-ZTEST(t5t_detect, test_detection_bound_on_a_long_walk)
+ZTEST(t5t_detect, test_detection_bound_is_reached_on_a_long_walk)
 {
-	/* t5t.h, run context: at most NFCS_T5T_READ_MAX_READS(b) READs; here many small TLVs. */
+	/*
+	 * t5t.h, run context: at most NFCS_T5T_READ_MAX_READS(b) READs. A walk
+	 * of 123 small TLVs puts the empty NDEF Message TLV at bytes 250 and
+	 * 251, the last two before E = 252, so every one of the b = 63 blocks
+	 * is read once: the bound is met exactly, 63 READs, no more and no less.
+	 */
 	t5t_tlvs_reset(&tlvs);
-	for (int k = 0; k < 120; k++) {
+	for (int k = 0; k < 123; k++) {
 		t5t_tlvs_raw(&tlvs, (uint8_t[]){0xFD, 0x00}, 2U);
 	}
-	t5t_tlvs_tlv(&tlvs, 0x03U, 4U, 1U, (uint8_t[]){1, 2, 3, 4}, 4U);
-	t5t_tlvs_byte(&tlvs, 0xFEU);
+	t5t_tlvs_raw(&tlvs, (uint8_t[]){0x03, 0x00}, 2U);
 	fx_load(&fx_t64, &tlvs);
 	zassert_equal(detect_checked(), 0);
-	zassert_equal(found.tlv, 244U);
-	zassert_true(log_reads(&tag) <= NFCS_T5T_READ_MAX_READS(63U));
+	zassert_equal(found.tlv, 250U);
+	zassert_equal(found.msg_len, 0U);
+	zassert_equal(blocks_b(found.area_end, found.blen), 63U);
+	zassert_equal(log_reads(&tag), 63U);
+	zassert_equal(log_reads(&tag), NFCS_T5T_READ_MAX_READS(63U), "the bound is not tight");
 }
 
 ZTEST_SUITE(t5t_detect, NULL, NULL, NULL, NULL, NULL);

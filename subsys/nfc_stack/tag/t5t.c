@@ -46,9 +46,8 @@ BUILD_ASSERT(NFCS_T5T_RX_MAX >= NFCS_T5T_ERR_RESP_LEN, "an error answer fits");
 
 /*
  * The working memory of one call besides struct nfcs_t5t_tag: the exchange
- * function and its context, the UID, the one struct nfcs_xfer, the command
- * and answer buffers, and for a write the first-pass content of the block
- * of t + 1 (nfcs_t5t_write_ndef(), pass b).
+ * function and its context, the UID, the one struct nfcs_xfer, and the
+ * command and answer buffers.
  */
 struct t5t_io {
 	nfcs_exchange_fn fn;
@@ -57,7 +56,6 @@ struct t5t_io {
 	struct nfcs_xfer xfer;
 	uint8_t cmd[NFCS_T5T_CMD_MAX];
 	uint8_t rx[NFCS_T5T_RX_MAX];
-	uint8_t first[NFCS_T5T_BLEN_MAX];
 };
 
 /* The write being carried out; see nfcs_t5t_write_ndef() in t5t.h. */
@@ -266,7 +264,7 @@ int nfcs_t5t_resp_check(enum nfcs_t5t_cmd cmd, int ret, const struct nfcs_xfer *
 }
 
 /* One exchange of io->cmd, @p tx_len bytes, into io->rx; the exchange's own code. */
-static int t5t_exchange(struct t5t_io *io, size_t tx_len, size_t rx_cap)
+static int io_round_trip(struct t5t_io *io, size_t tx_len, size_t rx_cap)
 {
 	int ret;
 
@@ -311,7 +309,7 @@ static int read_blocks(struct t5t_io *io, struct nfcs_t5t_tag *tag, uint32_t blo
 		return len;
 	}
 
-	ret = t5t_exchange(io, (size_t)len, rx_cap);
+	ret = io_round_trip(io, (size_t)len, rx_cap);
 	ret = nfcs_t5t_resp_check(NFCS_T5T_READ, ret, &io->xfer, data_len);
 	if (ret != 0) {
 		LOG_DBG("READ of %u blocks from %u: %d", count, block, ret);
@@ -378,7 +376,7 @@ static int tag_byte(struct t5t_io *io, struct nfcs_t5t_tag *tag, uint32_t addr, 
 }
 
 /* Steps 1 and 2 of nfcs_t5t_detect(): the CC, BLEN and E. */
-static int read_cc(struct t5t_io *io, struct nfcs_t5t_tag *tag)
+static int cc_fetch(struct t5t_io *io, struct nfcs_t5t_tag *tag)
 {
 	uint8_t cc[NFCS_T5T_CC_LEN_LONG];
 	size_t cc_len;
@@ -486,7 +484,7 @@ static int detect(struct t5t_io *io, struct nfcs_t5t_tag *tag)
 	tag->win_block = -1;
 	tag->win_blocks = 0U;
 
-	ret = read_cc(io, tag);
+	ret = cc_fetch(io, tag);
 	if (ret != 0) {
 		return ret;
 	}
@@ -581,9 +579,10 @@ int nfcs_t5t_read_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5
 		return ret;
 	}
 
+	/* A length below 04h is an empty NDEF message, not read. T5T Req 41 symbols 3 to 5. */
 	n = tag.msg_len;
-	if (n == 0U) {
-		LOG_DBG("read: the NDEF Message TLV is empty");
+	if (n < NFCS_T5T_MSG_LEN_MIN) {
+		LOG_DBG("read: length %u, an empty NDEF message", n);
 		return -ENOENT;
 	}
 
@@ -656,7 +655,7 @@ static int write_block(struct t5t_io *io, const struct nfcs_t5t_tag *tag, uint32
 		return len;
 	}
 
-	ret = t5t_exchange(io, (size_t)len, NFCS_T5T_ERR_RESP_LEN);
+	ret = io_round_trip(io, (size_t)len, NFCS_T5T_ERR_RESP_LEN);
 	ret = nfcs_t5t_resp_check(NFCS_T5T_WRITE, ret, &io->xfer, 0U);
 	if (ret != 0) {
 		LOG_DBG("WRITE of block %u: %d", blk, ret);
@@ -670,10 +669,10 @@ static int write_block(struct t5t_io *io, const struct nfcs_t5t_tag *tag, uint32
  * pass does not set is taken from the window, which a READ fills only when
  * the block has such a byte. The pass writes each block once in ascending
  * order, so no byte is taken from a block already written. The content of
- * the block of t + 1 is kept in io->first for the final pass.
+ * the block of t + 1 is kept in @p first for the final pass.
  */
 static int write_first_pass_block(struct t5t_io *io, struct nfcs_t5t_tag *tag,
-				  const struct t5t_plan *plan, uint32_t blk)
+				  const struct t5t_plan *plan, uint32_t blk, uint8_t *first)
 {
 	uint8_t data[NFCS_T5T_BLEN_MAX];
 	uint32_t base = blk * tag->blen;
@@ -690,7 +689,7 @@ static int write_first_pass_block(struct t5t_io *io, struct nfcs_t5t_tag *tag,
 	}
 
 	if (blk == (plan->t + 1U) / tag->blen) {
-		memcpy(io->first, data, tag->blen);
+		memcpy(first, data, tag->blen);
 	}
 
 	return write_block(io, tag, blk, data);
@@ -702,6 +701,7 @@ int nfcs_t5t_write_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T
 	struct t5t_io io = {.fn = fn, .ctx = ctx, .uid = uid};
 	struct nfcs_t5t_tag tag;
 	struct t5t_plan plan;
+	uint8_t first[NFCS_T5T_BLEN_MAX];
 	uint32_t room;
 	uint32_t o;
 	uint32_t lo;
@@ -770,15 +770,15 @@ int nfcs_t5t_write_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T
 	lo = (plan.t + 1U) / tag.blen;
 	hi = (plan.term ? (plan.e + 1U) : plan.e) / tag.blen;
 	for (uint32_t blk = lo; blk <= hi; blk++) {
-		ret = write_first_pass_block(&io, &tag, &plan, blk);
+		ret = write_first_pass_block(&io, &tag, &plan, blk, first);
 		if (ret != 0) {
 			return ret;
 		}
 	}
 
 	/* Final pass: the length, one WRITE of the block of t + 1. T5T Req 42 symbol 6. */
-	io.first[(plan.t + 1U) - lo * tag.blen] =
+	first[(plan.t + 1U) - lo * tag.blen] =
 		(plan.lf == 1U) ? (uint8_t)plan.len : NFCS_T5T_LEN_3BYTE;
 
-	return write_block(&io, &tag, lo, io.first);
+	return write_block(&io, &tag, lo, first);
 }

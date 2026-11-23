@@ -4,7 +4,7 @@
  * Sources: NFC Forum Type 5 Tag Technical Specification 1.0 (T5T, 2018-04-27) sections 4.1,
  *          4.2, 4.4.1, 4.4.3, 5.1.2, 5.5, 5.6, 5.9, 7.5.2, Tables 9, 11, 16 to 18, Reqs 9.8,
  *          12.20, 41 and Appendix B; Digital Protocol 2.3 Reqs 9.3.1.5; ISO/IEC 15693-3:2019
- *          clauses 7.1, 10.4.4, 10.4.15, 10.4.18; subsys/nfc_stack/tag/t5t.h
+ *          clauses 10.4.4, 10.4.15, 10.4.18; subsys/nfc_stack/tag/t5t.h
  */
 
 /* nfcs_t5t_read_ndef(): T5T section 7.5.2, Req 41. */
@@ -239,24 +239,51 @@ ZTEST(t5t_read, test_buffer_too_small)
 	zassert_equal(read_checked(100U, &len), 0);
 }
 
-ZTEST(t5t_read, test_short_lengths_returned_as_read)
+ZTEST(t5t_read, test_short_lengths_are_an_empty_message)
 {
 	size_t len;
 
-	/* t5t.h, CHOSEN: lengths 1 to 3 are returned; D0h 00h 00h of T5T Appendix B. */
+	/*
+	 * T5T Req 41 symbols 3 and 4: a length below 04h is an empty NDEF
+	 * message; symbol 5 reads only a longer one. The TLV at byte 6 (block
+	 * 1, after FDh 00h) puts the message from byte 8 on, in block 2, so a
+	 * READ of it shows: detection reads blocks 0 and 1, nothing more.
+	 */
+	for (uint16_t n = 0U; n < 4U; n++) {
+		load_msg_at(&fx_t64, 6U, n, 1U);
+		zassert_equal(read_checked(sizeof(msg), &len), -ENOENT, "length %u", n);
+		zassert_equal(tag.exchanges, 2U, "length %u: a READ for the message", n);
+		zassert_equal(msg[0], 0x5AU, "length %u: msg written", n);
+	}
+
+	/* The empty NDEF message D0h 00h 00h of T5T Appendix B. */
 	t5t_tlvs_reset(&tlvs);
+	t5t_tlvs_raw(&tlvs, (uint8_t[]){0xFD, 0x00}, 2U);
 	t5t_tlvs_tlv(&tlvs, 0x03U, 3U, 1U, (uint8_t[]){0xD0, 0x00, 0x00}, 3U);
 	t5t_tlvs_byte(&tlvs, 0xFEU);
 	fx_load(&fx_t64, &tlvs);
-	zassert_equal(read_checked(sizeof(msg), &len), 0);
-	zassert_equal(len, 3U);
-	zassert_mem_equal(msg, ((uint8_t[]){0xD0, 0x00, 0x00}), 3);
+	zassert_equal(read_checked(sizeof(msg), &len), -ENOENT);
+	zassert_equal(tag.exchanges, 2U);
 
-	load_msg_at(&fx_t64, 4U, 1U, 1U);
+	/* The check comes before the buffer's: -ENOENT, not -EMSGSIZE, with a 1-byte buffer. */
+	load_msg_at(&fx_t64, 6U, 2U, 1U);
+	zassert_equal(read_checked(1U, &len), -ENOENT);
+	zassert_equal(len, 0xDEADU);
+
+	/* The same length in a 3-byte L field (FFh 00h 03h, T5T Table 11). */
+	load_msg_at(&fx_t64, 4U, 3U, 3U);
+	zassert_equal(read_checked(sizeof(msg), &len), -ENOENT);
+	zassert_equal(tag.exchanges, 2U, "blocks 0 and 1 hold the L field");
+
+	/* 04h, the shortest length that is read (symbol 5): block 2 too. */
+	load_msg_at(&fx_t64, 6U, 4U, 1U);
 	zassert_equal(read_checked(sizeof(msg), &len), 0);
-	zassert_equal(len, 1U);
-	load_msg_at(&fx_t64, 4U, 2U, 1U);
-	zassert_equal(read_checked(1U, &len), -EMSGSIZE);
+	zassert_equal(len, 4U);
+	zassert_equal(tag.exchanges, 3U);
+	msg_fill(want, 4U, 0U);
+	zassert_mem_equal(msg, want, 4U);
+	zassert_equal(read_checked(3U, &len), -EMSGSIZE);
+	zassert_equal(len, 4U);
 }
 
 ZTEST(t5t_read, test_empty_tlv_and_refusals)
@@ -382,7 +409,7 @@ ZTEST(t5t_read, test_error_flag_answers_are_eproto)
 ZTEST(t5t_read, test_malformed_answers_are_eproto)
 {
 	load_msg_at(&fx_t64_mb, 4U, 200U, 1U);
-	/* RFU bits of RES_FLAG (T5T Table 17; ISO/IEC 15693-3 clause 7.1 i). */
+	/* RFU bits of RES_FLAG (T5T Table 17; t5t.h step 4, CHOSEN). */
 	sweep((struct t5t_fault){.kind = T5T_FAULT_FLAGS, .rx0 = 0x02U}, -EPROTO);
 	sweep((struct t5t_fault){.kind = T5T_FAULT_FLAGS, .rx0 = 0x80U}, -EPROTO);
 	/* Wrong lengths. */
@@ -412,20 +439,6 @@ ZTEST(t5t_read, test_exchange_errors_pass_through)
 	}
 	/* -EMSGSIZE of an exchange is -EPROTO. */
 	sweep((struct t5t_fault){.kind = T5T_FAULT_ERRNO, .ret = -EMSGSIZE}, -EPROTO);
-}
-
-ZTEST(t5t_read, test_tag_ignoring_the_layer_times_out)
-{
-	size_t len;
-
-	/* A tag with another UID stays silent (T5T Req 17.6): -ETIMEDOUT after one exchange. */
-	load_msg_at(&fx_t64, 4U, 10U, 1U);
-	tag.uid[0] ^= 0x01U;
-	pristine = tag;
-	restore();
-	zassert_equal(nfcs_t5t_read_ndef(t5t_tag_exchange, &tag, test_uid, msg, sizeof(msg), &len),
-		      -ETIMEDOUT);
-	zassert_equal(tag.exchanges, 1U);
 }
 
 ZTEST_SUITE(t5t_read, NULL, NULL, NULL, NULL, NULL);

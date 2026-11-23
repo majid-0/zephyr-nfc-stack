@@ -305,7 +305,7 @@ ZTEST(t5t_model, test_addressing_modes)
 	/* AMS and SMS together: ignored (T5T Req 17.12). */
 	n = req(tx, 0x32U, 0x20U, (uint8_t[]){0U}, 1U);
 	zassert_equal(send(&m, tx, n, 5U, &x), -ETIMEDOUT);
-	/* RFU bit b7, Inventory, Protocol Extension: disregarded (ISO/IEC 15693-3 clause 7.1 i). */
+	/* RFU bit b7, Inventory, Protocol Extension: ignored (T5T Req 18.4; assumption 2). */
 	n = req(tx, 0xA2U, 0x20U, (uint8_t[]){0U}, 1U);
 	zassert_equal(send(&m, tx, n, 5U, &x), -ETIMEDOUT);
 	n = req(tx, 0x26U, 0x20U, (uint8_t[]){0U}, 1U);
