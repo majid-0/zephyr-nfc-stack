@@ -26,8 +26,10 @@ config NFC_STACK_ST25R3916_EMUL
 	bool "ST25R3916 and ST25R3916B emulator"
 	default y
 	depends on EMUL
+	select CRC
 	help
 	  Emulated chip on the SPI emulator bus, for tests on the emulated buses.
+	  Its NFC-B, NFC-F and NFC-V cards use Zephyr's CRC routines.
 
 module = NFC_STACK_ST25R3916
 module-str = st25r3916

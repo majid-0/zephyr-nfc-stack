@@ -343,8 +343,8 @@ enum nfcs_bitrate {
 /**
  * NFC-V Isolated EoF Frame: an EoF alone, no data, as for the next time slot
  * of an INVENTORY_REQ (Digital 2.3 section 9.3.2). @c tx and @c tx_bits are
- * not read. No radio in this tree sends it yet: nfcs_rf_transceive()
- * returns @c -ENOTSUP for a frame with it.
+ * not read. Carried at @ref NFCS_TIER_RF for poll NFC-V; at
+ * @ref NFCS_TIER_FRAME alone nfcs_rf_transceive() returns @c -ENOTSUP.
  */
 #define NFCS_RF_ISOLATED_EOF  BIT(7)
 /**
@@ -492,8 +492,10 @@ struct nfcs_rf_frame {
 	/**
 	 * Out: index of the first collided bit, counted as the bits at
 	 * @c rx are (bit 0 of rx[0] is 0). Valid only with
-	 * @ref NFCS_RF_SDD_FRAME, @ref NFCS_RF_RX_COLLISION and
-	 * @ref NFCS_RF_FEAT_COLLISION_POS; then the bits before it are valid
+	 * @ref NFCS_RF_RX_COLLISION and @ref NFCS_RF_FEAT_COLLISION_POS, and
+	 * with @ref NFCS_RF_SDD_FRAME or in NFC-V, where a collision is a
+	 * Manchester bit loaded or unloaded in both halves (Digital 2.3
+	 * section 9.1.2; Activity 2.3 section 9.3.7); then the bits before it are valid
 	 * and the bits from it on are undefined. A collision in the parity
 	 * bit after data byte i is reported at 8 x (i + 1), the first data
 	 * bit after it (chosen). In the answer to an SDD frame that splits a

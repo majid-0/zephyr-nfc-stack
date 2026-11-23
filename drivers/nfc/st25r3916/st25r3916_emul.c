@@ -34,6 +34,9 @@
  * data are accepted with the effects listed below. Other valid direct
  * commands are only logged.
  *
+ * NFC-B, NFC-F and NFC-V readers: the cards of st25r3916_emul_bfv.h answer
+ * in ISO14443B, FeliCa and Sub-carrier stream mode (st25r3916_emul_bfv.c).
+ *
  * Not modelled: other technologies and bit rates, target mode, the analog
  * side (levels, AGC, squelch, RSSI), the FIFO water level, the external field
  * detector and the NFC field on commands, the General purpose and PPON2
@@ -380,6 +383,7 @@
 #include <nfc_stack/compat.h>
 
 #include "st25r3916_emul.h"
+#include "st25r3916_emul_bfv.h"
 #include "st25r3916_emul_regs.h"
 #include "st25r3916_reg.h"
 
@@ -1156,6 +1160,7 @@ static void field_sync(struct st25r3916_emul_data *data)
 	for (size_t i = 0; i < data->listener_count; i++) {
 		data->listeners[i].field(data->listeners[i].ctx, on);
 	}
+	st25r3916_emul_bfv_field(data->target, on);
 }
 
 /* The frame of a transmit command as it goes on air; returns its data bits. */
@@ -1544,6 +1549,25 @@ static void air_listen(struct st25r3916_emul_data *data, const struct st25r3916_
 	data->answer_valid = true;
 }
 
+/* A frame in a B, F or V reader mode goes to the cards of st25r3916_emul_bfv.h. */
+static void air_bfv(struct st25r3916_emul_data *data, const struct st25r3916_emul_rf_frame *rec)
+{
+	struct st25r3916_emul_bfv_answer out = {.data = data->answer.data};
+	size_t bits = (size_t)rec->ntx * 8U + rec->last_bits;
+
+	if (!st25r3916_emul_bfv_frame(data->target, data->regs[0], rec->cmd, rec->bytes, bits,
+				      &out)) {
+		return;
+	}
+	data->answer.delay_fc = out.delay_fc;
+	data->answer.air_fc = out.air_fc;
+	data->answer.len = out.len;
+	data->answer.last_bits = out.last_bits;
+	data->answer.flags = out.flags;
+	data->answer.collision_display = 0;
+	data->answer_valid = true;
+}
+
 /*
  * Ends the frame in progress at once, with no further interrupt. With
  * @p keep_emv_nrt a No-response timer started in EMV mode keeps running, as
@@ -1816,7 +1840,7 @@ static const char *rf_check_mode(const struct st25r3916_emul_data *data, uint8_t
 		if (cmd == ST25R3916_CMD_TRANSMIT_REQA || cmd == ST25R3916_CMD_TRANSMIT_WUPA) {
 			return "Transmit REQA or WUPA outside ISO14443A mode";
 		}
-		return "transmit command in an initiator mode other than ISO14443A is not modelled";
+		return st25r3916_emul_bfv_mode_check(data->regs[0]);
 	}
 	if (data->regs[0][ST25R3916_REG_BIT_RATE_DEFINITION] !=
 	    (FIELD_PREP(ST25R3916_FIELD_TX_RATE, ST25R3916_RATE_FC_128) |
@@ -1958,6 +1982,10 @@ static void rf_transmit(struct st25r3916_emul_data *data, struct emul_frame_stat
 		data->answer.raw = rec->no_rx_par;
 		data->answer_head = (data->answer_head + 1) % ST25R3916_EMUL_ANSWER_QUEUE_DEPTH;
 		data->answer_count--;
+	} else if (data->field && fifo_cmd &&
+		   FIELD_GET(ST25R3916_FIELD_OM, regs[ST25R3916_REG_MODE_DEFINITION]) !=
+			   ST25R3916_OM_ISO14443A) {
+		air_bfv(data, rec);
 	} else if (data->field && data->listener_count > 0) {
 		air_listen(data, rec);
 	}
@@ -2820,6 +2848,7 @@ void st25r3916_emul_reset(const struct emul *target)
 	pin_update(cfg, data);
 
 	k_spin_unlock(&data->lock, key);
+	st25r3916_emul_bfv_reset(target);
 }
 
 /* Splits a register identifier into space and address; false if it is not one. */

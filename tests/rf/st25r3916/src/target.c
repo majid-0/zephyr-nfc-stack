@@ -29,6 +29,13 @@
  * late it starts, as a reader does whose card has begun a long answer, and
  * the frame ends with that answer, at the driver's own bound, or by an abort.
  *
+ * For NFC-B, NFC-F and NFC-V the far end is two cards of each technology
+ * (st25r3916_emul_bfv.h) that play the same queue: the answer's Data, the
+ * card adding the EoD (a wrong one for RF_CONF_ANS_CRC_BAD); a collision is
+ * the second card answering at once with the bit at coll_bit flipped. What
+ * such a frame looked like on air is taken from the card's side, so that a
+ * case sees the Data as rf.h counts it (NFC-F LEN first, NFC-V decoded).
+ *
  * The hooks the chip cannot give stay NULL, and the cases that need them are
  * skipped: listen steps and identities (no listen), external_field (the chip layer does no RF
  * collision avoidance), advance_us, hold and unhold. fail_next makes the next SPI transfer fail
@@ -50,6 +57,7 @@
 
 #include "rf_conf.h"
 #include "st25r3916_emul.h"
+#include "st25r3916_emul_bfv.h"
 #include "st25r3916_reg.h"
 #include "target.h"
 
@@ -102,6 +110,15 @@ static struct {
 	uint32_t violations_base;
 	uint8_t sent_tx[ST25R3916_FIFO_SIZE];
 	uint8_t sent_par[ST25R3916_FIFO_SIZE / 8];
+	/* The last frames the B, F and V cards received, newest at bfv_head - 1. */
+	struct {
+		uint8_t data[ANSWER_MAX];
+		size_t len;
+		bool eod_ok;
+		bool eof_only;
+	} bfv_log[QUEUE_LEN];
+	size_t bfv_head;
+	size_t bfv_count;
 } far;
 
 static uint16_t crc_a(const uint8_t *data, size_t len)
@@ -285,6 +302,55 @@ static void card_field(void *ctx, bool on)
 	ARG_UNUSED(on);
 }
 
+/* A card of NFC-B, NFC-F or NFC-V: card 0 takes the queue entry, card 1 joins a collision. */
+static bool bfv_card_frame(void *ctx, const struct st25r3916_emul_card_rx *rx,
+			   struct st25r3916_emul_card_tx *tx)
+{
+	uintptr_t card = (uintptr_t)ctx & 1U;
+	struct queued *c = &far.cur;
+
+	if (card == 0U) {
+		size_t at = far.bfv_head % QUEUE_LEN;
+
+		far.bfv_log[at].len = MIN(rx->len, (size_t)ANSWER_MAX);
+		if (rx->data != NULL) {
+			memcpy(far.bfv_log[at].data, rx->data, far.bfv_log[at].len);
+		}
+		far.bfv_log[at].eod_ok = rx->eod_ok;
+		far.bfv_log[at].eof_only = rx->eof_only;
+		far.bfv_head++;
+		far.bfv_count = MIN(far.bfv_count + 1U, (size_t)QUEUE_LEN);
+
+		far.cur_valid = far.count > 0U;
+		if (far.cur_valid) {
+			far.cur = far.q[far.head];
+			far.head = (far.head + 1U) % QUEUE_LEN;
+			far.count--;
+		}
+	}
+	if (!far.cur_valid || c->kind == RF_CONF_ANS_NONE || c->kind == RF_CONF_ANS_HOLD ||
+	    (c->bits < 8U)) {
+		return false;
+	}
+	if (card != 0U && c->kind != RF_CONF_ANS_COLLISION) {
+		return false;
+	}
+	tx->len = c->bits / 8U;
+	memcpy(tx->data, c->data, tx->len);
+	if (card != 0U) {
+		tx->data[c->coll_bit / 8U] ^= (uint8_t)BIT(c->coll_bit % 8U);
+	}
+	tx->bad_eod = c->kind == RF_CONF_ANS_CRC_BAD;
+	/* NFC-B and NFC-F as soon as an NFC-A card; NFC-V at the cards' default. */
+	tx->delay_fc = ((uintptr_t)ctx < 4U) ? FDT_LISTEN_FC : 0U;
+	if (c->kind == RF_CONF_ANS_LATE) {
+		tx->delay_fc = LATE_FC;
+	} else if (c->delay_ms > 0U) {
+		tx->delay_fc += c->delay_ms * FC_PER_MS;
+	}
+	return true;
+}
+
 static void peer_reset(void)
 {
 	st25r3916_emul_listeners_clear(target_emul);
@@ -297,6 +363,18 @@ static void peer_reset(void)
 			.field = card_field, .frame = card_frame, .ctx = (void *)i};
 
 		(void)st25r3916_emul_listener_add(target_emul, &l);
+	}
+	st25r3916_emul_cards_clear(target_emul);
+	for (uintptr_t t = 0U; t < 3U; t++) {
+		for (uintptr_t i = 0U; i < 2U; i++) {
+			const struct st25r3916_emul_card c = {
+				.tech = (enum st25r3916_emul_card_tech)t,
+				.frame = bfv_card_frame,
+				.ctx = (void *)(2U * t + i),
+			};
+
+			(void)st25r3916_emul_card_add(target_emul, &c);
+		}
 	}
 	far.rf_base = st25r3916_emul_rf_frame_count(target_emul);
 	far.spi_base = st25r3916_emul_frame_count(target_emul);
@@ -339,6 +417,17 @@ static size_t peer_sent_count(void)
 	return st25r3916_emul_rf_frame_count(target_emul) - far.rf_base;
 }
 
+/* The chip is in a B, F or V reader mode (Mode definition om, DS12484 Table 23). */
+static bool mode_is_bfv(void)
+{
+	uint8_t mode = 0U;
+
+	(void)st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION, &mode);
+	unsigned int om = FIELD_GET(ST25R3916_FIELD_OM, mode);
+
+	return (om == 2U) || (om == 3U) || (om == 14U);
+}
+
 static bool peer_sent(size_t i, struct rf_conf_sent *out)
 {
 	struct st25r3916_emul_rf_frame rec;
@@ -348,6 +437,20 @@ static bool peer_sent(size_t i, struct rf_conf_sent *out)
 		return false;
 	}
 	*out = (struct rf_conf_sent){.tx = far.sent_tx};
+	if (mode_is_bfv()) {
+		size_t at;
+
+		if (i >= far.bfv_count) {
+			return false;
+		}
+		at = (far.bfv_head - 1U - i) % QUEUE_LEN;
+		memcpy(far.sent_tx, far.bfv_log[at].data, far.bfv_log[at].len);
+		out->tx_bits = far.bfv_log[at].len * 8U;
+		out->flags = (far.bfv_log[at].eod_ok ? NFCS_RF_TX_CRC : 0U) |
+			     (far.bfv_log[at].eof_only ? NFCS_RF_ISOLATED_EOF : 0U) |
+			     (rec.crc_check ? NFCS_RF_RX_CRC : 0U);
+		return true;
+	}
 	if (rec.cmd == ST25R3916_CMD_TRANSMIT_REQA || rec.cmd == ST25R3916_CMD_TRANSMIT_WUPA) {
 		far.sent_tx[0] = (rec.cmd == ST25R3916_CMD_TRANSMIT_REQA) ? SENS_REQ : ALL_REQ;
 		out->tx_bits = 7U;

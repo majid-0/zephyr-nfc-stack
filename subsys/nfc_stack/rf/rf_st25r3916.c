@@ -15,13 +15,24 @@
  * chip layer's own calls (<nfc_stack/drivers/st25r3916.h>). This is the only
  * file of the radio layer that knows the chip.
  *
- * What it advertises: the RF tier for poll NFC-A and nothing else, collision
- * positions after an SDD frame, caller parity in poll, direct claim,
- * low-power card detection (the chip's Wake-up mode, st25r3916_wake_up_wait():
- * amplitude and phase measurement every 100 ms against an auto-averaged
- * reference). No listen (and so no caller parity in listen, which the chip
- * has in reader modes only: DS12484 section 4.5.6 Table 27, DS13541 section
- * 4.5.6 Table 28, footnote 1), no session handle.
+ * What it advertises: the RF tier for poll NFC-A, and for poll NFC-B
+ * (106 kbit/s), NFC-F (212 and 424 kbit/s) and NFC-V through the chip
+ * layer's st25r3916_poll_setup() and st25r3916_poll_transceive();
+ * collision positions after an SDD frame and in an NFC-V answer; caller
+ * parity in poll NFC-A; direct claim; low-power card detection (the chip's
+ * Wake-up mode, st25r3916_wake_up_wait(): amplitude and phase measurement
+ * every 100 ms against an auto-averaged reference). No listen (and so no
+ * caller parity in listen, which the chip has in reader modes only: DS12484
+ * section 4.5.6 Table 27, DS13541 section 4.5.6 Table 28, footnote 1), no
+ * session handle.
+ *
+ * NFC-B, NFC-F, NFC-V: the frame goes to the chip layer as it is, the CRC
+ * flags becoming its EoD flags (for NFC-F tx starts with LEN, as rf.h has
+ * it, sent as given with CRC_F made by the chip layer); NFCS_RF_ISOLATED_EOF
+ * is the chip layer's Isolated EoF Frame; NFCS_RF_SPECIAL_FRAME is not
+ * carried. The wait is fwt_fc as given. NFC-V runs on the chip's stream
+ * mode, which has not been run on a chip (the chip layer's header says what
+ * that rests on).
  *
  * Mapping of struct nfcs_rf_frame onto struct st25r3916_nfca_frame:
  * - NFCS_RF_SHORT_FRAME: only the 7-bit SENS_REQ (26h) and ALL_REQ (52h) of
@@ -189,7 +200,7 @@ struct rf_st_config {
 struct rf_st_data {
 	/* A runtime PM reference is held. */
 	bool pm_held;
-	/* Poll NFC-A is set up: set_mode succeeded since the last claim, reset or failure. */
+	/* A poll mode is set up: set_mode succeeded since the last claim, reset or failure. */
 	bool mode_set;
 	/*
 	 * The field may be on: set by every field-on and by a field-off that
@@ -200,6 +211,8 @@ struct rf_st_data {
 	 * around each poll sends the chip no more than the poll itself needs.
 	 */
 	bool field_maybe_on;
+	/* The technology of that mode. */
+	enum nfcs_tech tech;
 };
 
 static const struct device *chip_of(const struct nfcs_rf *rf)
@@ -328,18 +341,29 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 	const struct device *chip = chip_of(rf);
 	int ret;
 
-	/* The table admits poll NFC-A at 106 kbit/s both ways only. */
+	enum st25r3916_poll_tech poll = ST25R3916_POLL_B;
+
+	/* The table admits poll only, and the rates of each technology. */
 	ARG_UNUSED(role);
-	ARG_UNUSED(tech);
-	ARG_UNUSED(tx_rate);
-	ARG_UNUSED(rx_rate);
+
+	/* NFC-F: the chip layer sets both directions alike. */
+	if ((tech == NFCS_TECH_F) && (tx_rate != rx_rate)) {
+		LOG_DBG("set_mode: NFC-F at two rates");
+		return -ENOTSUP;
+	}
+	if (tech == NFCS_TECH_F) {
+		poll = (tx_rate == NFCS_BITRATE_212) ? ST25R3916_POLL_F212 : ST25R3916_POLL_F424;
+	} else if (tech == NFCS_TECH_V) {
+		poll = ST25R3916_POLL_V;
+	}
 
 	/*
-	 * The one mode there is. Set again, it leaves the field as it is (the
-	 * chip layer's set-up does not touch the field); with no mode set
-	 * before, the field goes off first (rf_provider.h).
+	 * Set again with the same technology, the mode leaves the field as it
+	 * is (the chip layer's set-up does not touch the field); with no mode
+	 * set before, or another technology, the field goes off first
+	 * (rf_provider.h).
 	 */
-	if (!data_of(rf)->mode_set) {
+	if (!data_of(rf)->mode_set || (data_of(rf)->tech != tech)) {
 		ret = field_off(rf);
 		if (ret != 0) {
 			LOG_DBG("set_mode: field off %d", ret);
@@ -347,14 +371,15 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 		}
 	}
 	data_of(rf)->mode_set = false;
-	ret = st25r3916_nfca_setup(chip);
+	ret = (tech == NFCS_TECH_A) ? st25r3916_nfca_setup(chip) : st25r3916_poll_setup(chip, poll);
 	if (ret != 0) {
 		LOG_DBG("set_mode: setup %d", ret);
 		return -EIO;
 	}
 	data_of(rf)->mode_set = true;
+	data_of(rf)->tech = tech;
 	st25r3916_abort_clear(chip, rf->data);
-	LOG_DBG("set_mode: poll NFC-A 106 kbit/s");
+	LOG_DBG("set_mode: poll, technology %d", (int)tech);
 	return 0;
 }
 
@@ -545,6 +570,63 @@ static int crc_strip(struct nfcs_rf_frame *frame, size_t *len)
 	return 0;
 }
 
+/* A frame of NFC-B, NFC-F or NFC-V, through the chip layer's poll frames. */
+static int rf_st_transceive_bfv(const struct nfcs_rf *rf, struct nfcs_rf_frame *frame)
+{
+	bool no_rx = (frame->flags & NFCS_RF_NO_RX) != 0U;
+	struct st25r3916_poll_frame f = {
+		.tx = frame->tx,
+		.tx_len = frame->tx_bits / 8U,
+		.no_response_fc = no_rx ? RF_ST_NO_RX_WAIT_FC : frame->fwt_fc,
+		.rx = frame->rx,
+		.rx_cap = frame->rx_cap,
+	};
+	int ret;
+
+	if ((frame->flags & NFCS_RF_SPECIAL_FRAME) != 0U) {
+		LOG_DBG("transceive: no Special Frame");
+		return -ENOTSUP;
+	}
+	if ((frame->flags & NFCS_RF_ISOLATED_EOF) != 0U) {
+		f.flags |= ST25R3916_POLL_V_EOF_ONLY;
+		f.tx = NULL;
+		f.tx_len = 0U;
+	}
+	if ((frame->flags & NFCS_RF_TX_CRC) != 0U) {
+		f.flags |= ST25R3916_POLL_TX_CRC;
+	}
+	if (no_rx) {
+		f.flags |= ST25R3916_POLL_NO_RX;
+	} else if ((frame->flags & NFCS_RF_RX_CRC) != 0U) {
+		f.flags |= ST25R3916_POLL_RX_CRC;
+	}
+
+	ret = st25r3916_poll_transceive(chip_of(rf), &f);
+	switch (ret) {
+	case 0:
+		frame->rx_bits = f.rx_len * 8U;
+		return 0;
+	case -EBADMSG:
+		frame->rx_status = status_of(f.damage);
+		if (((f.damage & ST25R3916_NFCA_DAMAGE_COLLISION) != 0U) &&
+		    (data_of(rf)->tech == NFCS_TECH_V)) {
+			frame->coll_bit = f.coll_bit;
+		}
+		LOG_DBG("transceive: damaged answer, damage 0x%02x", f.damage);
+		return ret;
+	case -EINVAL:
+	case -ETIMEDOUT:
+	case -EMSGSIZE:
+	case -ECANCELED:
+	case -EIO:
+		LOG_DBG("transceive: %d", ret);
+		return ret;
+	default:
+		LOG_ERR("transceive: chip layer %d", ret);
+		return -EIO;
+	}
+}
+
 static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *frame)
 {
 	const struct device *chip = chip_of(rf);
@@ -554,6 +636,10 @@ static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *fram
 	uint8_t scratch_par[1];
 	size_t len;
 	int ret;
+
+	if (data_of(rf)->tech != NFCS_TECH_A) {
+		return rf_st_transceive_bfv(rf, frame);
+	}
 
 	ret = frame_map(frame, &f, scratch, scratch_par);
 	if (ret != 0) {
@@ -707,14 +793,31 @@ static const struct nfcs_rf_api rf_st_api = {
 	.abort = rf_st_abort,
 };
 
+/*
+ * Largest frames: NFC-B as NFC-A; NFC-F 255 bytes, the largest LEN (Digital
+ * 2.3 Req 8.4.1.3), LEN counted; NFC-V the chip layer's limit less the EoD.
+ */
+#define RF_ST_MAX_FRAME_F 255U
+#define RF_ST_MAX_FRAME_V (ST25R3916_POLL_V_FRAME_MAX - RF_ST_CRC_LEN)
+
 static const struct nfcs_rf_caps rf_st_caps = {
-	.tiers = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = NFCS_TIER_RF}},
+	.tiers = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = NFCS_TIER_RF,
+					 [NFCS_TECH_B] = NFCS_TIER_RF,
+					 [NFCS_TECH_F] = NFCS_TIER_RF,
+					 [NFCS_TECH_V] = NFCS_TIER_RF}},
 	.features = BIT(NFCS_RF_FEAT_DIRECT_CLAIM) | BIT(NFCS_RF_FEAT_COLLISION_POS) |
 		    BIT(NFCS_RF_FEAT_POLL_CALLER_PARITY) | BIT(NFCS_RF_FEAT_LPCD),
-	.max_frame = {[NFCS_TECH_A] = RF_ST_MAX_FRAME},
+	.max_frame = {[NFCS_TECH_A] = RF_ST_MAX_FRAME,
+		      [NFCS_TECH_B] = RF_ST_MAX_FRAME,
+		      [NFCS_TECH_F] = RF_ST_MAX_FRAME_F,
+		      [NFCS_TECH_V] = RF_ST_MAX_FRAME_V},
 	.transport_ms = RF_ST_TRANSPORT_MS,
 	.fwt_fc_max = ST25R3916_NFCA_NO_RESPONSE_FC_MAX,
-	.bitrates = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106)}},
+	.bitrates = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106),
+					    [NFCS_TECH_B] = BIT(NFCS_BITRATE_106),
+					    [NFCS_TECH_F] =
+						    BIT(NFCS_BITRATE_212) | BIT(NFCS_BITRATE_424),
+					    [NFCS_TECH_V] = BIT(NFCS_BITRATE_V_26)}},
 	.max_frame_caller_parity = {[NFCS_TECH_A] = ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES},
 };
 

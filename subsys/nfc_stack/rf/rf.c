@@ -942,7 +942,7 @@ static int check_frame_mode(const struct nfcs_rf *rf, const struct nfcs_rf_frame
 		LOG_DBG("transceive: caller parity not carried in this mode");
 		return -ENOTSUP;
 	}
-	if ((kind & v_only) != 0U) {
+	if (kind == NFCS_RF_SPECIAL_FRAME) {
 		LOG_DBG("transceive: NFC-V option 0x%08x not carried", kind);
 		return -ENOTSUP;
 	}

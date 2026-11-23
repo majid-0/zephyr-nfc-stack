@@ -36,6 +36,7 @@
 #include "nfca_card_emul.h"
 #include "rf_provider.h"
 #include "st25r3916_emul.h"
+#include "st25r3916_emul_bfv.h"
 #include "st25r3916_reg.h"
 #include "target.h"
 
@@ -173,9 +174,8 @@ ZTEST(rf_st25r3916, test_capabilities)
 {
 	zassert_ok(nfcs_rf_provider_check(rf));
 	zassert_ok(nfcs_rf_provider_check(rf2));
-	zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A), NFCS_TIER_RF);
-	for (int t = NFCS_TECH_B; t < NFCS_TECH_COUNT; t++) {
-		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, t), 0U, "tech %d", t);
+	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
+		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, t), NFCS_TIER_RF, "tech %d", t);
 	}
 	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
 		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, t), 0U, "tech %d", t);
@@ -192,10 +192,19 @@ ZTEST(rf_st25r3916, test_capabilities)
 		}
 	}
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A), DOC_MAX_FRAME);
-	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_B), 0U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_B), DOC_MAX_FRAME);
+	/* NFC-F: the largest LEN, 255 (Digital 2.3 Req 8.4.1.3); NFC-V: 127 less CRC_V. */
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_F), 255U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_V), 125U);
 	/* 455 bytes of 9 bits in the 512-byte FIFO (DS12484 and DS13541 section 4.3.1). */
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY, NFCS_TECH_A), 455U);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY, NFCS_TECH_B), 0U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, NFCS_TECH_B),
+		      BIT(NFCS_BITRATE_106));
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, NFCS_TECH_F),
+		      BIT(NFCS_BITRATE_212) | BIT(NFCS_BITRATE_424));
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, NFCS_TECH_V),
+		      BIT(NFCS_BITRATE_V_26));
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_A), DOC_FWT_MAX);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, NFCS_TECH_A),
 		      BIT(NFCS_BITRATE_106));
@@ -592,4 +601,82 @@ ZTEST(rf_st25r3916, test_abort_ends_a_long_wait_on_a_working_chip)
 	zassert_false(st25r3916_emul_rf_busy(target_emul));
 	zassert_true(st25r3916_emul_field_is_on(target_emul));
 	zassert_ok(nfcs_rf_reset(rf));
+}
+
+/* A V tag model for the cases below: answers INVENTORY_RES with the UID in @p ctx. */
+static bool v_tag_frame(void *ctx, const struct st25r3916_emul_card_rx *rx,
+			struct st25r3916_emul_card_tx *tx)
+{
+	const uint8_t *uid = ctx;
+
+	if ((rx->data == NULL) || !rx->eod_ok || (rx->len < 3U) || (rx->data[1] != 0x01U)) {
+		return false;
+	}
+	tx->data[0] = 0x00U;
+	tx->data[1] = 0x00U;
+	memcpy(&tx->data[2], uid, 8U);
+	tx->len = 10U;
+	return true;
+}
+
+/*
+ * NFC-V through the provider: INVENTORY_REQ (Digital 2.3 Table 50) to two
+ * tags whose UIDs first differ in bit 5 of uid[3] (the answer's byte 5, after
+ * RES_FLAG and DSFID, Table 52): the first collided bit, 5 x 8 + 5 = 45, is reported
+ * (rf.h, coll_bit), and with one tag the INVENTORY_RES is received.
+ */
+ZTEST(rf_st25r3916, test_nfc_v_collision_position)
+{
+	static const uint8_t uid1[8] = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x04, 0xE0};
+	static const uint8_t uid2[8] = {0x10, 0x20, 0x30, 0x60, 0x50, 0x60, 0x04, 0xE0};
+	static const uint8_t req[3] = {0x26, 0x01, 0x00};
+	struct st25r3916_emul_card c = {.tech = ST25R3916_EMUL_CARD_V, .frame = v_tag_frame};
+	struct nfcs_rf_frame fr;
+	uint8_t rx[16];
+
+	st25r3916_emul_cards_clear(target_emul);
+	c.ctx = (void *)uid1;
+	zassert_ok(st25r3916_emul_card_add(target_emul, &c));
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_V, NFCS_BITRATE_V_26,
+				    NFCS_BITRATE_V_26));
+	zassert_ok(nfcs_rf_field(rf, true));
+	fr = (struct nfcs_rf_frame){.flags = NFCS_RF_TX_CRC | NFCS_RF_RX_CRC,
+				    .tx = req,
+				    .tx_bits = 24U,
+				    .fwt_fc = 8192U,
+				    .rx = rx,
+				    .rx_cap = sizeof(rx)};
+	zassert_ok(nfcs_rf_transceive(rf, &fr));
+	zassert_equal(fr.rx_bits, 80U);
+	zassert_mem_equal(&rx[2], uid1, 8U);
+
+	c.ctx = (void *)uid2;
+	zassert_ok(st25r3916_emul_card_add(target_emul, &c));
+	fr.rx_bits = 0U;
+	zassert_equal(nfcs_rf_transceive(rf, &fr), -EBADMSG);
+	zassert_equal(fr.rx_status, NFCS_RF_RX_COLLISION);
+	zassert_equal(fr.coll_bit, 45U);
+	zassert_ok(nfcs_rf_release(rf));
+	target_far_end_reset();
+}
+
+/* NFC-F at two different rates is refused; the mode is as before. */
+ZTEST(rf_st25r3916, test_nfc_f_rates_pair)
+{
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_equal(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_F, NFCS_BITRATE_212,
+				       NFCS_BITRATE_424),
+		      -ENOTSUP);
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_F, NFCS_BITRATE_424,
+				    NFCS_BITRATE_424));
+	{
+		uint8_t rate = 0U;
+
+		/* fc/32 both ways (DS12484 Tables 25, 26). */
+		zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_BIT_RATE_DEFINITION,
+						  &rate));
+		zassert_equal(rate, 0x22);
+	}
+	zassert_ok(nfcs_rf_release(rf));
 }

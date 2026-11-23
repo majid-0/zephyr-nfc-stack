@@ -49,6 +49,13 @@ static const uint8_t ans2[2] = {0x5A, 0xA5};
 
 static struct nfcs_rf_frame frame;
 
+/*
+ * A wait for an NFC-V answer: above FDTV,LISTEN,MIN 4310/fc and below
+ * FDTV,LISTEN,MAX1 + its tolerance (Digital 2.3 Appendix B.5, Table 112),
+ * with room for a radio's start detection.
+ */
+#define V_FWT_FC 8192U
+
 static int xfer(void)
 {
 	return nfcs_rf_transceive(rf_conf_rf(), &frame);
@@ -763,15 +770,116 @@ ZTEST(rf_conf, test_frame_nfc_v_special_frame_rules)
 	frame.flags = NFCS_RF_ISOLATED_EOF | NFCS_RF_SPECIAL_FRAME;
 	zassert_equal(xfer(), -EINVAL);
 
-	/* Well formed: no radio sends them yet. */
+	/* Well formed: no radio sends a Special Frame yet. */
 	rf_conf_frame(&frame, cmd, sizeof(cmd), rx, sizeof(rx));
 	frame.flags |= NFCS_RF_SPECIAL_FRAME;
 	zassert_equal(xfer(), -ENOTSUP);
+	zassert_equal(sent_count(), 0U);
+	/* An Isolated EoF Frame goes out at the RF tier only (rf.h). */
 	frame.flags = NFCS_RF_ISOLATED_EOF | NFCS_RF_RX_CRC;
 	frame.tx = NULL;
 	frame.tx_bits = 0U;
-	zassert_equal(xfer(), -ENOTSUP);
-	zassert_equal(sent_count(), 0U);
+	frame.fwt_fc = V_FWT_FC;
+	if (tier_rf(NFCS_TECH_V)) {
+		rf_conf_answer(RF_CONF_ANS_NONE, NULL, 0U);
+		zassert_equal(xfer(), -ETIMEDOUT);
+		zassert_true(rf_conf_peer()->sent == NULL || sent_count() == 1U);
+	} else {
+		zassert_equal(xfer(), -ENOTSUP);
+		zassert_equal(sent_count(), 0U);
+	}
+}
+
+/*
+ * NFC-B: a SENSB_REQ (APf 05h, AFI 00h, PARAM 00h; Digital 2.3 section
+ * 7.6.1, Table 26) and a 12-byte SENSB_RES (50h, NFCID0, Application Data,
+ * Protocol Info; Table 27), the EoD (CRC_B, section 7.4) the radio's.
+ */
+ZTEST(rf_conf, test_frame_nfc_b_answer_and_damage)
+{
+	static const uint8_t req[3] = {0x05, 0x00, 0x00};
+	static const uint8_t res[12] = {0x50, 0x11, 0x22, 0x33, 0x44, 0x00,
+					0x00, 0x00, 0x00, 0x00, 0x71, 0x71};
+	struct rf_conf_sent s;
+
+	RF_CONF_NEED(tier_rf(NFCS_TECH_B));
+	rf_conf_poll(NFCS_TECH_B);
+	rf_conf_frame(&frame, req, sizeof(req), rx, sizeof(rx));
+	rf_conf_answer(RF_CONF_ANS_OK, res, 96U);
+	zassert_equal(xfer(), 0);
+	zassert_equal(frame.rx_bits, 96U);
+	zassert_mem_equal(rx, res, sizeof(res));
+	if (rf_conf_peer()->sent != NULL) {
+		(void)last_sent(&s);
+		zassert_equal(s.tx_bits, 24U);
+		zassert_mem_equal(s.tx, req, sizeof(req));
+	}
+
+	rf_conf_frame(&frame, req, sizeof(req), rx, sizeof(rx));
+	rf_conf_answer(RF_CONF_ANS_CRC_BAD, res, 96U);
+	zassert_equal(xfer(), -EBADMSG);
+	zassert_true((frame.rx_status & NFCS_RF_RX_CRC_ERR) != 0U);
+
+	rf_conf_frame(&frame, req, sizeof(req), rx, sizeof(rx));
+	rf_conf_answer(RF_CONF_ANS_NONE, NULL, 0U);
+	zassert_equal(xfer(), -ETIMEDOUT);
+	rf_conf_no_violations();
+}
+
+/*
+ * NFC-V: INVENTORY_REQ in 1 slot mode (INV_FLAG 26h, 01h, MASK_LEN 0;
+ * Digital 2.3 Tables 50, 51) and INVENTORY_RES (RES_FLAG 00h, DSFID, the UID
+ * least significant byte first with E0h last; Table 52, Figure 34), the
+ * wait above FDTV,LISTEN,MIN (Table 112). Two tags that differ in one bit of
+ * the UID collide.
+ */
+ZTEST(rf_conf, test_frame_nfc_v_inventory_and_collision)
+{
+	static const uint8_t req[3] = {0x26, 0x01, 0x00};
+	static const uint8_t res[10] = {0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x04, 0xE0};
+	struct rf_conf_sent s;
+
+	RF_CONF_NEED(tier_rf(NFCS_TECH_V));
+	rf_conf_poll(NFCS_TECH_V);
+	rf_conf_frame(&frame, req, sizeof(req), rx, sizeof(rx));
+	frame.fwt_fc = V_FWT_FC;
+	rf_conf_answer(RF_CONF_ANS_OK, res, 80U);
+	zassert_equal(xfer(), 0);
+	zassert_equal(frame.rx_bits, 80U);
+	zassert_mem_equal(rx, res, sizeof(res));
+	if (rf_conf_peer()->sent != NULL) {
+		(void)last_sent(&s);
+		zassert_equal(s.tx_bits, 24U);
+		zassert_mem_equal(s.tx, req, sizeof(req));
+	}
+
+	/* The next slot: an Isolated EoF Frame, answered. */
+	frame = (struct nfcs_rf_frame){.flags = NFCS_RF_ISOLATED_EOF | NFCS_RF_RX_CRC,
+				       .fwt_fc = V_FWT_FC,
+				       .rx = rx,
+				       .rx_cap = sizeof(rx)};
+	rf_conf_answer(RF_CONF_ANS_OK, res, 80U);
+	zassert_equal(xfer(), 0);
+	zassert_mem_equal(rx, res, sizeof(res));
+
+	rf_conf_frame(&frame, req, sizeof(req), rx, sizeof(rx));
+	frame.fwt_fc = V_FWT_FC;
+	{
+		const struct rf_conf_answer a = {
+			.kind = RF_CONF_ANS_COLLISION, .data = res, .bits = 80U, .coll_bit = 27U};
+
+		RF_CONF_NEED_PEER(answer);
+		rf_conf_peer()->answer(&a);
+	}
+	zassert_equal(xfer(), -EBADMSG);
+	zassert_true((frame.rx_status & NFCS_RF_RX_COLLISION) != 0U);
+
+	rf_conf_frame(&frame, req, sizeof(req), rx, sizeof(rx));
+	frame.fwt_fc = V_FWT_FC;
+	rf_conf_answer(RF_CONF_ANS_CRC_BAD, res, 80U);
+	zassert_equal(xfer(), -EBADMSG);
+	zassert_true((frame.rx_status & NFCS_RF_RX_CRC_ERR) != 0U);
+	rf_conf_no_violations();
 }
 
 ZTEST(rf_conf, test_field_on_off_idempotent_and_collision_avoidance)

@@ -627,4 +627,130 @@ void st25r3916_abort(const struct device *dev, void *who);
  */
 void st25r3916_abort_clear(const struct device *dev, void *who);
 
+/*
+ * Reader frames of NFC-B, NFC-F and NFC-V (st25r3916_poll.c).
+ *
+ * NFC-B and NFC-F use the chip's own framing (DS12484 section 2.2.12 and
+ * 2.2.13, DS13541 the same): SoF, EoF, the start and stop bits and CRC_B of
+ * NFC-B, the preamble and Sync bytes of NFC-F are made and checked by the
+ * chip; CRC_F is made and checked by this layer. NFC-V uses the Sub-carrier stream mode (DS12484
+ * Table 23, om 1110b; DS13541 Table 24): the chip sends the FIFO's bits as modulation and stores
+ * the sub-carrier it receives, and this layer codes and decodes the frame
+ * itself (Digital 2.3 sections 9.1 to 9.4; ISO/IEC 15693-2:2019 clauses 7
+ * and 8), the CRC_V included.
+ *
+ * NOT RUN ON A CHIP. The stream mode is used as this layer reads DS12484
+ * section 4.5.10, Tables 29 (DS13541), 33 to 35 and 37; the points the
+ * datasheets leave open are marked CHOSEN in st25r3916_poll.c and wait for
+ * the stream-mode probe on the bench. The emulated chip shares that reading,
+ * so its tests do not prove it.
+ */
+
+/** Poll technologies of st25r3916_poll_setup(). */
+enum st25r3916_poll_tech {
+	/** NFC-B, fc/128 both ways (106 kbit/s). */
+	ST25R3916_POLL_B,
+	/** NFC-F, fc/64 both ways (212 kbit/s). */
+	ST25R3916_POLL_F212,
+	/** NFC-F, fc/32 both ways (424 kbit/s). */
+	ST25R3916_POLL_F424,
+	/** NFC-V, 1 out of 4 coding, one sub-carrier, high data rate (26 kbit/s). */
+	ST25R3916_POLL_V,
+};
+
+/**
+ * @name Flags of struct st25r3916_poll_frame
+ * @{
+ */
+/**
+ * Send the EoD: CRC_B (the chip), CRC_F or CRC_V (this layer). For NFC-F
+ * @c tx starts with the LEN byte (Digital 2.3 Figure 23), sent as given.
+ */
+#define ST25R3916_POLL_TX_CRC     BIT(0)
+/** Check the answer's EoD and take it off. */
+#define ST25R3916_POLL_RX_CRC     BIT(1)
+/** NFC-V only: send an Isolated EoF Frame (Digital 2.3 section 9.3.2); @c tx is not read. */
+#define ST25R3916_POLL_V_EOF_ONLY BIT(2)
+/** Send only; whatever comes back is dropped. */
+#define ST25R3916_POLL_NO_RX      BIT(3)
+/** @} */
+
+/**
+ * Longest NFC-V frame, in bytes, the EoD included, either way: what the
+ * coded frame leaves of the FIFO (st25r3916_poll.c, ST_V_FRAME_MAX).
+ */
+#define ST25R3916_POLL_V_FRAME_MAX 127U
+
+/*
+ * Why an answer was damaged, st25r3916_poll_frame.damage: the NFC-A bits
+ * ST25R3916_NFCA_DAMAGE_CRC, _FRAMING and _COLLISION keep their meaning; for
+ * NFC-V a collision is a bit whose two sub-carrier halves were both loaded
+ * or both unloaded (Digital 2.3 section 9.1.2; Activity 2.3 section 9.3.7,
+ * Symbol 2).
+ */
+
+/** One reader frame of NFC-B, NFC-F or NFC-V and its answer. */
+struct st25r3916_poll_frame {
+	/** ST25R3916_POLL_ flags. */
+	uint32_t flags;
+	/** Bytes to send, without the EoD unless ST25R3916_POLL_TX_CRC is clear. */
+	const uint8_t *tx;
+	/** Number of bytes at @p tx, at least 1 unless ST25R3916_POLL_V_EOF_ONLY. */
+	size_t tx_len;
+	/**
+	 * How long to wait for the answer to start, in carrier periods, from
+	 * the end of the frame sent (for NFC-V the rising edge of its EoF,
+	 * Digital 2.3 section 9.7.1.1). 1 to ST25R3916_NFCA_NO_RESPONSE_FC_MAX.
+	 */
+	uint32_t no_response_fc;
+	/** Where the answer goes; NULL only with ST25R3916_POLL_NO_RX. */
+	uint8_t *rx;
+	/** Bytes available at @p rx; the EoD taken off needs no room. */
+	size_t rx_cap;
+
+	/** Out: bytes at @p rx. */
+	size_t rx_len;
+	/**
+	 * Out, NFC-V only, with ST25R3916_NFCA_DAMAGE_COLLISION: the index of
+	 * the first data bit that collided, bit 0 of byte 0 being 0.
+	 */
+	uint16_t coll_bit;
+	/** Out: ST25R3916_NFCA_DAMAGE_ bits, written on -EBADMSG only. */
+	uint8_t damage;
+};
+
+/**
+ * @brief Set the chip up as a reader of one technology other than NFC-A.
+ *
+ * As st25r3916_nfca_setup(), for @p tech: mode, bit rates, the technology's
+ * frame settings and the frame interrupts. The field is left as it is.
+ *
+ * @param dev  Chip device, resumed.
+ * @param tech The technology and bit rate.
+ *
+ * @retval 0 on success.
+ * @retval -EINVAL for an unknown @p tech.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_poll_setup(const struct device *dev, enum st25r3916_poll_tech tech);
+
+/**
+ * @brief Send one frame of the technology set up last and receive the answer.
+ *
+ * As st25r3916_nfca_transceive(): same use of the abort mark, same returns.
+ * Valid only after st25r3916_poll_setup() and with the field on.
+ *
+ * @retval 0 on success; the answer is at @p rx.
+ * @retval -EINVAL for a frame the flags or lengths rule out, or when no
+ *         technology was set up with st25r3916_poll_setup() since the last
+ *         st25r3916_nfca_setup().
+ * @retval -EMSGSIZE when the frame does not fit the FIFO or the answer does
+ *         not fit @p rx_cap.
+ * @retval -ETIMEDOUT when no answer started in time.
+ * @retval -EBADMSG for a damaged answer (@p damage says why).
+ * @retval -ECANCELED after st25r3916_abort().
+ * @retval -EIO on a bus error or a chip that stopped reporting.
+ */
+int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_frame *frame);
+
 #endif /* NFC_STACK_DRIVERS_ST25R3916_H_ */

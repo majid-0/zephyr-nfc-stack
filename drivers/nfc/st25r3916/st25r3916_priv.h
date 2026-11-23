@@ -19,6 +19,8 @@
 #include <zephyr/pm/device.h>
 #include <zephyr/sys/atomic.h>
 
+#include <nfc_stack/drivers/st25r3916.h>
+
 /*
  * How long to wait for the oscillator after setting en. The datasheets give
  * no start-up time (DS12484 section 4.2.6; DS13541 section 4.2.5), so this
@@ -76,6 +78,10 @@ struct st25r3916_data {
 	 * holding only.
 	 */
 	atomic_t abort_state;
+	/** The FIFO image of an NFC-V frame, coded or received (st25r3916_poll.c). */
+	uint8_t poll_img[ST25R3916_FIFO_SIZE];
+	/** An NFC-V answer decoded from poll_img. */
+	uint8_t poll_dec[ST25R3916_POLL_V_FRAME_MAX];
 };
 
 /** Bit 0 of st25r3916_data.abort_state: the holder's abort mark. */
