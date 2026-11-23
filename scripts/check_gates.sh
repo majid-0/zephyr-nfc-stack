@@ -105,6 +105,18 @@ self_test() {
 		subsys/nfc_stack/core/selftest_finding.c '/* Closes LR-R1. */'
 	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
 		subsys/nfc_stack/backend/selftest/selftest_drv.c '#include <nfc_stack/drivers/selftest.h>'
+	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
+		subsys/nfc_stack/backend/selftest/selftest_file.c "#include \"drivers/nfc/$chip/${chip}_priv.h\""
+	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
+		subsys/nfc_stack/rf/rf_selftest.c "#include <nfc_stack/drivers/$chip.h>"
+	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
+		"subsys/nfc_stack/rf/rf_${chip}_selftest.c" "#include <nfc_stack/drivers/$chip.h>"
+	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
+		"subsys/nfc_stack/rf/rf_$chip.h" "#include <nfc_stack/drivers/$chip.h>"
+	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
+		subsys/nfc_stack/backend/digital/selftest_digital.c '#include <nfc_stack/drivers/st25r3916.h>'
+	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
+		subsys/nfc_stack/backend/digital/digital_nfca.c '#include <nfc_stack/drivers/selftest.h>'
 	plant "layering: the NCI core names a chip" \
 		subsys/nfc_stack/nci/selftest_chip.c '/* Written for an NXP controller. */'
 	printf 'config NFC_STACK_SELFTEST\n\tbool "Self-test option"\n' >"$tree/Kconfig.selftest"
@@ -195,18 +207,47 @@ forbid "code above the backend interface includes a chip header" \
 	"${chip_pattern}|drivers/" \
 	subsys/nfc_stack/core subsys/nfc_stack/tag subsys/nfc_stack/ce subsys/nfc_stack/ndef
 
-# Nothing under subsys/nfc_stack/ includes a chip-specific public header
-# (<nfc_stack/drivers/...>). Exempt: subsys/nfc_stack/backend/digital/, the
-# host-side backend of the ST25R3916, until its chip include moves; and each
-# radio provider subsys/nfc_stack/rf/rf_<chip>.c, whose one job is to put a
-# chip behind rf.h.
-drivers_hdr="$(grep -rnE --include='*.c' --include='*.h' \
-	'^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]nfc_stack/drivers/' \
-	subsys/nfc_stack 2>/dev/null | grep -v '^subsys/nfc_stack/backend/digital/' |
-	grep -vE '^subsys/nfc_stack/rf/rf_[a-z0-9]+\.c:' || true)"
-if [ -n "$drivers_hdr" ]; then
+# Nothing under subsys/nfc_stack/ includes a chip header: a chip's public
+# header <nfc_stack/drivers/...>, a file under drivers/, or a chip's own file
+# by its name (<chip>.h, <chip>_*.h). The exemptions are exact, file by file,
+# never a directory:
+#   subsys/nfc_stack/rf/rf_<chip>.c  a radio provider, whose one job is to put
+#       its chip behind rf.h; it may include <nfc_stack/drivers/<chip>.h>, the
+#       header of the chip its file name gives, and no other chip header.
+#   the pairs in layer_exempt below  the host-run digital backend, which
+#       includes the ST25R3916 header today. Temporary: the exemption ends when
+#       that backend moves onto the L2 interface (rf.h).
+# subsys/nfc_stack/backend/nci_dt.c, which defines the backends of the
+# controller nodes, names its chips by compatible only and needs none.
+layer_exempt='subsys/nfc_stack/backend/digital/digital_backend.c nfc_stack/drivers/st25r3916.h
+subsys/nfc_stack/backend/digital/digital_backend.h nfc_stack/drivers/st25r3916.h
+subsys/nfc_stack/backend/digital/digital_isodep.c nfc_stack/drivers/st25r3916.h
+subsys/nfc_stack/backend/digital/digital_nfca.c nfc_stack/drivers/st25r3916.h
+subsys/nfc_stack/backend/digital/digital_nfca.h nfc_stack/drivers/st25r3916.h
+subsys/nfc_stack/backend/digital/digital_t2t.c nfc_stack/drivers/st25r3916.h'
+chip_hdr=""
+while IFS= read -r hit; do
+	hit_file="${hit%%:*}"
+	hit_text="${hit#*:}"
+	hit_text="${hit_text#*:}"
+	inc="$(sed -E 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]([^>"]*).*/\1/' <<<"$hit_text")"
+	if ! [[ "$inc" =~ ^(nfc_stack/)?drivers/|/drivers/nfc/ ]] &&
+		! [[ "${inc##*/}" =~ ^(${chip_pattern})[_.] ]]; then
+		continue
+	fi
+	if [[ "$hit_file" =~ ^subsys/nfc_stack/rf/rf_([a-z0-9]+)\.c$ ]] &&
+		[ "$inc" = "nfc_stack/drivers/${BASH_REMATCH[1]}.h" ]; then
+		continue
+	fi
+	if grep -qxF "$hit_file $inc" <<<"$layer_exempt"; then
+		continue
+	fi
+	chip_hdr+="$hit"$'\n'
+done < <(grep -rnE --include='*.c' --include='*.h' \
+	'^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]' subsys/nfc_stack 2>/dev/null || true)
+if [ -n "$chip_hdr" ]; then
 	echo "layering: code under subsys/nfc_stack includes a chip-specific public header" >&2
-	echo "$drivers_hdr" | sed 's/^/  /' >&2
+	printf '%s' "$chip_hdr" | sed 's/^/  /' >&2
 	fail=1
 fi
 
