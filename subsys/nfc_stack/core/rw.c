@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: none
+ * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 9.5.2 and 9.6.2 (the NFC-V UID);
+ *          ISO/IEC 15693-3:2019 clause 4.1 (UID)
  */
 
 /* Reader/writer calls on the active target. Pump thread only. */
@@ -16,6 +17,7 @@
 #include "stack_priv.h"
 #include "t2t.h"
 #include "t4t.h"
+#include "t5t.h"
 #include "xfer_check.h"
 
 LOG_MODULE_DECLARE(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);
@@ -58,7 +60,8 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
 	return ret;
 }
 
-#if defined(CONFIG_NFC_STACK_TAG_T2T) || defined(CONFIG_NFC_STACK_TAG_T4T)
+#if defined(CONFIG_NFC_STACK_TAG_T2T) || defined(CONFIG_NFC_STACK_TAG_T4T) ||                      \
+	defined(CONFIG_NFC_STACK_TAG_T5T)
 /*
  * The exchange function of every tag layer: one checked exchange that enters
  * and leaves the backend on its own, as nfcs_rw_exchange() does, but with the
@@ -136,6 +139,33 @@ static bool t4t_fits(struct nfcs_stack *stack, const char *what)
 }
 #endif
 
+#ifdef CONFIG_NFC_STACK_TAG_T5T
+/*
+ * True when the active NFC-V target can carry the Type 5 layer: its
+ * identifier is the 8-byte UID in the order INVENTORY_RES carries it, least
+ * significant byte first and E0h last (Digital 2.3 sections 9.5.2, Figure 34,
+ * and 9.6.2, Table 52; ISO/IEC 15693-3:2019 clause 4.1), which the layer puts
+ * in every addressed command as it is; and it takes the layer's longest
+ * command, NFCS_T5T_CMD_MAX bytes (t5t.h). As for Type 4, every NDEF call is
+ * refused before anything is sent when it does not.
+ */
+static bool t5t_fits(struct nfcs_stack *stack, const char *what)
+{
+	if ((stack->target.tech != NFCS_TECH_V) || (stack->target.id_len != NFCS_T5T_UID_LEN)) {
+		LOG_DBG("%s NDEF: Type 5 needs an NFC-V target with an %u-byte UID", what,
+			NFCS_T5T_UID_LEN);
+		return false;
+	}
+	if (stack->target.max_xfer < NFCS_T5T_CMD_MAX) {
+		LOG_DBG("%s NDEF: NFC-V target takes commands of %u bytes, Type 5 needs %u", what,
+			stack->target.max_xfer, (unsigned int)NFCS_T5T_CMD_MAX);
+		return false;
+	}
+
+	return true;
+}
+#endif
+
 int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t *len)
 {
 	if ((stack == NULL) || (msg == NULL) || (cap == 0U) || (len == NULL)) {
@@ -160,6 +190,15 @@ int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t
 			return -ENOTSUP;
 		}
 		return nfcs_t4t_read_ndef(tag_xfer, stack, msg, cap, len);
+	}
+#endif
+
+#ifdef CONFIG_NFC_STACK_TAG_T5T
+	if (stack->target.protocol == NFCS_PROTO_T5T) {
+		if (!t5t_fits(stack, "read")) {
+			return -ENOTSUP;
+		}
+		return nfcs_t5t_read_ndef(tag_xfer, stack, stack->target.id, msg, cap, len);
 	}
 #endif
 
@@ -257,6 +296,15 @@ int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len)
 			return -ENOTSUP;
 		}
 		return nfcs_t4t_write_ndef(tag_xfer, stack, msg, len);
+	}
+#endif
+
+#ifdef CONFIG_NFC_STACK_TAG_T5T
+	if (stack->target.protocol == NFCS_PROTO_T5T) {
+		if (!t5t_fits(stack, "write")) {
+			return -ENOTSUP;
+		}
+		return nfcs_t5t_write_ndef(tag_xfer, stack, stack->target.id, msg, len);
 	}
 #endif
 

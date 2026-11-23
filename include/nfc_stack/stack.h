@@ -56,9 +56,11 @@
  *   version other than 2, mapping 3.x included, an MLc of 1, or a message,
  *   or a range of one read with nfcs_rw_read_ndef_range(), whose bytes
  *   file offsets up to 7FFFh do not reach in pieces of at most 255 bytes;
- *   rw.h states these limits), or the target takes commands too
- *   short for its tag layer (an ISO-DEP target whose max_xfer is below 260
- *   bytes).
+ *   rw.h states these limits; for a Type 5 tag: a mapping major version
+ *   other than 1, or a write to a tag that needs the Special Frame), or the
+ *   target takes commands too short for its tag layer (an ISO-DEP target
+ *   whose max_xfer is below 260 bytes; an NFC-V target whose identifier is
+ *   not 8 bytes or whose max_xfer is below 44 bytes).
  * - @c -EALREADY: start when started, or stop when stopped.
  * - @c -EBUSY: the stack is in a state that does not allow the call, or a
  *   second thread entered it.
@@ -205,7 +207,13 @@ struct nfcs_target {
 	enum nfcs_protocol protocol;
 	/** Largest command, in bytes, for one exchange. */
 	uint16_t max_xfer;
-	/** Identifier the target was found with; for NFC-A its NFCID1, first byte first. */
+	/**
+	 * Identifier the target was found with; for NFC-A its NFCID1, first
+	 * byte first; for NFC-V its 8-byte UID in the order INVENTORY_RES
+	 * carries it, least significant byte first and the E0h byte last
+	 * (Digital 2.3 sections 9.5.2 and 9.6.2; ISO/IEC 15693-3:2019 clause
+	 * 4.1). The printed form of a UID is the reverse.
+	 */
 	uint8_t id[NFCS_TARGET_ID_MAX];
 	/** Number of bytes at @c id; 0 when the backend has none. Bytes of @c id after these are 0.
 	 */

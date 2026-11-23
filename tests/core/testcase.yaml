@@ -32,7 +32,7 @@ tests:
     build_only: true
     extra_configs:
       - CONFIG_NFC_STACK_RF=n
-  # Without the Type 5 tag layer: the stack builds without it.
+  # Without the Type 5 tag layer: the NDEF calls return -ENOTSUP for an NFC-V target.
   nfc_stack.core.no_tag_t5t:
     extra_configs:
       - CONFIG_NFC_STACK_TAG_T5T=n
