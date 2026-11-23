@@ -382,6 +382,37 @@ static const struct nfcs_nci_emul_ops chip_ops = {
 	.pending_changed = pending_changed,
 };
 
+/*
+ * The chip's listen side: the NCI 2.0 Listen A, Listen B and Listen ISO-DEP
+ * parameters (NCI 2.0 Table 138) with the defaults of UM11495 section 5.3.5,
+ * Table 14, lost with a Reset Configuration (UM11495 Table 34); and the
+ * routing CORE_INIT_RSP announces: technology, protocol and AID based (the
+ * three kinds UM11495 Tables 81 and 82 use; NCI 2.0 Table 10, octet 1).
+ */
+static void load_listen_state(struct pn7160_emul_data *data)
+{
+	static const uint8_t sdd[] = {0x01U};
+	static const uint8_t zero[] = {0x00U};
+	static const uint8_t nfcid1[] = {0x00U, 0x00U, 0x00U, 0x00U};
+	static const uint8_t sensb_info[] = {0x81U};
+	/* Table 14 gives no default for LI_A_RATS_TC1; test value. */
+	static const uint8_t tc1[] = {0x02U};
+	struct nfcs_nci_emul_init_info ii;
+
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x30U, sdd, sizeof(sdd), false);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x31U, zero, sizeof(zero), false);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x32U, zero, sizeof(zero), false);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x33U, nfcid1, sizeof(nfcid1), false);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x38U, sensb_info, sizeof(sensb_info), false);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x5CU, tc1, sizeof(tc1), false);
+
+	nfcs_nci_emul_init_info_get(&data->nci, &ii);
+	ii.features[1] |= BIT(1) | BIT(2) | BIT(3);
+	/* Max Routing Table Size: test value; UM11495 gives none. */
+	ii.max_routing_table = 0x00F0U;
+	nfcs_nci_emul_init_info_set(&data->nci, &ii);
+}
+
 /* Defaults of the chip, on top of the generic controller's. */
 static void load_power_on_state(struct pn7160_emul_data *data)
 {
@@ -446,6 +477,7 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_POLL_PROFILE, zero, 1U, true);
 	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA047U, gt_a, sizeof(gt_a), true);
 	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA061U, zero, 1U, true);
+	load_listen_state(data);
 }
 
 static void frame_reset(struct pn7160_emul_data *data)

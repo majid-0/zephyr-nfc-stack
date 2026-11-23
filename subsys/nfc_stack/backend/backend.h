@@ -20,6 +20,7 @@
 #ifndef NFC_STACK_BACKEND_H_
 #define NFC_STACK_BACKEND_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -92,6 +93,11 @@ struct nfcs_backend_event {
 	struct nfcs_vendor_params vendor;
 	/** Out: command length; @ref NFCS_BE_EVT_LISTEN_DATA only. */
 	size_t rx_len;
+	/**
+	 * Out: the command was longer than @c rx_cap and is not at @c rx;
+	 * @ref NFCS_BE_EVT_LISTEN_DATA only. It still wants an answer.
+	 */
+	bool rx_overflow;
 };
 
 struct nfcs_backend;

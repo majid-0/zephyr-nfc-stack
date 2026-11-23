@@ -38,9 +38,9 @@
 #define OID_GENERIC_ERROR 0x07U
 #define OID_INTF_ERROR    0x08U
 
-/* NDEF Tag Application Select. Type 4 Tag Operation 3.0 Table 10. */
-static const uint8_t select_app[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76,
-				     0x00, 0x00, 0x85, 0x01, 0x01, 0x00};
+/* NDEF Tag Application Select: CLA, INS, P1, P2, Lc, the name, Le. T4TOP 3.0 Table 10. */
+#define NDEF_APP_NAME 0xD2U, 0x76U, 0x00U, 0x00U, 0x85U, 0x01U, 0x01U
+static const uint8_t select_app[] = {0x00U, 0xA4U, 0x04U, 0x00U, 7U, NDEF_APP_NAME, 0x00U};
 static const uint8_t read0[] = {0x30, 0x00};
 
 /* The answer of the RF command @p oid is the raw packets @p pkts instead. */
@@ -187,11 +187,14 @@ ZTEST(nci_faults, test_interface_error_codes)
 	}
 }
 
-/* An APDU answer longer than the backend takes (NFCS_NCI_BACKEND_RX_MAX) is -EMSGSIZE. */
+/*
+ * An APDU answer longer than the backend holds (its buffer of the larger of
+ * NFCS_NCI_BACKEND_RX_MAX and NFCS_NCI_BACKEND_APDU_MAX) is -EMSGSIZE.
+ */
 ZTEST(nci_faults, test_isodep_answer_beyond_backend)
 {
-	static uint8_t big[NFCS_NCI_BACKEND_RX_MAX + 1U];
-	uint8_t rx[NFCS_NCI_BACKEND_RX_MAX + 4U];
+	static uint8_t big[MAX(NFCS_NCI_BACKEND_RX_MAX, NFCS_NCI_BACKEND_APDU_MAX) + 1U];
+	uint8_t rx[sizeof(big) + 4U];
 	size_t len;
 	uint8_t bits;
 

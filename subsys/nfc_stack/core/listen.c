@@ -57,7 +57,7 @@
 #include "ce_isodep.h"
 #endif
 
-LOG_MODULE_REGISTER(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
 BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= 16, "a Type 2 READ Response is 16 bytes");
 

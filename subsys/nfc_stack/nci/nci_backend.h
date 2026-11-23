@@ -4,7 +4,9 @@
  * Sources: NFC Forum NCI 2.0 sections 5.2, 6.1.1, 6.2, 7.1-7.3, 8.2, 8.3, Tables 20, 24, 48, 49,
  *          66-68, 77-81, 95, 97, 129-134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
  *          section 6.9 (SLP_REQ, Table 21), Table 17 (nfcid10) and Table 114 (FWT);
- *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2.1, 4.2.2, Tables 2, 3
+ *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2.1, 4.2.2, Tables 2, 3;
+ *          NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3, 8.3.3, Tables 10, 33-36,
+ *          42, 43, 50-55, 59, 98, 99, 116, 130 (listen side)
  */
 
 /**
@@ -24,9 +26,10 @@
  * RF Interface, an ISO-DEP card (PROTOCOL_ISO_DEP) on the ISO-DEP RF
  * Interface, and a target on a vendor RF interface that the chip part
  * declares (struct nfcs_nci_vendor_intf of nci.h: a proprietary RF Protocol
- * mapped to a proprietary RF Interface, NCI 2.0 Tables 133, 134). No listen
- * side, no other protocol: a target of any other protocol is deactivated
- * and not reported. Not done here: the Type 2 error recovery of Digital
+ * mapped to a proprietary RF Interface, NCI 2.0 Tables 133, 134). No other
+ * protocol: a target of any other protocol is deactivated and not reported.
+ * Listen: host card emulation of an ISO-DEP card on NFC-A and NFC-B over the
+ * ISO-DEP RF Interface (Listen, below). Not done here: the Type 2 error recovery of Digital
  * Protocol 2.3 section 12.6 (a damaged, refused or missing answer is
  * returned as it is, the command is not sent again).
  *
@@ -96,6 +99,33 @@
  * (random) or xFh (fixed, non-unique, Digital 2.3 Table 17) is not
  * remembered. NFCS_RELEASE_DROP remembers nothing; stop() forgets all.
  *
+ * Listen. discovery_start() with a profile (cfg->listen; include/nfc_stack/ce.h)
+ * makes the controller answer a reader as an ISO-DEP card on NFC-A and
+ * NFC-B; the controller runs collision resolution, RATS or ATTRIB and the
+ * ISO-DEP blocks, and the host sees one command APDU per data message and
+ * sends one response APDU per data message (NCI 2.0 section 8.3.3). The
+ * profile gives the NFC-A identity (its struct nfcs_listen_a); on NFC-B the
+ * controller presents an NFCID0 and Protocol Info of its own and only the
+ * ISO-DEP bit is set (chosen: the profile has no NFC-B identity).
+ * Configuration writes are kept to what differs: a controller may store
+ * every CORE_SET_CONFIG_CMD in non-volatile memory (config_nonvolatile of
+ * its description), so the backend reads the parameters it needs with
+ * CORE_GET_CONFIG_CMD, compares, and writes only those that differ, and
+ * every start, poll or listen, resets with Reset Type 0x00 (Keep
+ * Configuration, NCI 2.0 Table 5), so that a value written once stays: after
+ * the first listen start, switching between reader and card mode writes
+ * nothing. A parameter the controller does not have (STATUS_INVALID_PARAM,
+ * NCI 2.0 section 4.3.2) is found by reading them one by one, and left out. Only the bits a
+ * parameter gives the host are compared and written; the controller's own bits are written back as
+ * read (NCI 2.0 Tables 34, 36, 43).
+ *
+ * | State         | RF state (NCI 2.0 5.2)               | Entered by                   |
+ * |---------------|--------------------------------------|------------------------------|
+ * | LISTEN        | RFST_DISCOVERY or RFST_LISTEN_SLEEP  | discovery_start(), the end of|
+ * |               |                                      | an activation                |
+ * | LISTEN_ACTIVE | RFST_LISTEN_ACTIVE                   | wait_event() reporting       |
+ * |               |                                      | LISTEN_ACTIVATED             |
+ *
  * Logging: log module nfc_stack_nci_backend, registered in nci_backend.c.
  * A debug line at every state change and every error return, with the
  * cause. Nothing is logged in abort().
@@ -134,6 +164,8 @@ extern "C" {
  * Table 3, a short Le of 00h). It also holds the longest Frame RF answer, 254
  * bytes and its Status octet (NCI 2.0 section 8.2.1.2, Figure 15), and every
  * notification the backend reads (one packet, NFCS_NCI_CTRL_PAYLOAD_MAX).
+ * Its buffer also holds a command of a reader in listen, up to
+ * NFCS_NCI_BACKEND_APDU_MAX, so it holds the larger of the two.
  */
 #define NFCS_NCI_BACKEND_RX_MAX (256U + 2U)
 
@@ -180,6 +212,8 @@ enum nfcs_nci_backend_state {
 	NFCS_NCI_BE_SELECTING,
 	NFCS_NCI_BE_ACTIVE,
 	NFCS_NCI_BE_SLEPT,
+	NFCS_NCI_BE_LISTEN,
+	NFCS_NCI_BE_LISTEN_ACTIVE,
 };
 
 /** Constant part of an NCI backend. */
@@ -262,8 +296,12 @@ struct nfcs_nci_backend_data {
 	struct nfcs_nci_backend_cand cands[NFCS_NCI_BACKEND_CANDIDATES_MAX];
 	/** The sleep list. */
 	struct nfcs_nci_backend_slept slept[NFCS_NCI_BACKEND_SLEPT_MAX];
-	/** Every message read from the controller. */
-	uint8_t rx[NFCS_NCI_BACKEND_RX_MAX];
+	/**
+	 * Every message read from the controller; in listen also a command
+	 * APDU of the reader with short length fields, which is as long as
+	 * NFCS_NCI_BACKEND_APDU_MAX.
+	 */
+	uint8_t rx[MAX(NFCS_NCI_BACKEND_RX_MAX, NFCS_NCI_BACKEND_APDU_MAX)];
 	/** Every response read from the controller. */
 	uint8_t rsp[NFCS_NCI_CTRL_PAYLOAD_MAX];
 	/** The data message of a vendor request, as the chip part builds it. */
@@ -306,14 +344,16 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  * response become -EIO (the controller did not behave; stack.h).
  *
  * get_caps(be, caps)
- *   poll_techs NFCS_TECH_BIT(NFCS_TECH_A), listen_techs 0, max_xfer
+ *   poll_techs NFCS_TECH_BIT(NFCS_TECH_A), listen_techs NFCS_TECH_BIT(NFCS_TECH_A)
+ *   and NFCS_TECH_BIT(NFCS_TECH_B), max_xfer
  *   NFCS_NCI_BACKEND_APDU_MAX, max_targets the description's
  *   poll_devices_max, capped at NFCS_NCI_BACKEND_CANDIDATES_MAX. Touches
  *   nothing, does not block. Returns 0.
  *
  * discovery_start(be, cfg)
  *   IDLE only. pm_device_runtime_get(), nfcs_nci_init() with Reset Type
- *   0x01 (configuration reset); RF_DISCOVER_MAP_CMD with PROTOCOL_T2T to the
+ *   0x00 (Keep Configuration: what a listen start wrote stays, Listen above);
+ *   RF_DISCOVER_MAP_CMD with PROTOCOL_T2T to the
  *   Frame RF Interface and, when CORE_INIT_RSP lists the ISO-DEP RF
  *   Interface, PROTOCOL_ISO_DEP to it, then each vendor RF interface of the
  *   description (at most NFCS_NCI_VENDOR_INTF_MAX, both values in 0x80 to
@@ -329,6 +369,35 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   -ECANCELED cancelled.
  *   -EIO       the controller did not initialise or refused a command.
  *   On error the reference is given back and the state is IDLE.
+ *
+ *   With cfg->listen set (Listen above), IDLE only: pm_device_runtime_get(),
+ *   nfcs_nci_init() with Reset Type 0x00; CORE_GET_CONFIG_CMD of LA_BIT_FRAME_SDD
+ *   (SENS_RES byte 1, b5-b1), LA_PLATFORM_CONFIG (byte 2, b4-b1), LA_SEL_INFO
+ *   (b7 and b6 of SEL_RES), LA_NFCID1, LB_SENSB_INFO (b0, ISO-DEP) and
+ *   LI_A_RATS_TC1 (b1 clear: no DID, chosen; the controller runs ISO-DEP) (NCI
+ *   2.0 Tables 33-36, 42, 43, 138), then one CORE_SET_CONFIG_CMD of those that
+ *   differ, and when it wrote any to a controller whose description says
+ *   config_nonvolatile, nfcs_nci_init() with Reset Type 0x00 again so that
+ *   they take effect (chosen: such a controller may apply a stored value at
+ *   its next reset only); RF_DISCOVER_MAP_CMD with PROTOCOL_ISO_DEP to the
+ *   ISO-DEP RF Interface in Listen Mode (Tables 48, 49);
+ *   RF_SET_LISTEN_MODE_ROUTING_CMD with ISO-DEP to the DH-NFCEE in the Switched
+ *   On state when CORE_INIT_RSP announces protocol-based routing,
+ *   else NFC-A and NFC-B to it when it announces technology-based routing,
+ *   else none (NCI 2.0 section 6.3.2, Tables 10, 50-55, 59, 116);
+ *   RF_DISCOVER_CMD with NFC_A_PASSIVE_LISTEN_MODE and
+ *   NFC_B_PASSIVE_LISTEN_MODE, every period (Tables 66, 131). -> LISTEN.
+ *   Bound: twice that of nfcs_nci_init() and five waits of rsp (one of them
+ *   config_rsp_timeout_ms of a non-volatile controller).
+ *   On STATUS_INVALID_PARAM to CORE_GET_CONFIG_CMD the parameters are read
+ *   one by one, and one the controller does not have is neither compared nor
+ *   written (up to six more waits of rsp).
+ *   -EINVAL    the profile has no NFC-A identity.
+ *   -ENOTSUP   cfg->poll_techs is set too; CORE_INIT_RSP lists no ISO-DEP RF
+ *              Interface; the routing does not fit the Max Routing Table
+ *              Size (NCI 2.0 section 6.3.2: smaller than it).
+ *   -ENODEV, -EBUSY, -ECANCELED, -EIO as above; -EIO also for a Status other
+ *   than STATUS_OK of CORE_GET_CONFIG_RSP or CORE_SET_CONFIG_RSP.
  *
  * wait_event(be, evt, timeout)
  *   Reads the controller's notifications until one gives an event, or until
@@ -362,6 +431,17 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   RF_INTF_ACTIVATED_NTF too short for its own length fields is -EIO.
  *   Bound: @p timeout, plus the commands of a Restart or a deactivation
  *   (two waits of rsp each) for each target that is not reported.
+ *   In LISTEN: RF_INTF_ACTIVATED_NTF of NFC_A_ or NFC_B_PASSIVE_LISTEN_MODE on
+ *   the ISO-DEP RF Interface: LISTEN_ACTIVATED, -> LISTEN_ACTIVE; any other
+ *   activation is not reported and its data are dropped (the controller ends
+ *   it when the reader leaves, NCI 2.0 section 5.2.6). In
+ *   LISTEN_ACTIVE: a data message is a command, LISTEN_DATA with it at
+ *   evt->rx and its length in evt->rx_len, or evt->rx_overflow when it is
+ *   longer than evt->rx_cap or than the backend holds (it is dropped and
+ *   still wants its answer); RF_DEACTIVATE_NTF (the reader deselected the
+ *   card or left, NCI 2.0 sections 5.2.6, 8.3.3.3): DEACTIVATED, -> LISTEN.
+ *   Other messages, CORE_INTERFACE_ERROR_NTF included (the reader's protocol
+ *   error, section 8.3.3.4; the reader recovers or leaves), are dropped.
  *   0          @p evt holds the event.
  *   -EAGAIN    @p timeout ended with nothing to report.
  *   -EBUSY     IDLE or ACTIVE.
@@ -425,8 +505,12 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *              octet, a short frame of more than one octet, an unknown
  *              Status, a credit that did not come back, a reset.
  *
- * send(be, ...)
- *   -ENOTSUP always: no listen side.
+ * send(be, tx, tx_len, timeout)
+ *   LISTEN_ACTIVE: the response APDU as one data message
+ *   (nfcs_nci_data_send(), whose bound it has; @p timeout is not used).
+ *   0, -ECANCELED, -ENOTCONN (LISTEN: no reader activated the card, or the
+ *   reader left before or during the call, -> LISTEN), -EIO. In any poll
+ *   state -ENOTSUP.
  *
  * deactivate(be, mode)
  *   ACTIVE: with NFCS_RELEASE_DROP, RF_DEACTIVATE_CMD (Discovery) (NCI 2.0
@@ -447,6 +531,7 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   Bound: at most 3 commands and one data message, a wait of rsp each,
  *   plus one wait of rsp for the notification.
  *   0, -EINVAL (@p mode), -ECANCELED, -EIO (the target stays active).
+ *   LISTEN or LISTEN_ACTIVE: -ENOTCONN, nothing sent; no polled target.
  *
  * presence(be)
  *   ACTIVE ISO-DEP target: RF_ISO_DEP_NAK_PRESENCE_CMD (NCI 2.0 section
@@ -473,7 +558,7 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *
  * stop(be)
  *   nfcs_nci_abort_clear(); outside IDLE, RF_DEACTIVATE_CMD (Idle Mode),
- *   and from ACTIVE its RF_DEACTIVATE_NTF awaited for rsp; the candidates
+ *   and from ACTIVE and LISTEN_ACTIVE its RF_DEACTIVATE_NTF awaited for rsp; the candidates
  *   and the sleep list are forgotten; pm_device_runtime_put(). -> IDLE. Safe
  *   in IDLE. Bound: two waits of rsp (the command may first wait for a
  *   response an abort left owed, nci.h).

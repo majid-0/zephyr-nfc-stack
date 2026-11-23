@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 5.2, 6.2, 7.1-7.3, 8.2, 8.3, Tables 20, 48, 66-68, 77-81,
  *          95, 97, 129, 131, 133, 134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
- *          section 6.9, Table 21 (SLP_REQ)
+ *          section 6.9, Table 21 (SLP_REQ); NCI 2.0 sections 5.2.2, 5.2.6, 5.2.7, 6.1.8, 6.1.9,
+ *          6.3, 8.3.3, Tables 10, 33-36, 49-55, 59, 69, 71, 98, 99, 116, 130, 138 (listen side)
  */
 
 /*
@@ -65,6 +66,37 @@
  *   configured octet for "answered" or "did not"; otherwise
  *   STATUS_SEMANTIC_ERROR.
  * - A reset (CORE_RESET_CMD, a hard reset, power off): RFST_IDLE.
+ *
+ * Listen side: a remote reader (struct nfcs_nci_emul_rf_reader) that finds
+ * the controller in Listen Mode and talks ISO-DEP to it, the controller
+ * running ISO-DEP and handing the host the APDUs (section 8.3.3).
+ * - RF_DISCOVER_CMD may name NFC_A_PASSIVE_LISTEN_MODE and
+ *   NFC_B_PASSIVE_LISTEN_MODE (Table 131), with or without NFC-A poll; the
+ *   targets of the field are polled only when NFC-A poll is named.
+ * - RF_DISCOVER_MAP_CMD keeps the mapping of PROTOCOL_ISO_DEP in Listen Mode
+ *   (Table 49, b1); RF_SET_LISTEN_MODE_ROUTING_CMD in RFST_IDLE (section
+ *   6.3.2) keeps technology- and protocol-based entries to the DH-NFCEE
+ *   (Table 116, 0x00) for the Switched On state (Table 59, b0). An entry of a
+ *   type CORE_INIT_RSP does not announce (Table 10, octet 1), or a table not
+ *   smaller than Max Routing Table Size, is STATUS_FAILED and empties the
+ *   table, and counts as a breach. Both are lost on a CORE_RESET_CMD with
+ *   Reset Type 0x01 and kept otherwise.
+ * - The reader is served on technology A or B only when discovery listens on
+ *   it, PROTOCOL_ISO_DEP is mapped to the ISO-DEP RF Interface in Listen
+ *   Mode, a route takes ISO-DEP or that technology to the DH, and the
+ *   configuration announces ISO-DEP: LA_SEL_INFO b5 (Table 34) or
+ *   LB_SENSB_INFO b0 (Table 36), parameters a chip emulator defines. Then:
+ *   RF_INTF_ACTIVATED_NTF (Listen Mode, ISO-DEP RF Interface, Tables 69, 71,
+ *   98, 99), RFST_LISTEN_ACTIVE; its commands one data message each; each
+ *   data message of the host is the answer to the last and is kept; after the
+ *   last answer the reader stays, deselects the card (RF_DEACTIVATE_NTF Sleep
+ *   Mode, Endpoint_Request, RFST_LISTEN_SLEEP, section 8.3.3.3) or switches
+ *   its field off (Discovery, RF_Link_Loss, RFST_DISCOVERY, section 5.2.6).
+ *   From RFST_LISTEN_SLEEP a reader started again wakes the card (5.2.7).
+ * - RF_DEACTIVATE_CMD in RFST_LISTEN_ACTIVE: Idle Mode or Discovery,
+ *   STATUS_OK and RF_DEACTIVATE_NTF; Sleep and Sleep_AF STATUS_REJECTED
+ *   (section 8.3.3.3). In RFST_LISTEN_SLEEP: Idle Mode, STATUS_OK and
+ *   RFST_IDLE (section 5.2.7); any other STATUS_SEMANTIC_ERROR.
  *
  * Faults a test can script per target: silence, a corrupted answer, a
  * protocol error, no notification at all, and a target that leaves the
@@ -194,6 +226,62 @@ struct nfcs_nci_emul_rf_target {
 	void *ctx;
 };
 
+/** Commands one reader sends. Test sizing. */
+#define NFCS_NCI_EMUL_RF_READER_CMDS_MAX 8U
+
+/** Longest answer of the host a reader keeps. Test sizing. */
+#define NFCS_NCI_EMUL_RF_READER_RSP_MAX 260U
+
+/** Longest activation parameter of a reader (RATS PARAM, or ATTRIB from byte 2). Test sizing. */
+#define NFCS_NCI_EMUL_RF_READER_ACT_MAX 16U
+
+/** What a reader does after the host's answer to its last command. */
+enum nfcs_nci_emul_rf_reader_end {
+	/** Nothing: the card stays activated. */
+	NFCS_NCI_EMUL_RF_READER_STAY,
+	/** S(DESELECT): RF_DEACTIVATE_NTF, Sleep Mode, Endpoint_Request. NCI 2.0 8.3.3.3. */
+	NFCS_NCI_EMUL_RF_READER_DESELECT,
+	/** Field off: RF_DEACTIVATE_NTF, Discovery, RF_Link_Loss. NCI 2.0 5.2.6. */
+	NFCS_NCI_EMUL_RF_READER_FIELD_OFF,
+	/** As FIELD_OFF, but right after its last command, before the host answers it. */
+	NFCS_NCI_EMUL_RF_READER_LEAVE,
+};
+
+/** One command of a reader, an APDU. */
+struct nfcs_nci_emul_rf_apdu {
+	const uint8_t *data;
+	uint16_t len;
+};
+
+/** A remote reader for the listen side. The pointers stay valid while it runs. */
+struct nfcs_nci_emul_rf_reader {
+	/** RF Technology: 0x00 NFC-A, 0x01 NFC-B. NCI 2.0 Table 130. */
+	uint8_t tech;
+	/**
+	 * Activation Parameters as the controller reports them: NFC-A the RATS
+	 * PARAM byte (Table 98); NFC-B the ATTRIB command from its byte 2
+	 * (Table 99).
+	 */
+	uint8_t act[NFCS_NCI_EMUL_RF_READER_ACT_MAX];
+	uint8_t act_len;
+	/** Its commands, sent one after the other answer; 0 to READER_CMDS_MAX. */
+	const struct nfcs_nci_emul_rf_apdu *cmds;
+	uint8_t count;
+	enum nfcs_nci_emul_rf_reader_end end;
+};
+
+/** What happened to the reader. */
+struct nfcs_nci_emul_rf_reader_state {
+	/** The controller activated the card for it. */
+	uint32_t activations;
+	/** Answers of the host kept. */
+	uint8_t answers;
+	/** Its last command answered and its end done. */
+	bool done;
+	/** Why the controller did not serve it, at the last try; NULL if it did. */
+	const char *refused;
+};
+
 /** What the model counted since its restart. */
 struct nfcs_nci_emul_rf_stats {
 	uint32_t polls;
@@ -212,6 +300,8 @@ struct nfcs_nci_emul_rf_stats {
 	 */
 	uint32_t slp_reqs;
 	uint32_t presence_cmds;
+	/** RF_SET_LISTEN_MODE_ROUTING_CMD received. */
+	uint32_t routing_cmds;
 };
 
 /** @cond INTERNAL: the model's state; tests use the functions below. */
@@ -247,6 +337,23 @@ struct nfcs_nci_emul_rf {
 	uint8_t active_intf;
 	struct nfcs_nci_emul_rf_stats stats;
 	uint8_t ans[NFCS_NCI_EMUL_RF_FRAME_MAX + 1U];
+	/* Listen side. */
+	bool poll_a;
+	/* Listen modes of RF_DISCOVER_CMD, a bit per RF Technology (Table 130). */
+	uint8_t listen_techs;
+	uint8_t isodep_listen_intf;
+	bool route_isodep;
+	uint8_t route_techs;
+	bool pend_isodep;
+	uint8_t pend_techs;
+	uint16_t pend_size;
+	bool pend_bad;
+	struct nfcs_nci_emul_rf_reader reader;
+	bool reader_armed;
+	uint8_t reader_next;
+	struct nfcs_nci_emul_rf_reader_state reader_st;
+	uint16_t reader_len[NFCS_NCI_EMUL_RF_READER_CMDS_MAX];
+	uint8_t reader_rsp[NFCS_NCI_EMUL_RF_READER_CMDS_MAX][NFCS_NCI_EMUL_RF_READER_RSP_MAX];
 };
 /** @endcond */
 
@@ -313,6 +420,27 @@ void nfcs_nci_emul_rf_answer_delay(struct nfcs_nci_emul *emul, uint32_t us);
  */
 int nfcs_nci_emul_rf_link_loss(struct nfcs_nci_emul *emul);
 
+/**
+ * @brief Start a reader: it is served at once when the controller listens
+ * as it needs, or as soon as it does (see the listen side above).
+ *
+ * @retval 0, or -EINVAL for a technology, command count or activation length out of range.
+ */
+int nfcs_nci_emul_rf_reader_start(struct nfcs_nci_emul *emul,
+				  const struct nfcs_nci_emul_rf_reader *reader);
+
+/** @brief What happened to the reader started last. */
+void nfcs_nci_emul_rf_reader_state(struct nfcs_nci_emul *emul,
+				   struct nfcs_nci_emul_rf_reader_state *st);
+
+/**
+ * @brief The host's answer to command @p index of the reader.
+ *
+ * @retval 0, -ENOENT if none came, -ENOMEM if @p cap is too small.
+ */
+int nfcs_nci_emul_rf_reader_answer(struct nfcs_nci_emul *emul, uint8_t index, uint8_t *buf,
+				   size_t cap, size_t *len);
+
 /** @brief RF state: 0 RFST_IDLE, 1 DISCOVERY, 2 W4_HOST_SELECT, 3 POLL_ACTIVE. */
 uint8_t nfcs_nci_emul_rf_state(struct nfcs_nci_emul *emul);
 
@@ -322,6 +450,8 @@ enum nfcs_nci_emul_rf_state {
 	NFCS_NCI_EMUL_RFST_DISCOVERY,
 	NFCS_NCI_EMUL_RFST_W4_HOST_SELECT,
 	NFCS_NCI_EMUL_RFST_POLL_ACTIVE,
+	NFCS_NCI_EMUL_RFST_LISTEN_ACTIVE,
+	NFCS_NCI_EMUL_RFST_LISTEN_SLEEP,
 };
 
 /** @brief The counters. */
@@ -338,6 +468,12 @@ void nfcs_nci_emul_rf_data(struct nfcs_nci_emul *emul, const uint8_t *payload, s
 
 /** The controller was reset: RFST_IDLE. */
 void nfcs_nci_emul_rf_reset(struct nfcs_nci_emul *emul);
+
+/**
+ * CORE_RESET_CMD with Reset Type 0x01: the listen mapping and the routing
+ * table are lost (NCI 2.0 section 4.1; they are configuration).
+ */
+void nfcs_nci_emul_rf_config_reset(struct nfcs_nci_emul *emul);
 
 #ifdef __cplusplus
 }

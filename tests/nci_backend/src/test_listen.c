@@ -1,0 +1,682 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum NCI 2.0 sections 4.1, 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.2, 6.3.2, 7.1,
+ *          8.3.3, Tables 10, 33-36, 43, 48-55, 59, 66, 78-81, 98, 130, 131, 133, 134, 138;
+ *          NXP UM11495 Rev 1.8 section 6.1, Table 34 (Keep Configuration) and chapter 11
+ *          (every CORE_SET_CONFIG_CMD is an EEPROM write); subsys/nfc_stack/backend/backend.h
+ *          and nci_backend.h (the contract under test)
+ */
+
+/*
+ * The NCI backend's listen side against the emulated PN7160 and a remote
+ * reader of its RF side (nci_emul_rf.h): host card emulation over the
+ * ISO-DEP RF Interface in Listen Mode, one APDU each way.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
+
+#include <nfc_stack/ce.h>
+#include <nfc_stack/stack.h>
+
+#include "fixture.h"
+
+/* Opcodes. NCI 2.0 Table 139. */
+#define OID_MAP        0x00U
+#define OID_ROUTING    0x01U
+#define OID_DISCOVER   0x03U
+#define OID_DEACTIVATE 0x06U
+#define OID_CORE_RESET 0x00U
+#define OID_CORE_SET   0x02U
+#define OID_CORE_GET   0x03U
+
+/* Table 138 tags. */
+#define LA_BIT_FRAME_SDD   0x30U
+#define LA_PLATFORM_CONFIG 0x31U
+#define LA_SEL_INFO        0x32U
+#define LA_NFCID1          0x33U
+#define LB_SENSB_INFO      0x38U
+#define LI_A_RATS_TC1      0x5CU
+
+/* NFC_A/B_PASSIVE_LISTEN_MODE, Table 131; PROTOCOL_ISO_DEP, Table 133; ISO-DEP RF Interface. */
+#define MODE_A_LISTEN 0x80U
+#define MODE_B_LISTEN 0x81U
+#define PROTO_ISO_DEP 0x04U
+#define INTF_ISO_DEP  0x02U
+#define MAP_LISTEN    0x02U
+
+#define WAIT K_SECONDS(2)
+
+static const struct nfcs_listen_a id = {
+	.sens_res = {0x44U, 0x00U},
+	.sel_res = 0x20U,
+	.nfcid1_len = 7U,
+	.nfcid1 = {0x04U, 0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U},
+};
+static uint8_t msg[64];
+static size_t msg_len;
+
+NFCS_CE_T4T_DEFINE(listen_tag, &id, msg, sizeof(msg), &msg_len, false);
+
+/* Two commands; the backend does not read them. A Select by name of the NDEF Tag Application
+ * and a ReadBinary of 15 bytes (T4TOP Tables 10, 17), as a reader sends them.
+ */
+#define APP_NAME 0xD2U, 0x76U, 0x00U, 0x00U, 0x85U, 0x01U, 0x01U
+static const uint8_t cmd0[] = {0x00U, 0xA4U, 0x04U, 0x00U, 7U, APP_NAME, 0x00U};
+static const uint8_t cmd1[] = {0x00U, 0xB0U, 0x00U, 0x00U, 15U};
+static uint8_t long_cmd[261];
+
+static const struct nfcs_nci_emul_rf_apdu two[] = {
+	{cmd0, sizeof(cmd0)},
+	{cmd1, sizeof(cmd1)},
+};
+
+static const struct nfcs_backend_api *api(void)
+{
+	return fx_be->api;
+}
+
+static void listen_start(void)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_tag};
+
+	zassert_ok(api()->discovery_start(fx_be, &cfg));
+}
+
+static void reader(uint8_t tech, const struct nfcs_nci_emul_rf_apdu *cmds, uint8_t count,
+		   enum nfcs_nci_emul_rf_reader_end end)
+{
+	struct nfcs_nci_emul_rf_reader r = {
+		.tech = tech,
+		.cmds = cmds,
+		.count = count,
+		.end = end,
+	};
+
+	if (tech == 0x00U) {
+		/* RATS PARAM: FSDI 8, DID 0. Table 98. */
+		r.act[0] = 0x80U;
+		r.act_len = 1U;
+	} else {
+		/* ATTRIB from byte 2: NFCID0 and Param 1 to 4. Table 99. */
+		static const uint8_t attrib[] = {0x01U, 0x02U, 0x03U, 0x04U,
+						 0x00U, 0x08U, 0x01U, 0x00U};
+
+		memcpy(r.act, attrib, sizeof(attrib));
+		r.act_len = sizeof(attrib);
+	}
+	zassert_ok(nfcs_nci_emul_rf_reader_start(fx_nci(), &r));
+}
+
+static struct nfcs_backend_event wait_evt(uint8_t *rx, size_t cap)
+{
+	struct nfcs_backend_event evt = {.rx = rx, .rx_cap = cap};
+	int ret = api()->wait_event(fx_be, &evt, WAIT);
+
+	zassert_ok(ret, "wait_event: %d", ret);
+	return evt;
+}
+
+static void expect_type(const struct nfcs_backend_event *evt, enum nfcs_backend_event_type t)
+{
+	struct nfcs_nci_emul_rf_reader_state st;
+
+	nfcs_nci_emul_rf_reader_state(fx_nci(), &st);
+	zassert_equal(evt->type, t, "event %d, not %d (reader refused: %s)", evt->type, t,
+		      (st.refused != NULL) ? st.refused : "no");
+}
+
+static bool has_param(const uint8_t *p, size_t len, uint8_t mode)
+{
+	/* RF_DISCOVER_CMD: count, then pairs of mode and frequency. Table 66. */
+	for (size_t i = 0U; (i < p[0]) && ((1U + 2U * i) < len); i++) {
+		if (p[1U + 2U * i] == mode) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void cfg_expect(uint8_t tag, const uint8_t *v, size_t n)
+{
+	uint8_t buf[16];
+	size_t len = 0U;
+
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), tag, buf, sizeof(buf), &len));
+	zassert_equal(len, n, "parameter 0x%02x: %zu bytes", tag, len);
+	zassert_mem_equal(buf, v, n, "parameter 0x%02x", tag);
+}
+
+/* nci_backend.h get_caps(): listen NFC-A and NFC-B. */
+ZTEST(nci_listen, test_caps_listen)
+{
+	struct nfcs_backend_caps caps = {0};
+
+	zassert_ok(api()->get_caps(fx_be, &caps));
+	zassert_equal(caps.listen_techs, NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B));
+}
+
+/* discovery_start() with a profile: Keep Configuration, configuration, map, route, discover. */
+ZTEST(nci_listen, test_start_configures)
+{
+	static const uint8_t sdd[] = {0x04U};
+	static const uint8_t plat[] = {0x00U};
+	static const uint8_t sel[] = {0x20U};
+	uint8_t p[64];
+	size_t n = 0U;
+	struct nfcs_nci_emul_cmd c;
+	uint8_t v = 0U;
+	size_t vl = 0U;
+	int i;
+
+	listen_start();
+
+	/* Keep Configuration (NCI 2.0 Table 5; UM11495 Table 34): the listen parameters stay. */
+	i = nfcs_nci_emul_cmd_find_last(fx_nci(), NFCS_NCI_EMUL_GID_CORE, OID_CORE_RESET);
+	zassert_true(i >= 0);
+	zassert_ok(nfcs_nci_emul_cmd_get(fx_nci(), (uint32_t)i, &c));
+	zassert_equal(c.payload[0], 0x00U, "Reset Type %u", c.payload[0]);
+
+	/* The profile's identity (Tables 33, 34). */
+	cfg_expect(LA_BIT_FRAME_SDD, sdd, 1U);
+	cfg_expect(LA_PLATFORM_CONFIG, plat, 1U);
+	cfg_expect(LA_SEL_INFO, sel, 1U);
+	cfg_expect(LA_NFCID1, id.nfcid1, id.nfcid1_len);
+	/* ISO-DEP on NFC-B (Table 36), DID not offered (Table 43). */
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LB_SENSB_INFO, &v, 1U, &vl));
+	zassert_true((v & BIT(0)) != 0U);
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LI_A_RATS_TC1, &v, 1U, &vl));
+	zassert_equal(v & BIT(1), 0U);
+
+	/* ISO-DEP in Listen Mode to the ISO-DEP RF Interface (Tables 48, 49). */
+	fx_rf_cmd_last(OID_MAP, p, sizeof(p), &n);
+	zassert_equal(n, 4U);
+	zassert_equal(p[0], 1U);
+	zassert_equal(p[1], PROTO_ISO_DEP);
+	zassert_equal(p[2], MAP_LISTEN);
+	zassert_equal(p[3], INTF_ISO_DEP);
+
+	/* Protocol-based route of ISO-DEP to the DH, switched on (Tables 50, 52, 55, 59, 116). */
+	fx_rf_cmd_last(OID_ROUTING, p, sizeof(p), &n);
+	zassert_equal(n, 7U);
+	zassert_equal(p[0], 0x00U);
+	zassert_equal(p[1], 1U);
+	zassert_equal(p[2], 0x01U);
+	zassert_equal(p[3], 3U);
+	zassert_equal(p[4], 0x00U);
+	zassert_equal(p[5], 0x01U);
+	zassert_equal(p[6], PROTO_ISO_DEP);
+
+	fx_rf_cmd_last(OID_DISCOVER, p, sizeof(p), &n);
+	zassert_true(has_param(p, n, MODE_A_LISTEN));
+	zassert_true(has_param(p, n, MODE_B_LISTEN));
+	zassert_false(has_param(p, n, 0x00U), "no poll while listening");
+}
+
+/* CORE_SET_CONFIG_CMD is an EEPROM write (UM11495 chapter 11): read, compare, write on difference.
+ */
+ZTEST(nci_listen, test_config_written_once)
+{
+	struct nfcs_nci_emul_stats st;
+	uint32_t after_first;
+
+	listen_start();
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	zassert_true(st.cfg_sets >= 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LB_SENSB_INFO), 0U,
+		      "LB_SENSB_INFO already announces ISO-DEP: not written");
+	after_first = st.cfg_sets;
+	/* A write to a non-volatile controller: reset and initialised again (nci_backend.h). */
+	zassert_equal(st.resets, 2U, "%u resets", st.resets);
+	zassert_ok(api()->stop(fx_be));
+
+	listen_start();
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	zassert_equal(st.cfg_sets, after_first, "a second start wrote the configuration again");
+	/* Nothing written: one reset only. */
+	zassert_equal(st.resets, 3U, "%u resets", st.resets);
+}
+
+/* The controller's own bits of LB_SENSB_INFO are written back as read (NCI 2.0 Table 36). */
+ZTEST(nci_listen, test_controller_bits_kept)
+{
+	static const uint8_t no_isodep[] = {0x80U};
+	uint8_t v = 0U;
+	size_t n = 0U;
+
+	zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), LB_SENSB_INFO, no_isodep, 1U));
+	listen_start();
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LB_SENSB_INFO, &v, 1U, &n));
+	zassert_equal(v, 0x81U, "LB_SENSB_INFO 0x%02x", v);
+}
+
+/* An activation on another interface is not reported, and its data are dropped. */
+ZTEST(nci_listen, test_other_activation_not_reported)
+{
+	/* NFC-A listen on the Frame RF Interface (NCI 2.0 Tables 78, 131, 134). */
+	static const uint8_t act[] = {0x01U, 0x01U,         PROTO_ISO_DEP, MODE_A_LISTEN, 255U, 1U,
+				      0U,    MODE_A_LISTEN, 0x00U,         0x00U,         0U};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt = {.rx = rx, .rx_cap = sizeof(rx)};
+
+	listen_start();
+	zassert_ok(nfcs_nci_emul_queue_activated(fx_nci(), act, sizeof(act), 0U));
+	zassert_ok(nfcs_nci_emul_queue_data(fx_nci(), 0U, 0U, cmd1, sizeof(cmd1), 0U));
+	zassert_equal(api()->wait_event(fx_be, &evt, K_MSEC(50)), -EAGAIN);
+}
+
+/* NCI 2.0 section 6.3.2: a routing table not smaller than Max Routing Table Size. */
+ZTEST(nci_listen, test_routing_too_large)
+{
+	struct nfcs_nci_emul_init_info ii;
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_tag};
+
+	nfcs_nci_emul_init_info_get(fx_nci(), &ii);
+	/* One protocol-based entry is 5 octets (Tables 52, 55). */
+	ii.max_routing_table = 5U;
+	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
+	zassert_equal(api()->discovery_start(fx_be, &cfg), -ENOTSUP);
+	zassert_equal(fx_rf_cmds(OID_ROUTING), 0U);
+}
+
+/* A reader on NFC-A: activation, APDUs both ways, S(DESELECT), and a wake-up from sleep. */
+ZTEST(nci_listen, test_reader_a_session)
+{
+	static const uint8_t rsp0[] = {0x90U, 0x00U};
+	static const uint8_t rsp1[] = {0x00U, 0x0FU, 0x20U, 0x90U, 0x00U};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_nci_emul_rf_reader_state st;
+	struct nfcs_backend_event evt;
+	uint8_t a[16];
+	size_t al = 0U;
+
+	listen_start();
+	reader(0x00U, two, 2U, NFCS_NCI_EMUL_RF_READER_DESELECT);
+
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_false(evt.rx_overflow);
+	zassert_equal(evt.rx_len, sizeof(cmd0));
+	zassert_mem_equal(rx, cmd0, sizeof(cmd0));
+	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
+
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_equal(evt.rx_len, sizeof(cmd1));
+	zassert_mem_equal(rx, cmd1, sizeof(cmd1));
+	zassert_ok(api()->send(fx_be, rsp1, sizeof(rsp1), WAIT));
+
+	/* RF_DEACTIVATE_NTF (Sleep Mode, Endpoint_Request). NCI 2.0 section 8.3.3.3. */
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_DEACTIVATED);
+	nfcs_nci_emul_rf_reader_state(fx_nci(), &st);
+	zassert_true(st.done);
+	zassert_equal(st.answers, 2U);
+	zassert_ok(nfcs_nci_emul_rf_reader_answer(fx_nci(), 1U, a, sizeof(a), &al));
+	zassert_equal(al, sizeof(rsp1));
+	zassert_mem_equal(a, rsp1, sizeof(rsp1));
+	zassert_equal(nfcs_nci_emul_rf_state(fx_nci()), NFCS_NCI_EMUL_RFST_LISTEN_SLEEP);
+
+	/* Not activated: nothing to answer. */
+	zassert_equal(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT), -ENOTCONN);
+
+	/* Woken from RFST_LISTEN_SLEEP. NCI 2.0 section 5.2.7. */
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
+}
+
+/* A reader on NFC-B is served the same way. */
+ZTEST(nci_listen, test_reader_b)
+{
+	static const uint8_t rsp0[] = {0x90U, 0x00U};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+
+	listen_start();
+	reader(0x01U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_mem_equal(rx, cmd0, sizeof(cmd0));
+	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
+}
+
+/* The reader's field goes: RF_DEACTIVATE_NTF (Discovery, RF_Link_Loss); listening goes on. */
+ZTEST(nci_listen, test_field_off_then_next_reader)
+{
+	static const uint8_t rsp0[] = {0x90U, 0x00U};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+
+	listen_start();
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_FIELD_OFF);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_DEACTIVATED);
+
+	reader(0x01U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+}
+
+/* The reader leaves after its command: send() is -ENOTCONN, and listening goes on. */
+ZTEST(nci_listen, test_reader_leaves_before_answer)
+{
+	static const uint8_t rsp0[] = {0x90U, 0x00U};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+
+	listen_start();
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_LEAVE);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	/* Let the deactivation arrive before the answer. */
+	k_sleep(K_MSEC(5));
+	zassert_equal(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT), -ENOTCONN);
+	/* Its notification does not report a second deactivation; the next reader is served. */
+	reader(0x01U, two, 0U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+}
+
+/* A command longer than the caller's buffer: LISTEN_DATA with rx_overflow, the session goes on. */
+ZTEST(nci_listen, test_command_too_long)
+{
+	static const uint8_t sw[] = {0x67U, 0x00U};
+	const struct nfcs_nci_emul_rf_apdu cmds[] = {
+		{long_cmd, sizeof(long_cmd)},
+		{cmd1, sizeof(cmd1)},
+	};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+
+	memset(long_cmd, 0x5AU, sizeof(long_cmd));
+	listen_start();
+	reader(0x00U, cmds, 2U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_true(evt.rx_overflow);
+	zassert_ok(api()->send(fx_be, sw, sizeof(sw), WAIT));
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_false(evt.rx_overflow);
+	zassert_equal(evt.rx_len, sizeof(cmd1));
+}
+
+/* Longer than the backend holds: dropped by the NCI core, still LISTEN_DATA with rx_overflow. */
+ZTEST(nci_listen, test_command_beyond_backend)
+{
+	static uint8_t huge[300];
+	const struct nfcs_nci_emul_rf_apdu cmds[] = {
+		{huge, sizeof(huge)},
+		{cmd1, sizeof(cmd1)},
+	};
+	static const uint8_t sw[] = {0x67U, 0x00U};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+
+	listen_start();
+	reader(0x00U, cmds, 2U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_true(evt.rx_overflow);
+	zassert_ok(api()->send(fx_be, sw, sizeof(sw), WAIT));
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_equal(evt.rx_len, sizeof(cmd1));
+}
+
+/* stop() in RFST_LISTEN_ACTIVE: Idle Mode and its notification; RFST_IDLE. */
+ZTEST(nci_listen, test_stop_while_active)
+{
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+	uint8_t p[4];
+	size_t n = 0U;
+
+	listen_start();
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	/* No polled target to release. nci_backend.h deactivate(). */
+	zassert_equal(api()->deactivate(fx_be, NFCS_RELEASE_DROP), -ENOTCONN);
+	zassert_ok(api()->stop(fx_be));
+	fx_rf_cmd_last(OID_DEACTIVATE, p, sizeof(p), &n);
+	zassert_equal(p[0], 0x00U);
+	zassert_equal(nfcs_nci_emul_rf_state(fx_nci()), NFCS_NCI_EMUL_RFST_IDLE);
+	/* A poll start after it works as before. */
+	fx_start();
+}
+
+/* NCI 2.0 section 6.3.2: only routing the controller announces. Technology-based only. */
+ZTEST(nci_listen, test_technology_routing)
+{
+	struct nfcs_nci_emul_init_info ii;
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+	uint8_t p[32];
+	size_t n = 0U;
+
+	nfcs_nci_emul_init_info_get(fx_nci(), &ii);
+	ii.features[1] = BIT(1);
+	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
+	listen_start();
+	fx_rf_cmd_last(OID_ROUTING, p, sizeof(p), &n);
+	/* More 0, two entries: NFC-A, NFC-B to the DH (Tables 52, 54, 130). */
+	zassert_equal(n, 12U);
+	zassert_equal(p[1], 2U);
+	zassert_equal(p[2], 0x00U);
+	zassert_equal(p[6], 0x00U);
+	zassert_equal(p[7], 0x00U);
+	zassert_equal(p[11], 0x01U);
+	reader(0x01U, two, 0U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+}
+
+/* No routing announced: no RF_SET_LISTEN_MODE_ROUTING_CMD at all. */
+ZTEST(nci_listen, test_no_routing_announced)
+{
+	struct nfcs_nci_emul_init_info ii;
+
+	nfcs_nci_emul_init_info_get(fx_nci(), &ii);
+	ii.features[1] = 0U;
+	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
+	listen_start();
+	zassert_equal(fx_rf_cmds(OID_ROUTING), 0U);
+}
+
+/* Refusals: no ISO-DEP RF Interface, poll and listen at once, a profile without an identity. */
+ZTEST(nci_listen, test_start_refusals)
+{
+	struct nfcs_nci_emul_init_info ii;
+	const struct nfcs_discovery_cfg both = {
+		.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+		.listen = &listen_tag,
+	};
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_tag};
+
+	zassert_equal(api()->discovery_start(fx_be, &both), -ENOTSUP);
+
+	nfcs_nci_emul_init_info_get(fx_nci(), &ii);
+	ii.intf_count = 1U;
+	ii.intf[0] = 0x01U;
+	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
+	zassert_equal(api()->discovery_start(fx_be, &cfg), -ENOTSUP);
+	/* Idle again: a start works once the interface is back. */
+	ii.intf_count = 2U;
+	ii.intf[1] = INTF_ISO_DEP;
+	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
+	listen_start();
+}
+
+/*
+ * The listen start's own CORE_GET_CONFIG_CMD or CORE_SET_CONFIG_CMD (@p oid)
+ * gets a response with Status
+ * STATUS_FAILED (NCI 2.0 Table 129): the start is -EIO.
+ */
+static void config_rsp_fails(uint8_t oid)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_tag};
+	/* Response, GID 0, @p oid, 2 octets: STATUS_FAILED, no parameter. NCI 2.0 Tables 11, 12. */
+	const uint8_t failed[] = {0x40U, oid, 0x02U, 0x03U, 0x00U};
+	const struct nfcs_nci_emul_pkt pkt = {.data = failed, .len = sizeof(failed)};
+	const struct nfcs_nci_emul_script fail = {
+		.gid = NFCS_NCI_EMUL_GID_CORE,
+		.oid = oid,
+		.mode = NFCS_NCI_EMUL_RAW,
+		.raw = &pkt,
+		.raw_count = 1U,
+	};
+	uint32_t n;
+
+	/* How many the start sends from the defaults: the chip part's own come first. */
+	listen_start();
+	n = nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_CORE, oid);
+	zassert_ok(api()->stop(fx_be));
+	conf->reset();
+	/*
+	 * The start from the defaults writes, so it initialises twice: the chip
+	 * part's own commands come before the listen one and again after it, n =
+	 * 2k + 1. The first k pass.
+	 */
+	zassert_true((n % 2U) == 1U, "%u commands", n);
+	if (n > 1U) {
+		const struct nfcs_nci_emul_script pass = {.gid = NFCS_NCI_EMUL_GID_CORE,
+							  .oid = oid,
+							  .times = (uint8_t)((n - 1U) / 2U)};
+
+		zassert_ok(nfcs_nci_emul_script(fx_nci(), &pass));
+	}
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &fail));
+	zassert_equal(api()->discovery_start(fx_be, &cfg), -EIO);
+}
+
+/* CORE_GET_CONFIG_RSP and CORE_SET_CONFIG_RSP with a Status other than STATUS_OK: -EIO. */
+ZTEST(nci_listen, test_config_refused)
+{
+	config_rsp_fails(OID_CORE_GET);
+	conf->reset();
+	config_rsp_fails(OID_CORE_SET);
+}
+
+/*
+ * Reader and card mode in turn: after the first listen start wrote the
+ * listen parameters, poll starts keep them (Keep Configuration), so no later
+ * switch writes (UM11495 chapter 11: every write is an EEPROM write).
+ */
+ZTEST(nci_listen, test_poll_listen_switch_writes_once)
+{
+	struct nfcs_nci_emul_stats st;
+	uint32_t first;
+	uint8_t v = 0U;
+	size_t n = 0U;
+
+	fx_start();
+	zassert_ok(api()->stop(fx_be));
+	listen_start();
+	zassert_ok(api()->stop(fx_be));
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	first = st.cfg_sets;
+	zassert_true(first >= 1U);
+	for (int i = 0; i < 2; i++) {
+		fx_start();
+		zassert_ok(api()->stop(fx_be));
+		listen_start();
+		zassert_ok(api()->stop(fx_be));
+	}
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	zassert_equal(st.cfg_sets, first, "%u CORE_SET_CONFIG_CMD after the first listen start",
+		      st.cfg_sets - first);
+	/* And the poll starts kept them. */
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LA_SEL_INFO, &v, 1U, &n));
+	zassert_equal(v, 0x20U);
+}
+
+/*
+ * CORE_GET_CONFIG_RSP with STATUS_INVALID_PARAM (NCI 2.0 section 4.3.2): the
+ * backend reads the parameters one by one, and leaves out the one the
+ * controller does not have; the start goes on.
+ */
+ZTEST(nci_listen, test_invalid_param_read_one_by_one)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_tag};
+	/* Response GID 0 OID 03h: STATUS_INVALID_PARAM, 1 parameter, LI_A_RATS_TC1 with Len 0. */
+	static const uint8_t invalid[] = {0x40U, 0x03U, 0x04U, 0x09U, 0x01U, LI_A_RATS_TC1, 0x00U};
+	const struct nfcs_nci_emul_pkt pkt = {.data = invalid, .len = sizeof(invalid)};
+	const struct nfcs_nci_emul_script raw = {
+		.gid = NFCS_NCI_EMUL_GID_CORE,
+		.oid = OID_CORE_GET,
+		.mode = NFCS_NCI_EMUL_RAW,
+		.raw = &pkt,
+		.raw_count = 1U,
+	};
+	uint32_t n;
+
+	/* The chip part's own reads before the listen one, as in config_rsp_fails(). */
+	listen_start();
+	n = nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_CORE, OID_CORE_GET);
+	zassert_ok(api()->stop(fx_be));
+	conf->reset();
+	zassert_true((n % 2U) == 1U, "%u commands", n);
+	if (n > 1U) {
+		const struct nfcs_nci_emul_script pass = {.gid = NFCS_NCI_EMUL_GID_CORE,
+							  .oid = OID_CORE_GET,
+							  .times = (uint8_t)((n - 1U) / 2U)};
+
+		zassert_ok(nfcs_nci_emul_script(fx_nci(), &pass));
+	}
+	/* The batch read, then the five readable ones one by one, then LI_A_RATS_TC1 refused. */
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
+	{
+		const struct nfcs_nci_emul_script five = {
+			.gid = NFCS_NCI_EMUL_GID_CORE, .oid = OID_CORE_GET, .times = 5U};
+
+		zassert_ok(nfcs_nci_emul_script(fx_nci(), &five));
+	}
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
+	zassert_ok(api()->discovery_start(fx_be, &cfg));
+	/* The others written, the one the controller does not have left out. */
+	zassert_true(nfcs_nci_emul_cfg_writes(fx_nci(), LA_SEL_INFO) >= 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_RATS_TC1), 0U);
+}
+
+/* discovery_start() while listening: -EBUSY. */
+ZTEST(nci_listen, test_start_twice)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_tag};
+
+	listen_start();
+	zassert_equal(api()->discovery_start(fx_be, &cfg), -EBUSY);
+}
+
+static void before(void *f)
+{
+	ARG_UNUSED(f);
+	conf->reset();
+	msg_len = 0U;
+}
+
+ZTEST_SUITE(nci_listen, NULL, NULL, before, conf_after, NULL);

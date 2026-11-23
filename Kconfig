@@ -102,14 +102,17 @@ rsource "subsys/nfc_stack/rf/Kconfig"
 config NFC_STACK_CE
 	bool "Card emulation"
 	default y
-	depends on NFC_STACK_RF
+	depends on NFC_STACK_RF || NFC_STACK_NCI_BACKEND
 	help
-	  NFC-A card emulation over a radio of include/nfc_stack/rf.h that
-	  answers collision resolution itself (include/nfc_stack/ce.h): a
-	  Type 2 tag answered from a memory image, a Type 4 tag
-	  (NFC_STACK_CE_T4T), or a frame handler of the application. Runs in the thread that calls nfcs_process(); allocates
-	  nothing at run time. Needs the frame-level radio interface. Without
-	  it nfcs_start() returns -ENOTSUP for a profile to emulate.
+	  Card emulation (include/nfc_stack/ce.h). Over a radio of
+	  include/nfc_stack/rf.h that answers NFC-A collision resolution
+	  itself: a Type 2 tag answered from a memory image, a Type 4 tag
+	  (NFC_STACK_CE_T4T), or a frame handler of the application. Over an
+	  NCI controller (NFC_STACK_NCI_BACKEND), which runs ISO-DEP itself: a
+	  Type 4 tag only, on NFC-A and NFC-B. Runs in the thread that calls
+	  nfcs_process(); allocates nothing at run time. Needs the frame-level
+	  radio interface or the NCI backend. Without it nfcs_start() returns
+	  -ENOTSUP for a profile to emulate.
 
 if NFC_STACK_CE
 

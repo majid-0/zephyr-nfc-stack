@@ -622,6 +622,10 @@ static void dispatch(struct nfcs_nci_emul *e, uint8_t gid, uint8_t oid, const ui
 	if (gid == NFCS_NCI_EMUL_GID_CORE && oid == NFCS_NCI_EMUL_OID_RESET && e->rf != NULL) {
 		/* RFST_IDLE after a reset. NCI 2.0 section 5.2. */
 		nfcs_nci_emul_rf_reset(e);
+		if ((len >= 1U) && (p[0] == RESET_RESET)) {
+			/* The listen mapping and routing are configuration. NCI 2.0 section 4.1. */
+			nfcs_nci_emul_rf_config_reset(e);
+		}
 	}
 	key = k_spin_lock(&e->lock);
 	e->rsp_outstanding = true;

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 1.11, 3.2-3.6, 4.1-4.3, 4.4.4, 7.3.1, 12.2, 12.3.1,
- *          Tables 2, 3, 5-9, 15, 18, 78, 129, 134, 139
+ *          Tables 2, 3, 5-10, 15, 18, 78, 129, 134, 139
  */
 
 /*
@@ -116,6 +116,8 @@ BUILD_ASSERT(CONFIG_NFC_STACK_NCI_RX_BUF_SIZE >= 2 * NFCS_NCI_PKT_MAX,
 
 /* CORE_INIT_RSP field offsets. NCI 2.0 Table 8. */
 #define INIT_RSP_STATUS     0U
+#define INIT_RSP_FEATURES   1U
+#define INIT_RSP_MAX_ROUTE  6U
 #define INIT_RSP_MAX_CTRL   8U
 #define INIT_RSP_INTF_COUNT 13U
 #define INIT_RSP_INTF_FIRST 14U
@@ -1217,6 +1219,8 @@ static int reset_and_init(const struct device *dev, bool keep_config, struct nfc
 		at += 2U + rsp[at + 1U];
 	}
 
+	memcpy(info->features, &rsp[INIT_RSP_FEATURES], sizeof(info->features));
+	info->max_routing_table = sys_get_le16(&rsp[INIT_RSP_MAX_ROUTE]);
 	info->max_ctrl_payload = rsp[INIT_RSP_MAX_CTRL];
 	d->max_ctrl_payload = info->max_ctrl_payload;
 	d->init_filter = false;

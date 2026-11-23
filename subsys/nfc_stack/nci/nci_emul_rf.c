@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 5.2, 6.2, 7.1-7.3, 8.2, 8.3, Tables 20, 48, 49, 66-68,
  *          77-81, 95, 97, 129, 131, 133, 134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
- *          section 6.9, Table 21 (SLP_REQ)
+ *          section 6.9, Table 21 (SLP_REQ); NCI 2.0 sections 5.2.2, 5.2.6, 5.2.7, 6.1.8, 6.1.9,
+ *          6.3, 8.3.3, Tables 10, 33-36, 49-55, 59, 69, 71, 98, 99, 116, 130, 138 (listen side)
  */
 
 /*
@@ -28,6 +29,7 @@
 
 /* RF Management opcodes. NCI 2.0 Table 139. */
 #define OID_DISCOVER_MAP    0x00U
+#define OID_SET_ROUTING     0x01U
 #define OID_DISCOVER        0x03U
 #define OID_DISCOVER_SELECT 0x04U
 #define OID_DEACTIVATE      0x06U
@@ -41,6 +43,7 @@
 #define ST_OK                0x00U
 #define ST_REJECTED          0x01U
 #define ST_FRAME_CORRUPTED   0x02U
+#define ST_FAILED            0x03U
 #define ST_SEMANTIC_ERROR    0x06U
 #define ST_OK_1_BIT          0x11U
 #define ST_ALREADY_STARTED   0xA0U
@@ -65,11 +68,44 @@
 /* NFC_A_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
 #define MODE_A_POLL 0x00U
 
+/* NFC_A_PASSIVE_LISTEN_MODE, NFC_B_PASSIVE_LISTEN_MODE. NCI 2.0 Table 131. */
+#define MODE_A_LISTEN 0x80U
+#define MODE_B_LISTEN 0x81U
+
+/* NFC_RF_TECHNOLOGY_A and _B. NCI 2.0 Table 130. */
+#define TECH_A 0x00U
+#define TECH_B 0x01U
+
 /* Bit rate 106 kbit/s. NCI 2.0 Table 132. */
 #define BIT_RATE_106 0x00U
 
 /* Mode octet of a mapping: b0 Poll Mode. NCI 2.0 Table 49. */
-#define MAP_MODE_POLL BIT(0)
+#define MAP_MODE_POLL   BIT(0)
+/* b1 Listen Mode. NCI 2.0 Table 49. */
+#define MAP_MODE_LISTEN BIT(1)
+
+/* Listen Mode Routing Entry Types, the low nibble of Qualifier-Type. NCI 2.0 Tables 52, 53. */
+#define ROUTE_TYPE_MASK   0x0FU
+#define ROUTE_TECH        0x0U
+#define ROUTE_PROTO       0x1U
+#define ROUTE_AID         0x2U
+/* Value of a technology- or protocol-based entry: Route, Power State, one octet. Tables 54, 55. */
+#define ROUTE_VALUE_LEN   3U
+/* DH-NFCEE. NCI 2.0 Table 116. */
+#define NFCEE_DH          0x00U
+/* Power State b0: Switched On. NCI 2.0 Table 59. */
+#define POWER_SWITCHED_ON BIT(0)
+/* NFCC Features octet 1: b1 technology, b2 protocol, b3 AID based routing. NCI 2.0 Table 10. */
+#define FEAT_ROUTE_TECH   BIT(1)
+#define FEAT_ROUTE_PROTO  BIT(2)
+#define FEAT_ROUTE_AID    BIT(3)
+
+/* LA_SEL_INFO and LB_SENSB_INFO. NCI 2.0 Table 138. */
+#define CFG_LA_SEL_INFO    0x32U
+#define CFG_LB_SENSB_INFO  0x38U
+/* LA_SEL_INFO b5 and LB_SENSB_INFO b0: ISO-DEP supported. NCI 2.0 Tables 34, 36. */
+#define SEL_INFO_ISO_DEP   BIT(5)
+#define SENSB_INFO_ISO_DEP BIT(0)
 
 /* Deactivation Types and Reasons. NCI 2.0 Tables 80, 81. */
 #define DEACT_IDLE      0x00U
@@ -77,6 +113,7 @@
 #define DEACT_SLEEP_AF  0x02U
 #define DEACT_DISCOVERY 0x03U
 #define REASON_DH       0x00U
+#define REASON_ENDPOINT 0x01U
 #define REASON_LINK     0x02U
 #define REASON_DH_ERROR 0x04U
 
@@ -252,13 +289,146 @@ static void poll_locked(struct nfcs_nci_emul_rf *rf)
 	rf->state = NFCS_NCI_EMUL_RFST_W4_HOST_SELECT;
 }
 
+/* ---- Listen side: the remote reader ---- */
+
+/* Why the controller does not serve the reader now; NULL when it does. */
+static const char *reader_refusal_locked(struct nfcs_nci_emul_rf *rf)
+{
+	uint8_t tech = rf->reader.tech;
+	uint8_t v = 0U;
+	size_t n = 0U;
+	int ret;
+
+	if ((rf->listen_techs & BIT(tech)) == 0U) {
+		return "discovery does not listen on the technology";
+	}
+	if (rf->isodep_listen_intf != INTF_ISO_DEP) {
+		return "ISO-DEP is not mapped to the ISO-DEP RF Interface in Listen Mode";
+	}
+	if (!rf->route_isodep && ((rf->route_techs & BIT(tech)) == 0U)) {
+		return "no route to the DH";
+	}
+	ret = nfcs_nci_emul_cfg_get(
+		rf->emul, (tech == TECH_A) ? CFG_LA_SEL_INFO : CFG_LB_SENSB_INFO, &v, 1U, &n);
+	if ((ret != 0) || (n != 1U) ||
+	    ((v & ((tech == TECH_A) ? SEL_INFO_ISO_DEP : SENSB_INFO_ISO_DEP)) == 0U)) {
+		return "the configuration does not announce ISO-DEP";
+	}
+
+	return NULL;
+}
+
+/* After the host's answer to the last command: the reader's end. */
+static void reader_end_locked(struct nfcs_nci_emul_rf *rf)
+{
+	rf->reader_st.done = true;
+	switch (rf->reader.end) {
+	case NFCS_NCI_EMUL_RF_READER_DESELECT:
+		/* After S(DESELECT). NCI 2.0 sections 5.2.6, 8.3.3.3. */
+		(void)nfcs_nci_emul_deactivate(rf->emul, DEACT_SLEEP, REASON_ENDPOINT, 0U);
+		rf->state = NFCS_NCI_EMUL_RFST_LISTEN_SLEEP;
+		break;
+	case NFCS_NCI_EMUL_RF_READER_FIELD_OFF:
+		/* The listener leaves Listen Mode. NCI 2.0 section 5.2.6. */
+		(void)nfcs_nci_emul_deactivate(rf->emul, DEACT_DISCOVERY, REASON_LINK, 0U);
+		rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
+		break;
+	default:
+		break;
+	}
+}
+
+static void reader_next_locked(struct nfcs_nci_emul_rf *rf)
+{
+	const struct nfcs_nci_emul_rf_apdu *c;
+
+	if (rf->reader_next >= rf->reader.count) {
+		reader_end_locked(rf);
+		return;
+	}
+	c = &rf->reader.cmds[rf->reader_next];
+	/* One APDU, one data message to the host. NCI 2.0 section 8.3.1.2. */
+	(void)nfcs_nci_emul_queue_data(rf->emul, 0U, 0U, c->data, c->len, 0U);
+	if ((rf->reader.end == NFCS_NCI_EMUL_RF_READER_LEAVE) &&
+	    ((rf->reader_next + 1U) == rf->reader.count)) {
+		/* The field goes before the answer. NCI 2.0 section 5.2.6. */
+		rf->reader_st.done = true;
+		(void)nfcs_nci_emul_deactivate(rf->emul, DEACT_DISCOVERY, REASON_LINK, 0U);
+		rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
+	}
+}
+
+/* The reader, armed, activates the card when the controller serves it. */
+static void reader_try_locked(struct nfcs_nci_emul_rf *rf)
+{
+	const struct nfcs_nci_emul_rf_reader *r = &rf->reader;
+	uint8_t p[32];
+	size_t n = 0U;
+
+	if (!rf->reader_armed) {
+		return;
+	}
+	rf->reader_st.refused = reader_refusal_locked(rf);
+	if (rf->reader_st.refused != NULL) {
+		return;
+	}
+	/* RF_INTF_ACTIVATED_NTF in Listen Mode. NCI 2.0 Tables 78, 69, 71, 98, 99. */
+	p[n++] = 0x01U;
+	p[n++] = INTF_ISO_DEP;
+	p[n++] = PROTO_ISO_DEP;
+	p[n++] = (r->tech == TECH_A) ? MODE_A_LISTEN : MODE_B_LISTEN;
+	p[n++] = rf->max_payload;
+	p[n++] = rf->credits;
+	if (r->tech == TECH_A) {
+		/* No NFC-A Listen Mode parameters. Table 69. */
+		p[n++] = 0U;
+	} else {
+		/* SENSB_REQ byte 2, the AFI: 00h, all families. Table 71. */
+		p[n++] = 1U;
+		p[n++] = 0x00U;
+	}
+	p[n++] = p[3];
+	p[n++] = BIT_RATE_106;
+	p[n++] = BIT_RATE_106;
+	p[n++] = r->act_len;
+	memcpy(&p[n], r->act, r->act_len);
+	n += r->act_len;
+	rf->reader_armed = false;
+	rf->reader_next = 0U;
+	rf->reader_st.activations++;
+	rf->state = NFCS_NCI_EMUL_RFST_LISTEN_ACTIVE;
+	rf->stats.activations++;
+	(void)nfcs_nci_emul_queue_activated(rf->emul, p, n, 0U);
+	reader_next_locked(rf);
+}
+
+/* A data message of the host in RFST_LISTEN_ACTIVE: the answer to the reader's command. */
+static void reader_answer_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
+{
+	uint8_t i = rf->reader_next;
+
+	if (i >= rf->reader.count) {
+		nfcs_nci_emul_violate(rf->emul, "listen: host data with no command to answer");
+		return;
+	}
+	rf->reader_len[i] = (uint16_t)MIN(len, (size_t)NFCS_NCI_EMUL_RF_READER_RSP_MAX);
+	memcpy(rf->reader_rsp[i], p, rf->reader_len[i]);
+	rf->reader_st.answers++;
+	rf->reader_next++;
+	reader_next_locked(rf);
+}
+
 static void poll_work_fn(struct k_work *work)
 {
 	struct k_work_delayable *dw = k_work_delayable_from_work(work);
 	struct nfcs_nci_emul_rf *rf = CONTAINER_OF(dw, struct nfcs_nci_emul_rf, poll_work);
 	k_spinlock_key_t key = k_spin_lock(&rf->lock);
 
-	if (rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) {
+	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) ||
+	    (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
+		reader_try_locked(rf);
+	}
+	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) && rf->poll_a) {
 		poll_locked(rf);
 	}
 	k_spin_unlock(&rf->lock, key);
@@ -284,6 +454,7 @@ static void cmd_map_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t
 	/* Unmapped protocols go to the Frame RF Interface. NCI 2.0 section 6.2. */
 	rf->isodep_intf = INTF_FRAME;
 	rf->prop_map_count = 0U;
+	rf->isodep_listen_intf = INTF_FRAME;
 	for (uint8_t i = 0U; i < p[0]; i++) {
 		const uint8_t *m = &p[1U + 3U * i];
 
@@ -297,6 +468,9 @@ static void cmd_map_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t
 			rf->prop_map[rf->prop_map_count][1] = m[2];
 			rf->prop_map_count++;
 		}
+		if (m[0] == PROTO_ISO_DEP && (m[1] & MAP_MODE_LISTEN) != 0U) {
+			rf->isodep_listen_intf = m[2];
+		}
 	}
 	reply_status(rf, OID_DISCOVER_MAP, ST_OK);
 }
@@ -304,6 +478,7 @@ static void cmd_map_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t
 static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
 {
 	bool poll_a = false;
+	uint8_t listen = 0U;
 
 	rf->stats.discover_cmds++;
 	if (rf->state != NFCS_NCI_EMUL_RFST_IDLE) {
@@ -317,14 +492,22 @@ static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 	for (uint8_t i = 0U; i < p[0]; i++) {
 		if (p[1U + 2U * i] == MODE_A_POLL) {
 			poll_a = true;
+		} else if (p[1U + 2U * i] == MODE_A_LISTEN) {
+			listen |= (uint8_t)BIT(TECH_A);
+		} else if (p[1U + 2U * i] == MODE_B_LISTEN) {
+			listen |= (uint8_t)BIT(TECH_B);
+		} else {
+			/* Another mode: not modelled, left out. */
 		}
 	}
-	if (!poll_a) {
-		/* The model polls NFC-A only. */
+	if (!poll_a && (listen == 0U)) {
+		/* The model polls NFC-A and listens on NFC-A and NFC-B only. */
 		reply_status(rf, OID_DISCOVER, ST_REJECTED);
 		return;
 	}
 	reply_status(rf, OID_DISCOVER, ST_OK);
+	rf->poll_a = poll_a;
+	rf->listen_techs = listen;
 	rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
 	schedule_poll_locked(rf);
 }
@@ -360,6 +543,99 @@ static void cmd_select_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, siz
 	activate_locked(rf, slot, p[2], 0U);
 }
 
+/* RF_DEACTIVATE_CMD in RFST_LISTEN_ACTIVE on the ISO-DEP RF Interface. NCI 2.0 5.2.6, 8.3.3.3. */
+static void deactivate_listen_locked(struct nfcs_nci_emul_rf *rf, uint8_t type)
+{
+	if ((type != DEACT_IDLE) && (type != DEACT_DISCOVERY)) {
+		reply_status(rf, OID_DEACTIVATE, ST_REJECTED);
+		return;
+	}
+	reply_status(rf, OID_DEACTIVATE, ST_OK);
+	(void)nfcs_nci_emul_deactivate(rf->emul, type, REASON_DH, 0U);
+	if (type == DEACT_IDLE) {
+		(void)k_work_cancel_delayable(&rf->poll_work);
+		rf->state = NFCS_NCI_EMUL_RFST_IDLE;
+	} else {
+		rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
+	}
+}
+
+/* RF_SET_LISTEN_MODE_ROUTING_CMD. NCI 2.0 section 6.3.2, Tables 50-55, 59. */
+static void cmd_routing_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
+{
+	struct nfcs_nci_emul_init_info ii;
+	size_t off = 2U;
+
+	rf->stats.routing_cmds++;
+	if (rf->state != NFCS_NCI_EMUL_RFST_IDLE) {
+		reply_status(rf, OID_SET_ROUTING, ST_SEMANTIC_ERROR);
+		return;
+	}
+	if ((len < 2U) || (p[0] > 1U) || (p[1] == 0U)) {
+		reply_status(rf, OID_SET_ROUTING, ST_REJECTED);
+		return;
+	}
+	nfcs_nci_emul_init_info_get(rf->emul, &ii);
+	for (uint8_t i = 0U; i < p[1]; i++) {
+		uint8_t type;
+		uint8_t l;
+		const uint8_t *v;
+
+		if ((off + 2U) > len) {
+			rf->pend_bad = true;
+			break;
+		}
+		type = p[off] & ROUTE_TYPE_MASK;
+		l = p[off + 1U];
+		v = &p[off + 2U];
+		if ((off + 2U + l) > len) {
+			rf->pend_bad = true;
+			break;
+		}
+		rf->pend_size += (uint16_t)(2U + l);
+		if (((type == ROUTE_TECH) && ((ii.features[1] & FEAT_ROUTE_TECH) == 0U)) ||
+		    ((type == ROUTE_PROTO) && ((ii.features[1] & FEAT_ROUTE_PROTO) == 0U)) ||
+		    ((type == ROUTE_AID) && ((ii.features[1] & FEAT_ROUTE_AID) == 0U)) ||
+		    (type > ROUTE_AID)) {
+			rf->pend_bad = true;
+		} else if ((type != ROUTE_AID) && (l != ROUTE_VALUE_LEN)) {
+			rf->pend_bad = true;
+		} else if ((type != ROUTE_AID) && (v[0] == NFCEE_DH) &&
+			   ((v[1] & POWER_SWITCHED_ON) != 0U)) {
+			if (type == ROUTE_PROTO) {
+				rf->pend_isodep = rf->pend_isodep || (v[2] == PROTO_ISO_DEP);
+			} else if (v[2] <= TECH_B) {
+				rf->pend_techs |= (uint8_t)BIT(v[2]);
+			} else {
+				/* Another technology: not modelled. */
+			}
+		} else {
+			/* Another route or power state: not to the DH when switched on. */
+		}
+		off += 2U + l;
+	}
+	if (p[0] == 1U && !rf->pend_bad) {
+		/* More to follow: effective after the last. */
+		reply_status(rf, OID_SET_ROUTING, ST_OK);
+		return;
+	}
+	if (rf->pend_bad || (rf->pend_size >= ii.max_routing_table)) {
+		/* The table is emptied. NCI 2.0 section 6.3.2. */
+		nfcs_nci_emul_violate(rf->emul, "listen routing the controller did not announce");
+		rf->route_isodep = false;
+		rf->route_techs = 0U;
+		reply_status(rf, OID_SET_ROUTING, ST_FAILED);
+	} else {
+		rf->route_isodep = rf->pend_isodep;
+		rf->route_techs = rf->pend_techs;
+		reply_status(rf, OID_SET_ROUTING, ST_OK);
+	}
+	rf->pend_isodep = false;
+	rf->pend_techs = 0U;
+	rf->pend_size = 0U;
+	rf->pend_bad = false;
+}
+
 static void cmd_deactivate_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
 {
 	uint8_t type;
@@ -384,6 +660,19 @@ static void cmd_deactivate_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p,
 		return;
 	case NFCS_NCI_EMUL_RFST_POLL_ACTIVE:
 		break;
+	case NFCS_NCI_EMUL_RFST_LISTEN_ACTIVE:
+		deactivate_listen_locked(rf, type);
+		return;
+	case NFCS_NCI_EMUL_RFST_LISTEN_SLEEP:
+		/* Only Idle Mode is named here. NCI 2.0 section 5.2.7. */
+		if (type != DEACT_IDLE) {
+			reply_status(rf, OID_DEACTIVATE, ST_SEMANTIC_ERROR);
+			return;
+		}
+		(void)k_work_cancel_delayable(&rf->poll_work);
+		rf->state = NFCS_NCI_EMUL_RFST_IDLE;
+		reply_status(rf, OID_DEACTIVATE, ST_OK);
+		return;
 	default:
 		reply_status(rf, OID_DEACTIVATE, ST_SEMANTIC_ERROR);
 		return;
@@ -443,6 +732,9 @@ void nfcs_nci_emul_rf_cmd(struct nfcs_nci_emul *emul, uint8_t oid, const uint8_t
 	switch (oid) {
 	case OID_DISCOVER_MAP:
 		cmd_map_locked(rf, payload, len);
+		break;
+	case OID_SET_ROUTING:
+		cmd_routing_locked(rf, payload, len);
 		break;
 	case OID_DISCOVER:
 		cmd_discover_locked(rf, payload, len);
@@ -602,6 +894,11 @@ void nfcs_nci_emul_rf_data(struct nfcs_nci_emul *emul, const uint8_t *payload, s
 	uint8_t slot = rf->active;
 	enum nfcs_nci_emul_rf_fault f;
 
+	if (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_ACTIVE) {
+		reader_answer_locked(rf, payload, len);
+		k_spin_unlock(&rf->lock, key);
+		return;
+	}
 	if (rf->state != NFCS_NCI_EMUL_RFST_POLL_ACTIVE) {
 		/* Not an activation of this model: the core's own tests. */
 		k_spin_unlock(&rf->lock, key);
@@ -638,7 +935,81 @@ void nfcs_nci_emul_rf_reset(struct nfcs_nci_emul *emul)
 	/* The mapping is lost with the configuration. NCI 2.0 section 6.2. */
 	rf->isodep_intf = INTF_ISO_DEP;
 	rf->prop_map_count = 0U;
+	rf->poll_a = false;
+	rf->listen_techs = 0U;
 	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_config_reset(struct nfcs_nci_emul *emul)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	rf->isodep_listen_intf = INTF_FRAME;
+	rf->route_isodep = false;
+	rf->route_techs = 0U;
+	rf->pend_isodep = false;
+	rf->pend_techs = 0U;
+	rf->pend_size = 0U;
+	rf->pend_bad = false;
+	k_spin_unlock(&rf->lock, key);
+}
+
+int nfcs_nci_emul_rf_reader_start(struct nfcs_nci_emul *emul,
+				  const struct nfcs_nci_emul_rf_reader *reader)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key;
+
+	if ((reader == NULL) || (reader->tech > TECH_B) ||
+	    (reader->count > NFCS_NCI_EMUL_RF_READER_CMDS_MAX) ||
+	    (reader->act_len > NFCS_NCI_EMUL_RF_READER_ACT_MAX) ||
+	    ((reader->count > 0U) && (reader->cmds == NULL))) {
+		return -EINVAL;
+	}
+	key = k_spin_lock(&rf->lock);
+	rf->reader = *reader;
+	rf->reader_armed = true;
+	rf->reader_next = 0U;
+	rf->reader_st = (struct nfcs_nci_emul_rf_reader_state){0};
+	memset(rf->reader_len, 0, sizeof(rf->reader_len));
+	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) ||
+	    (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
+		schedule_poll_locked(rf);
+	}
+	k_spin_unlock(&rf->lock, key);
+
+	return 0;
+}
+
+void nfcs_nci_emul_rf_reader_state(struct nfcs_nci_emul *emul,
+				   struct nfcs_nci_emul_rf_reader_state *st)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	*st = rf->reader_st;
+	k_spin_unlock(&rf->lock, key);
+}
+
+int nfcs_nci_emul_rf_reader_answer(struct nfcs_nci_emul *emul, uint8_t index, uint8_t *buf,
+				   size_t cap, size_t *len)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+	int ret = 0;
+
+	if ((index >= NFCS_NCI_EMUL_RF_READER_CMDS_MAX) || (index >= rf->reader_next)) {
+		ret = -ENOENT;
+	} else if (cap < rf->reader_len[index]) {
+		ret = -ENOMEM;
+	} else {
+		memcpy(buf, rf->reader_rsp[index], rf->reader_len[index]);
+		*len = rf->reader_len[index];
+	}
+	k_spin_unlock(&rf->lock, key);
+
+	return ret;
 }
 
 void nfcs_nci_emul_rf_init(struct nfcs_nci_emul_rf *rf, struct nfcs_nci_emul *emul)
@@ -666,6 +1037,8 @@ void nfcs_nci_emul_rf_restart(struct nfcs_nci_emul *emul)
 	rf->state = NFCS_NCI_EMUL_RFST_IDLE;
 	/* The default mapping. NCI 2.0 section 6.2. */
 	rf->isodep_intf = INTF_ISO_DEP;
+	/* Nothing mapped in Listen Mode, no route. */
+	rf->isodep_listen_intf = INTF_FRAME;
 	k_spin_unlock(&rf->lock, key);
 }
 

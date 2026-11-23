@@ -323,7 +323,8 @@ ZTEST(nci_vendor, test_select_names_the_vendor_interface)
 	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_PN7160_TAGCMD);
 
 	zassert_ok(fx_be->api->get_caps(fx_be, &caps));
-	zassert_equal(caps.listen_techs, 0U);
+	/* The listen side is the ISO-DEP card emulation of nci_backend.h, not a vendor one. */
+	zassert_equal(caps.listen_techs, NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B));
 	add_vendor_target(0);
 	zassert_ok(nci_rf_t2t_add(fx_nci(), 1, &fx_t2t_join[1], &conf_t2t[1], conf_id7, 7));
 	fx_start();
@@ -408,7 +409,7 @@ ZTEST(nci_vendor_off, test_vendor_target_not_reported)
 	zassert_equal(tc_stats().auths + tc_stats().xchgs, 0U);
 }
 
-/* Without it, a Type 2 tag has no vendor op either; the listen side stays empty. */
+/* Without it, a Type 2 tag has no vendor op either; the listen side is only the ISO-DEP one. */
 ZTEST(nci_vendor_off, test_no_vendor_op_and_no_listen)
 {
 	struct nfcs_backend_caps caps;
@@ -418,7 +419,8 @@ ZTEST(nci_vendor_off, test_no_vendor_op_and_no_listen)
 	Z_TEST_SKIP_IFDEF(CONFIG_NFC_STACK_PN7160_TAGCMD);
 
 	zassert_ok(fx_be->api->get_caps(fx_be, &caps));
-	zassert_equal(caps.listen_techs, 0U);
+	/* The listen side is the ISO-DEP card emulation of nci_backend.h, not a vendor one. */
+	zassert_equal(caps.listen_techs, NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B));
 	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
 	fx_start();
 	t = fx_find();

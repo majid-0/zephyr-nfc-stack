@@ -77,7 +77,7 @@ extern "C" {
 #define NFCS_NCI_EMUL_DATA_MAX 320U
 
 /** Configuration parameters the controller can hold. Test sizing. */
-#define NFCS_NCI_EMUL_CFG_MAX 16U
+#define NFCS_NCI_EMUL_CFG_MAX 24U
 
 /** Longest configuration value the controller keeps. Test sizing. */
 #define NFCS_NCI_EMUL_CFG_VAL_MAX 32U

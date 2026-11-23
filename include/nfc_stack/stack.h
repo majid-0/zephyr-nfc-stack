@@ -474,9 +474,11 @@ struct nfcs_stack {
  * @brief Start discovery, or card emulation.
  *
  * Thread only; blocks for the chip. With @c listen of @p cfg set the stack
- * emulates that card (ce.h): it claims the radio for the calling thread,
- * which becomes the pump, sets listen NFC-A at 106 kbit/s and presents the
- * profile's identity. The arguments are checked in this order: NULL
+ * emulates that card (ce.h): on a radio it claims the radio for the calling
+ * thread, which becomes the pump, sets listen NFC-A at 106 kbit/s and
+ * presents the profile's identity; on a backend whose controller answers
+ * the reader itself it has the controller listen (ce.h, Controller), and the
+ * calling thread is the pump. The arguments are checked in this order: NULL
  * pointers, a mask bit outside @ref NFCS_TECH_MASK, nothing asked for
  * (@c -EINVAL); both asked for (@c -ENOTSUP); a started stack
  * (@c -EALREADY); a stack with neither backend nor radio (@c -ENODEV);
@@ -490,11 +492,12 @@ struct nfcs_stack {
  * @retval -EINVAL    An argument is wrong, or @p cfg asks for nothing; or the
  *                    profile is malformed (ce.h).
  * @retval -ENOTSUP   The backend cannot poll for a technology @p cfg names;
- *                    @p cfg asks to poll and to emulate; it asks to emulate on
- *                    a stack that runs on a backend, in a build without
- *                    CONFIG_NFC_STACK_CE, or on a radio that cannot emulate
- *                    the profile (ce.h); or it asks to poll on a stack that
- *                    runs on a radio.
+ *                    @p cfg asks to poll and to emulate; it asks to emulate in
+ *                    a build without CONFIG_NFC_STACK_CE, on a backend that
+ *                    does not listen or a profile other than a Type 4 tag
+ *                    there, or on a radio that cannot emulate the profile
+ *                    (ce.h); or it asks to poll on a stack that runs on a
+ *                    radio.
  * @retval -EALREADY  The stack is already started.
  * @retval -ECANCELED nfcs_stop() was called during the start.
  * @retval -EBUSY     Card emulation: another thread holds the radio.

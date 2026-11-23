@@ -16,7 +16,8 @@
  *          7.2.2 and 7.6 (PPS, PCB checks, CID, block rules); ISO/IEC 7816-4:2020 sections 5.6
  *          and 11.3.2 (Tables 6 and 7, status bytes);
  *          NFC Forum Digital Protocol 2.3 sections 6.3.2 and 6.3.3 (Short and Standard Frames,
- *          parity bits)
+ *          parity bits); NFC Forum NCI 2.0 section 8.3.3 (the ISO-DEP RF Interface in
+ *          Listen Mode)
  */
 
 /**
@@ -37,7 +38,7 @@
  *   NDEF file. The stack answers RATS and every ISO-DEP block, and the
  *   commands of the NDEF Tag Application, itself from a message buffer the
  *   application owns. No application code runs between a command and its
- *   answer. Needs CONFIG_NFC_STACK_CE_T4T.
+ *   answer. Needs CONFIG_NFC_STACK_CE_T4T. Also on a controller (below).
  * - NFCS_CE_FRAME_A_DEFINE(): the application's handler gets the payload of
  *   each frame after activation and returns what to do.
  * - NFCS_CE_RAW_A_DEFINE(): the application's handler gets each frame after
@@ -58,8 +59,25 @@
  * smallest frame size a listener may announce is 32 bytes with CRC_A
  * (Digital 2.3 Table 114, FSC_T4AT,MIN). The raw kind needs
  * @ref NFCS_RF_FEAT_LISTEN_CALLER_PARITY and @ref NFCS_TIER_RF in listen
- * NFC-A. nfcs_start() returns @c -ENOTSUP otherwise, and on a stack that
- * runs on a backend.
+ * NFC-A. nfcs_start() returns @c -ENOTSUP otherwise.
+ *
+ * Controller. A stack that runs on a backend whose controller answers the
+ * reader itself, an NCI controller (NFC Forum NCI 2.0 section 8.3.3, the
+ * ISO-DEP RF Interface in Listen Mode), emulates a Type 4 tag only; a Type 2
+ * or frame profile is @c -ENOTSUP there. The controller answers collision
+ * resolution, RATS (on NFC-A) or ATTRIB (on NFC-B) and every ISO-DEP block
+ * with values of its own, and the stack the commands of the NDEF Tag
+ * Application below, unchanged. It answers on NFC-A with the profile's
+ * identity, and on NFC-B too, as a Type 4B tag with an NFCID0 the controller
+ * chooses (chosen: the profile has no NFC-B identity). What "Type 4 tag,
+ * activation and ISO-DEP" below says of RATS, ATS, FSCI, FWI, DID, PPS and
+ * the blocks is then the controller's, not the stack's; an S(DESELECT) or
+ * a field that goes reports @ref NFCS_EVT_CE_DEACTIVATED, as does a reader
+ * that leaves before an answer is sent. @ref NFCS_EVT_FIELD is not
+ * reported. A command longer than CONFIG_NFC_STACK_CE_T4T_APDU_MAX is
+ * answered 6700h as below. The stack writes the controller's listen
+ * configuration only where it differs from what the controller holds
+ * (subsys/nfc_stack/nci/nci_backend.h, Listen).
  *
  * Run context. Emulation runs in the thread that calls nfcs_start() and
  * then nfcs_process(), the pump. nfcs_process() waits for the reader,

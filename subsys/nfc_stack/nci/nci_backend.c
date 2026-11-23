@@ -5,7 +5,8 @@
  *          77-81, 95, 97, 129, 131, 133, 134 (proprietary ranges included), 139; NFC Forum
  *          Digital Protocol 2.3 (2021-08-03) section 6.9 (Table 21), Table 17, Reqs 12.3.1.1
  *          and 12.4.1.1 (4-bit ACK); NFC Forum Digital Protocol 1.0 (2010-11-17) Table 55
- *          (ACK value)
+ *          (ACK value); NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3.2, 8.3.3,
+ *          Tables 10-12, 33-36, 42, 43, 49-55, 59, 98, 99, 116, 130, 138 (listen side)
  */
 
 /* The NCI backend; see nci_backend.h. */
@@ -20,6 +21,7 @@
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/util.h>
 
+#include <nfc_stack/ce.h>
 #include <nfc_stack/stack.h>
 #include <nfc_stack/xfer.h>
 
@@ -792,6 +794,501 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 	return 0;
 }
 
+/* ---- Listen (nci_backend.h, Listen) ---- */
+
+/* RF_SET_LISTEN_MODE_ROUTING. NCI 2.0 Table 139. */
+#define OID_RF_SET_ROUTING 0x01U
+
+/* NFC_A_PASSIVE_LISTEN_MODE, NFC_B_PASSIVE_LISTEN_MODE. NCI 2.0 Table 131. */
+#define MODE_A_LISTEN 0x80U
+#define MODE_B_LISTEN 0x81U
+
+/* Mode octet of a mapping: Listen Mode, b1. NCI 2.0 Table 49. */
+#define MAP_MODE_LISTEN 0x02U
+
+/* NFC_RF_TECHNOLOGY_A, _B. NCI 2.0 Table 130. */
+#define TECH_A 0x00U
+#define TECH_B 0x01U
+
+/* Qualifier-Type of a technology- and a protocol-based entry. NCI 2.0 Tables 52, 53. */
+#define ROUTE_TECH        0x00U
+#define ROUTE_PROTO       0x01U
+/* Value of either: Route, Power State, Technology or Protocol. NCI 2.0 Tables 54, 55. */
+#define ROUTE_VALUE_LEN   3U
+/* DH-NFCEE. NCI 2.0 Table 116. */
+#define NFCEE_DH          0x00U
+/* Power State: Switched On, b0. NCI 2.0 Table 59. */
+#define POWER_SWITCHED_ON 0x01U
+/* NFCC Features octet 1: b1 technology-based, b2 protocol-based routing. NCI 2.0 Table 10. */
+#define FEAT_ROUTING      1U
+#define FEAT_ROUTE_TECH   BIT(1)
+#define FEAT_ROUTE_PROTO  BIT(2)
+
+/* Configuration parameters. NCI 2.0 Table 138. */
+#define CFG_LA_BIT_FRAME_SDD   0x30U
+#define CFG_LA_PLATFORM_CONFIG 0x31U
+#define CFG_LA_SEL_INFO        0x32U
+#define CFG_LA_NFCID1          0x33U
+#define CFG_LB_SENSB_INFO      0x38U
+#define CFG_LI_A_RATS_TC1      0x5CU
+
+/* Bits the host sets. NCI 2.0 Tables 33 (SDD b4-b0, platform b3-b0), 34, 36, 43. */
+#define SDD_MASK      0x1FU
+#define PLATFORM_MASK 0x0FU
+/* LA_SEL_INFO: b6 NFC-DEP, b5 ISO-DEP (Table 34), as SEL_RES b7 and b6 (Digital 2.3 Table 20). */
+#define SEL_INFO_MASK 0x60U
+#define SENSB_ISO_DEP 0x01U
+#define TC1_DID       0x02U
+
+/* Status and Number of Parameters of CORE_GET_CONFIG_RSP. NCI 2.0 Table 12. */
+#define CFG_RSP_HDR      2U
+/* STATUS_INVALID_PARAM. NCI 2.0 Table 129. */
+#define ST_INVALID_PARAM 0x09U
+
+/* The listen parameters: 6, one of them an NFCID1 of up to 10 octets. */
+#define LISTEN_PARAMS 6U
+
+/* One listen parameter: what the host wants in the bits of @c mask; for an NFCID1, all of it. */
+struct listen_param {
+	uint8_t id;
+	uint8_t mask;
+	uint8_t len;
+	uint8_t val[NFCS_NCI_BACKEND_NFCID1_MAX];
+	/* As read. */
+	bool absent;
+	uint8_t cur_len;
+	uint8_t cur[NFCS_NCI_BACKEND_NFCID1_MAX];
+};
+
+static bool listening(const struct nfcs_nci_backend_data *d)
+{
+	return (d->state == NFCS_NCI_BE_LISTEN) || (d->state == NFCS_NCI_BE_LISTEN_ACTIVE);
+}
+
+static void listen_params_of(const struct nfcs_listen_a *a, struct listen_param *p)
+{
+	memset(p, 0, LISTEN_PARAMS * sizeof(*p));
+	p[0] = (struct listen_param){.id = CFG_LA_BIT_FRAME_SDD,
+				     .mask = SDD_MASK,
+				     .len = 1U,
+				     .val = {a->sens_res[0] & SDD_MASK}};
+	p[1] = (struct listen_param){.id = CFG_LA_PLATFORM_CONFIG,
+				     .mask = PLATFORM_MASK,
+				     .len = 1U,
+				     .val = {a->sens_res[1] & PLATFORM_MASK}};
+	p[2] = (struct listen_param){.id = CFG_LA_SEL_INFO,
+				     .mask = SEL_INFO_MASK,
+				     .len = 1U,
+				     .val = {a->sel_res & SEL_INFO_MASK}};
+	p[3] = (struct listen_param){.id = CFG_LA_NFCID1, .len = a->nfcid1_len};
+	memcpy(p[3].val, a->nfcid1, MIN(a->nfcid1_len, NFCS_NCI_BACKEND_NFCID1_MAX));
+	p[4] = (struct listen_param){
+		.id = CFG_LB_SENSB_INFO, .mask = SENSB_ISO_DEP, .len = 1U, .val = {SENSB_ISO_DEP}};
+	p[5] = (struct listen_param){
+		.id = CFG_LI_A_RATS_TC1, .mask = TC1_DID, .len = 1U, .val = {0x00U}};
+}
+
+/* The value read equals what the host wants, in the host's bits. */
+static bool listen_param_ok(const struct listen_param *p)
+{
+	if (p->mask == 0U) {
+		return (p->cur_len == p->len) && (memcmp(p->cur, p->val, p->len) == 0);
+	}
+	return (p->cur_len == 1U) && ((p->cur[0] & p->mask) == p->val[0]);
+}
+
+/*
+ * CORE_GET_CONFIG_CMD of @p count parameters from @p p (NCI 2.0 Table 12); on
+ * STATUS_OK their values. Returns the Status, or a negative code.
+ */
+static int listen_cfg_get(const struct nfcs_backend *be, struct listen_param *p, uint8_t count)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	uint8_t cmd[1U + LISTEN_PARAMS];
+	size_t rlen = 0U;
+	size_t at = CFG_RSP_HDR;
+	int ret;
+
+	cmd[0] = count;
+	for (uint8_t i = 0U; i < count; i++) {
+		cmd[1U + i] = p[i].id;
+	}
+	ret = nfcs_nci_cmd(dev_of(be), GID_CORE, NFCS_NCI_OID_CORE_GET_CONFIG, cmd, 1U + count,
+			   d->rsp, sizeof(d->rsp), &rlen);
+	if (ret < 0) {
+		LOG_DBG("listen: CORE_GET_CONFIG: %d", ret);
+		return core_err(ret);
+	}
+	if (rlen < CFG_RSP_HDR) {
+		LOG_DBG("listen: CORE_GET_CONFIG_RSP of %zu bytes", rlen);
+		return -EIO;
+	}
+	if (d->rsp[0] != ST_OK) {
+		return d->rsp[0];
+	}
+	for (uint8_t k = 0U; (k < d->rsp[1]) && ((at + 2U) <= rlen); k++) {
+		uint8_t id = d->rsp[at];
+		uint8_t n = d->rsp[at + 1U];
+
+		if ((at + 2U + n) > rlen) {
+			LOG_DBG("listen: CORE_GET_CONFIG_RSP cut short");
+			return -EIO;
+		}
+		for (uint8_t i = 0U; i < count; i++) {
+			if ((p[i].id == id) && (n <= sizeof(p[i].cur))) {
+				p[i].cur_len = n;
+				memcpy(p[i].cur, &d->rsp[at + 2U], n);
+			}
+		}
+		at += 2U + n;
+	}
+
+	return ST_OK;
+}
+
+/*
+ * The parameters' values, in one CORE_GET_CONFIG_CMD. A controller that does
+ * not have one of them answers STATUS_INVALID_PARAM and none of the others
+ * (NCI 2.0 section 4.3.2): then they are read one by one, and one it does not
+ * have is marked absent, to be left out.
+ */
+static int listen_cfg_read(const struct nfcs_backend *be, struct listen_param *p)
+{
+	int st = listen_cfg_get(be, p, LISTEN_PARAMS);
+
+	if (st == ST_INVALID_PARAM) {
+		LOG_DBG("listen: a parameter is not available: read one by one");
+		for (uint8_t i = 0U; i < LISTEN_PARAMS; i++) {
+			st = listen_cfg_get(be, &p[i], 1U);
+			if (st == ST_INVALID_PARAM) {
+				LOG_DBG("listen: parameter 0x%02x not available: left out",
+					p[i].id);
+				nfcs_nci_tracef("backend: listen: parameter 0x%02x not available",
+						p[i].id);
+				p[i].absent = true;
+				st = ST_OK;
+			}
+			if (st != ST_OK) {
+				break;
+			}
+		}
+	}
+	if (st < 0) {
+		return st;
+	}
+	if (st != ST_OK) {
+		LOG_DBG("listen: CORE_GET_CONFIG_RSP Status 0x%02x", st);
+		return -EIO;
+	}
+
+	return 0;
+}
+
+/*
+ * Read, compare, and one CORE_SET_CONFIG_CMD of what differs (NCI 2.0
+ * section 4.3; nci_backend.h, Listen). Returns how many it wrote, or an error.
+ */
+static int listen_cfg(const struct nfcs_backend *be, const struct nfcs_listen_a *a)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	struct listen_param p[LISTEN_PARAMS];
+	uint8_t cmd[1U + LISTEN_PARAMS * 2U + NFCS_NCI_BACKEND_NFCID1_MAX + LISTEN_PARAMS];
+	size_t n = 1U;
+	size_t rlen = 0U;
+	uint8_t count = 0U;
+	int ret;
+
+	listen_params_of(a, p);
+	ret = listen_cfg_read(be, p);
+	if (ret < 0) {
+		return ret;
+	}
+	for (uint8_t i = 0U; i < LISTEN_PARAMS; i++) {
+		if (p[i].absent || listen_param_ok(&p[i])) {
+			continue;
+		}
+		cmd[n++] = p[i].id;
+		cmd[n++] = p[i].len;
+		if (p[i].mask == 0U) {
+			memcpy(&cmd[n], p[i].val, p[i].len);
+		} else {
+			/* The controller's own bits as it reported them. NCI 2.0 Tables 34, 36, 43.
+			 */
+			cmd[n] =
+				(uint8_t)(((p[i].cur_len == 1U) ? (p[i].cur[0] & ~p[i].mask) : 0U) |
+					  p[i].val[0]);
+		}
+		n += p[i].len;
+		count++;
+		LOG_DBG("listen: parameter 0x%02x differs: written", p[i].id);
+		nfcs_nci_tracef("backend: listen: parameter 0x%02x differs: written", p[i].id);
+	}
+	if (count == 0U) {
+		nfcs_nci_tracef("backend: listen: configuration as wanted, nothing written");
+		return 0;
+	}
+	cmd[0] = count;
+	ret = nfcs_nci_cmd(dev_of(be), GID_CORE, NFCS_NCI_OID_CORE_SET_CONFIG, cmd, n, d->rsp,
+			   sizeof(d->rsp), &rlen);
+	if (ret < 0) {
+		LOG_DBG("listen: CORE_SET_CONFIG: %d", ret);
+		return core_err(ret);
+	}
+	if ((rlen < 1U) || (d->rsp[0] != ST_OK)) {
+		LOG_DBG("listen: CORE_SET_CONFIG_RSP Status 0x%02x",
+			(rlen > 0U) ? d->rsp[0] : 0xFFU);
+		return -EIO;
+	}
+
+	return count;
+}
+
+/* RF_SET_LISTEN_MODE_ROUTING_CMD, as the controller announces routing. NCI 2.0 section 6.3.2. */
+static int listen_route(const struct nfcs_backend *be, const struct nfcs_nci_info *info)
+{
+	uint8_t cmd[2U + 2U * (2U + ROUTE_VALUE_LEN)];
+	uint8_t feat = info->features[FEAT_ROUTING];
+	size_t n = 2U;
+
+	if ((feat & FEAT_ROUTE_PROTO) != 0U) {
+		/* ISO-DEP to the DH, on NFC-A and NFC-B both. NCI 2.0 Table 55. */
+		const uint8_t e[] = {ROUTE_PROTO, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
+				     PROTO_ISO_DEP};
+
+		memcpy(&cmd[n], e, sizeof(e));
+		n += sizeof(e);
+	} else if ((feat & FEAT_ROUTE_TECH) != 0U) {
+		/* NFC-A and NFC-B to the DH. NCI 2.0 Table 54. */
+		const uint8_t e[] = {
+			ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON, TECH_A,
+			ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON, TECH_B};
+
+		memcpy(&cmd[n], e, sizeof(e));
+		n += sizeof(e);
+	} else {
+		LOG_DBG("listen: the controller announces no routing; none sent");
+		return 0;
+	}
+	if ((n - 2U) >= info->max_routing_table) {
+		/* Smaller than Max Routing Table Size. NCI 2.0 section 6.3.2. */
+		LOG_DBG("listen: routing of %zu octets, table of %u", n - 2U,
+			info->max_routing_table);
+		return -ENOTSUP;
+	}
+	/* More 0x00: the last; the number of entries. NCI 2.0 Tables 50, 51. */
+	cmd[0] = 0x00U;
+	cmd[1] = (uint8_t)(((feat & FEAT_ROUTE_PROTO) != 0U) ? 1U : 2U);
+
+	return rf_cmd(be, OID_RF_SET_ROUTING, cmd, n);
+}
+
+/* RF_DISCOVER_CMD, NFC-A and NFC-B passive listen in every period. NCI 2.0 Table 66. */
+static int listen_discover(const struct nfcs_backend *be)
+{
+	static const uint8_t cmd[] = {2U, MODE_A_LISTEN, DISCOVER_EVERY_PERIOD, MODE_B_LISTEN,
+				      DISCOVER_EVERY_PERIOD};
+	struct nfcs_nci_backend_data *d = be->data;
+	int ret = rf_cmd(be, OID_RF_DISCOVER, cmd, sizeof(cmd));
+
+	if (ret < 0) {
+		return ret;
+	}
+	d->rf_idle = false;
+	set_state(d, NFCS_NCI_BE_LISTEN);
+
+	return 0;
+}
+
+static int listen_start(const struct nfcs_backend *be, const struct nfcs_discovery_cfg *cfg)
+{
+	static const uint8_t map[] = {1U, PROTO_ISO_DEP, MAP_MODE_LISTEN, NFCS_NCI_RF_INTF_ISO_DEP};
+	struct nfcs_nci_backend_data *d = be->data;
+	const struct device *dev = dev_of(be);
+	const struct nfcs_listen_a *a = cfg->listen->listen_a;
+	struct nfcs_nci_info info;
+	bool isodep = false;
+	int ret;
+
+	if (cfg->poll_techs != 0U) {
+		LOG_DBG("listen: poll and listen at once not supported");
+		return -ENOTSUP;
+	}
+	if ((a == NULL) || (a->nfcid1_len > NFCS_NCI_BACKEND_NFCID1_MAX)) {
+		return -EINVAL;
+	}
+	if (d->state != NFCS_NCI_BE_IDLE) {
+		return -EBUSY;
+	}
+	if (!device_is_ready(dev)) {
+		LOG_DBG("listen: %s not ready", dev->name);
+		return -ENODEV;
+	}
+	if (!d->pm_held) {
+		ret = pm_device_runtime_get(dev);
+		if (ret < 0) {
+			LOG_DBG("listen: runtime PM get: %d", ret);
+			return -EIO;
+		}
+		d->pm_held = true;
+	}
+
+	/* Reset Type 0x00, Keep Configuration: what is written once stays. NCI 2.0 Table 5. */
+	nfcs_nci_tracef("backend: listen: %s reset (keep configuration) and initialised",
+			dev->name);
+	ret = nfcs_nci_init(dev, true, &info);
+	for (uint8_t i = 0U; (ret == 0) && (i < info.rf_interface_count); i++) {
+		isodep = isodep || (info.rf_interfaces[i] == NFCS_NCI_RF_INTF_ISO_DEP);
+	}
+	if ((ret == 0) && !isodep) {
+		LOG_DBG("listen: no ISO-DEP RF Interface");
+		ret = -ENOTSUP;
+		goto fail;
+	}
+	if (ret == 0) {
+		ret = listen_cfg(be, a);
+	}
+	if ((ret > 0) && desc_of(dev)->config_nonvolatile) {
+		/* Stored values take effect at the next reset (nfcs_nci_chip_desc). */
+		ret = nfcs_nci_init(dev, true, &info);
+	}
+	if (ret < 0) {
+		LOG_DBG("listen: initialisation or configuration: %d", ret);
+		ret = (ret == -ENOTSUP) ? ret : core_err(ret);
+		goto fail;
+	}
+	ret = rf_cmd(be, OID_RF_DISCOVER_MAP, map, sizeof(map));
+	if (ret == 0) {
+		ret = listen_route(be, &info);
+	}
+	if (ret == 0) {
+		ret = listen_discover(be);
+	}
+	if (ret < 0) {
+		goto fail;
+	}
+	LOG_DBG("listening on NFC-A and NFC-B, ISO-DEP RF Interface");
+	nfcs_nci_tracef("backend: listen: ISO-DEP to ISO-DEP in Listen Mode; NFC-A and NFC-B "
+			"passive listen, every period");
+
+	return 0;
+
+fail:
+	(void)pm_device_runtime_put(dev);
+	d->pm_held = false;
+	set_state(d, NFCS_NCI_BE_IDLE);
+
+	return ret;
+}
+
+/* One message in LISTEN or LISTEN_ACTIVE. Returns 1 with an event, 0 to go on, or an error. */
+static int listen_on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
+			 struct nfcs_backend_event *evt)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	const uint8_t *p = m->payload;
+
+	if (is_ntf(m, GID_RF, OID_RF_INTF_ACTIVATED)) {
+		if ((m->len > ACT_MODE) && (p[ACT_INTF] == NFCS_NCI_RF_INTF_ISO_DEP) &&
+		    (p[ACT_PROTO] == PROTO_ISO_DEP) &&
+		    ((p[ACT_MODE] == MODE_A_LISTEN) || (p[ACT_MODE] == MODE_B_LISTEN))) {
+			set_state(d, NFCS_NCI_BE_LISTEN_ACTIVE);
+			evt->type = NFCS_BE_EVT_LISTEN_ACTIVATED;
+			LOG_DBG("listen: activated on NFC-%c",
+				(p[ACT_MODE] == MODE_A_LISTEN) ? 'A' : 'B');
+			nfcs_nci_tracef("backend: listen: activated, mode 0x%02x", p[ACT_MODE]);
+			return 1;
+		}
+		/*
+		 * Not this backend's (the mapping names the ISO-DEP RF Interface only): not
+		 * reported, its data dropped; the controller ends it when the reader leaves
+		 * (NCI 2.0 section 5.2.6).
+		 */
+		LOG_DBG("listen: activation of %zu bytes not served", m->len);
+		nfcs_nci_tracef("backend: listen: activation not served");
+		return 0;
+	}
+	if ((m->mt == NFCS_NCI_MT_DATA) && (d->state == NFCS_NCI_BE_LISTEN_ACTIVE)) {
+		evt->type = NFCS_BE_EVT_LISTEN_DATA;
+		evt->rx_len = m->len;
+		evt->rx_overflow = (evt->rx == NULL) || (m->len > evt->rx_cap);
+		if (!evt->rx_overflow) {
+			memcpy(evt->rx, m->payload, m->len);
+		}
+		LOG_HEXDUMP_DBG(m->payload, MIN(m->len, evt->rx_cap), "listen: command");
+		return 1;
+	}
+	if (is_ntf(m, GID_RF, OID_RF_DEACTIVATE)) {
+		bool was_active = d->state == NFCS_NCI_BE_LISTEN_ACTIVE;
+
+		LOG_DBG("listen: deactivated, type %u", (m->len >= 1U) ? p[0] : 0xFFU);
+		nfcs_nci_tracef("backend: listen: deactivated, type %u reason %u",
+				(m->len >= 1U) ? p[0] : 0xFFU, (m->len >= 2U) ? p[1] : 0xFFU);
+		set_state(d, NFCS_NCI_BE_LISTEN);
+		if (was_active) {
+			evt->type = NFCS_BE_EVT_DEACTIVATED;
+			return 1;
+		}
+		return 0;
+	}
+	LOG_DBG("listen: dropped: MT %u GID %u OID 0x%02x, %zu bytes", m->mt, m->gid, m->oid,
+		m->len);
+	nfcs_nci_tracef("backend: listen: dropped: MT %u GID %u OID 0x%02x", m->mt, m->gid, m->oid);
+
+	return 0;
+}
+
+static int listen_wait(const struct nfcs_backend *be, struct nfcs_backend_event *evt,
+		       k_timeout_t timeout)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	k_timepoint_t end = sys_timepoint_calc(timeout);
+	struct nfcs_nci_msg m;
+	int ret;
+
+	evt->rx_overflow = false;
+	for (;;) {
+		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		if ((ret == -EMSGSIZE) && (m.mt == NFCS_NCI_MT_DATA) &&
+		    (d->state == NFCS_NCI_BE_LISTEN_ACTIVE)) {
+			LOG_DBG("listen: command of %zu bytes or more dropped: too long", m.len);
+			evt->type = NFCS_BE_EVT_LISTEN_DATA;
+			evt->rx_len = m.len;
+			evt->rx_overflow = true;
+			return 0;
+		}
+		if (ret == -EMSGSIZE) {
+			continue;
+		}
+		if (ret < 0) {
+			return ret;
+		}
+		ret = listen_on_msg(be, &m, evt);
+		if (ret != 0) {
+			return (ret > 0) ? 0 : ret;
+		}
+	}
+}
+
+static int listen_send(const struct nfcs_backend *be, const uint8_t *tx, size_t tx_len)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	int ret;
+
+	if (d->state != NFCS_NCI_BE_LISTEN_ACTIVE) {
+		return -ENOTCONN;
+	}
+	LOG_HEXDUMP_DBG(tx, tx_len, "listen: response");
+	ret = nfcs_nci_data_send(dev_of(be), tx, tx_len);
+	if (ret == -ENOTCONN) {
+		/* Closed by an RF_DEACTIVATE_NTF the core read: the reader left. */
+		LOG_DBG("listen: the reader left before the response");
+		set_state(d, NFCS_NCI_BE_LISTEN);
+		return -ENOTCONN;
+	}
+
+	return (ret < 0) ? core_err(ret) : 0;
+}
+
 /* ---- Ops ---- */
 
 static int nci_get_caps(const struct nfcs_backend *be, struct nfcs_backend_caps *caps)
@@ -799,7 +1296,7 @@ static int nci_get_caps(const struct nfcs_backend *be, struct nfcs_backend_caps 
 	const struct nfcs_nci_chip_desc *desc = desc_of(dev_of(be));
 
 	caps->poll_techs = NFCS_TECH_BIT(NFCS_TECH_A);
-	caps->listen_techs = 0U;
+	caps->listen_techs = NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B);
 	caps->max_xfer = NFCS_NCI_BACKEND_APDU_MAX;
 	caps->max_targets = CLAMP(desc->poll_devices_max, 1U, NFCS_NCI_BACKEND_CANDIDATES_MAX);
 
@@ -842,6 +1339,9 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	if (cfg == NULL) {
 		return -EINVAL;
 	}
+	if (cfg->listen != NULL) {
+		return listen_start(be, cfg);
+	}
 	if (cfg->poll_techs != NFCS_TECH_BIT(NFCS_TECH_A)) {
 		LOG_DBG("start: poll techs 0x%x not supported", cfg->poll_techs);
 		return -ENOTSUP;
@@ -862,9 +1362,15 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		d->pm_held = true;
 	}
 
-	/* Every start resets the controller, with Reset Configuration. */
+	/*
+	 * Every start resets the controller, with Keep Configuration (NCI 2.0
+	 * Table 5): what a listen start wrote stays, so that a controller that
+	 * stores its configuration is not written again at every switch between
+	 * reader and card mode. The mapping is sent below; nothing else of a
+	 * listen start's configuration is used in Poll Mode.
+	 */
 	nfcs_nci_tracef("backend: start: %s reset and initialised for this discovery", dev->name);
-	ret = nfcs_nci_init(dev, false, &info);
+	ret = nfcs_nci_init(dev, true, &info);
 	if (ret < 0) {
 		LOG_DBG("start: initialisation: %d", ret);
 		ret = core_err(ret);
@@ -935,6 +1441,9 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 	struct nfcs_nci_msg m;
 	int ret;
 
+	if (listening(d)) {
+		return listen_wait(be, evt, timeout);
+	}
 	if ((d->state == NFCS_NCI_BE_IDLE) || (d->state == NFCS_NCI_BE_ACTIVE)) {
 		return -EBUSY;
 	}
@@ -1299,6 +1808,9 @@ static int nci_vendor(const struct nfcs_backend *be, uint32_t op, const void *in
 static int nci_send(const struct nfcs_backend *be, const uint8_t *tx, size_t tx_len,
 		    k_timeout_t timeout)
 {
+	if (listening(be->data)) {
+		return listen_send(be, tx, tx_len);
+	}
 	ARG_UNUSED(be);
 	ARG_UNUSED(tx);
 	ARG_UNUSED(tx_len);
@@ -1368,6 +1880,10 @@ static int nci_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 
 	if ((mode != NFCS_RELEASE_SLEEP) && (mode != NFCS_RELEASE_DROP)) {
 		return -EINVAL;
+	}
+	if (listening(d)) {
+		/* No polled target. */
+		return -ENOTCONN;
 	}
 	if (d->state == NFCS_NCI_BE_ACTIVE) {
 		ret = drain(be);
@@ -1467,7 +1983,8 @@ static int nci_stop(const struct nfcs_backend *be)
 	nfcs_nci_abort_clear(dev);
 	if ((d->state != NFCS_NCI_BE_IDLE) && !d->rf_idle) {
 		r = rf_cmd(be, OID_RF_DEACTIVATE, idle, sizeof(idle));
-		if ((r == 0) && (d->state == NFCS_NCI_BE_ACTIVE)) {
+		if ((r == 0) &&
+		    ((d->state == NFCS_NCI_BE_ACTIVE) || (d->state == NFCS_NCI_BE_LISTEN_ACTIVE))) {
 			r = wait_deactivate_ntf(be, &reason);
 			r = (r == -EAGAIN) ? 0 : r;
 		}

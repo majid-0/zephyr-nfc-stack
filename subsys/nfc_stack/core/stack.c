@@ -66,12 +66,11 @@ void nfcs_backend_leave(struct nfcs_stack *stack)
 	}
 }
 
-#if defined(CONFIG_NFC_STACK_CE)
-/* The stack runs on a radio of rf.h: it emulates. */
-static bool on_radio(const struct nfcs_stack *stack)
-{
-	return (stack->backend == NULL) && (stack->rf != NULL);
-}
+#if defined(CONFIG_NFC_STACK_CE) && defined(CONFIG_NFC_STACK_RF)
+#define NFCS_CE_RADIO 1
+#endif
+
+#if defined(NFCS_CE_RADIO)
 
 /*
  * A stop that could not release the radio (the release found a call in
@@ -118,11 +117,17 @@ static int start_listen(struct nfcs_stack *stack, const struct nfcs_discovery_cf
 #if defined(CONFIG_NFC_STACK_CE)
 	int ret;
 
-	if (!on_radio(stack)) {
-		LOG_DBG("start: a stack on a backend does not emulate");
-		return -ENOTSUP;
+	if (stack->backend != NULL) {
+		/* The controller runs the protocol: the backend's listen side. */
+		ret = nfcs_listen_be_start(stack, cfg);
+	} else {
+#if defined(NFCS_CE_RADIO)
+		ret = nfcs_listen_start(stack, cfg->listen);
+#else
+		LOG_DBG("start: a stack on a radio emulates only with the radio interface");
+		ret = -ENOTSUP;
+#endif
 	}
-	ret = nfcs_listen_start(stack, cfg->listen);
 	if (ret == 0) {
 		stack->state = NFCS_STATE_LISTEN;
 	}
@@ -153,7 +158,7 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 		return -ENOTSUP;
 	}
 
-#if defined(CONFIG_NFC_STACK_CE)
+#if defined(NFCS_CE_RADIO)
 	release_owed(stack);
 #endif
 
@@ -200,7 +205,7 @@ static void abort_all(struct nfcs_stack *stack)
 	if (stack->backend != NULL) {
 		stack->backend->api->abort(stack->backend);
 	} else {
-#if defined(CONFIG_NFC_STACK_CE)
+#if defined(NFCS_CE_RADIO)
 		/* A stack on a radio runs only with card emulation built. */
 		nfcs_rf_abort(stack->rf);
 #endif
@@ -212,7 +217,7 @@ static int stop_idle(struct nfcs_stack *stack)
 	if (stack->backend != NULL) {
 		return stack->backend->api->stop(stack->backend);
 	}
-#if defined(CONFIG_NFC_STACK_CE)
+#if defined(NFCS_CE_RADIO)
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED)) {
 		/* No thread is inside the stack: any thread may release (rf.h). */
 		int ret = nfcs_listen_release(stack);
@@ -273,11 +278,18 @@ static int process_listen(struct nfcs_stack *stack, struct nfcs_event *event, k_
 	if (ret != 0) {
 		return ret;
 	}
+	if (stack->backend != NULL) {
+		ret = nfcs_listen_be_process(stack, event, timeout);
+		nfcs_backend_leave(stack);
+		return ret;
+	}
+#if defined(NFCS_CE_RADIO)
 	ret = nfcs_listen_process(stack, event, timeout);
 	if ((ret == -ECANCELED) && atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
 		/* Released here, by the pump, before nfcs_stop() can go on. */
 		(void)nfcs_listen_release(stack);
 	}
+#endif
 	nfcs_backend_leave(stack);
 	return ret;
 }
@@ -294,7 +306,7 @@ int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t
 		return -EINVAL;
 	}
 
-#if defined(CONFIG_NFC_STACK_CE)
+#if defined(NFCS_CE_RADIO)
 	release_owed(stack);
 #endif
 

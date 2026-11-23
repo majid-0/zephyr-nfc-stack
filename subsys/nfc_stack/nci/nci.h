@@ -2,7 +2,7 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 1.11, 3.2-3.6, 4.1-4.3, 4.4.4, 5.2.5, 7.3.1, 12, 12.2,
- *          12.3.1, Tables 2-8, 11, 12, 15, 18, 129, 133, 134, 139
+ *          12.3.1, Tables 2-8, 10-12, 15, 18, 129, 133, 134, 139
  */
 
 /**
@@ -240,6 +240,14 @@ struct nfcs_nci_info {
 	 */
 	bool config_kept;
 	/**
+	 * NFCC Features from CORE_INIT_RSP, octet 0 first, as they came (NCI 2.0
+	 * Tables 8, 10): among them the kinds of Listen Mode Routing the
+	 * controller supports (octet 1).
+	 */
+	uint8_t features[4];
+	/** Max Routing Table Size from CORE_INIT_RSP, in octets (NCI 2.0 Table 8). */
+	uint16_t max_routing_table;
+	/**
 	 * Max Control Packet Payload Size from CORE_INIT_RSP, 32 to 255 (NCI 2.0
 	 * Table 8): the longest command packet payload the controller takes.
 	 */
@@ -383,7 +391,8 @@ struct nfcs_nci_chip_desc {
 	/**
 	 * Every CORE_SET_CONFIG_CMD writes non-volatile memory: the core logs
 	 * each at warning level and waits @p config_rsp_timeout_ms for its
-	 * response.
+	 * response. Backend too: after writing listen parameters it resets and
+	 * initialises the controller once more, so that they take effect.
 	 */
 	bool config_nonvolatile;
 	/**

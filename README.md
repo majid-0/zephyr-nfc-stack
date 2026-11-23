@@ -159,11 +159,14 @@ only and live as long as the target; both backends fill them at
 activation, the digital backend from its collision resolution and RATS, the
 NCI backend from RF_INTF_ACTIVATED_NTF (NCI 2.0 Tables 68 and 95).
 
-Card emulation (`include/nfc_stack/ce.h`, NFC-A only): a Type 2 tag the
+Card emulation (`include/nfc_stack/ce.h`): on a radio (NFC-A), a Type 2 tag the
 stack answers from a memory image, a Type 4 tag (Type 4A: RATS, ISO-DEP and
 the NDEF Tag Application with one NDEF file, mapping 2.0, short length
 fields) the stack answers from a message buffer, or a handler that gets
-every frame after activation. It runs inside `nfcs_process()` of the thread that started it:
+every frame after activation. On the PN7160 (any NCI controller, through
+the NCI backend's listen side over the ISO-DEP RF Interface) the same Type 4
+tag profile, on NFC-A and NFC-B: the controller runs ISO-DEP, the stack the
+NDEF Tag Application. It runs inside `nfcs_process()` of the thread that started it:
 
 ```c
 NFCS_STACK_DT_DEFINE(card, DT_NODELABEL(nfc_card));
@@ -178,11 +181,13 @@ while (nfcs_process(&card, &event, K_FOREVER) == 0) {
 }
 ```
 
-Not built yet: Type 4B and the extended length fields and mapping 3.0 of a
+Not built yet: Type 4B on a radio and the extended length fields and mapping 3.0 of a
 Type 4 tag, S(WTX) from the card (never needed: every answer is built at
-once), bit rates above 106 kbit/s (a PPS for them is ignored), NFC-B, NFC-F
-and NFC-V emulation, a thread of the stack's own for emulation, emulation on a stack
-that runs on a backend. Lock Control and Memory Control TLVs of an emulated
+once), bit rates above 106 kbit/s (a PPS for them is ignored), NFC-B on a
+radio, NFC-F and NFC-V emulation, a thread of the stack's own for emulation, a
+Type 2 tag or a frame handler on an NCI controller (the PN7160 offers the
+host ISO-DEP only), field events from an NCI controller. Card emulation on
+the PN7160 has run on the emulated chip only. Lock Control and Memory Control TLVs of an emulated
 Type 2 image are not read (`ce.h`).
 
 ## What is here
@@ -196,6 +201,7 @@ Type 2 image are not read (`ce.h`).
 | `include/nfc_stack/ndef_wkt.h` | The payloads of the well-known Text and URI records: read their fields, build one |
 | `include/nfc_stack/ce.h` | Card emulation, NFC-A: a Type 2 tag profile answered from a memory image, a Type 4A tag profile answered from an NDEF message buffer, a frame handler profile, and the listen rules the stack applies |
 | `subsys/nfc_stack/core/listen.c` | The listen engine behind `ce.h`: claims the radio, presents the identity, answers frames inside `nfcs_process()` within the radio's reply time, applies SLP_REQ and the idle and sleep rules after activation |
+| `subsys/nfc_stack/core/listen_be.c` | Card emulation on a backend whose controller answers the reader itself (the NCI backend): a Type 4 tag profile served by the NDEF Tag Application, one command APDU and its response at a time inside `nfcs_process()` |
 | `subsys/nfc_stack/ce/` | The emulated Type 2 tag (`ce_t2t.c`): READ, WRITE, SECTOR SELECT, ACK and NACK, static and default dynamic lock bits, from Type 2 Tag Operation 1.1. The emulated Type 4A tag: listen-side ISO-DEP (`ce_isodep.c`: RATS and the ATS sized from the radio's limits, PPS, chaining both ways, R-blocks, DID, S(DESELECT)) and the NDEF Tag Application over it (`ce_t4t.c`: SELECT, ReadBinary, UpdateBinary, the CC built by the stack, NLEN, status words) |
 | `tests/ce/` | Tests of card emulation against the scripted fake radio: the Type 2 rules command by command, a reader (the stack's own Type 2 tag layer) writing and reading the emulated tag end to end, every listen state and radio error, the frame handler, stops during a wait, from the pump and from another thread, `NFCS_STACK_DT_DEFINE()` on nodes with a radio, a backend, both and neither, and a build without `CONFIG_NFC_STACK_CE`; for the Type 4 tag, a reader written in the test from the poll side of Digital 2.3 (`t4t_poller.c`) drives RATS, PPS, every block rule, DID, S(DESELECT), refusals, a vanishing reader and a stop mid-chain, and carries the stack's own Type 4 tag layer (`subsys/nfc_stack/tag/t4t.c`) reading and writing the emulated tag end to end; builds with small buffers and without `CONFIG_NFC_STACK_CE_T4T` |
 | `include/nfc_stack/rf.h` | Frame-level access to one radio: capability queries, claim and release, mode, field, one frame and its answer, low-power card detection, listening with an identity per technology, abort |
@@ -214,7 +220,7 @@ Type 2 image are not read (`ce.h`).
 | `subsys/nfc_stack/rf/rf_nfct.c` | The NFCT radio behind `rf.h`: listen, NFC-A, 106 kbit/s, one radio per enabled `nordic,nrf-nfct-v2` or `nordic,nrf-nfct` node |
 | `dts/bindings/nfc/` | Devicetree bindings: `st,st25r3916`, `st,st25r3916b`, and `nxp,pn7160` on I2C or SPI |
 | `subsys/nfc_stack/nci/` | The chip-independent NCI 2.0 core (`nci.h`, internal): packets, segmentation and reassembly, a command and its response, notifications, data messages on the Static RF Connection with credits, CORE_RESET and CORE_INIT, abort. It names no chip; a chip part supplies the transport, the hard reset, its own initialisation steps and its time bounds. `nci_emul.*` is an emulated NCI 2.0 controller for tests, which a chip part extends with its own personality |
-| `subsys/nfc_stack/nci/nci_backend.*`, `subsys/nfc_stack/backend/nci_dt.c` | The backend for an NCI controller (`CONFIG_NFC_STACK_NCI_BACKEND`): NFC-A poll, a Type 2 tag on the Frame RF Interface and an ISO-DEP card on the ISO-DEP RF Interface, release with sleep or drop, the ISO-DEP presence check, abort and stop, over the NCI core. It names no chip; what differs between controllers comes from the chip part's description. `nci_dt.c` defines one for every enabled `nxp,pn7160` node, named as the digital backend names its own, for `NFCS_STACK_DEFINE()` |
+| `subsys/nfc_stack/nci/nci_backend.*`, `subsys/nfc_stack/backend/nci_dt.c` | The backend for an NCI controller (`CONFIG_NFC_STACK_NCI_BACKEND`): NFC-A poll, a Type 2 tag on the Frame RF Interface and an ISO-DEP card on the ISO-DEP RF Interface, release with sleep or drop, the ISO-DEP presence check, abort and stop, over the NCI core; and its listen side: host card emulation of an ISO-DEP card on NFC-A and NFC-B over the ISO-DEP RF Interface, its configuration read and written only where it differs, the listen routing the controller announces. It names no chip; what differs between controllers comes from the chip part's description. `nci_dt.c` defines one for every enabled `nxp,pn7160` node, named as the digital backend names its own, for `NFCS_STACK_DEFINE()` |
 | `drivers/nfc/pn7160/` | The PN7160 and PN7161 chip part under the NCI core: I2C and SPI transports (a packet the chip refuses is reported to the core, which sends it again with the chip's count and delay), the IRQ, VEN and DWL_REQ pins, the proprietary activation, the clock and supply configuration (read and compared, written only when it differs), the chip's own notifications in the log, device power management, and the PN7160's emulated controller on Zephyr's emulated I2C and SPI buses and GPIO pins (`pn7160_emul.*`). `include/nfc_stack/drivers/pn7160.h` gives the model and firmware the chip reported |
 | `drivers/nfc/skelfe/`, `drivers/nfc/skelnci/`, `include/nfc_stack/drivers/skelfe.h`, `subsys/nfc_stack/rf/rf_skelfe.c`, `dts/bindings/nfc/vnd,skel*.yaml` | The two skeleton chips a port starts from (`doc/porting.md`): `skelfe`, an invented front end on SPI with its radio provider (poll NFC-A at the RF tier), and `skelnci`, an invented NCI controller on I2C under the NCI core; each with an emulated chip. Built only for `vnd,skelfe` and `vnd,skelnci` nodes, which only their tests have |
 | `drivers/nfc/st25r3916/` | ST25R3916 and ST25R3916B chip layer: register map, SPI frames, identity check, interrupt service, bring-up and power management, field and NFC-A frames as a reader, caller-parity frames included, NFC-B, NFC-F and NFC-V reader frames (`st25r3916_poll.c`; NFC-V through the chip's Sub-carrier stream mode, coded and decoded on the host, not yet run on a chip), and an emulated chip for tests with NFC-B, NFC-F and NFC-V card models (`st25r3916_emul_bfv.*`) |
@@ -238,6 +244,7 @@ Type 2 image are not read (`ce.h`).
 | `tests/tag/t2t/` | Tests of the Type 2 tag layer against a model of a tag's memory (`tests/support/t2t_tag.c`), with no chip |
 | `tests/tag/t4t/` | Tests of the Type 4 tag layer against a model of a tag's files at command level (`tests/support/t4t_tag.c`) |
 | `tests/integration/t2t_ndef/` | The public NDEF calls through core, tag layer, backend and chip layer to the emulated chip, with a modelled NFC-A card whose memory is the Type 2 tag model: read, write and read back, two tags, refusals, a tag removed in mid-call, a chip failure and the recovery, a stop from another thread |
+| `tests/integration/pn7160_ce/` | Card emulation from the public API down to the emulated PN7160: a Type 4 tag profile read (NDEF detection and read procedures) and written (the update procedure, `NFCS_EVT_CE_NDEF_WRITTEN`) by a remote reader of the emulated controller's RF side on NFC-A and NFC-B, a command too long, a stop in session, refusals, and builds without the Type 4 tag and without card emulation |
 | `tests/integration/t4t_ndef/` | The same for Type 4 tags: the public NDEF calls through core, Type 4 tag layer, ISO-DEP in the digital backend and the chip layer to the emulated chip, with a modelled Type 4A card whose application is the Type 4 tag model (joined by `tests/support/t4t_isodep_app.c`): read and write in one piece and in several, an empty tag, a read-only tag, a message too long for the file, waiting-time extensions during a write, chaining both ways, a card that stops answering in mid-read and the recovery after release, wrong capability containers, a stop from another thread |
 | `tests/hw/st25r3916_check/` | An application for a real board: it brings the chip up, sends REQA, an anticollision frame and a select, and prints every result; its last step repeats a short exchange with one card under every documented receiver setting the datasheets print for it (63 rows by default on either chip; with the board-specific options up to 73 on the ST25R3916B and 68 on the ST25R3916; then 13 mask receive times) and prints one table, to find on the bench which settings the antenna needs. Its README says how to run it. It also runs on `mps2/an385` in QEMU against the emulated chip with one scripted card |
 | `tests/hw/nfct_check/` | An application for an nRF54LM20 DK: it listens as an NFC-A Type 2 platform device, prints every event and answers READ from a small Type 2 image with an empty NDEF message. Built only; its README says how to run it |

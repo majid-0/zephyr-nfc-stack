@@ -69,6 +69,22 @@ static inline bool nfcs_is_running(struct nfcs_stack *stack)
 #if defined(CONFIG_NFC_STACK_CE)
 
 /**
+ * @brief Start emulating @c cfg->listen on the stack's backend (core/listen_be.c).
+ *
+ * Pump thread, inside nfcs_backend_enter().
+ *
+ * @retval 0 Emulating. Other codes: those of nfcs_start() for card emulation.
+ */
+int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg);
+
+/**
+ * @brief Emulate on the backend until one event; see nfcs_process().
+ *
+ * Pump thread, inside nfcs_backend_enter().
+ */
+int nfcs_listen_be_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout);
+
+/**
  * @brief Claim the stack's radio for the calling thread and start emulating @p p.
  *
  * Pump thread, inside nfcs_backend_enter(). On failure the radio is released.
