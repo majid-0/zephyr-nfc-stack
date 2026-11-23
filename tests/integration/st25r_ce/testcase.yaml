@@ -1,0 +1,23 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# Card emulation on the ST25R3916B, from the public API down to the emulated
+# chip: a Type 2 and a Type 4 tag, each read by the emulator's reader model.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+  timeout: 600
+tests:
+  # No device PM: the chip stays in Ready mode.
+  nfc_stack.integration.st25r_ce: {}
+  # Runtime PM: Power-down until the stack claims the radio, and after stop.
+  nfc_stack.integration.st25r_ce.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"

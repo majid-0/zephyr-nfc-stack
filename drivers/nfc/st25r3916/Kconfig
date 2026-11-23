@@ -22,6 +22,18 @@ config NFC_STACK_ST25R3916_INIT_PRIORITY
 	  Device init priority, in the POST_KERNEL level. It must come after
 	  the SPI controller and the GPIO controller of the IRQ pin.
 
+config NFC_STACK_ST25R3916_LISTEN_TRACE
+	bool "Bench trace of the listen side"
+	help
+	  Logs at info level the registers of passive target mode (Operation
+	  control, Mode and Bit rate definition, passive target definition,
+	  Auxiliary definition, the four interrupt masks, Passive target
+	  display, Passive target modulation, field detector thresholds,
+	  Auxiliary display with efd_o and tx_on) after set-up and start,
+	  every interrupt word a listen wait takes, and the registers again
+	  each second a wait passes without an event. For the bench; it adds
+	  SPI traffic while the chip listens.
+
 config NFC_STACK_ST25R3916_EMUL
 	bool "ST25R3916 and ST25R3916B emulator"
 	default y

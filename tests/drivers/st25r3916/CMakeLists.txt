@@ -25,6 +25,7 @@ target_sources(app PRIVATE
   src/test_fifo.c
   src/test_id.c
   src/test_irq.c
+  src/test_listen.c
   src/test_nfca_card.c
   src/test_poll_bfv.c
   src/test_power.c

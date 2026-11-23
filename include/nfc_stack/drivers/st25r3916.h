@@ -775,4 +775,167 @@ int st25r3916_poll_setup(const struct device *dev, enum st25r3916_poll_tech tech
  */
 int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_frame *frame);
 
+/*
+ * Listen: the chip as an NFC-A passive target at 106 kbit/s (card
+ * emulation), DS12484 and DS13541 section 4.2.14 (DS13541 numbers the same
+ * unless given; tables DS12484 first). The chip answers collision resolution
+ * itself from its passive target memory, up to SEL_RES (section 4.2.14:
+ * "the complete anti-collision including SAK"); every frame after that is
+ * the caller's. The calls block for SPI transfers and, where they wait for
+ * the chip, are ended by st25r3916_abort() as a frame is.
+ *
+ * Questions for the bench, where the datasheets do not say (st25r3916_listen.c
+ * gives the reasoning): which SENS_RES byte location 10 of the memory holds
+ * ("SENS_RES2:1", Table 7, B Table 8); whether the chip sets the cascade bit of
+ * SELR_L1 itself; where the chip places an answer the host is late with;
+ * whether a frame the chip answered itself raises I_rxe as well as I_rxe_pta
+ * (if it does, the SEL_REQ arrives as a frame and activation fails); the
+ * passive target modulation resistances. tx_en stays off while listening:
+ * with it the chip drives a field of its own (st25r3916_listen.c).
+ *
+ * CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE logs, at info level, the listen
+ * registers after set-up and start, every interrupt word a wait takes, and
+ * the registers again each second a wait goes without an event.
+ */
+
+/** Largest NFCID1 the chip presents: 7 bytes (nfc_id, DS12484 Table 36; DS13541 Table 37). */
+#define ST25R3916_LISTEN_NFCID1_MAX 7
+
+/** An NFC-A identity. */
+struct st25r3916_listen_a {
+	/** SENS_RES, byte 1 first as on air. */
+	uint8_t sens_res[2];
+	/** SEL_RES of the last cascade level, cascade bit clear. */
+	uint8_t sel_res;
+	/** 4 or 7. */
+	uint8_t nfcid1_len;
+	/** NFCID1, nfcid10 first. */
+	uint8_t nfcid1[ST25R3916_LISTEN_NFCID1_MAX];
+};
+
+/**
+ * @name What st25r3916_listen_wait() saw
+ * @{
+ */
+/** The external field detector saw a field come (I_eon). */
+#define ST25R3916_LISTEN_FIELD_ON    BIT(0)
+/** It saw the field go (I_eof). */
+#define ST25R3916_LISTEN_FIELD_OFF   BIT(1)
+/** Selected from IDLE: the ACTIVE state (I_wu_a, Table 65). */
+#define ST25R3916_LISTEN_ACTIVE      BIT(2)
+/** Selected from HALT: the ACTIVE* state (I_wu_a*, Table 65). */
+#define ST25R3916_LISTEN_ACTIVE_STAR BIT(3)
+/** A frame was received (I_rxe); st25r3916_listen_read() takes it. */
+#define ST25R3916_LISTEN_FRAME       BIT(4)
+/** With it, a CRC, parity or hard framing error (I_crc, I_par, I_err1). */
+#define ST25R3916_LISTEN_DAMAGED     BIT(5)
+/** @} */
+
+/** Where the passive target goes after a frame (st25r3916_listen_go()). */
+enum st25r3916_listen_next {
+	/** Stay, and arm the receiver for the next frame: Unmask receive data (4.4.6). */
+	ST25R3916_LISTEN_RX_AGAIN,
+	/** To IDLE: Go to sense (Table 13, B Table 14). */
+	ST25R3916_LISTEN_SENSE,
+	/** To HALT: Go to sleep (Table 13, B Table 14). */
+	ST25R3916_LISTEN_SLEEP,
+};
+
+/**
+ * @brief Set the chip up as an NFC-A passive target, not yet listening.
+ *
+ * Field and receiver off; Mode definition targ with ISO14443A passive
+ * target mode, 106 kbit/s both ways; the passive target definition; the
+ * listen interrupts enabled, all others masked. The Passive target
+ * modulation register keeps the value it has (see st25r3916_listen.c).
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_listen_setup_a(const struct device *dev);
+
+/**
+ * @brief Start presenting @p id. After st25r3916_listen_setup_a().
+ *
+ * @retval 0 on success.
+ * @retval -EINVAL if @p id is NULL or its NFCID1 is not 4 or 7 bytes.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_listen_a *id);
+
+/**
+ * @brief Stop presenting: receiver, transmitter and field detector off.
+ * The passive target mode stays set.
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_listen_off(const struct device *dev);
+
+/**
+ * @brief Whether the external field detector sees a field now (efd_o, Auxiliary display).
+ *
+ * @retval 0 on success, @p present written.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_listen_field(const struct device *dev, bool *present);
+
+/**
+ * @brief Wait for the next listen interrupts.
+ *
+ * @param dev     Chip device.
+ * @param timeout How long to wait.
+ * @param events  Out: ST25R3916_LISTEN_ bits, several at once possible; not 0 on success.
+ *
+ * @retval 0 on success.
+ * @retval -EAGAIN if nothing came within @p timeout.
+ * @retval -ECANCELED for the holder's abort mark.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_listen_wait(const struct device *dev, k_timeout_t timeout, uint32_t *events);
+
+/**
+ * @brief Take the frame of ST25R3916_LISTEN_FRAME from the FIFO, as received.
+ *
+ * A frame that ended with CRC_A still holds it (its last two bytes).
+ *
+ * @param dev       Chip device.
+ * @param rx        Where it goes.
+ * @param rx_cap    Bytes at @p rx.
+ * @param len       Out: bytes, counting a partial last byte.
+ * @param last_bits Out: valid bits of a partial last byte, or 0.
+ *
+ * @retval 0 on success.
+ * @retval -EMSGSIZE if it does not fit @p rx_cap; nothing is read.
+ * @retval -EIO on a bus error or an impossible FIFO status.
+ */
+int st25r3916_listen_read(const struct device *dev, uint8_t *rx, size_t rx_cap, size_t *len,
+			  uint8_t *last_bits);
+
+/**
+ * @brief Answer the frame received: Transmit with or without CRC, and wait for its end.
+ *
+ * @param dev       Chip device.
+ * @param tx        The bytes, a partial last one included.
+ * @param tx_len    Bytes at @p tx, 1 to ST25R3916_FIFO_SIZE.
+ * @param last_bits Valid bits of a partial last byte, or 0; not with @p crc.
+ * @param crc       The chip appends CRC_A.
+ *
+ * @retval 0 once sent.
+ * @retval -EINVAL for an answer outside these rules.
+ * @retval -ECANCELED for the holder's abort mark (Stop all activities sent).
+ * @retval -EIO on a bus error, or no end of transmission in time.
+ */
+int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx_len,
+			  uint8_t last_bits, bool crc);
+
+/**
+ * @brief Move the passive target, or arm its receiver again.
+ *
+ * @retval 0 on success.
+ * @retval -EINVAL for an unknown @p next.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_listen_go(const struct device *dev, enum st25r3916_listen_next next);
+
 #endif /* NFC_STACK_DRIVERS_ST25R3916_H_ */

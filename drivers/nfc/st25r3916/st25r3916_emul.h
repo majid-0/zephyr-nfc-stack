@@ -532,6 +532,8 @@ struct st25r3916_emul_rf_frame {
 	uint32_t mrt_fc;
 	/** Stop all activities was received since the previous transmit command. */
 	bool stop_before;
+	/** targ was set: a passive target's answer (st25r3916_emul_listen.h). */
+	bool targ;
 	/** The bytes sent, @p len of them. */
 	uint8_t bytes[ST25R3916_FIFO_SIZE];
 };

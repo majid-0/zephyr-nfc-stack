@@ -37,7 +37,11 @@
  * NFC-B, NFC-F and NFC-V readers: the cards of st25r3916_emul_bfv.h answer
  * in ISO14443B, FeliCa and Sub-carrier stream mode (st25r3916_emul_bfv.c).
  *
- * Not modelled: other technologies and bit rates, target mode, the analog
+ * Target mode: the NFC-A passive target and its reader model are in
+ * st25r3916_emul_listen.c (st25r3916_emul_listen.h); a transmit command with
+ * targ set goes there.
+ *
+ * Not modelled: other technologies and bit rates, other target modes, the analog
  * side (levels, AGC, squelch, RSSI), the FIFO water level, the external field
  * detector and the NFC field on commands, the General purpose and PPON2
  * timers, the timer commands, the timer running flags of register 24h other
@@ -384,6 +388,7 @@
 
 #include "st25r3916_emul.h"
 #include "st25r3916_emul_bfv.h"
+#include "st25r3916_emul_listen.h"
 #include "st25r3916_emul_regs.h"
 #include "st25r3916_reg.h"
 
@@ -1152,6 +1157,8 @@ static void field_sync(struct st25r3916_emul_data *data)
 	uint8_t op = data->regs[0][ST25R3916_REG_OPERATION_CONTROL];
 	bool on = (op & ST25R3916_BIT_EN) != 0 && (op & ST25R3916_BIT_TX_EN) != 0;
 
+	/* A passive target makes no field of its own (st25r3916_emul_listen.c). */
+	on = on && (data->regs[0][ST25R3916_REG_MODE_DEFINITION] & ST25R3916_BIT_TARG) == 0;
 	if (on == data->field) {
 		return;
 	}
@@ -1623,6 +1630,13 @@ static void rf_tx_end(struct st25r3916_emul_data *data)
 	bool received;
 
 	data->regs[0][ST25R3916_REG_MAIN_INTERRUPT] |= ST25R3916_BIT_I_TXE;
+	if (rec->targ) {
+		/* In passive target the No-response timer is not started (DS12484 4.2.7). */
+		data->rf_state = RF_IDLE;
+		air_frame_end(data, ST25R3916_EMUL_AIR_ENDED);
+		st25r3916_emul_lt_tx_end(data->target);
+		return;
+	}
 	data->rf_state = RF_WAIT;
 	if (rec->mrt_fc > 0) {
 		data->mrt_end = k_uptime_ticks() + fc_timeout(rec->mrt_fc).ticks;
@@ -1828,7 +1842,7 @@ static const char *rf_check_mode(const struct st25r3916_emul_data *data, uint8_t
 	bool known = false;
 
 	if ((mode & ST25R3916_BIT_TARG) != 0) {
-		return "transmit command in a target mode is not modelled";
+		return st25r3916_emul_lt_mode_check(data->regs[0]);
 	}
 	if (om != ST25R3916_OM_ISO14443A) {
 		for (size_t i = 0; i < ARRAY_SIZE(emul_initiator_modes); i++) {
@@ -1911,7 +1925,9 @@ static void rf_transmit(struct st25r3916_emul_data *data, struct emul_frame_stat
 
 	if (data->rf_state != RF_IDLE) {
 		bad = "transmit command while the previous frame is in progress";
-	} else if (fifo_cmd && (op & ST25R3916_BIT_TX_EN) == 0) {
+	} else if (fifo_cmd && (op & ST25R3916_BIT_TX_EN) == 0 &&
+		   (regs[ST25R3916_REG_MODE_DEFINITION] & ST25R3916_BIT_TARG) == 0) {
+		/* A passive target answers by load modulation, without tx_en (emul_listen.c). */
 		bad = "Transmit with or without CRC while tx_en is 0";
 	} else {
 		bad = rf_check_mode(data, cmd);
@@ -1976,8 +1992,13 @@ static void rf_transmit(struct st25r3916_emul_data *data, struct emul_frame_stat
 	data->stop_since_frame = false;
 	data->tx_prep = PREP_NONE;
 	air_frame_begin(data, rec);
-	data->answer_valid = data->answer_count > 0;
-	if (data->answer_valid) {
+	rec->targ = (regs[ST25R3916_REG_MODE_DEFINITION] & ST25R3916_BIT_TARG) != 0;
+	data->answer_valid = !rec->targ && data->answer_count > 0;
+	if (rec->targ) {
+		/* The passive target's answer goes to the reader model (st25r3916_emul_listen.c).
+		 */
+		st25r3916_emul_lt_sent(data->target, rec);
+	} else if (data->answer_valid) {
 		data->answer = data->answers[data->answer_head];
 		data->answer.raw = rec->no_rx_par;
 		data->answer_head = (data->answer_head + 1) % ST25R3916_EMUL_ANSWER_QUEUE_DEPTH;
@@ -2127,6 +2148,9 @@ static void bus_reg_write(const struct st25r3916_emul_cfg *cfg, struct st25r3916
 	    addr <= EMUL_WU_REG_LAST) {
 		note_violation(data, NULL, "Wake-up mode configuration written in Wake-up mode");
 	}
+	if (space == 0) {
+		st25r3916_emul_lt_reg_write(data->target, addr, val);
+	}
 
 	old = data->regs[space][addr];
 	data->regs[space][addr] = val;
@@ -2167,6 +2191,10 @@ static void bus_reg_write(const struct st25r3916_emul_cfg *cfg, struct st25r3916
 		field_sync(data);
 		wake_up_sync(cfg, data);
 	}
+	if (addr == ST25R3916_REG_MODE_DEFINITION) {
+		field_sync(data);
+	}
+	st25r3916_emul_lt_regs_changed(data->target);
 }
 
 /*
@@ -2549,6 +2577,7 @@ static void frame_end(const struct st25r3916_emul_cfg *cfg, struct st25r3916_emu
 	default:
 		break;
 	}
+	st25r3916_emul_lt_cmd(data->target, f->cmd);
 }
 
 /*
@@ -2849,6 +2878,7 @@ void st25r3916_emul_reset(const struct emul *target)
 
 	k_spin_unlock(&data->lock, key);
 	st25r3916_emul_bfv_reset(target);
+	st25r3916_emul_lt_reset(target);
 }
 
 /* Splits a register identifier into space and address; false if it is not one. */
@@ -3496,3 +3526,52 @@ DT_INST_FOREACH_STATUS_OKAY(ST25R3916_EMUL_DEFINE_ST25R3916)
 			      CMD_ON_ST25R3916B)
 DT_INST_FOREACH_STATUS_OKAY(ST25R3916_EMUL_DEFINE_ST25R3916B)
 #undef DT_DRV_COMPAT
+
+/* Services for st25r3916_emul_listen.c (st25r3916_emul_listen.h). */
+
+k_spinlock_key_t st25r3916_emul_lt_lock(const struct emul *target)
+{
+	struct st25r3916_emul_data *data = target->data;
+
+	return k_spin_lock(&data->lock);
+}
+
+void st25r3916_emul_lt_unlock(const struct emul *target, k_spinlock_key_t key)
+{
+	struct st25r3916_emul_data *data = target->data;
+
+	pin_update(target->cfg, data);
+	k_spin_unlock(&data->lock, key);
+}
+
+uint8_t *st25r3916_emul_lt_regs(const struct emul *target)
+{
+	struct st25r3916_emul_data *data = target->data;
+
+	return data->regs[0];
+}
+
+const uint8_t *st25r3916_emul_lt_pt_memory(const struct emul *target)
+{
+	struct st25r3916_emul_data *data = target->data;
+
+	return data->pt_memory;
+}
+
+void st25r3916_emul_lt_rx(const struct emul *target, const uint8_t *bytes, size_t len,
+			  uint8_t last_bits)
+{
+	struct st25r3916_emul_data *data = target->data;
+
+	fifo_clear(data);
+	for (size_t i = 0; i < len; i++) {
+		(void)fifo_push(data, bytes[i]);
+	}
+	data->fifo_lb = last_bits;
+	fifo_sync_status(data);
+}
+
+void st25r3916_emul_lt_violation(const struct emul *target, const char *reason)
+{
+	note_violation(target->data, NULL, reason);
+}

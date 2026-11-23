@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.3.1 (FIFO), 4.4.2, Tables 48 to 51;
+ * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.2.14 (listen), 4.3.1 (FIFO), 4.4.2,
+ *          4.4.6, Tables 24 (B 25), 27 (B 28), 32 (B 33), 36 (B 37), 48 to 51, 69;
  *          DS12484 section 4.2.5, DS13541 section 4.2.4 (Wake-up mode), DS12484 Table 68;
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.3.2 (Short Frame), 6.3.4 (Bit
  *          Oriented SDD Frame), 6.3.3 (Standard Frame), 6.4 (CRC_A), Tables 7 and 8 (ALL_REQ,
@@ -21,10 +22,10 @@
  * collision positions after an SDD frame and in an NFC-V answer; caller
  * parity in poll NFC-A; direct claim; low-power card detection (the chip's
  * Wake-up mode, st25r3916_wake_up_wait(): amplitude and phase measurement
- * every 100 ms against an auto-averaged reference). No listen (and so no
- * caller parity in listen, which the chip has in reader modes only: DS12484
- * section 4.5.6 Table 27, DS13541 section 4.5.6 Table 28, footnote 1), no
- * session handle.
+ * every 100 ms against an auto-averaged reference); listen NFC-A at the RF
+ * tier (the listen section below), with no caller parity in listen, which
+ * the chip has in reader modes only (DS12484 section 4.5.6 Table 27,
+ * DS13541 section 4.5.6 Table 28, footnote 1). No session handle.
  *
  * NFC-B, NFC-F, NFC-V: the frame goes to the chip layer as it is, the CRC
  * flags becoming its EoD flags (for NFC-F tx starts with LEN, as rf.h has
@@ -222,6 +223,17 @@ struct rf_st_data {
 	bool field_maybe_on;
 	/* The technology of that mode. */
 	enum nfcs_tech tech;
+	/* Listen (rf_st25r3916.c, listen section): the mode set is listen NFC-A. */
+	bool listen_mode;
+	/* An identity is presented. */
+	bool listening;
+	/* The remote field as last reported, and the activation. */
+	bool field_present;
+	bool activated;
+	/* Chip layer events (ST25R3916_LISTEN_) read and not yet reported. */
+	uint32_t pending;
+	/* A received frame as the FIFO held it, CRC_A included. */
+	uint8_t frame[ST25R3916_FIFO_SIZE];
 };
 
 static const struct device *chip_of(const struct nfcs_rf *rf)
@@ -233,6 +245,9 @@ static struct rf_st_data *data_of(const struct nfcs_rf *rf)
 {
 	return rf->data;
 }
+
+static int listen_end(const struct nfcs_rf *rf);
+static int listen_mode_set(const struct nfcs_rf *rf);
 
 static int pm_get(const struct nfcs_rf *rf)
 {
@@ -335,6 +350,9 @@ static int rf_st_release(const struct nfcs_rf *rf)
 	int ret = 0;
 
 	data_of(rf)->mode_set = false;
+	if (listen_end(rf) != 0) {
+		ret = -EIO;
+	}
 	if ((st25r3916_wake_up_finish(chip) != 0) || (field_off(rf) != 0)) {
 		LOG_DBG("release: bring-up or field off failed");
 		ret = -EIO;
@@ -354,8 +372,13 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 	enum st25r3916_poll_tech poll = ST25R3916_POLL_B;
 	int ret;
 
-	/* The table admits poll only, and the rates of each technology. */
-	ARG_UNUSED(role);
+	/* The table admits the rates of each technology, and listen NFC-A at 106 kbit/s. */
+	if (role == NFCS_RF_ROLE_LISTEN) {
+		return listen_mode_set(rf);
+	}
+	if (listen_end(rf) != 0) {
+		return -EIO;
+	}
 
 	/* NFC-F: the chip layer sets both directions alike. */
 	if ((tech == NFCS_TECH_F) && (tx_rate != rx_rate)) {
@@ -400,8 +423,11 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 static int rf_st_reset(const struct nfcs_rf *rf)
 {
 	const struct device *chip = chip_of(rf);
-	int ret = st25r3916_wake_up_finish(chip);
+	int ret = listen_end(rf);
 
+	if (ret == 0) {
+		ret = st25r3916_wake_up_finish(chip);
+	}
 	if (ret == 0) {
 		ret = field_off(rf);
 	}
@@ -423,7 +449,10 @@ static int rf_st_chip_reset(const struct nfcs_rf *rf)
 
 	data_of(rf)->mode_set = false;
 	data_of(rf)->field_maybe_on = true;
-	ret = st25r3916_wake_up_finish(chip);
+	ret = listen_end(rf);
+	if (ret == 0) {
+		ret = st25r3916_wake_up_finish(chip);
+	}
 	if (ret == 0) {
 		ret = field_off(rf);
 	}
@@ -822,6 +851,306 @@ static int rf_st_lpcd_wait(const struct nfcs_rf *rf, k_timeout_t timeout)
 	}
 }
 
+/*
+ * Listen, NFC-A at 106 kbit/s, over the chip layer's listen calls
+ * (<nfc_stack/drivers/st25r3916.h>, "Listen"):
+ * - set_mode(listen): field off, then st25r3916_listen_setup_a(). A poll
+ *   set_mode, release, reset and chip_reset after it stop the listener and
+ *   set the chip up as a reader again (st25r3916_nfca_setup()), so that the
+ *   passive target mode never outlives the listen mode.
+ * - listen_start_a: st25r3916_listen_start_a(); a field already present
+ *   (efd_o) is the first NFCS_RF_LISTEN_FIELD, since I_eon comes only on a
+ *   change. SENS_RES and SEL_RES go to the chip as given:
+ *   NFCS_RF_FEAT_LISTEN_EXACT_A (the chip sends its passive target memory,
+ *   DS12484 section 4.2.14; ASSUMED to send it unchanged).
+ *   NFCS_RF_LIMIT_NFCID1_MAX is 7 (nfc_id, DS12484 Table 36, DS13541 Table 37).
+ * - Events, in this order when several came in one status read: the field
+ *   coming, activation (I_wu_a, I_wu_a*), a frame, the field going. The
+ *   field going while activated is NFCS_RF_LISTEN_DEACTIVATED first, then
+ *   NFCS_RF_LISTEN_FIELD (rf.h). When the field went and came back in one
+ *   read, efd_o says which came last.
+ * - A frame: delivered only once activated (the chip answers collision
+ *   resolution itself; DS12484 Table 69: in ACTIVE the host handles every
+ *   command). Its CRC_A, checked by the chip, is taken off; a frame of fewer
+ *   than 8 bits has none. A damaged frame, one too short for its CRC_A and a
+ *   frame longer than rx_cap are dropped and the receiver armed again
+ *   (Unmask receive data, DS12484 section 4.4.6); the last is -EMSGSIZE.
+ * - No NFCS_RF_FEAT_LISTEN_AUTO_SLEEP: SLP_REQ arrives as data (Table 69:
+ *   the MCU handles SLEEP/HALT); NFCS_RF_THEN_SLEEP and NFCS_RF_LISTEN_GO_SLEEP
+ *   are Go to sleep, NFCS_RF_THEN_IDLE and NFCS_RF_LISTEN_GO_IDLE Go to
+ *   sense, NFCS_RF_LISTEN_KEEP Unmask receive data.
+ * - NFCS_RF_LIMIT_REPLY_US is 0: the chip places an answer on the FDT grid
+ *   itself ("Nominal FDT time is produced in logic", DS12484 Table 32,
+ *   DS13541 Table 33) and states no latest time for loading it; how it
+ *   places a late answer is a bench point, so the provider never returns
+ *   -ETIMEDOUT.
+ * - No caller parity in listen: no_tx_par and no_rx_par are for reader modes
+ *   only (DS12484 Table 27 note 1, DS13541 Table 28 note 1). No NFC-B listen
+ *   (DS12484 Table 24 has none). NFC-F listen (Table 24, om 0100b) is not
+ *   built yet.
+ */
+
+#define RF_ST_LISTEN_FEATURES                                                                      \
+	(BIT(NFCS_RF_FEAT_LISTEN_AUTO_SDD) | BIT(NFCS_RF_FEAT_LISTEN_EXACT_A) |                    \
+	 BIT(NFCS_RF_FEAT_FIELD_INFO))
+
+/* Stop listening and leave the chip a reader, if a listen mode was set. */
+static int listen_end(const struct nfcs_rf *rf)
+{
+	struct rf_st_data *data = data_of(rf);
+	int ret = 0;
+
+	if (!data->listen_mode) {
+		return 0;
+	}
+	data->listen_mode = false;
+	data->listening = false;
+	data->pending = 0U;
+	if ((st25r3916_listen_off(chip_of(rf)) != 0) || (st25r3916_nfca_setup(chip_of(rf)) != 0)) {
+		LOG_DBG("listen end failed");
+		ret = -EIO;
+	}
+	return ret;
+}
+
+static int listen_mode_set(const struct nfcs_rf *rf)
+{
+	struct rf_st_data *data = data_of(rf);
+	const struct device *chip = chip_of(rf);
+
+	data->mode_set = false;
+	data->listening = false;
+	data->pending = 0U;
+	if (!data->listen_mode && (field_off(rf) != 0)) {
+		return -EIO;
+	}
+	data->listen_mode = true;
+	if (st25r3916_listen_setup_a(chip) != 0) {
+		LOG_DBG("set_mode: listen setup failed");
+		return -EIO;
+	}
+	st25r3916_abort_clear(chip, rf->data);
+	LOG_DBG("set_mode: listen NFC-A 106 kbit/s");
+	return 0;
+}
+
+static int rf_st_listen_start_a(const struct nfcs_rf *rf, const struct nfcs_listen_a *id,
+				uint32_t flags)
+{
+	struct rf_st_data *data = data_of(rf);
+	struct st25r3916_listen_a sid = {
+		.sens_res = {id->sens_res[0], id->sens_res[1]},
+		.sel_res = id->sel_res,
+		.nfcid1_len = id->nfcid1_len,
+	};
+	bool present = false;
+
+	/* No caller parity is advertised, so the dispatch passes none. */
+	ARG_UNUSED(flags);
+	memcpy(sid.nfcid1, id->nfcid1, id->nfcid1_len);
+	if ((st25r3916_listen_start_a(chip_of(rf), &sid) != 0) ||
+	    (st25r3916_listen_field(chip_of(rf), &present) != 0)) {
+		LOG_DBG("listen start failed");
+		(void)st25r3916_listen_off(chip_of(rf));
+		return -EIO;
+	}
+	data->listening = true;
+	data->activated = false;
+	data->field_present = false;
+	data->pending = present ? ST25R3916_LISTEN_FIELD_ON : 0U;
+	return 0;
+}
+
+/* Take a frame from the FIFO into @p evt. 0: delivered; -EAGAIN: dropped; else an error. */
+static int listen_frame(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt, bool damaged)
+{
+	struct rf_st_data *data = data_of(rf);
+	const struct device *chip = chip_of(rf);
+	size_t len = 0U;
+	uint8_t last = 0U;
+	size_t bits;
+	int ret;
+
+	if (!data->activated) {
+		/* Not the caller's: before activation the chip handles every frame. */
+		return -EAGAIN;
+	}
+	ret = damaged ? -EBADMSG
+		      : st25r3916_listen_read(chip, data->frame, sizeof(data->frame), &len, &last);
+	if (ret == 0 && (last != 0U) && (len == 1U)) {
+		/* Fewer than 8 bits: no CRC_A (Digital 2.3 section 6.4). */
+		bits = last;
+	} else if (ret == 0 && (last == 0U) && (len > RF_ST_CRC_LEN)) {
+		bits = 8U * (len - RF_ST_CRC_LEN);
+	} else if (ret == 0 || ret == -EBADMSG) {
+		LOG_DBG("listen: damaged frame dropped (%u bytes, %u bits)", (unsigned int)len,
+			last);
+		return (st25r3916_listen_go(chip, ST25R3916_LISTEN_RX_AGAIN) == 0) ? -EAGAIN : -EIO;
+	} else if (ret == -EMSGSIZE) {
+		bits = SIZE_MAX;
+	} else {
+		return -EIO;
+	}
+	if ((bits == SIZE_MAX) || (DIV_ROUND_UP(bits, 8U) > evt->rx_cap)) {
+		LOG_DBG("listen: frame longer than rx_cap dropped");
+		return (st25r3916_listen_go(chip, ST25R3916_LISTEN_RX_AGAIN) == 0) ? -EMSGSIZE
+										   : -EIO;
+	}
+	memcpy(evt->rx, data->frame, DIV_ROUND_UP(bits, 8U));
+	evt->type = NFCS_RF_LISTEN_DATA;
+	evt->rx_bits = bits;
+	LOG_HEXDUMP_DBG(evt->rx, DIV_ROUND_UP(bits, 8U), "listen rx");
+	return 0;
+}
+
+/* Report one pending event, if any. 0: reported; -EAGAIN: none left; else an error. */
+static int listen_next(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt)
+{
+	struct rf_st_data *data = data_of(rf);
+	uint32_t both = ST25R3916_LISTEN_FIELD_ON | ST25R3916_LISTEN_FIELD_OFF;
+	bool off_first = false;
+	int ret;
+
+	if ((data->pending & both) == both) {
+		bool present = false;
+
+		if (st25r3916_listen_field(chip_of(rf), &present) != 0) {
+			return -EIO;
+		}
+		off_first = present;
+	}
+	while (data->pending != 0U) {
+		if (((data->pending & ST25R3916_LISTEN_FIELD_ON) != 0U) && !off_first) {
+			data->pending &= ~ST25R3916_LISTEN_FIELD_ON;
+			if (!data->field_present) {
+				data->field_present = true;
+				evt->type = NFCS_RF_LISTEN_FIELD;
+				evt->field_present = true;
+				return 0;
+			}
+			continue;
+		}
+		if ((data->pending & (ST25R3916_LISTEN_ACTIVE | ST25R3916_LISTEN_ACTIVE_STAR)) !=
+		    0U) {
+			data->pending &= ~(ST25R3916_LISTEN_ACTIVE | ST25R3916_LISTEN_ACTIVE_STAR);
+			data->activated = true;
+			evt->type = NFCS_RF_LISTEN_ACTIVATED;
+			return 0;
+		}
+		if ((data->pending & ST25R3916_LISTEN_FRAME) != 0U) {
+			bool damaged = (data->pending & ST25R3916_LISTEN_DAMAGED) != 0U;
+
+			data->pending &= ~(ST25R3916_LISTEN_FRAME | ST25R3916_LISTEN_DAMAGED);
+			ret = listen_frame(rf, evt, damaged);
+			if (ret != -EAGAIN) {
+				return ret;
+			}
+			continue;
+		}
+		data->pending &= ~ST25R3916_LISTEN_DAMAGED;
+		if ((data->pending & ST25R3916_LISTEN_FIELD_OFF) != 0U) {
+			if (data->activated) {
+				/* The field went: deactivated first, the field event after. */
+				data->activated = false;
+				evt->type = NFCS_RF_LISTEN_DEACTIVATED;
+				evt->to_sleep = false;
+				return 0;
+			}
+			data->pending &= ~ST25R3916_LISTEN_FIELD_OFF;
+			off_first = false;
+			if (data->field_present) {
+				data->field_present = false;
+				evt->type = NFCS_RF_LISTEN_FIELD;
+				evt->field_present = false;
+				return 0;
+			}
+			continue;
+		}
+		/* Only FIELD_ON was left, held back behind a field-off. */
+		off_first = false;
+	}
+	return -EAGAIN;
+}
+
+static int rf_st_listen_wait(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt,
+			     k_timeout_t timeout)
+{
+	struct rf_st_data *data = data_of(rf);
+	k_timepoint_t end = sys_timepoint_calc(timeout);
+	uint32_t ev;
+	int ret;
+
+	for (;;) {
+		ret = listen_next(rf, evt);
+		if (ret != -EAGAIN) {
+			return ret;
+		}
+		ret = st25r3916_listen_wait(chip_of(rf), sys_timepoint_timeout(end), &ev);
+		if (ret != 0) {
+			if (ret != -EAGAIN && ret != -ECANCELED) {
+				LOG_DBG("listen wait: %d", ret);
+				ret = -EIO;
+			}
+			return ret;
+		}
+		data->pending |= ev;
+	}
+}
+
+static int listen_moved(const struct nfcs_rf *rf, enum st25r3916_listen_next next)
+{
+	if (next != ST25R3916_LISTEN_RX_AGAIN) {
+		data_of(rf)->activated = false;
+	}
+	return (st25r3916_listen_go(chip_of(rf), next) == 0) ? 0 : -EIO;
+}
+
+static int rf_st_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_frame *frame)
+{
+	bool short_frame = (frame->flags & NFCS_RF_SHORT_FRAME) != 0U;
+	int ret;
+
+	LOG_HEXDUMP_DBG(frame->tx, DIV_ROUND_UP(frame->tx_bits, 8U), "listen tx");
+	ret = st25r3916_listen_send(chip_of(rf), frame->tx, DIV_ROUND_UP(frame->tx_bits, 8U),
+				    (uint8_t)(frame->tx_bits % 8U),
+				    !short_frame && ((frame->flags & NFCS_RF_TX_CRC) != 0U));
+	if (ret == -ECANCELED) {
+		return ret;
+	}
+	if (ret != 0) {
+		LOG_DBG("listen send: %d", ret);
+		return -EIO;
+	}
+	if ((frame->flags & NFCS_RF_THEN_SLEEP) != 0U) {
+		return listen_moved(rf, ST25R3916_LISTEN_SLEEP);
+	}
+	if ((frame->flags & NFCS_RF_THEN_IDLE) != 0U) {
+		return listen_moved(rf, ST25R3916_LISTEN_SENSE);
+	}
+	return 0;
+}
+
+static int rf_st_listen_skip(const struct nfcs_rf *rf, enum nfcs_rf_listen_next next)
+{
+	static const enum st25r3916_listen_next map[] = {
+		[NFCS_RF_LISTEN_KEEP] = ST25R3916_LISTEN_RX_AGAIN,
+		[NFCS_RF_LISTEN_GO_IDLE] = ST25R3916_LISTEN_SENSE,
+		[NFCS_RF_LISTEN_GO_SLEEP] = ST25R3916_LISTEN_SLEEP,
+	};
+
+	return listen_moved(rf, map[next]);
+}
+
+static int rf_st_listen_stop(const struct nfcs_rf *rf)
+{
+	struct rf_st_data *data = data_of(rf);
+
+	data->listening = false;
+	data->activated = false;
+	data->pending = 0U;
+	return (st25r3916_listen_off(chip_of(rf)) == 0) ? 0 : -EIO;
+}
+
 /* Any thread or interrupt: no logging, no bus access. */
 static void rf_st_abort(const struct nfcs_rf *rf)
 {
@@ -848,6 +1177,11 @@ static const struct nfcs_rf_api rf_st_api = {
 	.field = rf_st_field,
 	.transceive = rf_st_transceive,
 	.lpcd_wait = rf_st_lpcd_wait,
+	.listen_start_a = rf_st_listen_start_a,
+	.listen_wait = rf_st_listen_wait,
+	.listen_send = rf_st_listen_send,
+	.listen_skip = rf_st_listen_skip,
+	.listen_stop = rf_st_listen_stop,
 	.abort = rf_st_abort,
 };
 
@@ -862,20 +1196,24 @@ static const struct nfcs_rf_caps rf_st_caps = {
 	.tiers = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = NFCS_TIER_RF,
 					 [NFCS_TECH_B] = NFCS_TIER_RF,
 					 [NFCS_TECH_F] = NFCS_TIER_RF,
-					 [NFCS_TECH_V] = NFCS_TIER_RF}},
+					 [NFCS_TECH_V] = NFCS_TIER_RF},
+		  [NFCS_RF_ROLE_LISTEN] = {[NFCS_TECH_A] = NFCS_TIER_RF}},
 	.features = BIT(NFCS_RF_FEAT_DIRECT_CLAIM) | BIT(NFCS_RF_FEAT_COLLISION_POS) |
-		    BIT(NFCS_RF_FEAT_POLL_CALLER_PARITY) | BIT(NFCS_RF_FEAT_LPCD),
+		    BIT(NFCS_RF_FEAT_POLL_CALLER_PARITY) | BIT(NFCS_RF_FEAT_LPCD) |
+		    RF_ST_LISTEN_FEATURES,
 	.max_frame = {[NFCS_TECH_A] = RF_ST_MAX_FRAME,
 		      [NFCS_TECH_B] = RF_ST_MAX_FRAME,
 		      [NFCS_TECH_F] = RF_ST_MAX_FRAME_F,
 		      [NFCS_TECH_V] = RF_ST_MAX_FRAME_V},
+	.nfcid1_max = ST25R3916_LISTEN_NFCID1_MAX,
 	.transport_ms = RF_ST_TRANSPORT_MS,
 	.fwt_fc_max = ST25R3916_NFCA_NO_RESPONSE_FC_MAX,
 	.bitrates = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106),
 					    [NFCS_TECH_B] = BIT(NFCS_BITRATE_106),
 					    [NFCS_TECH_F] =
 						    BIT(NFCS_BITRATE_212) | BIT(NFCS_BITRATE_424),
-					    [NFCS_TECH_V] = BIT(NFCS_BITRATE_V_26)}},
+					    [NFCS_TECH_V] = BIT(NFCS_BITRATE_V_26)},
+		     [NFCS_RF_ROLE_LISTEN] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106)}},
 	.max_frame_caller_parity = {[NFCS_TECH_A] = ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES},
 };
 

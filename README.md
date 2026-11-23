@@ -124,12 +124,15 @@ check application; the ST25R3916 (without B); the PN7160.
   from the node's devicetree ordinal; the stack is put on the backend when
   the build has one for the node (it polls), otherwise on the node's radio
   (it emulates a card). Today the ST25R3916 nodes have a backend (the
-  digital backend; they have a radio too, so a stack on them polls), the
+  digital backend; they have a radio too, so a stack on them polls; built
+  with `CONFIG_NFC_STACK_DIGITAL=n` they have their radio only, and a stack
+  on them emulates a card, NFC-A, `tests/integration/st25r_ce/`), the
   PN7160 nodes have a backend (the NCI backend, `backend/nci_dt.c`), and
   NFCT nodes have a radio (a stack on them emulates a card).
   `tests/integration/three_radios/` runs one stack on each in one image.
   Card emulation is tested against the scripted fake radio and, for a
-  Type 2 tag, on the NFCT radio over the peripheral model; it has not run
+  Type 2 tag, on the NFCT radio over the peripheral model, and for a Type 2
+  and a Type 4 tag on the ST25R3916B radio over its emulator; it has not run
   on hardware.
 - **One meaning per error code.** The table is at the top of
   `include/nfc_stack/stack.h`.

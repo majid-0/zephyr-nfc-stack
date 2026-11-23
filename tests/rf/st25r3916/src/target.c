@@ -36,8 +36,14 @@
  * such a frame looked like on air is taken from the card's side, so that a
  * case sees the Data as rf.h counts it (NFC-F LEN first, NFC-V decoded).
  *
+ * In listen the far end is the emulator's reader model
+ * (st25r3916_emul_listen.h): a reader thread plays the steps in order, as a
+ * reader on air would, an activation once the chip listens, a frame once its
+ * receiver is armed, each for at most READER_PATIENCE polls. The identity is
+ * read back from the passive target memory.
+ *
  * The hooks the chip cannot give stay NULL, and the cases that need them are
- * skipped: listen steps and identities (no listen), external_field (the chip layer does no RF
+ * skipped: external_field (the chip layer does no RF
  * collision avoidance), advance_us, hold and unhold. fail_next makes the next SPI transfer fail
  * with the error, which covers -EIO; calls counts SPI transfers, every one a
  * provider operation's. lpcd_change is the emulator's change near the
@@ -51,6 +57,7 @@
 #include <zephyr/drivers/emul.h>
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
@@ -58,6 +65,7 @@
 #include "rf_conf.h"
 #include "st25r3916_emul.h"
 #include "st25r3916_emul_bfv.h"
+#include "st25r3916_emul_listen.h"
 #include "st25r3916_reg.h"
 #include "target.h"
 
@@ -351,8 +359,11 @@ static bool bfv_card_frame(void *ctx, const struct st25r3916_emul_card_rx *rx,
 	return true;
 }
 
+static void listen_reset(void);
+
 static void peer_reset(void)
 {
+	listen_reset();
 	st25r3916_emul_listeners_clear(target_emul);
 	st25r3916_emul_answer_clear(target_emul);
 	st25r3916_emul_rf_faults(target_emul, 0U);
@@ -519,8 +530,175 @@ static void peer_lpcd_change(void)
 	st25r3916_emul_wake_up_change(target_emul);
 }
 
+/* Listen: the reader model, played by a thread of its own. */
+
+#define STEP_MAX        32U
+#define READER_POLL     K_USEC(200)
+#define READER_PATIENCE 1000U
+#define READER_STACK    3072
+
+/* SLP_REQ, Digital 2.3 Table 21. */
+static const uint8_t slp_req[2] = {0x50, 0x00};
+
+struct step {
+	enum rf_conf_step_kind kind;
+	uint8_t data[STEP_MAX];
+	size_t bits;
+	atomic_val_t gen;
+};
+
+K_MSGQ_DEFINE(steps, sizeof(struct step), 8, 4);
+static atomic_t gen;
+
+static bool until(bool (*ready)(void), atomic_val_t g)
+{
+	for (unsigned int i = 0U; i < READER_PATIENCE; i++) {
+		if (atomic_get(&gen) != g) {
+			return false;
+		}
+		if (ready()) {
+			return true;
+		}
+		k_sleep(READER_POLL);
+	}
+	return false;
+}
+
+static bool activatable(void)
+{
+	enum st25r3916_emul_pta s = st25r3916_emul_pta_state(target_emul);
+
+	return (s == ST25R3916_EMUL_PTA_IDLE) || (s == ST25R3916_EMUL_PTA_HALT);
+}
+
+static bool rx_ready(void)
+{
+	return st25r3916_emul_reader_rx_ready(target_emul);
+}
+
+static void play(const struct step *s)
+{
+	switch (s->kind) {
+	case RF_CONF_STEP_FIELD_ON:
+		st25r3916_emul_reader_field(target_emul, true);
+		break;
+	case RF_CONF_STEP_FIELD_OFF:
+		st25r3916_emul_reader_field(target_emul, false);
+		break;
+	case RF_CONF_STEP_ACTIVATE:
+		if (until(activatable, s->gen)) {
+			(void)st25r3916_emul_reader_activate(target_emul, true, NULL, NULL, NULL);
+		}
+		break;
+	case RF_CONF_STEP_SLEEP_REQ:
+		if (until(rx_ready, s->gen)) {
+			(void)st25r3916_emul_reader_send(target_emul, slp_req, 16U,
+							 ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL);
+		}
+		break;
+	default:
+		if (until(rx_ready, s->gen)) {
+			(void)st25r3916_emul_reader_send(
+				target_emul, s->data, s->bits,
+				ST25R3916_EMUL_READER_CRC | ((s->kind == RF_CONF_STEP_FRAME_DAMAGED)
+								     ? ST25R3916_EMUL_READER_BAD_CRC
+								     : 0U),
+				NULL, 0U, NULL);
+		}
+		break;
+	}
+}
+
+static void reader_entry(void *p1, void *p2, void *p3)
+{
+	struct step s;
+
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	for (;;) {
+		(void)k_msgq_get(&steps, &s, K_FOREVER);
+		if (s.gen == atomic_get(&gen)) {
+			play(&s);
+		}
+	}
+}
+
+/* More urgent than the test thread: a step runs as soon as that thread waits. */
+K_THREAD_DEFINE(reader, READER_STACK, reader_entry, NULL, NULL, NULL,
+		CONFIG_ZTEST_THREAD_PRIORITY - 1, 0, 0);
+
+/* The reader model: queued steps dropped, its field off. */
+static void listen_reset(void)
+{
+	(void)atomic_inc(&gen);
+	k_msgq_purge(&steps);
+	st25r3916_emul_reader_field(target_emul, false);
+}
+
+static void peer_step(const struct rf_conf_step *in)
+{
+	struct step s = {.kind = in->kind, .bits = in->bits, .gen = atomic_get(&gen)};
+
+	if (in->data != NULL) {
+		memcpy(s.data, in->data, MIN(DIV_ROUND_UP(in->bits, 8U), STEP_MAX));
+	}
+	zassert_equal(k_msgq_put(&steps, &s, K_NO_WAIT), 0, "reader queue full");
+}
+
+static enum rf_conf_listener peer_listener(void)
+{
+	uint8_t mode = 0U;
+	uint8_t op = 0U;
+
+	(void)st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION, &mode);
+	(void)st25r3916_emul_reg_get(target_emul, ST25R3916_REG_OPERATION_CONTROL, &op);
+	switch (st25r3916_emul_pta_state(target_emul)) {
+	case ST25R3916_EMUL_PTA_POWER_OFF:
+		/* Without a field a listening chip waits in POWER OFF (Table 69): idle here. */
+		return ((mode & ST25R3916_BIT_TARG) != 0U && (op & ST25R3916_BIT_RX_EN) != 0U)
+			       ? RF_CONF_LISTENER_IDLE
+			       : RF_CONF_LISTENER_OFF;
+	case ST25R3916_EMUL_PTA_ACTIVE:
+	case ST25R3916_EMUL_PTA_ACTIVE_STAR:
+		return RF_CONF_LISTENER_ACTIVE;
+	case ST25R3916_EMUL_PTA_HALT:
+	case ST25R3916_EMUL_PTA_READY_L1_STAR:
+	case ST25R3916_EMUL_PTA_READY_L2_STAR:
+		return RF_CONF_LISTENER_SLEEP;
+	default:
+		return RF_CONF_LISTENER_IDLE;
+	}
+}
+
+/*
+ * The identity as the passive target memory holds it (DS12484 Table 7,
+ * DS13541 Table 8; the layout the chip layer chose), the size from nfc_id
+ * (DS12484 Table 36).
+ */
+static const void *peer_identity(enum nfcs_tech tech)
+{
+	static struct nfcs_listen_a id;
+	uint8_t pt[ST25R3916_PT_MEMORY_SIZE];
+	uint8_t aux = 0U;
+
+	ARG_UNUSED(tech);
+	st25r3916_emul_pt_memory_get(target_emul, pt);
+	(void)st25r3916_emul_reg_get(target_emul, ST25R3916_REG_AUXILIARY_DEFINITION, &aux);
+	memset(&id, 0, sizeof(id));
+	id.nfcid1_len = (FIELD_GET(ST25R3916_FIELD_NFC_ID, aux) == 1U) ? 7U : 4U;
+	memcpy(id.nfcid1, pt, id.nfcid1_len);
+	id.sens_res[0] = pt[10];
+	id.sens_res[1] = pt[11];
+	id.sel_res = pt[(id.nfcid1_len == 7U) ? 13 : 12];
+	return &id;
+}
+
 static const struct rf_conf_peer peer = {
 	.reset = peer_reset,
+	.step = peer_step,
+	.listener = peer_listener,
+	.identity = peer_identity,
 	.answer = peer_answer,
 	.sent_count = peer_sent_count,
 	.sent = peer_sent,

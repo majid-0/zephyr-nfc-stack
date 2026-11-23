@@ -46,7 +46,7 @@ runs one stack on an ST25R3916B, a PN7160 and an NFCT in one image.
 
 | Radio | Interface | Role | Tier |
 |---|---|---|---|
-| ST25R3916, ST25R3916B (`rf_st25r3916.c`) | `rf.h` | Poll NFC-A, NFC-B, NFC-F, NFC-V | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_COLLISION_POS`, `NFCS_RF_FEAT_POLL_CALLER_PARITY`, `NFCS_RF_FEAT_LPCD` |
+| ST25R3916, ST25R3916B (`rf_st25r3916.c`) | `rf.h` | Poll NFC-A, NFC-B, NFC-F, NFC-V; listen NFC-A | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_COLLISION_POS`, `NFCS_RF_FEAT_POLL_CALLER_PARITY`, `NFCS_RF_FEAT_LPCD`, `NFCS_RF_FEAT_LISTEN_AUTO_SDD`, `NFCS_RF_FEAT_LISTEN_EXACT_A`, `NFCS_RF_FEAT_FIELD_INFO`; NFCID1 up to 7 bytes in listen |
 | ST25R3916, ST25R3916B (digital backend over that radio) | backend | Poll NFC-A: Type 2, ISO-DEP; NFC-B: Type 4B; NFC-F: Type 3; NFC-V: Type 5 | - |
 | NFCT (`rf_nfct.c`) | `rf.h` | Listen NFC-A | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_LISTEN_AUTO_SDD`, `NFCS_RF_FEAT_FIELD_INFO`, `NFCS_RF_FEAT_LISTEN_AUTO_SLEEP`, `NFCS_RF_FEAT_LISTEN_CALLER_PARITY` |
 | PN7160 (NCI backend) | backend | Poll NFC-A: Type 2, ISO-DEP; with `CONFIG_NFC_STACK_PN7160_TAGCMD`, a target on its vendor RF interface (`NFCS_PROTO_VENDOR`) | - |

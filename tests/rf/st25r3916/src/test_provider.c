@@ -177,7 +177,9 @@ ZTEST(rf_st25r3916, test_capabilities)
 	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
 		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, t), NFCS_TIER_RF, "tech %d", t);
 	}
-	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
+	/* Listen NFC-A only: the chip has no NFC-B target mode (DS12484 Table 24). */
+	zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A), NFCS_TIER_RF);
+	for (int t = NFCS_TECH_B; t < NFCS_TECH_COUNT; t++) {
 		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, t), 0U, "tech %d", t);
 	}
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_DIRECT_CLAIM));
@@ -185,12 +187,14 @@ ZTEST(rf_st25r3916, test_capabilities)
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_POLL_CALLER_PARITY));
 	/* Low-power card detection: the chip's Wake-up mode (DS12484 section 4.2.5). */
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_LPCD));
+	/* The chip answers collision resolution itself and reports the field (section 4.2.14). */
+	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_AUTO_SDD));
+	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_EXACT_A));
+	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_FIELD_INFO));
 	/* Caller parity in listen: reader modes only (DS12484 and DS13541 4.5.6, fn 1). */
-	for (int f = NFCS_RF_FEAT_LISTEN_CALLER_PARITY; f <= NFCS_RF_FEAT_LISTEN_AUTO_SLEEP; f++) {
-		if (f != NFCS_RF_FEAT_LPCD) {
-			zassert_false(nfcs_rf_has(rf, f), "feature %d", f);
-		}
-	}
+	zassert_false(nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_CALLER_PARITY));
+	/* HLTA is the host's (section 4.2.14): no automatic sleep. */
+	zassert_false(nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_AUTO_SLEEP));
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A), DOC_MAX_FRAME);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_B), DOC_MAX_FRAME);
 	/* NFC-F: the largest LEN, 255 (Digital 2.3 Req 8.4.1.3); NFC-V: 127 less CRC_V. */
@@ -208,8 +212,11 @@ ZTEST(rf_st25r3916, test_capabilities)
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_A), DOC_FWT_MAX);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, NFCS_TECH_A),
 		      BIT(NFCS_BITRATE_106));
-	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, NFCS_TECH_A), 0U);
-	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_NFCID1_MAX, NFCS_TECH_A), 0U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, NFCS_TECH_A),
+		      BIT(NFCS_BITRATE_106));
+	/* nfc_id: 4 or 7 bytes (DS12484 Table 36, DS13541 Table 37). */
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_NFCID1_MAX, NFCS_TECH_A), 7U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A), 0U);
 	zassert_true(nfcs_rf_limit(rf, NFCS_RF_LIMIT_TRANSPORT_MS, NFCS_TECH_A) > 0U);
 }
 
@@ -254,6 +261,61 @@ ZTEST(rf_st25r3916, test_caller_parity_frame_limit)
 				   .rx_par = rx_par};
 	zassert_equal(xfer(&f), -EMSGSIZE);
 	zassert_equal(st25r3916_emul_rf_frame_count(target_emul), sent);
+}
+
+/* Mode definition of an NFC-A reader: targ 0, om 0001b (DS12484 Tables 22, 23). */
+#define MODE_READER 0x08U
+
+ZTEST(rf_st25r3916, test_poll_after_listen_is_a_reader_again)
+{
+	static const uint8_t id[4] = {0x01, 0x02, 0x03, 0x04};
+	static const uint8_t sens_req = SENS_REQ;
+	uint32_t violations = st25r3916_emul_violations(target_emul);
+	struct nfcs_rf_frame f = {
+		.flags = NFCS_RF_SHORT_FRAME,
+		.tx = &sens_req,
+		.tx_bits = 7U,
+		.fwt_fc = FWT_FC,
+		.rx = rx,
+		.rx_cap = sizeof(rx),
+	};
+	uint8_t mode = 0U;
+
+	card_add(0, id);
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION, &mode));
+	zassert_true((mode & ST25R3916_BIT_TARG) != 0U);
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION, &mode));
+	zassert_equal(mode, MODE_READER, "mode %02x", mode);
+	zassert_ok(nfcs_rf_field(rf, true));
+	zassert_ok(nfcs_rf_transceive(rf, &f));
+	zassert_equal(f.rx_bits, 16U);
+	zassert_ok(nfcs_rf_release(rf));
+	zassert_equal(st25r3916_emul_violations(target_emul), violations, "%s",
+		      st25r3916_emul_violation_reason(target_emul));
+}
+
+ZTEST(rf_st25r3916, test_release_after_listen_leaves_a_reader)
+{
+	static const struct nfcs_listen_a id = {
+		.sens_res = {0x04, 0x00},
+		.sel_res = 0x00,
+		.nfcid1_len = 4U,
+		.nfcid1 = {0x01, 0x02, 0x03, 0x04},
+	};
+	uint8_t mode = 0U;
+
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_ok(nfcs_rf_listen_start_a(rf, &id, 0U));
+	zassert_ok(nfcs_rf_release(rf));
+	zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION, &mode));
+	zassert_equal(mode, MODE_READER, "mode %02x", mode);
 }
 
 ZTEST(rf_st25r3916, test_unready_chip_is_enodev_and_second_chip_works)

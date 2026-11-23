@@ -10,7 +10,9 @@ common:
     - mps2/an385
 tests:
   # No device PM: init brings both boot-time chips to Ready mode.
-  nfc_stack.drivers.st25r3916: {}
+  nfc_stack.drivers.st25r3916:
+    extra_configs:
+      - CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE=n
   # Device PM: init also resumes them, and the device is ACTIVE.
   nfc_stack.drivers.st25r3916.pm_device:
     extra_configs:
@@ -36,3 +38,7 @@ tests:
     build_only: true
     extra_configs:
       - CONFIG_NFC_STACK_RW=n
+  # The bench trace of the listen side on: the listen cases run with it.
+  nfc_stack.drivers.st25r3916.listen_trace:
+    extra_configs:
+      - CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE=y
