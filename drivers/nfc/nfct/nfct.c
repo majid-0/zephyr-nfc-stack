@@ -20,7 +20,8 @@
  * for the owner thread: the next frame may start 86 us after the end of the
  * one before, and the receiver must be enabled by then (section 8.13.6).
  * - At SELECTED it does what selection needs before the reader's first
- *   command: automatic collision resolution off, the shortcuts of the
+ *   command: automatic collision resolution off (only with
+ *   CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n), the shortcuts of the
  *   selected state, the frame delay timeout of collision resolution cleared
  *   (section 8.13.8), and the receiver armed (PACKETPTR, MAXLEN,
  *   ENABLERXDATA; section 8.13.6). No shortcut or PPI link goes from SELECTED
@@ -29,7 +30,7 @@
  *   for the receive the TXFRAMEEND_ENABLERXDATA shortcut starts: MAXLEN may
  *   change from STARTED on (section 8.13.4), and a 4-bit answer ends about
  *   50 us later.
- * - With CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON, at AUTOCOLRESSTARTED it
+ * - With CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON (the default), at AUTOCOLRESSTARTED it
  *   switches the TXFRAMEEND_ENABLERXDATA shortcut off: a damaged frame
  *   restarts collision resolution from ACTIVE_A, during which no unwanted
  *   shortcut may be on (section 8.13.8).
@@ -41,23 +42,26 @@
  * calls.
  *
  * Collision resolution. The peripheral answers ALL_REQ, SENS_REQ, SDD_REQ and
- * SEL_REQ itself and reports SELECTED (section 8.13.8). At SELECTED automatic
- * collision resolution is switched off, which section 8.13.8 allows in
- * ACTIVE_A, because with it on a frame received with a CRC or parity error
- * restarts collision resolution, which would drop a selected listener back to
- * its idle state for one damaged frame. With it off, SLP_REQ reaches the
- * driver as a frame. The way back is through the state tasks: the setting may
- * be made only while the peripheral is not activated (section 8.13.14.71),
- * and with collision resolution off there is no IDLE or SLEEP_A state and no
- * GOIDLE or GOSLEEP (section 8.13.2, Figure 70). So for every way back to
- * idle or sleep (SLP_REQ, an answer with NFCT_SEND_THEN_*, nfct_skip()) the
- * driver triggers TASKS_SENSE, writes the setting Enabled, triggers
- * TASKS_ACTIVATE with the crystal oscillator still running (section 8.13.1)
- * and then TASKS_GOIDLE or TASKS_GOSLEEP (Figure 69), from where the
- * peripheral answers the next SENS_REQ or ALL_REQ itself.
- * CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON keeps it on instead (Figure 69
- * has the receive and transmit states with it on): no restart through
- * TASKS_ACTIVATE, but a damaged frame then ends the selection.
+ * SEL_REQ itself and reports SELECTED (section 8.13.8). By default
+ * (CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON) automatic collision resolution
+ * stays on while selected (section 8.13.2, Figure 69 has the receive and
+ * transmit states with it on): the driver triggers TASKS_GOIDLE or
+ * TASKS_GOSLEEP directly, and a frame received with a CRC or parity error
+ * restarts collision resolution and ends the selection (section 8.13.8).
+ * This is the setting with which a reader found the emulated tag on an
+ * nRF54LM20 DK. The alternative (=n) switches it off at SELECTED, which
+ * section 8.13.8 allows in ACTIVE_A, so that a damaged frame is dropped and
+ * the listener stays selected; SLP_REQ then reaches the driver as a frame.
+ * The way back is through the state tasks: the setting may be made only
+ * while the peripheral is not activated (section 8.13.14.71), and with
+ * collision resolution off there is no IDLE or SLEEP_A state and no GOIDLE
+ * or GOSLEEP (section 8.13.2, Figure 70). So for every way back to idle or
+ * sleep (SLP_REQ, an answer with NFCT_SEND_THEN_*, nfct_skip()) the driver
+ * triggers TASKS_SENSE, writes the setting Enabled, triggers TASKS_ACTIVATE
+ * with the crystal oscillator still running (section 8.13.1) and then
+ * TASKS_GOIDLE or TASKS_GOSLEEP (Figure 69), from where the peripheral
+ * answers the next SENS_REQ or ALL_REQ itself. On an nRF54LM20 DK no reader
+ * found the tag with the alternative; the cause is not yet known.
  *
  * Field. Listening starts with TASKS_ACTIVATE, because the sense mode does not
  * report a field that is present when it starts (section 8.13.2). The
@@ -71,7 +75,7 @@
  * after activation (section 8.13.2) is ignored.
  *
  * Activation delay (bench candidate, CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US,
- * from a behaviour report of a working setup; applied where
+ * 0 by default, from a behaviour report of a working setup; applied where
  * nfct_hw_activate_delay_us() says so). The handler notes the cycle count of
  * a FIELDDETECTED in the sense mode and starts a k_timer; when it expires it
  * gives the semaphore, and the owner thread triggers TASKS_ACTIVATE once the

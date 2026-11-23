@@ -193,6 +193,14 @@ struct rf_conf_peer {
  */
 #define RF_CONF_FAIL_EXACT BIT(2)
 
+/**
+ * In listen, a frame received with a CRC or parity error ends the selection
+ * (the radio goes back to collision resolution) instead of being dropped.
+ * The case that expects a damaged frame to be dropped while the listener
+ * stays selected is skipped, with this reason printed.
+ */
+#define RF_CONF_DAMAGED_FRAME_ENDS_SELECTION BIT(3)
+
 /** One radio under test. */
 struct rf_conf_target {
 	const char *name;

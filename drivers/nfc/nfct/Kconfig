@@ -43,19 +43,25 @@ config NFC_STACK_NFCT_INIT_PRIORITY
 
 config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	bool "Keep automatic collision resolution on while selected"
+	default y
 	help
-	  Off (the default): automatic collision resolution is switched off
-	  at SELECTED, which the datasheet allows in ACTIVE_A (nRF54LM20
-	  datasheet section 8.13.8), so that a frame with a CRC or parity
-	  error is dropped and the listener stays selected. Every way back to
-	  idle or sleep then goes through TASKS_SENSE and TASKS_ACTIVATE,
-	  because the setting may be made only while the peripheral is not
-	  activated (section 8.13.14.71).
-	  On: it stays on (section 8.13.2, Figure 69); GOIDLE and GOSLEEP are
-	  triggered directly, but a damaged frame restarts collision
-	  resolution and ends the selection (section 8.13.8). An open point
-	  for the bench: choose it if the way back through TASKS_ACTIVATE
-	  turns out too slow for the reader's next ALL_REQ or SENS_REQ.
+	  On (the default): automatic collision resolution stays on while
+	  selected (nRF54LM20 datasheet section 8.13.2, Figure 69); GOIDLE
+	  and GOSLEEP are triggered directly. A frame received with a CRC or
+	  parity error then restarts collision resolution and ends the
+	  selection (section 8.13.8). With this setting an ST25R3916 reader
+	  found and read the emulated tag on an nRF54LM20 DK on 2026-11-23,
+	  as a Type 2 and as a Type 4 tag (that run requested the crystal
+	  oscillator per field and had no activation delay).
+	  Off: it is switched off at SELECTED, which the datasheet allows in
+	  ACTIVE_A (section 8.13.8), so that a damaged frame is dropped and
+	  the listener stays selected; every way back to idle or sleep then
+	  goes through TASKS_SENSE and TASKS_ACTIVATE, because the setting
+	  may be made only while the peripheral is not activated (section
+	  8.13.14.71). This did not work on an nRF54LM20 DK on 2026-11-23:
+	  no reader found the emulated tag (one activation in over a hundred
+	  field events). The cause is not yet known. It may still be wanted
+	  for the damaged-frame behaviour once the cause is found.
 
 config NFC_STACK_NFCT_CLOCK_PER_FIELD
 	bool "Request the crystal oscillator per field, not per listening"
@@ -73,20 +79,21 @@ config NFC_STACK_NFCT_CLOCK_PER_FIELD
 config NFC_STACK_NFCT_ACTIVATE_DELAY_US
 	int "Least time from field detection to TASKS_ACTIVATE, in microseconds"
 	range 0 10000
-	default 1000 if SOC_SERIES_NRF54L
 	default 0
 	help
-	  Bench candidate. The driver triggers TASKS_ACTIVATE no earlier
-	  than this after FIELDDETECTED, checks FIELDPRESENT (section
-	  8.13.14.55) the same time again after TASKS_ACTIVATE and handles a
-	  field that has gone as a field loss; field events in between are
-	  ignored. On a Nordic SoC it applies only where the MDK's
-	  nrf54l_errata_60() says the part is affected (it lists the
-	  nRF54LM20A and nRF54LM20B); elsewhere and at 0 the driver
-	  activates at once. The value 1000 comes from a behaviour report of
-	  a working setup and awaits the erratum document and a bench run.
-	  Timed with a k_timer, which never ends early and rounds up to the
-	  next system tick, plus the owner thread's wake-up latency.
+	  Bench candidate, 0 (none) by default: the run on an nRF54LM20 DK
+	  that found the emulated tag on 2026-11-23 had none. The driver
+	  triggers TASKS_ACTIVATE no earlier than this after FIELDDETECTED,
+	  checks FIELDPRESENT (section 8.13.14.55) the same time again after
+	  TASKS_ACTIVATE and handles a field that has gone as a field loss;
+	  field events in between are ignored. On a Nordic SoC it applies
+	  only where the MDK's nrf54l_errata_60() says the part is affected
+	  (it lists the nRF54LM20A and nRF54LM20B); elsewhere and at 0 the
+	  driver activates at once. The value 1000 comes from a behaviour
+	  report of a working setup and is not confirmed: a bench run should
+	  compare 0 against 1000 on a part that nrf54l_errata_60() marks as
+	  affected. Timed with a k_timer, which never ends early and rounds
+	  up to the next system tick, plus the owner thread's wake-up latency.
 
 config NFC_STACK_NFCT_TRACE
 	bool "Bench trace of the NFCT bring-up and events"

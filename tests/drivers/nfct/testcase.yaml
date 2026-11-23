@@ -11,10 +11,10 @@ common:
   integration_platforms:
     - mps2/an385
 tests:
-  # No device PM; collision resolution off while selected (the default).
+  # No device PM; collision resolution kept on while selected (the default).
   nfc_stack.drivers.nfct:
     extra_configs:
-      - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n
+      - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=y
       - CONFIG_NFC_STACK_NFCT_TRACE=n
       - CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD=n
   # Device PM: suspend refused while open, allowed when closed.
@@ -28,10 +28,10 @@ tests:
       - CONFIG_PM_DEVICE_RUNTIME=y
     extra_args:
       - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
-  # Automatic collision resolution kept on while selected.
-  nfc_stack.drivers.nfct.autocolres_always_on:
+  # The alternative: automatic collision resolution switched off at selection.
+  nfc_stack.drivers.nfct.autocolres_off_at_selection:
     extra_configs:
-      - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=y
+      - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n
   # The bench trace on: every case again with the trace lines and the handler's ring.
   nfc_stack.drivers.nfct.trace:
     extra_configs:

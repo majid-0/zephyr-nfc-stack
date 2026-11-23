@@ -53,7 +53,7 @@ ZTEST(nfct, test_field_on_clock_failure_is_eio)
 static void selected_with(const struct nfct_id *id)
 {
 	t_selected(id);
-	/* Collision resolution off while selected (unless kept on), the receive shortcut on. */
+	/* Collision resolution on while selected (the default) or off; receive shortcut on. */
 	zassert_equal(nfct_model_reg(NFCT_SHORTS),
 		      NFCT_SHORTS_FIELDLOST_SENSE | NFCT_SHORTS_TXFRAMEEND_ENABLERXDATA);
 	zassert_equal(nfct_model_reg(NFCT_AUTOCOLRESCONFIG),

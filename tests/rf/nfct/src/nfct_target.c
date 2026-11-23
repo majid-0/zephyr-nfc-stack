@@ -251,5 +251,12 @@ const struct rf_conf_target rf_conf_target = {
 	.session = NULL,
 	.session_tech = NFCS_TECH_A,
 	.peer = &peer,
-	.flags = RF_CONF_CLAIM_ENODEV,
+	/*
+	 * With automatic collision resolution kept on while selected, a frame
+	 * with a CRC or parity error restarts collision resolution and ends the
+	 * selection (datasheet section 8.13.8).
+	 */
+	.flags = RF_CONF_CLAIM_ENODEV | (IS_ENABLED(CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON)
+						 ? RF_CONF_DAMAGED_FRAME_ENDS_SELECTION
+						 : 0U),
 };

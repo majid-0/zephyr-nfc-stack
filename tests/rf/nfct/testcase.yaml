@@ -12,4 +12,9 @@ common:
   integration_platforms:
     - mps2/an385
 tests:
+  # Automatic collision resolution kept on while selected (the default).
   nfc_stack.rf.nfct: {}
+  # The alternative: automatic collision resolution switched off at selection.
+  nfc_stack.rf.nfct.autocolres_off_at_selection:
+    extra_configs:
+      - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n

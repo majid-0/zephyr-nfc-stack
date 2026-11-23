@@ -396,6 +396,10 @@ ZTEST(rf_conf, test_listen_no_field_event_without_field_info)
 
 ZTEST(rf_conf, test_listen_damaged_frame_is_dropped)
 {
+	if ((rf_conf_target.flags & RF_CONF_DAMAGED_FRAME_ENDS_SELECTION) != 0U) {
+		TC_PRINT("skip: on this radio a damaged frame ends the selection\n");
+		ztest_test_skip();
+	}
 	activated();
 	rf_conf_step(RF_CONF_STEP_FRAME_DAMAGED, reply, 32U);
 	rf_conf_step(RF_CONF_STEP_FRAME, cmd, 24U);
