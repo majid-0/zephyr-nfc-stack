@@ -395,6 +395,13 @@ static size_t bits_to_bytes(size_t bits)
 	return (bits + (RF_BYTE_BITS - 1U)) / RF_BYTE_BITS;
 }
 
+/* Largest frame of @p tech with @p flags: with caller parity, its own limit (rf.h). */
+static uint32_t frame_limit(const struct nfcs_rf_caps *caps, enum nfcs_tech tech, uint32_t flags)
+{
+	return ((flags & NFCS_RF_CALLER_PARITY) != 0U) ? caps->max_frame_caller_parity[tech]
+						       : caps->max_frame[tech];
+}
+
 /* Whole bytes, at least one (Digital 2.3, 6.3.3 and 9.3.1.3). */
 static bool whole_bytes(size_t bits)
 {
@@ -439,6 +446,7 @@ uint32_t nfcs_rf_limit(const struct nfcs_rf *rf, enum nfcs_rf_limit limit, enum 
 	case NFCS_RF_LIMIT_REPLY_US:
 	case NFCS_RF_LIMIT_POLL_BITRATES:
 	case NFCS_RF_LIMIT_LISTEN_BITRATES:
+	case NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY:
 		per_tech = true;
 		break;
 	default:
@@ -459,6 +467,9 @@ uint32_t nfcs_rf_limit(const struct nfcs_rf *rf, enum nfcs_rf_limit limit, enum 
 		break;
 	case NFCS_RF_LIMIT_POLL_BITRATES:
 		value = caps->bitrates[NFCS_RF_ROLE_POLL][tech];
+		break;
+	case NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY:
+		value = caps->max_frame_caller_parity[tech];
 		break;
 	default:
 		value = caps->bitrates[NFCS_RF_ROLE_LISTEN][tech];
@@ -935,9 +946,9 @@ static int check_frame_mode(const struct nfcs_rf *rf, const struct nfcs_rf_frame
 		LOG_DBG("transceive: NFC-V option 0x%08x not carried", kind);
 		return -ENOTSUP;
 	}
-	if (bits_to_bytes(frame->tx_bits) > rf->caps->max_frame[tech]) {
+	if (bits_to_bytes(frame->tx_bits) > frame_limit(rf->caps, tech, flags)) {
 		LOG_DBG("transceive: %zu bits above %u bytes", frame->tx_bits,
-			rf->caps->max_frame[tech]);
+			frame_limit(rf->caps, tech, flags));
 		return -EMSGSIZE;
 	}
 	return 0;
@@ -1427,9 +1438,9 @@ static int listen_send_call(const struct nfcs_rf *rf, const struct nfcs_rf_frame
 		LOG_DBG("listen_send: options 0x%08x need the RF tier", frame->flags);
 		return -ENOTSUP;
 	}
-	if (bits_to_bytes(frame->tx_bits) > caps->max_frame[tech]) {
+	if (bits_to_bytes(frame->tx_bits) > frame_limit(caps, tech, frame->flags)) {
 		LOG_DBG("listen_send: %zu bits above %u bytes", frame->tx_bits,
-			caps->max_frame[tech]);
+			frame_limit(caps, tech, frame->flags));
 		return -EMSGSIZE;
 	}
 	ret = check_abort(rf, "listen_send");

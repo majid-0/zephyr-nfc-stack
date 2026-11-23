@@ -47,10 +47,11 @@
  *   both ways, no CRC flag, whole bytes) are the dispatch layer's checks. The
  *   answer comes back with its bit count, a 4-bit answer as 4 bits with no
  *   parity bit; a collision is -EBADMSG with NFCS_RF_RX_COLLISION and no
- *   position. A departure from rf.h: such a frame carries at most
+ *   position. Such a frame carries at most
  *   ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES, 455 bytes, either way (the FIFO
- *   holds 9 bits per byte), below NFCS_RF_LIMIT_MAX_FRAME; a longer one to
- *   send is -EMSGSIZE and is not sent, also with NFCS_RF_NO_RX.
+ *   holds 9 bits per byte), below NFCS_RF_LIMIT_MAX_FRAME: that is
+ *   NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY. A longer one to send is
+ *   -EMSGSIZE and is not sent, also with NFCS_RF_NO_RX.
  * - fwt_fc is the chip layer's no_response_fc, which adds the chip's own
  *   detection delay (ST25R3916_NFCA_RX_START_DETECT_FC, 512/fc) and rounds up
  *   to the timer's step: 64/fc up to 65535 steps, else 4096/fc (DS12484 and
@@ -68,7 +69,7 @@
  *   first collision in a parity bit is a parity error, as the chip layer
  *   takes it (rf.h would report it as a collision at 8 x (i + 1)).
  *
- * Known departures from rf.h, besides the three above: the field goes on with
+ * Known departures from rf.h, besides the two above: the field goes on with
  * no initial RF collision avoidance (Activity 2.3 section 3.3), as the chip
  * layer does none; nfcs_rf_field(true) never returns -EAGAIN.
  *
@@ -714,6 +715,7 @@ static const struct nfcs_rf_caps rf_st_caps = {
 	.transport_ms = RF_ST_TRANSPORT_MS,
 	.fwt_fc_max = ST25R3916_NFCA_NO_RESPONSE_FC_MAX,
 	.bitrates = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106)}},
+	.max_frame_caller_parity = {[NFCS_TECH_A] = ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES},
 };
 
 /* One radio per enabled chip node, named for NFCS_RF_DT_GET(). */

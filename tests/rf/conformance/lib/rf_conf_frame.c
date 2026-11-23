@@ -372,6 +372,39 @@ ZTEST(rf_conf, test_frame_caller_parity_passes_bits_through)
 	}
 }
 
+/* A transmit buffer larger than any caller-parity frame the suite expects a radio to take. */
+#define TX_BIG_CP 512U
+
+/*
+ * The caller-parity limit: a frame of NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY
+ * bytes goes, one byte more is -EMSGSIZE and is not sent, also with NO_RX.
+ */
+ZTEST(rf_conf, test_frame_caller_parity_frame_limit)
+{
+	static uint8_t big[TX_BIG_CP];
+	static uint8_t big_par[TX_BIG_CP / 8U];
+	uint32_t max =
+		nfcs_rf_limit(rf_conf_rf(), NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY, NFCS_TECH_A);
+	size_t before;
+
+	rf_conf_poll(NFCS_TECH_A);
+	RF_CONF_NEED(tier_rf(NFCS_TECH_A));
+	RF_CONF_NEED(nfcs_rf_has(rf_conf_rf(), NFCS_RF_FEAT_POLL_CALLER_PARITY));
+	zassert_true((max > 0U) && (max < sizeof(big)), "limit %u", max);
+	std_frame();
+	frame.flags = NFCS_RF_CALLER_PARITY | NFCS_RF_NO_RX;
+	frame.tx = big;
+	frame.tx_par = big_par;
+	frame.rx = NULL;
+	frame.rx_par = NULL;
+	before = sent_count();
+	frame.tx_bits = 8U * (max + 1U);
+	zassert_equal(xfer(), -EMSGSIZE);
+	zassert_equal(sent_count(), before);
+	frame.tx_bits = 8U * max;
+	zassert_equal(xfer(), 0);
+}
+
 ZTEST(rf_conf, test_frame_caller_parity_needs_feature_and_106)
 {
 	const struct nfcs_rf *rf = rf_conf_rf();

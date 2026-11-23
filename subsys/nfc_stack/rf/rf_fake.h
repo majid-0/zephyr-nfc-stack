@@ -40,13 +40,19 @@
 #include "rf_provider.h"
 
 /** Largest frame, in bytes, the fake keeps in a queue entry or a record. */
-#define FAKE_RF_FRAME_MAX 64U
+#define FAKE_RF_FRAME_MAX         64U
+/**
+ * Largest frame with caller parity, in bytes, of the tables that have
+ * caller parity: FAKE_RF_FRAME_MAX x 8 / 9, as a radio that carries each
+ * parity bit as one more bit of its buffer (chosen).
+ */
+#define FAKE_RF_CALLER_PARITY_MAX 56U
 /** Parity bytes for @ref FAKE_RF_FRAME_MAX data bytes. */
-#define FAKE_RF_PAR_MAX   (FAKE_RF_FRAME_MAX / 8U)
+#define FAKE_RF_PAR_MAX           (FAKE_RF_FRAME_MAX / 8U)
 /** Answers and listen steps a test can queue at once. */
-#define FAKE_RF_QUEUE_LEN 16U
+#define FAKE_RF_QUEUE_LEN         16U
 /** Frames the fake remembers; older ones are overwritten. */
-#define FAKE_RF_SENT_LEN  16U
+#define FAKE_RF_SENT_LEN          16U
 
 /** The provider operations, to name one in a hold or an injected error. */
 enum fake_rf_op {

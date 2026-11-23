@@ -59,7 +59,8 @@
  * thread (@c -EBUSY); the state (@c -EBUSY, or @c -EALREADY where a call says
  * so); the arguments, the members of a structure passed included
  * (@c -EINVAL); what the radio advertises for them (@c -ENOTSUP, or
- * @c -EMSGSIZE for a frame longer than NFCS_RF_LIMIT_MAX_FRAME); a pending
+ * @c -EMSGSIZE for a frame longer than NFCS_RF_LIMIT_MAX_FRAME, or with
+ * @ref NFCS_RF_CALLER_PARITY than NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY); a pending
  * abort (@c -ECANCELED). Nothing is sent and nothing changes when a check
  * fails. What only the chip can judge (a listen identity it cannot present, a
  * short frame value it cannot send, a pair of bit rates it cannot pair, the
@@ -243,6 +244,20 @@ enum nfcs_rf_limit {
 	NFCS_RF_LIMIT_POLL_BITRATES,
 	/** Per technology: as @ref NFCS_RF_LIMIT_POLL_BITRATES, for listen. (Chosen: added.) */
 	NFCS_RF_LIMIT_LISTEN_BITRATES,
+	/**
+	 * Per technology: as @ref NFCS_RF_LIMIT_MAX_FRAME, for a frame with
+	 * @ref NFCS_RF_CALLER_PARITY, in poll and in listen, counted the same
+	 * way (parity bits not counted). A radio that carries each parity
+	 * bit as one more bit of its frame buffer has a smaller limit here
+	 * than for a frame with standard parity; it is never larger than
+	 * @ref NFCS_RF_LIMIT_MAX_FRAME. 0 for a technology the radio has no
+	 * caller parity for (@ref NFCS_RF_FEAT_POLL_CALLER_PARITY,
+	 * @ref NFCS_RF_FEAT_LISTEN_CALLER_PARITY: NFC-A only). A longer frame
+	 * to send with @ref NFCS_RF_CALLER_PARITY is @c -EMSGSIZE and is not
+	 * sent, also with @ref NFCS_RF_NO_RX; a longer answer or received
+	 * frame is @c -EMSGSIZE. (Chosen: added.)
+	 */
+	NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY,
 };
 
 /** Role of the radio. */
@@ -910,9 +925,11 @@ int nfcs_rf_field(const struct nfcs_rf *rf, bool on);
  * @retval -ENOTSUP    The frame needs a tier or a feature the radio lacks for
  *                     the mode set, or is a short frame the radio cannot
  *                     send.
- * @retval -EMSGSIZE   The frame is longer than @ref NFCS_RF_LIMIT_MAX_FRAME
- *                     (nothing sent), or the answer does not fit @c rx_cap or
- *                     is longer than that limit.
+ * @retval -EMSGSIZE   The frame is longer than @ref NFCS_RF_LIMIT_MAX_FRAME,
+ *                     with @ref NFCS_RF_CALLER_PARITY than
+ *                     @ref NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY (nothing
+ *                     sent), or the answer does not fit @c rx_cap or is
+ *                     longer than that limit.
  * @retval -ETIMEDOUT  No answer started within @c fwt_fc.
  * @retval -EBADMSG    The answer was damaged: @c rx_status says how,
  *                     @c rx_bits how much of it is at @c rx.
@@ -1116,7 +1133,9 @@ int nfcs_rf_listen_wait(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt
  * @retval -ENOTSUP    The answer needs @ref NFCS_TIER_RF (anything but whole
  *                     bytes with @ref NFCS_RF_TX_CRC) and the radio has only
  *                     @ref NFCS_TIER_FRAME for the mode set.
- * @retval -EMSGSIZE   The answer is longer than @ref NFCS_RF_LIMIT_MAX_FRAME.
+ * @retval -EMSGSIZE   The answer is longer than @ref NFCS_RF_LIMIT_MAX_FRAME,
+ *                     with @ref NFCS_RF_CALLER_PARITY than
+ *                     @ref NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY.
  * @retval -ETIMEDOUT  The reply time (@ref NFCS_RF_LIMIT_REPLY_US) had passed:
  *                     nothing was sent, the frame no longer waits, and the
  *                     session goes on.

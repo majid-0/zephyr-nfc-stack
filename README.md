@@ -1042,9 +1042,10 @@ The ST25R3916 radio:
   carry the parity bits as data.
 - **Departures from `rf.h`**: the field goes on without initial RF collision
   avoidance (`nfcs_rf_field()` never returns `-EAGAIN`); a first collision in
-  a parity bit is reported as a parity error, not a collision; a
-  caller-parity frame longer than 455 bytes is `-EMSGSIZE`, below the
-  advertised 512-byte frame limit.
+  a parity bit is reported as a parity error, not a collision. A
+  caller-parity frame longer than 455 bytes is `-EMSGSIZE`: that is the
+  radio's `NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY`, below its 512-byte
+  `NFCS_RF_LIMIT_MAX_FRAME`.
 - **Low-power card detection** (`nfcs_rf_lpcd_wait()`,
   `NFCS_RF_FEAT_LPCD`): the chip's Wake-up mode (DS12484 section 4.2.5,
   `st25r3916_wake_up_wait()`), amplitude and phase measurement every 100 ms

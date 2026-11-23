@@ -290,7 +290,9 @@ static int fake_session_check(const struct nfcs_rf *rf, const struct nfcs_rf_fra
 	    !fake_has(rf, NFCS_RF_FEAT_POLL_CALLER_PARITY)) {
 		return -ENOTSUP;
 	}
-	if (DIV_ROUND_UP(frame->tx_bits, 8U) > rf->caps->max_frame[tech]) {
+	if (DIV_ROUND_UP(frame->tx_bits, 8U) > (((frame->flags & NFCS_RF_CALLER_PARITY) != 0U)
+							? rf->caps->max_frame_caller_parity[tech]
+							: rf->caps->max_frame[tech])) {
 		return -EMSGSIZE;
 	}
 	return 0;

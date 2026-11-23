@@ -28,7 +28,7 @@
 struct caps_reading {
 	uint8_t tiers[2][NFCS_TECH_COUNT];
 	bool has[NFCS_RF_FEAT_LISTEN_AUTO_SLEEP + 1];
-	uint32_t limits[NFCS_RF_LIMIT_LISTEN_BITRATES + 1][NFCS_TECH_COUNT];
+	uint32_t limits[NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY + 1][NFCS_TECH_COUNT];
 	bool in_isr;
 };
 
@@ -40,7 +40,7 @@ static void read_caps(struct caps_reading *r)
 	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
 		r->tiers[0][t] = nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, (enum nfcs_tech)t);
 		r->tiers[1][t] = nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, (enum nfcs_tech)t);
-		for (int l = 0; l <= NFCS_RF_LIMIT_LISTEN_BITRATES; l++) {
+		for (int l = 0; l <= NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY; l++) {
 			r->limits[l][t] =
 				nfcs_rf_limit(rf, (enum nfcs_rf_limit)l, (enum nfcs_tech)t);
 		}
@@ -76,6 +76,7 @@ ZTEST(rf_conf, test_caps_null_and_unknown_read_zero)
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, TECH_UNKNOWN), 0U);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, TECH_UNKNOWN), 0U);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, TECH_UNKNOWN), 0U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY, TECH_UNKNOWN), 0U);
 }
 
 ZTEST(rf_conf, test_caps_same_from_interrupt_and_never_change)
@@ -112,7 +113,14 @@ ZTEST(rf_conf, test_caps_consistent)
 
 	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
 		enum nfcs_tech tech = (enum nfcs_tech)t;
+		uint32_t cp_max = nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY, tech);
+		bool cp = (tech == NFCS_TECH_A) &&
+			  (nfcs_rf_has(rf, NFCS_RF_FEAT_POLL_CALLER_PARITY) ||
+			   nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_CALLER_PARITY));
 
+		/* Caller parity: a limit of its own, never above the standard one. */
+		zassert_equal(cp_max != 0U, cp, "tech %d: caller parity limit %u", t, cp_max);
+		zassert_true(cp_max <= nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, tech));
 		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, tech) & ~TIER_ALL, 0U);
 		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, tech) & ~TIER_ALL, 0U);
 		zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, tech) & ~BITRATE_ALL,

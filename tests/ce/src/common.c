@@ -58,8 +58,16 @@ static const struct nfcs_rf_caps caps_slow =
 	LISTEN_CAPS_OF(NFCS_TIER_FRAME, LISTEN_FEATURES, FAKE_RF_FRAME_MAX, 0U);
 static const struct nfcs_rf_caps caps_small =
 	LISTEN_CAPS_OF(NFCS_TIER_FRAME, LISTEN_FEATURES, CE_SMALL_FRAME, CE_REPLY_US);
-static const struct nfcs_rf_caps caps_raw = LISTEN_CAPS(
-	NFCS_TIER_RF | NFCS_TIER_FRAME, LISTEN_FEATURES | BIT(NFCS_RF_FEAT_LISTEN_CALLER_PARITY));
+static const struct nfcs_rf_caps caps_raw = {
+	.tiers = {[NFCS_RF_ROLE_LISTEN] = {NFCS_TIER_RF | NFCS_TIER_FRAME}},
+	.features = LISTEN_FEATURES | BIT(NFCS_RF_FEAT_LISTEN_CALLER_PARITY),
+	.max_frame = {FAKE_RF_FRAME_MAX},
+	.nfcid1_max = 10U,
+	.reply_us = {CE_REPLY_US},
+	.transport_ms = 5U,
+	.bitrates = {[NFCS_RF_ROLE_LISTEN] = {RATES_106}},
+	.max_frame_caller_parity = {FAKE_RF_CALLER_PARITY_MAX},
+};
 
 /* The radio a provider would define for node @p _label (rf.h, NFCS_RF_DT_NAME()). */
 #define CE_RADIO_DEFINE(_label, _caps)                                                             \

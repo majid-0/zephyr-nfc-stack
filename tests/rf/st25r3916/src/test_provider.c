@@ -193,6 +193,9 @@ ZTEST(rf_st25r3916, test_capabilities)
 	}
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A), DOC_MAX_FRAME);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_B), 0U);
+	/* 455 bytes of 9 bits in the 512-byte FIFO (DS12484 and DS13541 section 4.3.1). */
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY, NFCS_TECH_A), 455U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY, NFCS_TECH_B), 0U);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_A), DOC_FWT_MAX);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, NFCS_TECH_A),
 		      BIT(NFCS_BITRATE_106));
@@ -206,7 +209,7 @@ ZTEST(rf_st25r3916, test_capabilities)
  * 511 FIFO bytes and 7 bits (9 bits a byte, Digital 2.3 section 6.3.3, in the
  * 512-byte FIFO, DS12484 and DS13541 section 4.3.1); 456 are -EMSGSIZE and
  * are not sent, also with NFCS_RF_NO_RX, although NFCS_RF_LIMIT_MAX_FRAME is
- * higher (a departure the provider documents).
+ * higher: the limit is NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY.
  */
 ZTEST(rf_st25r3916, test_caller_parity_frame_limit)
 {

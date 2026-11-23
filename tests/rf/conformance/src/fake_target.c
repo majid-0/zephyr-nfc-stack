@@ -62,6 +62,7 @@ static const struct nfcs_rf_caps caps = {
 	.fwt_fc_max = FWT_FC_MAX,
 	.bitrates = {[NFCS_RF_ROLE_POLL] = {POLL_RATES_AB, POLL_RATES_AB, RATES_F, RATES_V},
 		     [NFCS_RF_ROLE_LISTEN] = {RATES_A_LISTEN, RATES_106, RATES_F, RATES_V}},
+	.max_frame_caller_parity = {[NFCS_TECH_A] = FAKE_RF_CALLER_PARITY_MAX},
 };
 #define API          (&fake_rf_api_all)
 #define SESSION_TECH NFCS_TECH_A
@@ -71,6 +72,7 @@ static const struct nfcs_rf_caps session_caps = {
 	.tiers = {[NFCS_RF_ROLE_POLL] = {TIERS_POLL}},
 	.features = BIT(NFCS_RF_FEAT_COLLISION_POS) | BIT(NFCS_RF_FEAT_POLL_CALLER_PARITY),
 	.max_frame = {FAKE_RF_FRAME_MAX},
+	.max_frame_caller_parity = {[NFCS_TECH_A] = FAKE_RF_CALLER_PARITY_MAX},
 	.transport_ms = TRANSPORT_MS,
 	.fwt_fc_max = FWT_FC_MAX,
 };
@@ -125,6 +127,7 @@ static const struct nfcs_rf_caps caps = {
 	.bitrates = {[NFCS_RF_ROLE_POLL] = {BIT(NFCS_BITRATE_106) | BIT(NFCS_BITRATE_212),
 					    RATES_106, BIT(NFCS_BITRATE_212), 0U},
 		     [NFCS_RF_ROLE_LISTEN] = {RATES_106}},
+	.max_frame_caller_parity = {[NFCS_TECH_A] = 28U},
 };
 static const struct nfcs_rf_api api = {
 	.claim = fake_rf_claim,

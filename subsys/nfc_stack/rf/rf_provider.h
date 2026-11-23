@@ -162,6 +162,11 @@ struct nfcs_rf_caps {
 	uint32_t fwt_fc_max;
 	/** @ref NFCS_RF_LIMIT_POLL_BITRATES and _LISTEN_BITRATES per role and technology. */
 	uint8_t bitrates[NFCS_RF_ROLE_COUNT][NFCS_TECH_COUNT];
+	/**
+	 * @ref NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY per technology, in bytes;
+	 * 0 without caller parity, at most @c max_frame.
+	 */
+	uint32_t max_frame_caller_parity[NFCS_TECH_COUNT];
 };
 
 struct nfcs_rf;

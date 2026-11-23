@@ -69,8 +69,35 @@ activation data (`nfcs_target_nfca()`, `nfcs_target_iso_dep()`) and speaks
 to them through the tier the chip offers. A port never adds a card-family
 API, a family's name or a cipher.
 
-Being added, and not on main yet: a raw tier for the NFCT (listen) and for
-the ST25R3916 (poll), and a vendor-interface tier for the PN7160.
+Raw frames. A radio with the RF tier that can send and receive NFC-A
+frames at 106 kbit/s with the caller's own parity bits (`NFCS_RF_CALLER_PARITY`)
+advertises `NFCS_RF_FEAT_POLL_CALLER_PARITY`, `NFCS_RF_FEAT_LISTEN_CALLER_PARITY`
+or both, and fills `max_frame_caller_parity[NFCS_TECH_A]` of its
+`struct nfcs_rf_caps`: the largest such frame, read with
+`NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY`, at most its `max_frame` and 0
+without the feature. It is smaller where the chip carries each parity bit
+as one more bit of its buffer: 455 bytes on the ST25R3916 (poll), 228 on
+the NFCT (listen). The dispatch layer refuses a longer caller-parity frame
+with `-EMSGSIZE` (on a session handle, the provider does);
+`tests/rf/conformance` checks both ends.
+
+Vendor RF interface. A controller's chip part declares each vendor RF
+interface in its `struct nfcs_nci_chip_desc`: `vendor_intfs` and
+`vendor_intf_count` (at most `NFCS_NCI_VENDOR_INTF_MAX`), each a
+`struct nfcs_nci_vendor_intf` with the RF Protocol and RF Interface (both
+in 0x80 to 0xFE, NCI 2.0 Tables 133 and 134), `xchg_overhead`, and the
+four byte-level functions of `struct nfcs_nci_vendor_ops`: `xchg_wrap` and
+`xchg_unwrap` for a raw exchange, `op_wrap` and `op_unwrap` for a vendor
+primitive by number. They build and read data messages only; the NCI
+backend maps the interface in Poll Mode when `CORE_INIT_RSP` lists it,
+reports the target as `NFCS_PROTO_VENDOR` and carries `nfcs_rw_exchange()`
+and `nfcs_rw_vendor()`. `pn7160_tagcmd.c` behind
+`CONFIG_NFC_STACK_PN7160_TAGCMD` is the example.
+
+Card families stay in the application on both tiers: `scripts/check_gates.sh`
+fails on a card-family word (mifare, desfire, crypto1, ntag, as whole
+words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
+`tests/` outside `tests/drivers/`.
 
 ## 3. Front-end path
 

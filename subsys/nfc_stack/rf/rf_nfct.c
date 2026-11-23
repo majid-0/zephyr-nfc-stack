@@ -29,8 +29,9 @@
  *   whose parity can only be switched on or off (sections 8.13.5, 8.13.6;
  *   nfct_listen_start_opts()). A 4-bit answer goes as a short frame without
  *   a parity bit. Such a frame is at most NFCT_RAW_MAX_FRAME (228) bytes
- *   either way, below the NFCT_MAX_FRAME (255) of NFCS_RF_LIMIT_MAX_FRAME,
- *   which holds for the frames with standard parity: a longer answer is
+ *   either way, NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY, below the
+ *   NFCT_MAX_FRAME (255) of NFCS_RF_LIMIT_MAX_FRAME, which holds for the
+ *   frames with standard parity: a longer answer is
  *   -EMSGSIZE from listen_send, a longer frame received -EMSGSIZE from
  *   listen_wait. The answer starts on the NFC-A bit grid as every answer
  *   does (WindowGrid, section 8.13.7);
@@ -248,6 +249,7 @@ static const struct nfcs_rf_caps rf_nfct_caps = {
 	.reply_us = {[NFCS_TECH_A] = NFCT_REPLY_US},
 	.transport_ms = NFCT_TRANSPORT_MS,
 	.bitrates = {[NFCS_RF_ROLE_LISTEN] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106)}},
+	.max_frame_caller_parity = {[NFCS_TECH_A] = NFCT_RAW_MAX_FRAME},
 };
 
 #define RF_NFCT_DEFINE(node_id)                                                                    \
