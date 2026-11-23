@@ -154,12 +154,16 @@ fi
 # testcase.yaml or sample.yaml. Exempt, with the reason:
 #   NFC_STACK                 the module's own switch; without it there is nothing to build
 #   NFC_STACK_ST25R3916       follows the devicetree; suites without a chip node build without it
-#   NFC_STACK_ST25R3916_EMUL  off only on a real board, which Twister on native_sim cannot build
+#   NFC_STACK_ST25R3916_EMUL  off only on a real board, which Twister on the qemu boards cannot build
 kconfig_exempt=' NFC_STACK NFC_STACK_ST25R3916 NFC_STACK_ST25R3916_EMUL '
 # Options: every "config" or "menuconfig" of type bool or tristate that has a
 # prompt, on the type line or on a "prompt" line, in any Kconfig file outside
 # tests/ and samples/.
-mapfile -t kconfig_files < <(find . \( -path ./tests -o -path ./samples -o -name .git \) -prune \
+# (A read loop, not mapfile: the bash macOS ships is 3.2, which has none.)
+kconfig_files=()
+while IFS= read -r f; do
+	kconfig_files+=("$f")
+done < <(find . \( -path ./tests -o -path ./samples -o -name .git \) -prune \
 	-o -type f -name 'Kconfig*' -print)
 kconfig_syms="$(awk '
 	function flush() { if (sym != "" && sw && prompt) print sym; sym = ""; sw = 0; prompt = 0 }

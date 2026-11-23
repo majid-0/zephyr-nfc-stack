@@ -26,8 +26,8 @@ chip reported no collision; another, that the tag missed whole polls, is
 not excluded. The stack's poll was changed after that run (below, "Two
 tags, and tags that stay"). Not run on hardware: that changed poll; this
 app's handling of an ISO-DEP target; Zephyr's device PM
-(`CONFIG_PM_DEVICE`, runtime PM). On `native_sim` it runs against the
-emulated chip, with no card in the field.
+(`CONFIG_PM_DEVICE`, runtime PM). On `mps2/an385` in QEMU it runs against
+the emulated chip, with no card in the field.
 
 ## What it does
 
@@ -129,21 +129,23 @@ Two exceptions:
 
 From the west workspace, with `ZEPHYR_BASE` set.
 
-### native_sim
+### mps2/an385 in QEMU
 
 ```bash
-west build -p always -b native_sim -d build-tag-scan-sim \
+west build -p always -b mps2/an385 -d build-tag-scan-qemu \
   /path/to/zephyr-nfc-stack/samples/tag_scan
-build-tag-scan-sim/zephyr/zephyr.exe --stop_at=25
+west build -d build-tag-scan-qemu -t run
 ```
 
-The app runs against the emulated chip (`boards/native_sim.overlay`,
-`boards/native_sim.conf`), with no card in its field, so every poll finds
-nothing. Twister runs the same thing (`sample.yaml`) and checks that
+QEMU runs until it is stopped: Ctrl-a, then x. The app runs against the
+emulated chip on Zephyr's emulated SPI and GPIO controllers
+(`boards/mps2_an385.overlay`, `boards/mps2_an385.conf`,
+`tests/support/emul_buses.dtsi`), with no card in its field, so every poll
+finds nothing. Twister runs the same thing (`sample.yaml`) and checks that
 discovery starts and that the first summary reports waits with no tag:
 
 ```bash
-west twister -T /path/to/zephyr-nfc-stack/samples -p native_sim
+west twister -T /path/to/zephyr-nfc-stack/samples -p mps2/an385
 ```
 
 Two more scenarios: one runs the app built without ISO-DEP in the backend
@@ -280,7 +282,7 @@ so printing does not add to the times measured.
 | `process: CODE NAME` | `nfcs_process()` returned an error. |
 | `CODE NAME: stopping the stack to start it again` | Stop and start after `-EIO`, or after a code that was not expected. Followed by `stop:` with the result of `nfcs_stop()`, then `start NFC-A discovery:`. `stop: -5 EIO` means the stack is stopped but the chip may not be idle. |
 | `summary: no-tag waits W, tags T, reads OK R, ETIMEDOUT ..., EBADMSG ..., EPROTO ..., EIO ..., other ..., targets T2T a ISO-DEP b neither c, releases OK ... failed ..., stack errors S, restarts X` | Counts since reset. W: waits of one poll period with no tag. T: targets activated, of which a Type 2 tags, b ISO-DEP targets and c neither. R: READs with a 16-byte answer. The error counts are READ results by code; "other" is any other code, or an answer of the wrong length. S: errors from `nfcs_start()` and `nfcs_process()`. X: stops for a restart. |
-| `main stack: 0 OK, F of 4096 bytes never used` | How much of the main stack has never been written since reset. Not printed on `native_sim`, where Zephyr's thread stacks are not used. |
+| `main stack: 0 OK, F of 4096 bytes never used` | How much of the main stack has never been written since reset. |
 
 ## Main stack size
 

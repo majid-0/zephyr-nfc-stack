@@ -34,7 +34,7 @@ not a physical tag: found as ISO-DEP, a 46-byte message read, 61 bytes
 written and read back equal, and a phone read the result, with no
 waiting-time extension, R-block or retransmission in those exchanges. Not
 run on hardware: a physical Type 4 tag; ISO-DEP's error recovery; a tag
-above 1 KB, a locked or read-only tag, Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM). On `native_sim` the emulated chip has no card in
+above 1 KB, a locked or read-only tag, Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM). On `mps2/an385` in QEMU the emulated chip has no card in
 its field, so only start-up and empty polls run there.
 
 ## What it does
@@ -247,13 +247,17 @@ a phone read the three records from an ST25TN01K.
 
 From the west workspace, with `ZEPHYR_BASE` set.
 
-### native_sim
+### mps2/an385 in QEMU
 
 ```bash
-west build -p always -b native_sim -d build-ndef-rw-sim \
+west build -p always -b mps2/an385 -d build-ndef-rw-qemu \
   /path/to/zephyr-nfc-stack/samples/ndef_rw
-build-ndef-rw-sim/zephyr/zephyr.exe --stop_at=12
+west build -d build-ndef-rw-qemu -t run
 ```
+
+QEMU runs until it is stopped: Ctrl-a, then x. The emulated chip sits on
+Zephyr's emulated SPI and GPIO controllers (`boards/mps2_an385.overlay`,
+`boards/mps2_an385.conf`, `tests/support/emul_buses.dtsi`).
 
 Twister runs the same (`sample.yaml`) and checks that discovery starts and
 that the first summary reports waits with no tag. It also runs the app with
@@ -264,7 +268,7 @@ without the Type 4 tag layer (`CONFIG_NFC_STACK_TAG_T4T=n`), the app
 without the NDEF codec (`CONFIG_NFC_STACK_NDEF=n`), and runtime device PM:
 
 ```bash
-west twister -T /path/to/zephyr-nfc-stack/samples -p native_sim
+west twister -T /path/to/zephyr-nfc-stack/samples -p mps2/an385
 ```
 
 ### A board
@@ -408,7 +412,7 @@ tick (the banner gives the rate).
 | `CODE NAME: stopping the stack to start it again` | Followed by `stop:` with the result of `nfcs_stop()`, then a new `start`. `stop: -5 EIO` means the stack is stopped but the chip may not be idle. |
 | `summary: no-tag waits W, tags T, T2T a, ISO-DEP b, other c, compare match M differ D, releases ..., stack errors S, restarts X` | Counts since reset; T tags, of which a Type 2, b ISO-DEP and c of another protocol; D counts the compares that differ and the read backs that failed after a write that succeeded. |
 | `summary reads: OK n, ENOENT n, ...` and `summary writes: ...` | Every read (both the first and the read back) and every write, by result code. |
-| `main stack: 0 OK, F of 4096 bytes never used` | How much of the main stack has never been written. Not printed on `native_sim`. |
+| `main stack: 0 OK, F of 4096 bytes never used` | How much of the main stack has never been written. |
 
 ## Main stack size
 

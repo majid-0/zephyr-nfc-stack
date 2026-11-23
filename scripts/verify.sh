@@ -10,7 +10,7 @@
 #   scripts/verify.sh [--rev <commit>] [--coverage]
 #       The whole check on a clean checkout of <commit> (default HEAD), so a
 #       file that was never added to git fails the build. It runs:
-#         west twister -T tests -T samples -p native_sim -c \
+#         west twister -T tests -T samples -p qemu_cortex_m3 -p mps2/an385 -c \
 #                 -x CONFIG_COMPILER_WARNINGS_AS_ERRORS=y
 #         scripts/check_headers.sh
 #         scripts/check_gates.sh
@@ -28,8 +28,9 @@
 #               and the chip layers, the lines that no test ran. The gate run
 #               is the one without it.
 #
-# ZEPHYR_BASE must point at the Zephyr tree. Outside a Python virtual
-# environment, the one at $ZEPHYR_BASE/../.venv is used when it exists.
+# ZEPHYR_BASE must point at the Zephyr tree. When west is not on the PATH,
+# the Python virtual environment at $ZEPHYR_BASE/../.venv is used when it
+# exists.
 # Output goes under $VERIFY_OUT (default: ${TMPDIR:-/tmp}/nfcs-verify).
 
 set -uo pipefail
@@ -64,7 +65,7 @@ if [ -z "${ZEPHYR_BASE:-}" ] || [ ! -d "$ZEPHYR_BASE" ]; then
 	echo "verify: set ZEPHYR_BASE to the Zephyr tree" >&2
 	exit 2
 fi
-if [ -z "${VIRTUAL_ENV:-}" ] && [ -f "$ZEPHYR_BASE/../.venv/bin/activate" ]; then
+if ! command -v west >/dev/null 2>&1 && [ -f "$ZEPHYR_BASE/../.venv/bin/activate" ]; then
 	# shellcheck disable=SC1091
 	source "$ZEPHYR_BASE/../.venv/bin/activate"
 fi
@@ -104,6 +105,11 @@ if [ "$coverage" -eq 1 ]; then
 	twister_mode+=(--coverage --coverage-tool gcovr --coverage-formats txt --coverage-basedir "$src")
 fi
 
+# The boards Twister runs on: QEMU emulations of Cortex-M3 boards, which this
+# host can build and run (native_sim cannot be built on macOS). Each suite's
+# testcase.yaml or sample.yaml names which of the two it runs on.
+platforms=(-p qemu_cortex_m3 -p mps2/an385)
+
 fail=0
 result() { # result <name> <status> [<detail>]
 	printf '%-13s %s%s\n' "$1" "$2" "${3:+  $3}"
@@ -115,7 +121,7 @@ result() { # result <name> <status> [<detail>]
 echo "verify: $what"
 
 # Twister
-(cd "$ZEPHYR_BASE/.." && west twister "${twister_dirs[@]}" -p native_sim "${twister_mode[@]}" \
+(cd "$ZEPHYR_BASE/.." && west twister "${twister_dirs[@]}" "${platforms[@]}" "${twister_mode[@]}" \
 	-x CONFIG_COMPILER_WARNINGS_AS_ERRORS=y -O "$twister_out") >>"$log" 2>&1
 twister_rc=$?
 summary="$(python3 - "$twister_out/twister.json" "$out/failed-cases.txt" <<'EOF'
@@ -169,15 +175,32 @@ done
 
 # Format and style, on every C file in git and, in a working tree, on the
 # new ones git does not know yet.
-mapfile -t cfiles < <(git -C "$src" ls-files -co --exclude-standard '*.c' '*.h' | sed "s#^#$src/#")
+# (A read loop, not mapfile: the bash macOS ships is 3.2, which has none.)
+cfiles=()
+while IFS= read -r f; do
+	cfiles+=("$f")
+done < <(git -C "$src" ls-files -co --exclude-standard '*.c' '*.h' | sed "s#^#$src/#")
 
-fmt="$(clang-format --dry-run --style="file:$ZEPHYR_BASE/.clang-format" "${cfiles[@]}" 2>&1 |
-	grep 'warning:' | cut -d: -f1 | sort -u)"
-echo "$fmt" >>"$log"
-if [ -z "$fmt" ]; then
-	result clang-format PASS
+# clang-format is pinned: versions disagree on macro initialisers and line
+# wrapping, so any other version is a failure, as is a missing one. Set
+# CLANG_FORMAT to the binary if the pinned version is not first on the PATH
+# (pip install clang-format==23.1.5).
+CLANG_FORMAT="${CLANG_FORMAT:-clang-format}"
+CLANG_FORMAT_VERSION="23.1.5"
+if ! command -v "$CLANG_FORMAT" >/dev/null 2>&1; then
+	result clang-format FAIL "$CLANG_FORMAT not found"
+elif ! "$CLANG_FORMAT" --version 2>/dev/null | grep -q "version $CLANG_FORMAT_VERSION"; then
+	result clang-format FAIL "need version $CLANG_FORMAT_VERSION, found: $("$CLANG_FORMAT" --version 2>&1 | head -1)"
 else
-	result clang-format FAIL "$(wc -l <<<"$fmt") files, first: ${fmt%%$'\n'*}"
+	"$CLANG_FORMAT" --version >>"$log" 2>&1
+	fmt="$("$CLANG_FORMAT" --dry-run --style="file:$ZEPHYR_BASE/.clang-format" "${cfiles[@]}" 2>&1 |
+		grep 'warning:' | cut -d: -f1 | sort -u)"
+	echo "$fmt" >>"$log"
+	if [ -z "$fmt" ]; then
+		result clang-format PASS
+	else
+		result clang-format FAIL "$(wc -l <<<"$fmt") files, first: ${fmt%%$'\n'*}"
+	fi
 fi
 
 style="$(cd "$ZEPHYR_BASE" && printf '%s\0' "${cfiles[@]}" |

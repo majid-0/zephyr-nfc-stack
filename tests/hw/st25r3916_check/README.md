@@ -342,20 +342,24 @@ the whole run takes 23.8 s. On the bench (2026-11-17, below) a run with a
 card took about 32 s, step 9b 30.4 s of it, and the main stack showed 2728
 of 4096 bytes never used; the other figures are not measured on a board.
 
-On `native_sim` the app runs against the emulated chip, with one scripted card
+On `mps2/an385` in QEMU the app runs against the emulated chip, on Zephyr's
+emulated SPI and GPIO controllers (`boards/mps2_an385.overlay`,
+`tests/support/emul_buses.dtsi`), with one scripted card
 that follows the Activity state machine, so that steps 6 to 8 run there too.
 That run exercises the app, not a chip, and has no collision, so step 7b is
 skipped, and every setting of step 9b gives the same clean line. Where the
 mask scan stops giving clean lines there shows the emulated chip's model of
 the timer, not a chip. The build
-uses a 100 us system tick there (`boards/native_sim.conf`), as the chip
+uses a 100 us system tick there (`boards/mps2_an385.conf`), as the chip
 layer's tests do:
 
 ```bash
-west build -p always -b native_sim -d build-st25r3916-check-sim \
+west build -p always -b mps2/an385 -d build-st25r3916-check-qemu \
   /path/to/zephyr-nfc-stack/tests/hw/st25r3916_check
-build-st25r3916-check-sim/zephyr/zephyr.exe --stop_at=60
+west build -d build-st25r3916-check-qemu -t run
 ```
+
+QEMU runs until it is stopped: Ctrl-a, then x.
 
 ## Five runs
 
@@ -398,4 +402,5 @@ For each run:
 - the board, how the chip is supplied (VDD, VDD_IO), and the overlay used.
 
 What ran on the bench on 2026-11-17 is said under "Five runs"; everything
-else in this app has only run against the emulated chip on `native_sim`.
+else in this app has only run against the emulated chip (on `native_sim`
+until 2026-11-23, on `mps2/an385` in QEMU since).

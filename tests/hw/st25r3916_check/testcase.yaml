@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sources: none
 
-# On native_sim the app runs against the emulated chip with one scripted card:
+# On mps2/an385 (in QEMU) the app runs against the emulated chip with one scripted card:
 # each scenario has to run steps 6 to 8 and the receiver sweep of step 9b as
 # that card allows, put back every register the sweep changed, and reach the
 # last line without a bus violation. Of step 9b only the base row is checked
@@ -12,9 +12,13 @@
 common:
   tags: nfc_stack
   platform_allow:
-    - native_sim
+    - mps2/an385
   integration_platforms:
-    - native_sim
+    - mps2/an385
+  # A whole run takes about 24 s of emulated time; with the chip layer's
+  # debug log on, QEMU took 63 to 69 s on the host for each scenario
+  # (2026-11-23), past Twister's default of 60 s.
+  timeout: 600
   harness: console
   harness_config:
     type: multi_line

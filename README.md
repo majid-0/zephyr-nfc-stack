@@ -22,8 +22,8 @@ SPI, checks its identity, serves its interrupts, implements Zephyr device
 power management, switches the field on and off, and exchanges NFC-A frames
 at 106 kbit/s. NFC-A cards of other kinds are found and left alone.
 
-The tests run on `native_sim`, the chip layer against an emulated chip
-written from the same datasheets.
+The tests run in QEMU on Cortex-M3 boards (`mps2/an385`, `qemu_cortex_m3`),
+the chip layer against an emulated chip written from the same datasheets.
 
 **What has run on hardware.** Two bench runs, both on 2026-11-17, on the
 same board: an nRF54LM20 DK (`nrf54lm20dk/nrf54lm20b/cpuapp`) with an
@@ -125,19 +125,19 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `subsys/nfc_stack/ndef/` | The NDEF record codec (`ndef.c`), from NFC Forum NDEF 1.0 and RTD 1.0, and the Text and URI payloads (`wkt.c`), from NFC Forum Text RTD 1.0 and URI RTD 1.0 with RFC 3629 for UTF-8. It needs no tag, backend or chip |
 | `dts/bindings/nfc/` | Devicetree bindings: `st,st25r3916`, `st,st25r3916b` |
 | `drivers/nfc/st25r3916/` | ST25R3916 and ST25R3916B chip layer: register map, SPI frames, identity check, interrupt service, bring-up and power management, field and NFC-A frames as a reader, and an emulated chip for tests |
-| `tests/support/` | A scripted chip backend, a scripted exchange function, and a model of an NFC-A card written from the listener's side of the specifications |
-| `tests/core/` | Unit tests of the core; they run on `native_sim` |
-| `tests/ndef/` | Tests of the NDEF record codec, written from NDEF 1.0 and RTD 1.0 with their own record writer, on `native_sim` |
-| `tests/ndef_wkt/` | Tests of the Text and URI payload helpers, written blind from `ndef_wkt.h` and the documents (Text RTD 1.0, URI RTD 1.0, RFC 3629 section 4) with payloads written by hand, on `native_sim` |
-| `tests/drivers/st25r3916/` | Tests of the chip layer against the emulated chip, on `native_sim`: without device PM, with it, with runtime PM, and at a 100 Hz system tick |
+| `tests/support/` | A scripted chip backend, a scripted exchange function, and a model of an NFC-A card written from the listener's side of the specifications; `emul_buses.dtsi` adds Zephyr's emulated SPI and GPIO controllers to `mps2/an385` for the emulated chip |
+| `tests/core/` | Unit tests of the core; they run in QEMU |
+| `tests/ndef/` | Tests of the NDEF record codec, written from NDEF 1.0 and RTD 1.0 with their own record writer, in QEMU |
+| `tests/ndef_wkt/` | Tests of the Text and URI payload helpers, written blind from `ndef_wkt.h` and the documents (Text RTD 1.0, URI RTD 1.0, RFC 3629 section 4) with payloads written by hand, in QEMU |
+| `tests/drivers/st25r3916/` | Tests of the chip layer against the emulated chip, on `mps2/an385` in QEMU: without device PM, with it, with runtime PM, and at a 100 Hz system tick |
 | `tests/backend/digital/` | Tests of that backend through the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
 | `tests/tag/t2t/` | Tests of the Type 2 tag layer against a model of a tag's memory (`tests/support/t2t_tag.c`), with no chip |
 | `tests/tag/t4t/` | Tests of the Type 4 tag layer against a model of a tag's files at command level (`tests/support/t4t_tag.c`) |
 | `tests/integration/t2t_ndef/` | The public NDEF calls through core, tag layer, backend and chip layer to the emulated chip, with a modelled NFC-A card whose memory is the Type 2 tag model: read, write and read back, two tags, refusals, a tag removed in mid-call, a chip failure and the recovery, a stop from another thread |
 | `tests/integration/t4t_ndef/` | The same for Type 4 tags: the public NDEF calls through core, Type 4 tag layer, ISO-DEP in the digital backend and the chip layer to the emulated chip, with a modelled Type 4A card whose application is the Type 4 tag model (joined by `tests/support/t4t_isodep_app.c`): read and write in one piece and in several, an empty tag, a read-only tag, a message too long for the file, waiting-time extensions during a write, chaining both ways, a card that stops answering in mid-read and the recovery after release, wrong capability containers, a stop from another thread |
-| `tests/hw/st25r3916_check/` | An application for a real board: it brings the chip up, sends REQA, an anticollision frame and a select, and prints every result; its last step repeats a short exchange with one card under every documented receiver setting the datasheets print for it (63 rows by default on either chip; with the board-specific options up to 73 on the ST25R3916B and 68 on the ST25R3916; then 13 mask receive times) and prints one table, to find on the bench which settings the antenna needs. Its README says how to run it. It also runs on `native_sim` against the emulated chip with one scripted card |
-| `samples/tag_scan/` | An application on the stack's API for a real board: it finds NFC-A tags, prints each identifier, technology, protocol and `max_xfer`, reads blocks 0 to 15 of a Type 2 tag, reports an ISO-DEP target without sending it anything, releases each and counts every error. Its README says how to run it, with a section for Type 4 cards, and what to send back. On `native_sim` no card answers, so only start-up and empty polls are exercised there, with and without ISO-DEP; on a board it has found and read two Type 2 tags (above), and its ISO-DEP path has not run anywhere |
-| `samples/ndef_rw/` | An application for a real board: it reads the NDEF message of each Type 2 tag and each Type 4 tag and prints it, as bytes and record by record through the NDEF codec, with the fields of each Text and URI record; with a build option it writes a small message of three records (a Text, a URI and an external type record), built with the codec, and reads it back. Its README gives the bench procedure for both kinds of tag. As with `tag_scan`, only start-up and empty polls run on `native_sim` |
+| `tests/hw/st25r3916_check/` | An application for a real board: it brings the chip up, sends REQA, an anticollision frame and a select, and prints every result; its last step repeats a short exchange with one card under every documented receiver setting the datasheets print for it (63 rows by default on either chip; with the board-specific options up to 73 on the ST25R3916B and 68 on the ST25R3916; then 13 mask receive times) and prints one table, to find on the bench which settings the antenna needs. Its README says how to run it. It also runs on `mps2/an385` in QEMU against the emulated chip with one scripted card |
+| `samples/tag_scan/` | An application on the stack's API for a real board: it finds NFC-A tags, prints each identifier, technology, protocol and `max_xfer`, reads blocks 0 to 15 of a Type 2 tag, reports an ISO-DEP target without sending it anything, releases each and counts every error. Its README says how to run it, with a section for Type 4 cards, and what to send back. On `mps2/an385` in QEMU no card answers, so only start-up and empty polls are exercised there, with and without ISO-DEP; on a board it has found and read two Type 2 tags (above), and its ISO-DEP path has not run anywhere |
+| `samples/ndef_rw/` | An application for a real board: it reads the NDEF message of each Type 2 tag and each Type 4 tag and prints it, as bytes and record by record through the NDEF codec, with the fields of each Text and URI record; with a build option it writes a small message of three records (a Text, a URI and an external type record), built with the codec, and reads it back. Its README gives the bench procedure for both kinds of tag. As with `tag_scan`, only start-up and empty polls run on `mps2/an385` in QEMU |
 | `scripts/check_headers.sh` | Checks that every file names its licence and its sources |
 | `scripts/check_gates.sh` | Checks which part of the tree includes which, that nothing uses a heap, that every feature that can be switched off has a scenario without it, and that nothing cites a working document from outside the repository or names a change by its working label in a comment |
 | `scripts/verify.sh` | Runs every check a change has to pass: the tests, the two scripts above, format and style |
@@ -755,11 +755,32 @@ gathered with `nfcs_ndef_payload_copy()`, its type told with
 
 ## Build and test
 
-Inside a Zephyr 4.5 workspace:
+Inside a Zephyr 4.5 workspace, with the Zephyr SDK (its toolchain for
+`arm-zephyr-eabi`) and `qemu-system-arm` installed. The tests and the
+samples run in QEMU on two Cortex-M3 boards, `qemu_cortex_m3` and
+`mps2/an385`; each `testcase.yaml` and `sample.yaml` names the one it runs
+on. Every suite and sample with the emulated chip runs on `mps2/an385`: one
+emulated chip keeps about 75 KB of state (its logs of SPI frames and of
+what went on air), more than the 64 KB of RAM `qemu_cortex_m3` has.
 
 ```bash
-west twister -T /path/to/zephyr-nfc-stack/tests -p native_sim
+west twister -T /path/to/zephyr-nfc-stack/tests -T /path/to/zephyr-nfc-stack/samples \
+  -p qemu_cortex_m3 -p mps2/an385
 ```
+
+`scripts/verify.sh` runs the same, with warnings as errors, and the other
+checks; `CONTRIBUTING.md` says how to use it.
+
+On `mps2/an385` the emulated chip sits on Zephyr's emulated SPI controller,
+with its IRQ line on Zephyr's emulated GPIO controller, which
+`tests/support/emul_buses.dtsi` adds to the board; each suite's
+`boards/mps2_an385.overlay` puts its chips on them. Each
+`boards/mps2_an385.conf` also sets two things the suites need on this
+board: a 64-bit cycle counter for the emulated chip's air log
+(`CONFIG_CORTEX_M_SYSTICK_64BIT_CYCLE_COUNTER`), and QEMU's instruction
+counter at 1 ns an instruction (`CONFIG_QEMU_ICOUNT_SHIFT=0`), so that the
+code between two timed points takes next to no emulated time, as the
+suites' timing windows expect.
 
 ## How this code is written
 

@@ -3,11 +3,15 @@
 # Sources: none
 
 # The Type 2 tag layer against a model of a tag's memory.
+# mps2/an385 (4 MB RAM), not qemu_cortex_m3 (64 KB RAM): the build needs
+# 569984 bytes of RAM, mostly the static tag models and their logs.
 common:
   tags: nfc_stack
+  # Wall-clock limit for the whole suite in QEMU on a loaded host.
+  timeout: 600
   platform_allow:
-    - native_sim
+    - mps2/an385
   integration_platforms:
-    - native_sim
+    - mps2/an385
 tests:
   nfc_stack.tag.t2t: {}

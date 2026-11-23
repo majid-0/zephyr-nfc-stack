@@ -7,9 +7,9 @@
 common:
   tags: nfc_stack
   platform_allow:
-    - native_sim
+    - mps2/an385
   integration_platforms:
-    - native_sim
+    - mps2/an385
   timeout: 600
 tests:
   # No device PM: the chip stays in Ready mode, the field off between polls.

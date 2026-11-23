@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sources: none
 
-# The NDEF record codec against messages made by a raw record writer. native_sim is a
-# 32-bit build, so the length cases near 2^32 run where size_t arithmetic wraps.
+# The NDEF record codec against messages made by a raw record writer. mps2/an385 is
+# a 32-bit build, so the length cases near 2^32 run where size_t arithmetic wraps.
+# mps2/an385 (4 MB RAM), not qemu_cortex_m3 (64 KB RAM): the build needs
+# 96896 bytes of RAM, most of it one 66 KB static message buffer.
 common:
   tags: nfc_stack
+  # Wall-clock limit for the whole suite in QEMU on a loaded host.
+  timeout: 600
   platform_allow:
-    - native_sim
+    - mps2/an385
   integration_platforms:
-    - native_sim
+    - mps2/an385
 tests:
   nfc_stack.ndef: {}

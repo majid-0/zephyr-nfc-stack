@@ -1,0 +1,48 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * An emulated SPI controller and an emulated GPIO controller for the qemu
+ * boards (qemu_cortex_m3, mps2/an385), which have neither. The suites and
+ * samples put their emulated chips on emul_spi and the chips' IRQ lines on
+ * emul_gpio, through the board overlays in their boards/ directories.
+ *
+ * Both are Zephyr's own emulators (zephyr,spi-emul-controller and
+ * zephyr,gpio-emul), the same as native_sim's board devicetree declares.
+ * The container node gives them unit addresses of their own, which no
+ * memory-mapped peripheral of either board uses: the emulators never touch
+ * them.
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	nfc-test-buses {
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		emul_spi: spi@200 {
+			compatible = "zephyr,spi-emul-controller";
+			reg = <0x200 4>;
+			clock-frequency = <50000000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+		};
+
+		emul_gpio: gpio@300 {
+			compatible = "zephyr,gpio-emul";
+			reg = <0x300 4>;
+			rising-edge;
+			falling-edge;
+			high-level;
+			low-level;
+			gpio-controller;
+			#gpio-cells = <2>;
+			status = "okay";
+		};
+	};
+};

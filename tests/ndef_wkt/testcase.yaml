@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sources: none
 
-# The Text and URI payload helpers of ndef_wkt.h against payloads written by hand. native_sim
+# The Text and URI payload helpers of ndef_wkt.h against payloads written by hand. qemu_cortex_m3
 # is a 32-bit build, so the Text build's payload length check near 2^32 runs where size_t
 # arithmetic wraps.
 common:
   tags: nfc_stack
   platform_allow:
-    - native_sim
+    - qemu_cortex_m3
   integration_platforms:
-    - native_sim
+    - qemu_cortex_m3
 tests:
   nfc_stack.ndef_wkt: {}

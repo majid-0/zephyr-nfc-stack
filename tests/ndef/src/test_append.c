@@ -773,7 +773,7 @@ ZTEST(ndef_append, test_payload_lengths_that_wrap_32_bits_do_not_fit)
 	size_t len = 0U;
 
 	/*
-	 * native_sim is a 32-bit build: 6 + 3 + n wraps at n = 2^32 - 9, and with
+	 * mps2/an385 (Cortex-M3) is a 32-bit build: 6 + 3 + n wraps at n = 2^32 - 9, and with
 	 * an existing message of 3 octets at n = 2^32 - 12. None of these fits.
 	 */
 	for (uint32_t k = 0U; k < 16U; k++) {

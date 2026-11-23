@@ -247,7 +247,7 @@ ZTEST(ndef_check, test_every_cut_of_a_mixed_message_is_truncated_at_its_record)
 }
 
 /*
- * PAYLOAD_LENGTH near 2^32 in a short buffer. native_sim is a 32-bit build, so
+ * PAYLOAD_LENGTH near 2^32 in a short buffer. mps2/an385 (Cortex-M3) is a 32-bit build, so
  * an implementation that adds lengths to a position wraps around. Each one is
  * TRUNCATED at the record, and nothing after it is read.
  */

@@ -11,12 +11,14 @@
  * supply modes and I/O drive.
  */
 
-&spi0 {
+#include "../../../support/emul_buses.dtsi"
+
+&emul_spi {
 	st25r3916b: st25r3916b@0 {
 		compatible = "st,st25r3916b";
 		reg = <0>;
 		spi-max-frequency = <10000000>;
-		irq-gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&emul_gpio 2 GPIO_ACTIVE_HIGH>;
 		st,supply-mode = "3v3";
 		st,strong-io-drive;
 	};
@@ -25,7 +27,7 @@
 		compatible = "st,st25r3916";
 		reg = <1>;
 		spi-max-frequency = <10000000>;
-		irq-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&emul_gpio 3 GPIO_ACTIVE_HIGH>;
 		st,supply-mode = "5v";
 	};
 
@@ -33,7 +35,7 @@
 		compatible = "st,st25r3916b";
 		reg = <2>;
 		spi-max-frequency = <10000000>;
-		irq-gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&emul_gpio 4 GPIO_ACTIVE_HIGH>;
 		st,supply-mode = "5v";
 		zephyr,deferred-init;
 	};
@@ -42,7 +44,7 @@
 		compatible = "st,st25r3916";
 		reg = <3>;
 		spi-max-frequency = <10000000>;
-		irq-gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&emul_gpio 5 GPIO_ACTIVE_HIGH>;
 		st,supply-mode = "3v3";
 		st,strong-io-drive;
 		zephyr,deferred-init;
@@ -52,7 +54,7 @@
 		compatible = "st,st25r3916b";
 		reg = <4>;
 		spi-max-frequency = <10000000>;
-		irq-gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&emul_gpio 6 GPIO_ACTIVE_HIGH>;
 		st,supply-mode = "3v3";
 		zephyr,deferred-init;
 	};
@@ -61,7 +63,7 @@
 		compatible = "st,st25r3916";
 		reg = <5>;
 		spi-max-frequency = <10000000>;
-		irq-gpios = <&gpio0 7 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&emul_gpio 7 GPIO_ACTIVE_HIGH>;
 		st,supply-mode = "5v";
 		zephyr,deferred-init;
 	};

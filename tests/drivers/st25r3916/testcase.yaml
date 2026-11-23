@@ -5,9 +5,9 @@
 common:
   tags: nfc_stack
   platform_allow:
-    - native_sim
+    - mps2/an385
   integration_platforms:
-    - native_sim
+    - mps2/an385
 tests:
   # No device PM: init brings both boot-time chips to Ready mode.
   nfc_stack.drivers.st25r3916: {}

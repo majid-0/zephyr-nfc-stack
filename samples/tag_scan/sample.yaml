@@ -8,16 +8,16 @@ sample:
     Finds NFC-A tags, reads blocks 0 to 15 of each Type 2 tag, reports each ISO-DEP target,
     releases every one with SLEEP
 
-# On native_sim the app runs against the emulated chip with no card in its
+# On mps2/an385 (in QEMU) the app runs against the emulated chip with no card in its
 # field: discovery starts, and every poll finds nothing, which the first
 # summary line reports. On a board with a real chip it is built and run by
 # hand; see README.md.
 common:
   tags: nfc_stack
   platform_allow:
-    - native_sim
+    - mps2/an385
   integration_platforms:
-    - native_sim
+    - mps2/an385
 tests:
   sample.nfc_stack.tag_scan:
     harness: console

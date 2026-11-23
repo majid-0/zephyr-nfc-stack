@@ -8,16 +8,16 @@ sample:
     Reads the NDEF message of each Type 2 and Type 4 tag and, with CONFIG_NDEF_RW_WRITE,
     writes one
 
-# On native_sim the app runs against the emulated chip with no card in its
+# On mps2/an385 (in QEMU) the app runs against the emulated chip with no card in its
 # field: discovery starts, and every poll finds nothing, which the first
 # summary line reports. None of the code that handles a tag runs there. On a
 # board with a real chip it is built and run by hand; see README.md.
 common:
   tags: nfc_stack
   platform_allow:
-    - native_sim
+    - mps2/an385
   integration_platforms:
-    - native_sim
+    - mps2/an385
 tests:
   sample.nfc_stack.ndef_rw:
     harness: console
@@ -60,7 +60,7 @@ tests:
     build_only: true
     extra_configs:
       - CONFIG_NFC_STACK_NDEF=n
-  # The write option: built only, since no card answers on native_sim.
+  # The write option: built only, since no card answers on the emulated chip.
   sample.nfc_stack.ndef_rw.write:
     build_only: true
     extra_configs:

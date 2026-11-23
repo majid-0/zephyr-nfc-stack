@@ -25,7 +25,7 @@ config NFC_STACK_ST25R3916_EMUL
 	default y
 	depends on EMUL
 	help
-	  Emulated chip on the SPI emulator bus, for tests on native_sim.
+	  Emulated chip on the SPI emulator bus, for tests on the emulated buses.
 
 module = NFC_STACK_ST25R3916
 module-str = st25r3916

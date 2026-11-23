@@ -3,12 +3,14 @@
 # Sources: none
 
 # The Type 4 tag layer against a command-level model of a tag.
+# mps2/an385 (4 MB RAM), not qemu_cortex_m3 (64 KB RAM): the build needs
+# 804224 bytes of RAM, mostly the static tag models and their logs.
 common:
   tags: nfc_stack
   platform_allow:
-    - native_sim
+    - mps2/an385
   integration_platforms:
-    - native_sim
+    - mps2/an385
   timeout: 300
 tests:
   nfc_stack.tag.t4t: {}

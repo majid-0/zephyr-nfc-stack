@@ -150,7 +150,7 @@ ZTEST(t2t_args, test_nothing_is_kept_between_calls)
 
 ZTEST(t2t_args, test_the_tag_description_has_the_stated_size)
 {
-	/* t2t.h "Memory": struct nfcs_t2t_tag is 64 bytes on native_sim. */
+	/* t2t.h "Memory": struct nfcs_t2t_tag is 64 bytes; the same on mps2/an385. */
 	zassert_equal(sizeof(struct nfcs_t2t_tag), 64U);
 }
 
