@@ -18,17 +18,17 @@
 #include <nfc_stack/test/card_model.h>
 
 /* Status words. ISO/IEC 7816-4 Tables 6 and 7. */
-#define SW_OK            0x9000U
-#define SW_WRONG_LENGTH  0x6700U
-#define SW_SECURITY      0x6982U
-#define SW_NO_EF         0x6986U
-#define SW_WRONG_DATA    0x6A80U
-#define SW_NOT_FOUND     0x6A82U
-#define SW_NOT_ENOUGH    0x6A84U
-#define SW_WRONG_P1P2    0x6A86U
-#define SW_WRONG_OFFSET  0x6B00U
-#define SW_INS_UNKNOWN   0x6D00U
-#define SW_CLA_UNKNOWN   0x6E00U
+#define SW_OK           0x9000U
+#define SW_WRONG_LENGTH 0x6700U
+#define SW_SECURITY     0x6982U
+#define SW_NO_EF        0x6986U
+#define SW_WRONG_DATA   0x6A80U
+#define SW_NOT_FOUND    0x6A82U
+#define SW_NOT_ENOUGH   0x6A84U
+#define SW_WRONG_P1P2   0x6A86U
+#define SW_WRONG_OFFSET 0x6B00U
+#define SW_INS_UNKNOWN  0x6D00U
+#define SW_CLA_UNKNOWN  0x6E00U
 
 #define INS_SELECT 0xA4U
 #define INS_READ   0xB0U
@@ -42,7 +42,7 @@
 #define CC_LEN   15U
 #define NLEN_LEN 2U
 /* MLe and MLc: short fields only (T4TOP Tables 17 and 25). */
-#define ML_MAX 0xFFU
+#define ML_MAX   0xFFU
 
 enum {
 	SEL_NONE,
@@ -189,9 +189,8 @@ static uint16_t do_update(struct nfcs_card_model_t4t *t4t, const uint8_t *c, siz
 	return SW_OK;
 }
 
-enum nfcs_card_model_action nfcs_card_model_t4t_apdu(void *user, const uint8_t *cmd,
-						     size_t cmd_len, uint8_t *rsp, size_t rsp_cap,
-						     size_t *rsp_len)
+enum nfcs_card_model_action nfcs_card_model_t4t_apdu(void *user, const uint8_t *cmd, size_t cmd_len,
+						     uint8_t *rsp, size_t rsp_cap, size_t *rsp_len)
 {
 	struct nfcs_card_model_t4t *t4t = user;
 	size_t len = 0U;

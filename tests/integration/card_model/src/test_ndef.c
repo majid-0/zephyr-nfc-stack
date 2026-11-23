@@ -42,8 +42,7 @@ static const struct reader readers[] = {
 
 /* A Text record "hi", language "en": NDEF 1.0 section 3.2, RTD Text 1.0 section 3. */
 static const uint8_t msg_hi[] = {0xD1, 0x01, 0x05, 0x54, 0x02, 0x65, 0x6E, 0x68, 0x69};
-static const uint8_t msg_new[] = {0xD1, 0x01, 0x07, 0x54, 0x02, 0x65,
-				  0x6E, 0x6E, 0x65, 0x77, 0x21};
+static const uint8_t msg_new[] = {0xD1, 0x01, 0x07, 0x54, 0x02, 0x65, 0x6E, 0x6E, 0x65, 0x77, 0x21};
 
 static const struct nfcs_card_model_a t2_id = {
 	.sens_res = {0x44, 0x00}, /* double-size NFCID1 (Digital 2.3 Table 10) */
@@ -213,8 +212,7 @@ ZTEST(card_model_ndef, test_empty_antenna_finds_nothing)
 
 		zassert_ok(nfcs_card_model_remove(r->dev));
 		zassert_ok(nfcs_start(r->stack, &cfg));
-		zassert_equal(nfcs_process(r->stack, &evt, NONE_TIMEOUT), -EAGAIN, "%s",
-			      r->name);
+		zassert_equal(nfcs_process(r->stack, &evt, NONE_TIMEOUT), -EAGAIN, "%s", r->name);
 		zassert_ok(nfcs_stop(r->stack));
 	}
 }

@@ -34,18 +34,18 @@ enum {
 };
 
 /* Short frame commands. Digital 2.3 Table 6. */
-#define SENS_REQ 0x26U
-#define ALL_REQ  0x52U
+#define SENS_REQ    0x26U
+#define ALL_REQ     0x52U
 /* SEL_CMD of cascade levels 1 to 3 (Table 13); NVB of SDD_REQ and SEL_REQ (Tables 12, 18). */
-#define NVB_SDD  0x20U
-#define NVB_SEL  0x70U
+#define NVB_SDD     0x20U
+#define NVB_SEL     0x70U
 /* Cascade tag (Table 17); SEL_RES b3, NFCID1 not complete (Table 20); b6, ISO-DEP. */
 #define CT          0x88U
 #define SAK_CASCADE 0x04U
 #define SAK_ISO_DEP 0x20U
 /* SLP_REQ (Table 21). */
-#define SLP_REQ_0 0x50U
-#define SLP_REQ_1 0x00U
+#define SLP_REQ_0   0x50U
+#define SLP_REQ_1   0x00U
 
 /* Type 2 commands (T2TOP 1.1 sections 5.1 to 5.3); ACK and NACK (Digital 1.0 Tables 55, 53). */
 #define T2T_READ     0x30U
@@ -58,9 +58,9 @@ enum {
 #define T2T_READ_LEN 16U
 
 /* RATS (Digital 2.3 Table 54); PPS start byte (ISO/IEC 14443-4 section 5.1). */
-#define RATS     0xE0U
-#define PPS_MASK 0xF0U
-#define PPS_SS   0xD0U
+#define RATS        0xE0U
+#define PPS_MASK    0xF0U
+#define PPS_SS      0xD0U
 /* PCB of the blocks. Digital 2.3 Tables 74 to 77. */
 #define PCB_I_MASK  0xE2U
 #define PCB_I       0x02U
@@ -76,7 +76,7 @@ enum {
 #define PCB_S_TYPE  0x30U
 #define PCB_S_DESEL 0x00U
 /* Bytes of CRC_A after a block. Digital 2.3 section 6.4. */
-#define CRC_LEN 2U
+#define CRC_LEN     2U
 
 #define FRAME_MAX ((size_t)CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX)
 #define APDU_MAX  ((size_t)CONFIG_NFC_STACK_TEST_CARD_MODEL_APDU_MAX)
@@ -219,7 +219,8 @@ static enum nfcs_card_model_reply t2t_cmd(struct nfcs_card_model *card, const ui
 	if ((len == 2U) && (cmd[0] == T2T_READ)) {
 		if (cmd[1] < blocks) {
 			for (size_t i = 0U; i < T2T_READ_LEN; i++) {
-				rsp[i] = card->mem[((size_t)cmd[1] * T2T_BLOCK + i) % card->mem_len];
+				rsp[i] =
+					card->mem[((size_t)cmd[1] * T2T_BLOCK + i) % card->mem_len];
 			}
 			*bits = T2T_READ_LEN * 8U;
 			return NFCS_CARD_MODEL_REPLY_SEND;
@@ -447,7 +448,8 @@ static enum nfcs_card_model_reply iso_frame(struct nfcs_card_model *card, const 
 					    size_t len, uint8_t *tx, size_t *bytes)
 {
 	const uint8_t pcb = p[0];
-	/* b4 of an I-, R- or S-block PCB: a DID follows (Tables 75 to 77; b8 b7 01b is no block). */
+	/* b4 of an I-, R- or S-block PCB: a DID follows (Tables 75 to 77; b8 b7 01b is no block).
+	 */
 	const bool did = ((pcb & 0xC0U) != 0x40U) && ((pcb & PCB_DID) != 0U);
 	const size_t head = did ? 2U : 1U;
 	const uint8_t did_b = (did && (len >= 2U)) ? p[1] : 0U;
@@ -489,7 +491,7 @@ static enum nfcs_card_model_reply iso_frame(struct nfcs_card_model *card, const 
 			return NFCS_CARD_MODEL_REPLY_SEND;
 		}
 		if (card->tx_chain) {
-			card->bn ^= PCB_BN; /* Rule E */
+			card->bn ^= PCB_BN;                       /* Rule E */
 			*bytes = send_part(card, tx, did, did_b); /* Rule 13 */
 			return NFCS_CARD_MODEL_REPLY_SEND;
 		}
@@ -616,8 +618,9 @@ bool nfcs_card_model_rf_a(struct nfcs_card_model *card, const uint8_t *rx, size_
 	k_spinlock_key_t key;
 	bool ret = false;
 
-	if ((card == NULL) || (rx == NULL) || (tx == NULL) || (tx_bits == NULL) || (rx_bits == 0U) ||
-	    (tx_cap < (FRAME_MAX + CRC_LEN)) || (card->tech != NFCS_CARD_MODEL_TECH_A)) {
+	if ((card == NULL) || (rx == NULL) || (tx == NULL) || (tx_bits == NULL) ||
+	    (rx_bits == 0U) || (tx_cap < (FRAME_MAX + CRC_LEN)) ||
+	    (card->tech != NFCS_CARD_MODEL_TECH_A)) {
 		return false;
 	}
 	key = k_spin_lock(&card->lock);
@@ -677,9 +680,8 @@ void nfcs_card_model_deactivated(struct nfcs_card_model *card)
 	k_spin_unlock(&card->lock, key);
 }
 
-enum nfcs_card_model_reply nfcs_card_model_frame_a(struct nfcs_card_model *card,
-						   const uint8_t *cmd, size_t cmd_len,
-						   uint8_t *rsp, size_t rsp_cap,
+enum nfcs_card_model_reply nfcs_card_model_frame_a(struct nfcs_card_model *card, const uint8_t *cmd,
+						   size_t cmd_len, uint8_t *rsp, size_t rsp_cap,
 						   size_t *rsp_bits)
 {
 	enum nfcs_card_model_reply r = NFCS_CARD_MODEL_REPLY_NONE;
@@ -769,7 +771,8 @@ int nfcs_card_model_init_t2t(struct nfcs_card_model *card, const struct nfcs_car
 {
 	int ret;
 
-	if ((mem == NULL) || (mem_len < 16U) || (mem_len > 4096U) || ((mem_len % T2T_BLOCK) != 0U)) {
+	if ((mem == NULL) || (mem_len < 16U) || (mem_len > 4096U) ||
+	    ((mem_len % T2T_BLOCK) != 0U)) {
 		return -EINVAL;
 	}
 	ret = init(card, a, NFCS_CARD_MODEL_T2T);

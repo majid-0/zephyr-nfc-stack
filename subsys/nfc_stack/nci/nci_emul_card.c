@@ -82,8 +82,8 @@ static int place(void *ctx, struct nfcs_card_model *card)
 		t.nfcid1_len = card->a.nfcid1_len;
 		t.sel_res = card->a.sel_res;
 		if (card->kind == NFCS_CARD_MODEL_APDU) {
-			t.rats_res_len = (uint8_t)nfcs_card_model_ats(card, t.rats_res,
-								      sizeof(t.rats_res));
+			t.rats_res_len =
+				(uint8_t)nfcs_card_model_ats(card, t.rats_res, sizeof(t.rats_res));
 		}
 		t.frame = on_frame;
 		t.event = on_event;

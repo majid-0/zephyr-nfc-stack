@@ -19,7 +19,7 @@
 
 #define CARD_DEFINE(node) static struct nfcs_nci_emul_card card_##node;
 #define CARD_REGISTER(node)                                                                        \
-	ret = nfcs_nci_emul_card_register(&card_##node, DEVICE_DT_GET(node),                      \
+	ret = nfcs_nci_emul_card_register(&card_##node, DEVICE_DT_GET(node),                       \
 					  pn7160_emul_nci(EMUL_DT_GET(node)));                     \
 	if (ret != 0) {                                                                            \
 		return ret;                                                                        \

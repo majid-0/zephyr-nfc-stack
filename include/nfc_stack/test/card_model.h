@@ -206,8 +206,8 @@ enum nfcs_card_model_fault_kind {
  * @return What to do; a value outside the enum is NFCS_CARD_MODEL_SILENT.
  */
 typedef enum nfcs_card_model_action (*nfcs_card_model_frame_fn)(void *user, const uint8_t *cmd,
-								 size_t cmd_len, uint8_t *rsp,
-								 size_t rsp_cap, size_t *rsp_bits);
+								size_t cmd_len, uint8_t *rsp,
+								size_t rsp_cap, size_t *rsp_bits);
 
 /**
  * @brief The application's APDU function (NFCS_CARD_MODEL_APDU).
@@ -227,8 +227,8 @@ typedef enum nfcs_card_model_action (*nfcs_card_model_frame_fn)(void *user, cons
  *         reader times out); any other value is SILENT.
  */
 typedef enum nfcs_card_model_action (*nfcs_card_model_apdu_fn)(void *user, const uint8_t *cmd,
-								size_t cmd_len, uint8_t *rsp,
-								size_t rsp_cap, size_t *rsp_len);
+							       size_t cmd_len, uint8_t *rsp,
+							       size_t rsp_cap, size_t *rsp_len);
 
 /** An optional event function; with the same context rules as the others. */
 typedef void (*nfcs_card_model_event_fn)(void *user, enum nfcs_card_model_event ev);
@@ -443,9 +443,8 @@ int nfcs_card_model_t4t_init(struct nfcs_card_model_t4t *t4t, uint8_t *file, siz
 			     bool read_only);
 
 /** @brief The APDU function of a Type 4 tag; @p user is a struct nfcs_card_model_t4t. */
-enum nfcs_card_model_action nfcs_card_model_t4t_apdu(void *user, const uint8_t *cmd,
-						     size_t cmd_len, uint8_t *rsp, size_t rsp_cap,
-						     size_t *rsp_len);
+enum nfcs_card_model_action nfcs_card_model_t4t_apdu(void *user, const uint8_t *cmd, size_t cmd_len,
+						     uint8_t *rsp, size_t rsp_cap, size_t *rsp_len);
 
 /** @brief UpdateBinary commands the tag took since its init. */
 uint32_t nfcs_card_model_t4t_updates(const struct nfcs_card_model_t4t *t4t);
@@ -525,9 +524,8 @@ void nfcs_card_model_deactivated(struct nfcs_card_model *card);
  * @brief One frame after selection from a controller's Frame RF Interface,
  *        CRC_A not included; @p rsp_bits as for nfcs_card_model_frame_fn.
  */
-enum nfcs_card_model_reply nfcs_card_model_frame_a(struct nfcs_card_model *card,
-						   const uint8_t *cmd, size_t cmd_len,
-						   uint8_t *rsp, size_t rsp_cap,
+enum nfcs_card_model_reply nfcs_card_model_frame_a(struct nfcs_card_model *card, const uint8_t *cmd,
+						   size_t cmd_len, uint8_t *rsp, size_t rsp_cap,
 						   size_t *rsp_bits);
 
 /** @brief One command APDU from a controller's ISO-DEP RF Interface. */
