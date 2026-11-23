@@ -8,8 +8,7 @@
  * One NCI backend (nci_backend.h) for every enabled devicetree node of an
  * NFC controller whose chip part runs on the NCI core, named
  * NFCS_BACKEND_DT_NAME(node) (stack.h), as the digital backend names its
- * own: an application reaches it with NFCS_STACK_DEFINE() and, once that
- * macro covers NCI controllers, with NFCS_STACK_DT_DEFINE().
+ * own, so that NFCS_STACK_DT_DEFINE() on the node puts the stack on it.
  *
  * This file is the one place that lists those chips by compatible; the
  * backend and the core under subsys/nfc_stack/nci/ name none. A new chip

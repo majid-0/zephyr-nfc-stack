@@ -1,0 +1,15 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  # Three stacks in one image: two poll (ST25R3916B, PN7160), one emulates a
+  # Type 2 tag on the NFCT.
+  nfc_stack.integration.three_radios: {}

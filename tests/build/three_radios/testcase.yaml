@@ -1,0 +1,15 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# Build only: three stacks defined with NFCS_STACK_DT_DEFINE() at once, on an
+# ST25R3916B, a PN7160 and an NFCT node; tests/integration/three_radios runs them.
+common:
+  tags: nfc_stack
+  build_only: true
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  nfc_stack.build.three_radios: {}

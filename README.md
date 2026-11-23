@@ -123,10 +123,14 @@ check application; the ST25R3916 (without B); the PN7160.
   backend and a radio of `rf.h` each register for a node under a name made
   from the node's devicetree ordinal; the stack is put on the backend when
   the build has one for the node (it polls), otherwise on the node's radio
-  (it emulates a card). Today the ST25R3916 nodes have a backend (and a
-  radio, so a stack on them polls), and NFCT nodes have a radio (a stack on
-  them emulates a card). Card emulation is tested against the scripted fake
-  radio; it has not run on the NFCT radio or on hardware.
+  (it emulates a card). Today the ST25R3916 nodes have a backend (the
+  digital backend; they have a radio too, so a stack on them polls), the
+  PN7160 nodes have a backend (the NCI backend, `backend/nci_dt.c`), and
+  NFCT nodes have a radio (a stack on them emulates a card).
+  `tests/integration/three_radios/` runs one stack on each in one image.
+  Card emulation is tested against the scripted fake radio and, for a
+  Type 2 tag, on the NFCT radio over the peripheral model; it has not run
+  on hardware.
 - **One meaning per error code.** The table is at the top of
   `include/nfc_stack/stack.h`.
 
@@ -223,6 +227,8 @@ Type 2 image are not read (`ce.h`).
 | `tests/drivers/pn7160/` | Tests of the PN7160 chip part on the emulated chip over I2C and SPI, with the core's suite run again on both real transports, on `mps2/an385` in QEMU: without device PM, with it, with runtime PM, with the clock write option and at a 100 Hz tick; and two builds with one bus only |
 | `tests/nci_backend/` | The NCI backend's ops against the emulated PN7160 and the RF side of the emulated NCI controller (`subsys/nfc_stack/nci/nci_emul_rf.*`, remote NFC-A targets built on the tag models through `tests/support/nci_rf_tags.*`): a set of backend conformance cases written against a small description of the backend and its field (`src/conformance.h`, so that another backend can run the same file), and the NCI cases: the commands sent, release, link loss, a failed sleep, interface errors, the ISO-DEP budget, the sleep list, a reset by the controller. In QEMU on `mps2/an385` |
 | `tests/integration/pn7160_ndef/` | The public calls (start, process, NDEF read and write, exchange, presence, release, stop) through core, tag layers and the NCI backend to the emulated PN7160, with a Type 2 tag and a Type 4 tag: read, write and read back, two tags at once, a tag that leaves in mid-call, a stop from another thread. In QEMU on `mps2/an385`, also at a 100 Hz tick |
+| `tests/build/three_radios/` | Builds three stacks defined with `NFCS_STACK_DT_DEFINE()` at once on `mps2/an385`: on an emulated ST25R3916B, an emulated PN7160 and the NFCT model (`tests/support/three_radios.dtsi`); the link fails when one of the two backends or the NFCT radio is missing |
+| `tests/integration/three_radios/` | The same three stacks run in one image: the ST25R3916B and PN7160 stacks each find a Type 2 tag in their emulated chip's field while the NFCT stack emulates a Type 2 tag that the NFCT model, as the reader, activates and reads; a stack on the NFCT radio refuses to poll |
 | `tests/build/pn7160/` | Builds the NCI core and the PN7160 chip part on `mps2/an385` with a node on an emulated I2C bus and one on the emulated SPI bus, one bus at a time, with device PM, with the clock write option and with debug logging. It is only built: nothing answers on those buses |
 | `scripts/check_headers.sh` | Checks that every file names its licence and its sources |
 | `scripts/check_gates.sh` | Checks which part of the tree includes which, that nothing uses a heap, that every feature that can be switched off has a scenario without it, and that nothing cites a working document from outside the repository or names a change by its working label in a comment |
@@ -233,10 +239,9 @@ Not implemented yet: every technology and bit rate besides NFC-A at
 check for another reader's field before the field is switched on (Initial RF
 Collision Avoidance), which NFC Forum Activity 2.3 requires; antenna and receiver tuning; on the PN7160 every
 technology but NFC-A poll, the Type 2 error recovery of Digital Protocol 2.3
-section 12.6, NFCS_STACK_DT_DEFINE() for its node, and firmware download; making a Type 2 tag read-only and formatting one; the contents of record types other than
+section 12.6, and firmware download; making a Type 2 tag read-only and formatting one; the contents of record types other than
 Text and URI (Smart Poster and the others are not parsed or built);
-card emulation above the frame level (the NFCT radio listens frame by frame
-only).
+card emulation on a stack that runs on a backend (`ce.h`).
 
 ## The NCI core and the PN7160 chip part
 
@@ -288,12 +293,10 @@ wires it):
   itself on the Frame RF Interface (the controller sends nothing there, NCI
   2.0 section 8.2.3.3, UM11495 section 5.5) and remembers the target's
   NFCID1, since the controller wakes every target again in its next
-  discovery period. Until `NFCS_STACK_DT_DEFINE()` covers NCI controllers,
-  define the stack on the node's backend:
+  discovery period. The stack is defined on the node as on any other:
 
 ```c
-extern const struct nfcs_backend NFCS_BACKEND_DT_NAME(DT_NODELABEL(pn7160));
-NFCS_STACK_DEFINE(stack, &NFCS_BACKEND_DT_NAME(DT_NODELABEL(pn7160)));
+NFCS_STACK_DT_DEFINE(stack, DT_NODELABEL(pn7160));
 ```
 
 Nothing of the NCI core, the backend or the PN7160 part has run on hardware.

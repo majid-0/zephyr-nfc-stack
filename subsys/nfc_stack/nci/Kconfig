@@ -33,7 +33,7 @@ config NFC_STACK_NCI_BACKEND
 	  tag on the Frame RF Interface and an ISO-DEP card on the ISO-DEP
 	  RF Interface, over this core. One backend is defined for every
 	  enabled controller node of a chip part on this core, for
-	  NFCS_STACK_DEFINE(). Without it the core serves only its own
+	  NFCS_STACK_DT_DEFINE() on the node. Without it the core serves only its own
 	  calls.
 
 if NFC_STACK_NCI_BACKEND
