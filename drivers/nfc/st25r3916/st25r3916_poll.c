@@ -637,6 +637,8 @@ static int frame_load(const struct device *dev, const struct st25r3916_poll_fram
 		*bits = v_code(data, len, eof_only, img);
 		src = img;
 		len = DIV_ROUND_UP(*bits, 8U);
+		/* For the stream-mode probe on the bench: the steps as coded. */
+		LOG_HEXDUMP_DBG(img, len, "NFC-V stream sent");
 		*cmd = ST25R3916_CMD_TRANSMIT_WITHOUT_CRC;
 	} else if (kind == POLL_KIND_F) {
 		memcpy(img, frame->tx, len);
@@ -757,6 +759,9 @@ static int answer_read(const struct device *dev, struct st25r3916_poll_frame *fr
 		if (ret < 0) {
 			return ret;
 		}
+		/* For the stream-mode probe on the bench: the periods as received. */
+		LOG_DBG("NFC-V stream received: %u bytes, last %u bits", (unsigned int)count, lb);
+		LOG_HEXDUMP_DBG(img, count, "NFC-V stream received");
 		n = v_decode(img, bits, dec, ST_V_FRAME_MAX, &frame->damage, &frame->coll_bit);
 		if (n < 0) {
 			return n;
