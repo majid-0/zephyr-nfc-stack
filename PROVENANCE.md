@@ -62,6 +62,7 @@ none.
 | `subsys/nfc_stack/backend/digital/digital_isodep.*` (ISO-DEP for Type 4A cards; this row, not the one above, for these files) | NFC Forum Digital Protocol 2.3 (2021-08-03) sections 1.9.3, 1.11, 4.1, 5, 6, 14 and 16 and Appendix B, and Activity 2.3 (2023-02-03) for the activation and deactivation steps |
 | `subsys/nfc_stack/tag/t2t.*`, `tests/tag/t2t/`, `tests/support/t2t_tag*`, `tests/support/t2t_card*`, `tests/integration/t2t_ndef/`, `tests/core/src/test_rw_ndef.c` | NFC Forum Type 2 Tag Operation 1.1 (2011-05-31), SECTOR SELECT and the sectors beyond the first 1024 bytes included; Digital Protocol 2.3 (2021-08-03) section 12 for the Type 2 frames (sections 12.1 to 12.5, the 4-bit answer frame among them) and the recovery after an error (Req 12.6.1.2; the tag states in its NOTE are those of the Type 2 Tag Technical Specification it refers to, not of Type 2 Tag Operation 1.1); Digital Protocol 1.0 section 9 for the ACK value, the Type 2 waits and the passive acknowledgement of SECTOR SELECT (Req 9.8.3.3, PAT_T2T,SL,MAX in Table 118, from which the wait after packet 2 is a stated departure) |
 | `subsys/nfc_stack/tag/t4t.*`, `tests/tag/t4t/`, `tests/support/t4t_tag*`, `tests/core/src/test_rw_ndef_t4t.c`, and the Type 4 content of `tests/integration/t4t_ndef/` and `tests/support/t4t_isodep_app*` | NFC Forum Type 4 Tag Operation 3.0 (2014-01-23), as a reader and writer of mapping version 2.x; for the check of the exchange timeout in `t4t.h`, Digital Protocol 2.3 (2021-08-03) sections 14.8.1 and 16.3.2 and Req 16.2.5.2 |
+| `subsys/nfc_stack/tag/t5t.*` | NFC Forum Type 5 Tag Technical Specification 1.0 (2018-04-27), as a reader and writer of mapping version 1.x; NFC Forum Digital Protocol 2.3 (2021-08-03) chapter 9 for the NFC-V frames and the UID, section 18.6 and Appendix B for the waits and the recovery the timeout is checked against; ISO/IEC 15693-3:2019 for the UID order and the extended commands (Type 5 Tag 1.0 refers to the 2009 edition, which is not on hand; the 2019 clauses are cited) |
 | `tests/integration/t4t_ndef/`, `tests/support/t4t_isodep_app*`, besides their Type 4 content | NFC Forum Digital Protocol 2.3 (2021-08-03) sections 14 and 16 |
 | `include/nfc_stack/ndef.h`, `subsys/nfc_stack/ndef/ndef.c`, `tests/ndef/`, `tests/support/ndef_raw*` | NFC Forum NDEF 1.0 (2006-07-24) and NFC Forum RTD 1.0 (2006-07-24); the sections are on each file's Sources line |
 | `include/nfc_stack/ndef_wkt.h`, `subsys/nfc_stack/ndef/wkt.c`, `tests/ndef_wkt/` | NFC Forum Text RTD 1.0 (2006-07-24) and NFC Forum URI RTD 1.0 (2006-07-24); NFC Forum NDEF 1.0 (2006-07-24) section 3.2.9 for the range of a payload length, and for the tests also section 3.2 for the whole records some of them check; IETF RFC 3629 (November 2003) section 4 for what is valid UTF-8, a definition this stack chose because the URI RTD names none. `tests/ndef_wkt/` was written blind, from the header and the documents, without sight of `wkt.c`. The sections are on each file's Sources line |
@@ -166,6 +167,11 @@ none.
   the read loop of the existing read, so that a range from offset 0 into a
   buffer that holds the message sends the same commands. Not run on a real
   tag.
+- The Type 5 tag layer (`subsys/nfc_stack/tag/t5t.c`) was written the same
+  way: a cited digest of Type 5 Tag 1.0, Digital Protocol 2.3 chapter 9 and
+  ISO/IEC 15693-3:2019, then the contract header (`t5t.h`) with its open
+  points settled, then the implementation on one side and a model of a tag
+  with the tests on the other, neither seeing the other's files.
 - The NDEF record codec (`subsys/nfc_stack/ndef/ndef.c`) was written the
   same way from NFC Forum NDEF 1.0 and RTD 1.0: a cited digest of both,
   then the contract header (`include/nfc_stack/ndef.h`), then two halves

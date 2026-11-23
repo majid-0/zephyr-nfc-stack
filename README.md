@@ -204,6 +204,7 @@ Type 2 image are not read (`ce.h`).
 | `subsys/nfc_stack/backend/digital/`, `subsys/nfc_stack/backend/digital_dt.c` | The host provider, over any radio of `rf.h` that polls NFC-A at the RF tier (`digital_dt.c` defines one per enabled ST25R3916 node): NFC-A discovery, collision resolution, activation, Type 2 exchange and ISO-DEP for Type 4A cards on the host; NFC-A, the activities and the Type 2 exchange from NFC Forum Digital Protocol 2.3 and Activity 2.3, ISO-DEP from Digital Protocol 2.3 with Activity 2.3 for its activation and release |
 | `subsys/nfc_stack/tag/` | Tag layers. `t2t`: the NDEF message of an NFC Forum Type 2 tag, detect, its length, read whole or a byte range of it, and write, from Type 2 Tag Operation 1.1 |
 | `subsys/nfc_stack/tag/t4t.c` | The NDEF message of an NFC Forum Type 4 tag, mapping version 2.x: detect, its length, read whole or a byte range of it, and write, from Type 4 Tag Operation 3.0 |
+| `subsys/nfc_stack/tag/t5t.c` | The NDEF message of an NFC Forum Type 5 tag, mapping version 1.x: detect, read and write over the exchange function, from Type 5 Tag 1.0 with Digital Protocol 2.3 chapter 9 and ISO/IEC 15693-3:2019. Not yet called by the public NDEF calls (below) |
 | `subsys/nfc_stack/core/` | Discovery pump, stop protocol, reader/writer path, argument checks |
 | `subsys/nfc_stack/ndef/` | The NDEF record codec (`ndef.c`), from NFC Forum NDEF 1.0 and RTD 1.0, and the Text and URI payloads (`wkt.c`), from NFC Forum Text RTD 1.0 and URI RTD 1.0 with RFC 3629 for UTF-8. It needs no tag, backend or chip |
 | `drivers/nfc/nfct/` | The NFCT peripheral of the nRF54 series as an NFC-A listener at 106 kbit/s (`CONFIG_NFC_STACK_NFCT`): the chip layer (`nfct.c`, public header `include/nfc_stack/drivers/nfct.h`), its one way to the registers (`nfct_hw.h`) with the SoC's peripheral behind it (`nfct_hw_soc.c`) or a model of the peripheral for the qemu boards (`nfct_model.c`, `CONFIG_NFC_STACK_NFCT_MODEL`) |
@@ -885,6 +886,37 @@ can be read in chunks into a small buffer. `rw.h` has the full contract.
   MLe: 64-byte chunks reach the first 32 768 bytes when the pieces are of
   64 bytes or more, the first 32 704 when they are of 63 or 21.
 - Run against models and scripted exchanges only; not on a real tag.
+## NDEF on Type 5 tags (not wired in yet)
+
+The Type 5 tag layer (`CONFIG_NFC_STACK_TAG_T5T`, on by default) detects,
+reads and writes the NDEF message of an NFC Forum Type 5 tag through an
+exchange function, as the Type 2 and Type 4 layers do. Nothing calls it
+yet: `nfcs_rw_read_ndef()` and `nfcs_rw_write_ndef()` use it once a
+backend reports NFC-V targets, and no backend does today. Its contract is
+`subsys/nfc_stack/tag/t5t.h`.
+
+- **Mapping version 1.x**, block sizes of 4, 8, 16 and 32 bytes, a 4-byte
+  and an 8-byte capability container, 1-byte and 2-byte block numbers
+  (blocks from 256 on only on a tag whose capability container allows
+  them). READ_MULTIPLE_BLOCK is used when the capability container allows
+  it, at most 64 data bytes per command (a chosen limit).
+- **Every command is addressed** to the UID it is given, least significant
+  byte first as on air; a UID whose last byte is not E0h is refused before
+  anything is sent, which catches one given in the printed order.
+- **Each command is sent once** with a 100 ms timeout (a chosen value,
+  longer than the longest answer time Digital Protocol 2.3 allows); resending
+  after a lost or damaged answer is the exchange function's job.
+- **The write** sets the length to zero first, writes the message and the
+  Terminator, and writes the length last, so the tag reads as empty until
+  the last command is accepted. A TLV after the NDEF message is never
+  changed: a message that would reach it is refused with `-ENOSPC`.
+- **Not there**: writing a tag that needs the Special Frame (it is read but
+  not written, `-ENOTSUP`), making a tag read-only, formatting a blank tag,
+  and the move from a written tag back to an empty NDEF message.
+- **How far this has been tested**: the layer builds in every suite (it is
+  on by default). Its tests against a modelled Type 5 tag are written
+  separately from the code and are not described here yet. Nothing of it
+  has run on hardware.
 
 ## NDEF records
 

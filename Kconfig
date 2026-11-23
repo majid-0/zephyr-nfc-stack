@@ -56,6 +56,28 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # NFC_STACK_TAG_T4T
 
+config NFC_STACK_TAG_T5T
+	bool "NDEF read and write on Type 5 tags"
+	default y
+	depends on NFC_STACK_RW
+	help
+	  Tag layer that detects, reads and writes the NDEF message of an NFC
+	  Forum Type 5 tag, mapping version 1.x, block sizes of 4 to 32
+	  bytes, 1-byte and 2-byte block addresses, for nfcs_rw_read_ndef()
+	  and nfcs_rw_write_ndef() on an NFC-V target. Every command is sent
+	  in addressed mode with the target's UID. Tags that need the Special
+	  Frame for writes are read but not written. Needs the reader/writer
+	  calls, which carry its exchanges. Without it both calls return
+	  -ENOTSUP for an NFC-V target.
+
+if NFC_STACK_TAG_T5T
+
+module = NFC_STACK_TAG_T5T
+module-str = nfc_stack_t5t
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_TAG_T5T
+
 config NFC_STACK_NDEF
 	bool "NDEF record codec"
 	default y

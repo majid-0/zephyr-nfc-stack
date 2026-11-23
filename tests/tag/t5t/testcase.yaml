@@ -1,0 +1,21 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The Type 5 tag layer against a model of a tag's memory.
+# mps2/an385 (4 MB RAM), not qemu_cortex_m3 (64 KB RAM): the build needs
+# 689792 bytes of RAM (nfc_stack.tag.t5t), mostly the static tag models and their logs.
+common:
+  tags: nfc_stack
+  # Wall-clock limit for the whole suite in QEMU on a loaded host.
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  nfc_stack.tag.t5t: {}
+  # Without the Type 5 tag layer: only the model's self-tests are built and run.
+  nfc_stack.tag.t5t.no_tag_t5t:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T5T=n
