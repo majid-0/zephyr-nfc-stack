@@ -112,6 +112,11 @@ the ST25R3916 (poll), and a vendor-interface tier for the PN7160.
 | `listen_start_a`, `_b`, `_f`, `_v` | the listen tier of that technology is non-zero |
 | `listen_wait`, `listen_send`, `listen_skip`, `listen_stop` | any listen tier is non-zero |
 
+   `ready` is optional and may be non-NULL only where `claim` is: it
+   says whether the chip device is ready, and `nfcs_rf_attach()` refuses a
+   radio whose chip is not (NULL: always ready; any thread, no bus access,
+   no blocking; `rf_provider.h`). The ST25R3916 provider sets it.
+
    `nfcs_rf_provider_check()` checks this rule; the conformance suite runs
    it. The top comment of `rf_provider.h` splits the other checks between
    the dispatch layer (`rf.c`) and the provider, which also wakes on abort
