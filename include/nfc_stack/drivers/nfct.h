@@ -375,7 +375,8 @@ int nfct_listen_stop(const struct device *dev);
  * @retval -EMSGSIZE   A frame did not fit @p rx_cap or the driver's buffer;
  *                     it is dropped and the receiver armed again.
  * @retval -ECANCELED  The cancel function said so after a wake-up.
- * @retval -EIO        The crystal oscillator did not start for a field.
+ * @retval -EIO        The crystal oscillator did not start for a field; the
+ *                     next call tries again while the field is there.
  */
 int nfct_wait(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_t rx_cap,
 	      k_timeout_t timeout);

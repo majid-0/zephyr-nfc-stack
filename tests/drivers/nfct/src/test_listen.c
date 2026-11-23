@@ -49,6 +49,10 @@ ZTEST(nfct, test_field_on_clock_failure_is_eio)
 	zassert_equal(t_wait(T_WAIT), -EIO);
 	/* Not activated without the oscillator. */
 	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE);
+	/* The field is still there and no new event comes for it: the next wait tries again. */
+	t_expect(NFCT_EVT_FIELD_ON);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE);
+	zassert_true(nfct_model_clock_on());
 }
 
 static void selected_with(const struct nfct_id *id)

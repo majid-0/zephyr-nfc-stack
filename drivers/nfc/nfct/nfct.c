@@ -771,6 +771,11 @@ static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
 	if (!data->activated && !data->clock) {
 		ret = clock_on(dev);
 		if (ret != 0) {
+			/*
+			 * Kept for the next wait: in the sense mode no new event
+			 * comes for a field already present (8.13.2).
+			 */
+			data->todo |= NFCT_INT_FIELDDETECTED;
 			return ret;
 		}
 	}
