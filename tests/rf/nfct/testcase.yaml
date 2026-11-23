@@ -1,0 +1,15 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The conformance suite of <nfc_stack/rf.h> against the NFCT radio, with the
+# peripheral model as the far end. Only the listen cases apply; the rest skip.
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  nfc_stack.rf.nfct: {}

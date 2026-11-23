@@ -157,6 +157,8 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `subsys/nfc_stack/core/` | Discovery pump, stop protocol, reader/writer path, argument checks |
 | `subsys/nfc_stack/ndef/` | The NDEF record codec (`ndef.c`), from NFC Forum NDEF 1.0 and RTD 1.0, and the Text and URI payloads (`wkt.c`), from NFC Forum Text RTD 1.0 and URI RTD 1.0 with RFC 3629 for UTF-8. It needs no tag, backend or chip |
 | `dts/bindings/nfc/` | Devicetree bindings: `st,st25r3916`, `st,st25r3916b` |
+| `drivers/nfc/nfct/` | The NFCT peripheral of the nRF54 series as an NFC-A listener at 106 kbit/s (`CONFIG_NFC_STACK_NFCT`): the chip layer (`nfct.c`, public header `include/nfc_stack/drivers/nfct.h`), its one way to the registers (`nfct_hw.h`) with the SoC's peripheral behind it (`nfct_hw_soc.c`) or a model of the peripheral for the qemu boards (`nfct_model.c`, `CONFIG_NFC_STACK_NFCT_MODEL`) |
+| `subsys/nfc_stack/rf/rf_nfct.c` | The NFCT radio behind `rf.h`: listen, NFC-A, 106 kbit/s, one radio per enabled `nordic,nrf-nfct-v2` or `nordic,nrf-nfct` node |
 | `drivers/nfc/st25r3916/` | ST25R3916 and ST25R3916B chip layer: register map, SPI frames, identity check, interrupt service, bring-up and power management, field and NFC-A frames as a reader, and an emulated chip for tests |
 | `tests/support/` | A scripted chip backend, a scripted exchange function, and a model of an NFC-A card written from the listener's side of the specifications; `emul_buses.dtsi` adds Zephyr's emulated SPI and GPIO controllers to `mps2/an385` for the emulated chip |
 | `tests/core/` | Unit tests of the core; they run in QEMU |
@@ -165,12 +167,15 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `tests/drivers/st25r3916/` | Tests of the chip layer against the emulated chip, on `mps2/an385` in QEMU: without device PM, with it, with runtime PM, and at a 100 Hz system tick |
 | `tests/rf/conformance/` | The conformance suite every radio provider runs, as a library, and its run against a fake provider in five poses |
 | `tests/rf/st25r3916/` | The conformance suite against the ST25R3916 provider on the emulated chip (`mps2/an385`, without device PM, with it, with runtime PM), with scripted NFC-A cards as its far end, and the provider's own cases: real cards activated and read through it, two cards and the split anticollision frame, the wait and mask handed to the chip, the one-user rule with the digital backend |
+| `tests/drivers/nfct/` | Tests of the NFCT chip layer against the peripheral model on `mps2/an385`: every event and error path, without device PM, with it and with runtime PM, and a build with the chip layer off |
+| `tests/rf/nfct/` | The conformance suite of `rf.h` (`tests/rf/conformance/lib`) against the NFCT radio, the model as the far end, on `mps2/an385`; only the listen cases apply |
 | `tests/backend/digital/` | Tests of that backend through the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
 | `tests/tag/t2t/` | Tests of the Type 2 tag layer against a model of a tag's memory (`tests/support/t2t_tag.c`), with no chip |
 | `tests/tag/t4t/` | Tests of the Type 4 tag layer against a model of a tag's files at command level (`tests/support/t4t_tag.c`) |
 | `tests/integration/t2t_ndef/` | The public NDEF calls through core, tag layer, backend and chip layer to the emulated chip, with a modelled NFC-A card whose memory is the Type 2 tag model: read, write and read back, two tags, refusals, a tag removed in mid-call, a chip failure and the recovery, a stop from another thread |
 | `tests/integration/t4t_ndef/` | The same for Type 4 tags: the public NDEF calls through core, Type 4 tag layer, ISO-DEP in the digital backend and the chip layer to the emulated chip, with a modelled Type 4A card whose application is the Type 4 tag model (joined by `tests/support/t4t_isodep_app.c`): read and write in one piece and in several, an empty tag, a read-only tag, a message too long for the file, waiting-time extensions during a write, chaining both ways, a card that stops answering in mid-read and the recovery after release, wrong capability containers, a stop from another thread |
 | `tests/hw/st25r3916_check/` | An application for a real board: it brings the chip up, sends REQA, an anticollision frame and a select, and prints every result; its last step repeats a short exchange with one card under every documented receiver setting the datasheets print for it (63 rows by default on either chip; with the board-specific options up to 73 on the ST25R3916B and 68 on the ST25R3916; then 13 mask receive times) and prints one table, to find on the bench which settings the antenna needs. Its README says how to run it. It also runs on `mps2/an385` in QEMU against the emulated chip with one scripted card |
+| `tests/hw/nfct_check/` | An application for an nRF54LM20 DK: it listens as an NFC-A Type 2 platform device, prints every event and answers READ from a small Type 2 image with an empty NDEF message. Built only; its README says how to run it |
 | `samples/tag_scan/` | An application on the stack's API for a real board: it finds NFC-A tags, prints each identifier, technology, protocol and `max_xfer`, reads blocks 0 to 15 of a Type 2 tag, reports an ISO-DEP target without sending it anything, releases each and counts every error. Its README says how to run it, with a section for Type 4 cards, and what to send back. On `mps2/an385` in QEMU no card answers, so only start-up and empty polls are exercised there, with and without ISO-DEP; on a board it has found and read two Type 2 tags and an emulated one, and reported an emulated ISO-DEP card (above) |
 | `samples/ndef_rw/` | An application for a real board: it reads the NDEF message of each Type 2 tag and each Type 4 tag and prints it, as bytes and record by record through the NDEF codec, with the fields of each Text and URI record; with a build option it writes a small message of three records (a Text, a URI and an external type record), built with the codec, and reads it back. Its README gives the bench procedure for both kinds of tag. As with `tag_scan`, only start-up and empty polls run on `mps2/an385` in QEMU |
 | `scripts/check_headers.sh` | Checks that every file names its licence and its sources |
@@ -183,7 +188,8 @@ check for another reader's field before the field is switched on (Initial RF
 Collision Avoidance), which NFC Forum Activity 2.3 requires; antenna and receiver tuning; the PN7160 chip
 layer and its backend; making a Type 2 tag read-only and formatting one; the contents of record types other than
 Text and URI (Smart Poster and the others are not parsed or built);
-card emulation.
+card emulation above the frame level (the NFCT radio listens frame by frame
+only).
 
 ## The ST25R3916 chip layer
 
@@ -837,12 +843,14 @@ gathered with `nfcs_ndef_payload_copy()`, its type told with
 ## Frame-level radio interface
 
 `include/nfc_stack/rf.h` (`CONFIG_NFC_STACK_RF`, off by default) gives one
-radio frame by frame. One radio provider exists: the ST25R3916 and
+radio frame by frame. Two radio providers exist: the ST25R3916 and
 ST25R3916B (`subsys/nfc_stack/rf/rf_st25r3916.c`,
 `CONFIG_NFC_STACK_RF_ST25R3916`, on whenever the interface and the chip
-layer are both on), so `NFCS_RF_DT_GET()` gives a radio for every enabled
-`st,st25r3916` or `st,st25r3916b` node and is a build error for any other.
-The stack and the digital backend do not use the interface yet.
+layer are both on), poll only, and the NFCT peripheral (below), listen
+only. `NFCS_RF_DT_GET()` gives a radio for every enabled `st,st25r3916`,
+`st,st25r3916b`, `nordic,nrf-nfct` or `nordic,nrf-nfct-v2` node whose
+provider is built, and is a build error for any other. The stack and the
+digital backend do not use the interface yet.
 
 - **What a radio carries is advertised in advance**, per role and
   technology, as tiers, features and limits. A call the radio cannot carry
@@ -909,6 +917,45 @@ The ST25R3916 radio:
   as with the digital backend. `nfcs_rf_chip_reset()` suspends and resumes
   the device.
 - Not run on hardware.
+
+## The NFCT radio
+
+`CONFIG_NFC_STACK_NFCT` (off unless chosen) makes the NFCT peripheral of an
+nRF54 SoC a radio of `rf.h`, `NFCS_RF_DT_GET(DT_NODELABEL(nfct))`: an
+NFC-A listener at 106 kbit/s, written from the nRF54LM20A/B datasheet v1.0,
+section 8.13.
+
+- **Collision resolution in the peripheral.** It answers ALL_REQ, SENS_REQ,
+  SDD_REQ and SEL_REQ from the identity given to `nfcs_rf_listen_start_a()`
+  with an NFCID1 of 4, 7 or 10 bytes. SENS_RES and SEL_RES are not exact:
+  the registers hold the size, bit frame SDD and platform bits of SENS_RES
+  and the two protocol bits of SEL_RES; an identity with any other bit set
+  is refused with `-ENOTSUP`.
+- **Events**: field on and off, activated, a frame, and deactivated (field
+  lost, or SLP_REQ, which the radio handles itself: the listener goes to
+  sleep). Damaged frames are dropped.
+- **Answers** go out on the NFC-A bit grid between FRAMEDELAYMIN (nine bit
+  durations) and FRAMEDELAYMAX, set to its largest value: an answer entered
+  up to `NFCS_RF_LIMIT_REPLY_US` (77 328 us) after the end of the frame is
+  sent; later, `-ETIMEDOUT`. Whole bytes with or without CRC_A, and 4-bit
+  ACK and NACK. Frames up to 255 bytes without CRC_A.
+- **One owner thread.** The interrupt handler clears and records the events,
+  notes the time of a received frame and wakes the thread; everything else
+  runs in the caller's thread. The driver keeps one 257-byte buffer for the
+  peripheral's EasyDMA.
+- **Power.** The peripheral is disabled when nothing listens. Listening
+  without a field it waits in its sense mode with the crystal oscillator
+  off; the oscillator runs from a field detected to that field lost.
+  Device PM: suspend is refused while the radio is claimed; with runtime PM
+  the claim holds a reference.
+- Not with Nordic's NFC platform library (`CONFIG_NFC_PLATFORM`): the build
+  fails if both are enabled. No poll, no caller parity, no low-power card
+  detection.
+
+The tests run against a model of the peripheral (`nfct_model.c`) on
+`mps2/an385`; `tests/hw/nfct_check` builds for `nrf54lm20dk/nrf54lm20b/cpuapp`
+with Zephyr 4.5 and with the nRF Connect SDK v3.4.1. Nothing of it has run on
+hardware yet.
 
 ## Build and test
 

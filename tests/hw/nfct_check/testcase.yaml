@@ -1,0 +1,14 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# A check application a person runs on an nRF54LM20 DK with a reader or a
+# phone; see README.md. Built only: nothing here runs in QEMU.
+common:
+  tags: nfc_stack
+  build_only: true
+  platform_allow:
+    - nrf54lm20dk/nrf54lm20b/cpuapp
+    - nrf54lm20dk/nrf54lm20a/cpuapp
+tests:
+  nfc_stack.hw.nfct_check: {}

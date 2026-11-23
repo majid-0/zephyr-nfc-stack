@@ -297,7 +297,8 @@ fi
 #   NFC_STACK                 the module's own switch; without it there is nothing to build
 #   NFC_STACK_ST25R3916       follows the devicetree; suites without a chip node build without it
 #   NFC_STACK_ST25R3916_EMUL  off only on a real board, which Twister on the qemu boards cannot build
-kconfig_exempt=' NFC_STACK NFC_STACK_ST25R3916 NFC_STACK_ST25R3916_EMUL '
+#   NFC_STACK_NFCT_MODEL      off only on a Nordic SoC, which Twister on the qemu boards cannot build
+kconfig_exempt=' NFC_STACK NFC_STACK_ST25R3916 NFC_STACK_ST25R3916_EMUL NFC_STACK_NFCT_MODEL '
 # Options: every "config" or "menuconfig" of type bool or tristate that has a
 # prompt, on the type line or on a "prompt" line, in any Kconfig file outside
 # tests/ and samples/.

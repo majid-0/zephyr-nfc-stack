@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* The SoC's NFCT, antenna on the DK's NFC1 and NFC2 pins. */
+
+&nfct {
+	status = "okay";
+};

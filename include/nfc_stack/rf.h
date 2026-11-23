@@ -663,6 +663,10 @@ struct nfcs_rf;
 DT_FOREACH_STATUS_OKAY(st_st25r3916, NFCS_RF_DT_EXTERN)
 DT_FOREACH_STATUS_OKAY(st_st25r3916b, NFCS_RF_DT_EXTERN)
 #endif
+#if defined(CONFIG_NFC_STACK_NFCT)
+DT_FOREACH_STATUS_OKAY(nordic_nrf_nfct, NFCS_RF_DT_EXTERN)
+DT_FOREACH_STATUS_OKAY(nordic_nrf_nfct_v2, NFCS_RF_DT_EXTERN)
+#endif
 
 /** @endcond */
 

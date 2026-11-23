@@ -1,0 +1,964 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.1.7 and 8.1.10.1 (events, interrupt
+ *          clearing), 8.13.1, 8.13.2, 8.13.4 to 8.13.8 and 8.13.14 (NFCT);
+ *          NFC Forum Digital Protocol 2.3, sections 6.9.1 (Table 21, SLP_REQ), 6.10.1 (Table 22,
+ *          FDTA,LISTEN) and Appendix B.2 (Table 109, nA,MIN)
+ */
+
+/*
+ * The NFCT peripheral as an NFC-A listener; see <nfc_stack/drivers/nfct.h>.
+ *
+ * Who touches what. The interrupt handler reads the event registers whose
+ * interrupt the driver enabled, writes 0 to every one it finds set, records
+ * them in data->fired, notes the cycle count of an RXFRAMEEND and gives the
+ * semaphore. Clearing is the one register write it makes, and it must make
+ * it: an event register left at 1 keeps the interrupt line asserted and the
+ * handler would be entered again at once (section 8.1.10.1). Everything else
+ * happens in the owner thread, inside nfct_wait(), nfct_send() and the other
+ * calls.
+ *
+ * Collision resolution. The peripheral answers ALL_REQ, SENS_REQ, SDD_REQ and
+ * SEL_REQ itself and reports SELECTED (section 8.13.8). After SELECTED the
+ * driver switches automatic collision resolution off, because with it on a
+ * frame received with a CRC or parity error restarts collision resolution
+ * (section 8.13.8), which would drop a selected listener back to its idle
+ * state for one damaged frame. With it off, SLP_REQ reaches the driver as a
+ * frame; the driver puts the listener to sleep (TASKS_GOSLEEP) and reports
+ * NFCT_EVT_SLEEP. Automatic collision resolution is switched on again before
+ * every move to the idle or sleep state, so that the next ALL_REQ is answered.
+ *
+ * Field. Listening starts with TASKS_ACTIVATE, because the sense mode does not
+ * report a field that is present when it starts (section 8.13.2). The
+ * FIELDLOST_SENSE shortcut puts the peripheral in its sense mode whenever the
+ * field goes; a FIELDDETECTED there makes the owner thread start the crystal
+ * oscillator, which must run before activation (section 8.13.1), and trigger
+ * TASKS_ACTIVATE. A FIELDDETECTED that comes again after activation (section
+ * 8.13.2) is ignored.
+ *
+ * Frames. One buffer serves both directions: PACKETPTR points at it all the
+ * time. A frame to send is copied there, MAXLEN set to its size (section
+ * 8.13.5) and STARTTX triggered; after STARTED, MAXLEN goes back to the whole
+ * buffer for the receive that the TXFRAMEEND_ENABLERXDATA shortcut starts when
+ * the frame ends (sections 8.13.4, 8.13.6). The frame timing controller runs
+ * in WindowGrid mode, so an answer starts on the NFC-A bit grid between
+ * FRAMEDELAYMIN and FRAMEDELAYMAX (section 8.13.7).
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/irq.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
+
+#include <nfc_stack/drivers/nfct.h>
+
+#include "nfct_hw.h"
+
+LOG_MODULE_REGISTER(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
+
+#if defined(CONFIG_NFC_PLATFORM)
+#error "NFC_STACK_NFCT and Nordic's NFC platform library (NFC_PLATFORM) both drive the NFCT"
+#endif
+
+/*
+ * FRAMEDELAYMIN: nA,MIN = 9 bit durations of 128/fc (Digital 2.3 Table 109
+ * and section 6.10.1, Table 22); the peripheral adds the 20/fc or 84/fc of
+ * the last bit itself (datasheet section 8.13.7). Also the register's reset
+ * value, 0x480 (section 8.13.14.56).
+ */
+#define NFCT_FRAME_DELAY_MIN_FC (9U * 128U)
+
+/* One bit duration at 106 kbit/s, in carrier periods (Digital 2.3 section 6.10.1, Table 22). */
+#define NFCT_BIT_FC 128U
+
+/* SLP_REQ, Digital 2.3 section 6.9.1, Table 21. */
+#define SLP_REQ_0 0x50U
+#define SLP_REQ_1 0x00U
+
+/* CRC_A bytes the peripheral writes after a received frame (section 8.13.4). */
+#define CRC_A_LEN 2U
+
+/* Polls of NFCTAGSTATE after TASKS_DISABLE, 10 us apart: 1 ms in all (chosen). */
+#define DISABLE_POLLS   100U
+#define DISABLE_POLL_US 10U
+
+/* The interrupts the driver uses. */
+#define NFCT_INT_USED                                                                              \
+	(NFCT_INT_FIELDDETECTED | NFCT_INT_FIELDLOST | NFCT_INT_SELECTED | NFCT_INT_RXFRAMEEND |   \
+	 NFCT_INT_ERROR | NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND)
+
+struct nfct_config {
+	struct nfct_hw hw;
+	void (*irq_connect)(void);
+};
+
+struct nfct_data {
+	/* Given by the interrupt handler and by nfct_wake(). */
+	struct k_sem wake;
+	/* NFCT_INT_* bits of the events the handler found set. */
+	atomic_t fired;
+	/* k_cycle_get_32() when the handler saw the last RXFRAMEEND. */
+	atomic_t rx_end;
+	/* The interrupts enabled; read by the handler. */
+	atomic_t inten;
+	nfct_cancel_fn cancel;
+	const void *cancel_ctx;
+	/* Owner thread only from here on. */
+	uint32_t todo;
+	bool open;
+	bool listening;
+	/* TASKS_ACTIVATE triggered and no FIELDLOST since. */
+	bool activated;
+	/* A field was reported and not yet reported gone. */
+	bool field;
+	bool selected;
+	bool rx_armed;
+	bool frame_pending;
+	bool field_off_due;
+	bool clock;
+	/* The frame delay timeout of the frame that waits was reported. */
+	bool timeout_seen;
+	uint8_t buf[NFCT_MAXLEN_MAX] __aligned(4);
+};
+
+/* Event registers and their interrupt bits, for the handler and for clearing. */
+static const struct {
+	uint32_t reg;
+	uint32_t bit;
+} events[] = {
+	{NFCT_EVENTS_READY, NFCT_INT_READY},
+	{NFCT_EVENTS_FIELDDETECTED, NFCT_INT_FIELDDETECTED},
+	{NFCT_EVENTS_FIELDLOST, NFCT_INT_FIELDLOST},
+	{NFCT_EVENTS_TXFRAMESTART, NFCT_INT_TXFRAMESTART},
+	{NFCT_EVENTS_TXFRAMEEND, NFCT_INT_TXFRAMEEND},
+	{NFCT_EVENTS_RXFRAMESTART, NFCT_INT_RXFRAMESTART},
+	{NFCT_EVENTS_RXFRAMEEND, NFCT_INT_RXFRAMEEND},
+	{NFCT_EVENTS_ERROR, NFCT_INT_ERROR},
+	{NFCT_EVENTS_RXERROR, NFCT_INT_RXERROR},
+	{NFCT_EVENTS_ENDRX, NFCT_INT_ENDRX},
+	{NFCT_EVENTS_ENDTX, NFCT_INT_ENDTX},
+	{NFCT_EVENTS_AUTOCOLRESSTARTED, NFCT_INT_AUTOCOLRESSTARTED},
+	{NFCT_EVENTS_COLLISION, NFCT_INT_COLLISION},
+	{NFCT_EVENTS_SELECTED, NFCT_INT_SELECTED},
+	{NFCT_EVENTS_STARTED, NFCT_INT_STARTED},
+};
+
+static inline const struct nfct_hw *hw_of(const struct device *dev)
+{
+	return &((const struct nfct_config *)dev->config)->hw;
+}
+
+static inline uint32_t rd(const struct device *dev, uint32_t off)
+{
+	return nfct_hw_read(hw_of(dev), off);
+}
+
+static inline void wr(const struct device *dev, uint32_t off, uint32_t val)
+{
+	nfct_hw_write(hw_of(dev), off, val);
+}
+
+static void nfct_isr(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+	uint32_t enabled = (uint32_t)atomic_get(&data->inten);
+	uint32_t seen = 0U;
+
+	for (size_t i = 0; i < ARRAY_SIZE(events); i++) {
+		if (((enabled & events[i].bit) != 0U) && (rd(dev, events[i].reg) != 0U)) {
+			wr(dev, events[i].reg, 0U);
+			seen |= events[i].bit;
+		}
+	}
+	if ((seen & NFCT_INT_RXFRAMEEND) != 0U) {
+		(void)atomic_set(&data->rx_end, (atomic_val_t)k_cycle_get_32());
+	}
+	(void)atomic_or(&data->fired, (atomic_val_t)seen);
+	k_sem_give(&data->wake);
+}
+
+/* Move what the handler recorded into the owner's list. */
+static void pull(struct nfct_data *data)
+{
+	data->todo |= (uint32_t)atomic_clear(&data->fired);
+}
+
+static void ints(const struct device *dev, uint32_t mask)
+{
+	struct nfct_data *data = dev->data;
+
+	(void)atomic_set(&data->inten, (atomic_val_t)mask);
+	wr(dev, NFCT_INTENCLR, NFCT_INT_ALL & ~mask);
+	if (mask != 0U) {
+		wr(dev, NFCT_INTENSET, mask);
+	}
+}
+
+static void autocolres(const struct device *dev, bool on)
+{
+	/* Bit 1 is written as 1 with every write (section 8.13.14.71). */
+	wr(dev, NFCT_AUTOCOLRESCONFIG,
+	   NFCT_AUTOCOLRESCONFIG_BIT1 | (on ? 0U : NFCT_AUTOCOLRESCONFIG_DISABLED));
+}
+
+static void clock_off(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+
+	if (data->clock) {
+		nfct_hw_clock_off(hw_of(dev));
+		data->clock = false;
+		LOG_DBG("crystal oscillator released");
+	}
+}
+
+static int clock_on(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+	int ret;
+
+	ret = nfct_hw_clock_on(hw_of(dev), K_MSEC(NFCT_TRANSPORT_MS));
+	if (ret != 0) {
+		LOG_DBG("crystal oscillator did not start: %d", ret);
+		return -EIO;
+	}
+	data->clock = true;
+	return 0;
+}
+
+/*
+ * Interrupts off, shortcuts off, TASKS_DISABLE, every event and status
+ * cleared, the oscillator released and every state flag cleared. -EIO when
+ * NFCTAGSTATE does not read Disabled within 1 ms; everything else is done
+ * all the same.
+ */
+static int quiet(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+	uint32_t state = NFCT_NFCTAGSTATE_DISABLED;
+	int ret = -EIO;
+
+	ints(dev, 0U);
+	wr(dev, NFCT_SHORTS, 0U);
+	wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);
+	for (unsigned int i = 0U; i < DISABLE_POLLS; i++) {
+		state = rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK;
+		if (state == NFCT_NFCTAGSTATE_DISABLED) {
+			ret = 0;
+			break;
+		}
+		k_busy_wait(DISABLE_POLL_US);
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(events); i++) {
+		wr(dev, events[i].reg, 0U);
+	}
+	wr(dev, NFCT_ERRORSTATUS, NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT);
+	wr(dev, NFCT_FRAMESTATUS_RX, NFCT_FRAMESTATUS_RX_ALL);
+	clock_off(dev);
+	(void)atomic_clear(&data->fired);
+	data->todo = 0U;
+	data->listening = false;
+	data->activated = false;
+	data->field = false;
+	data->selected = false;
+	data->rx_armed = false;
+	data->frame_pending = false;
+	data->field_off_due = false;
+	data->timeout_seen = false;
+	if (ret != 0) {
+		LOG_DBG("NFCTAGSTATE %u after TASKS_DISABLE", state);
+	}
+	return ret;
+}
+
+/* Receive the next frame into the buffer (sections 8.13.4, 8.13.6). */
+static void arm_rx(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+
+	wr(dev, NFCT_FRAMESTATUS_RX, NFCT_FRAMESTATUS_RX_ALL);
+	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
+	wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
+	wr(dev, NFCT_TASKS_ENABLERXDATA, NFCT_TRIGGER);
+	data->rx_armed = true;
+}
+
+/* To the idle or the sleep state; collision resolution answers again from there. */
+static void go(const struct device *dev, uint32_t task)
+{
+	struct nfct_data *data = dev->data;
+
+	autocolres(dev, true);
+	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	wr(dev, task, NFCT_TRIGGER);
+	data->selected = false;
+	data->rx_armed = false;
+	data->frame_pending = false;
+	LOG_DBG("listener to %s", (task == NFCT_TASKS_GOSLEEP) ? "sleep" : "idle");
+}
+
+static void handle_error(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+	uint32_t status;
+
+	data->todo &= ~NFCT_INT_ERROR;
+	status = rd(dev, NFCT_ERRORSTATUS);
+	wr(dev, NFCT_ERRORSTATUS, status);
+	/* Before SELECTED it comes from collision resolution and means nothing (8.13.8). */
+	if (data->selected && ((status & NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT) != 0U)) {
+		data->timeout_seen = true;
+		LOG_DBG("frame delay timeout");
+	}
+}
+
+/* Returns 1 when the field loss is nothing to report. */
+static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
+{
+	struct nfct_data *data = dev->data;
+	bool was_field = data->field;
+	bool was_selected = data->selected;
+
+	/* The FIELDLOST_SENSE shortcut has put the peripheral in its sense mode. */
+	data->activated = false;
+	data->field = false;
+	data->selected = false;
+	data->rx_armed = false;
+	data->frame_pending = false;
+	data->todo &= ~(NFCT_INT_SELECTED | NFCT_INT_RXFRAMEEND | NFCT_INT_ERROR |
+			NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
+	autocolres(dev, true);
+	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	clock_off(dev);
+	LOG_DBG("field lost%s", was_selected ? " while selected" : "");
+	if (was_selected) {
+		data->field_off_due = true;
+		evt->type = NFCT_EVT_DESELECTED;
+		return 0;
+	}
+	if (was_field) {
+		evt->type = NFCT_EVT_FIELD_OFF;
+		return 0;
+	}
+	return 1;
+}
+
+static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
+{
+	struct nfct_data *data = dev->data;
+	int ret;
+
+	if (data->field) {
+		/* Shows up again after TASKS_ACTIVATE (section 8.13.2). */
+		return 1;
+	}
+	if (!data->activated) {
+		ret = clock_on(dev);
+		if (ret != 0) {
+			return ret;
+		}
+		autocolres(dev, true);
+		wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
+		data->activated = true;
+	}
+	data->field = true;
+	LOG_DBG("field detected");
+	evt->type = NFCT_EVT_FIELD_ON;
+	return 0;
+}
+
+static void on_selected(const struct device *dev, struct nfct_evt *evt)
+{
+	struct nfct_data *data = dev->data;
+
+	data->selected = true;
+	autocolres(dev, false);
+	/* Only now: no shortcut may act during collision resolution (8.13.8). */
+	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE | NFCT_SHORTS_TXFRAMEEND_ENABLERXDATA);
+	/* The frame delay timeouts of collision resolution are cleared here (8.13.8). */
+	wr(dev, NFCT_ERRORSTATUS, NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT);
+	data->todo &= ~NFCT_INT_ERROR;
+	data->timeout_seen = false;
+	arm_rx(dev);
+	LOG_DBG("selected");
+	evt->type = NFCT_EVT_SELECTED;
+}
+
+/* A frame ended. Returns 1 when it is dropped and the wait goes on. */
+static int on_frame(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_t rx_cap)
+{
+	struct nfct_data *data = dev->data;
+	uint32_t amount = rd(dev, NFCT_RXD_AMOUNT);
+	uint32_t status = rd(dev, NFCT_FRAMESTATUS_RX);
+	size_t bytes = (amount & NFCT_AMOUNT_DATABYTES_MASK) >> NFCT_AMOUNT_DATABYTES_SHIFT;
+	size_t bits = amount & NFCT_AMOUNT_DATABITS_MASK;
+	size_t len;
+
+	wr(dev, NFCT_FRAMESTATUS_RX, status);
+	data->rx_armed = false;
+	if ((status & NFCT_FRAMESTATUS_RX_OVERRUN) != 0U) {
+		LOG_DBG("frame longer than the buffer");
+		arm_rx(dev);
+		return -EMSGSIZE;
+	}
+	if ((bytes == 0U) && (bits != 0U) && ((status & NFCT_FRAMESTATUS_RX_PARITYSTATUS) == 0U)) {
+		/* A short frame has no CRC_A (Digital 2.3 section 6.4): CRCERROR means nothing. */
+		rx[0] = data->buf[0] & (uint8_t)BIT_MASK(bits);
+		evt->type = NFCT_EVT_FRAME;
+		evt->rx_bits = bits;
+		data->frame_pending = true;
+		data->timeout_seen = false;
+		LOG_DBG("short frame of %u bits: 0x%02x", (unsigned int)bits, rx[0]);
+		return 0;
+	}
+	if (((status & (NFCT_FRAMESTATUS_RX_CRCERROR | NFCT_FRAMESTATUS_RX_PARITYSTATUS)) != 0U) ||
+	    (bits != 0U) || (bytes <= CRC_A_LEN)) {
+		LOG_DBG("frame dropped: status 0x%x, %u bytes and %u bits", status,
+			(unsigned int)bytes, (unsigned int)bits);
+		arm_rx(dev);
+		return 1;
+	}
+	len = bytes - CRC_A_LEN;
+	LOG_HEXDUMP_DBG(data->buf, len, "rx");
+	if ((len == 2U) && (data->buf[0] == SLP_REQ_0) && (data->buf[1] == SLP_REQ_1)) {
+		go(dev, NFCT_TASKS_GOSLEEP);
+		evt->type = NFCT_EVT_SLEEP;
+		return 0;
+	}
+	if (len > rx_cap) {
+		LOG_DBG("frame of %u bytes, room for %u", (unsigned int)len, (unsigned int)rx_cap);
+		arm_rx(dev);
+		return -EMSGSIZE;
+	}
+	memcpy(rx, data->buf, len);
+	evt->type = NFCT_EVT_FRAME;
+	evt->rx_bits = len * 8U;
+	data->frame_pending = true;
+	data->timeout_seen = false;
+	return 0;
+}
+
+/* Handle what was recorded, in order. 1: nothing to report. */
+static int handle(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_t rx_cap)
+{
+	struct nfct_data *data = dev->data;
+	int ret;
+
+	if (data->field_off_due) {
+		data->field_off_due = false;
+		evt->type = NFCT_EVT_FIELD_OFF;
+		return 0;
+	}
+	if ((data->todo & NFCT_INT_FIELDLOST) != 0U) {
+		data->todo &= ~NFCT_INT_FIELDLOST;
+		ret = on_field_lost(dev, evt);
+		if (ret != 1) {
+			return ret;
+		}
+	}
+	if ((data->todo & NFCT_INT_FIELDDETECTED) != 0U) {
+		data->todo &= ~NFCT_INT_FIELDDETECTED;
+		ret = on_field_detected(dev, evt);
+		if (ret != 1) {
+			return ret;
+		}
+	}
+	if ((data->todo & NFCT_INT_SELECTED) != 0U) {
+		if (data->activated && !data->field) {
+			/*
+			 * Selected by a reader whose field was never reported: the
+			 * selection proves the field. FIELD_ON first, SELECTED next.
+			 */
+			data->field = true;
+			LOG_DBG("selected without a field event");
+			evt->type = NFCT_EVT_FIELD_ON;
+			return 0;
+		}
+		data->todo &= ~NFCT_INT_SELECTED;
+		if (data->field && !data->selected) {
+			on_selected(dev, evt);
+			return 0;
+		}
+	}
+	/* Before a frame: a timeout recorded with it belongs to the frame before. */
+	if ((data->todo & NFCT_INT_ERROR) != 0U) {
+		handle_error(dev);
+	}
+	if ((data->todo & NFCT_INT_RXFRAMEEND) != 0U) {
+		data->todo &= ~NFCT_INT_RXFRAMEEND;
+		if (data->selected && data->rx_armed) {
+			ret = on_frame(dev, evt, rx, rx_cap);
+			if (ret != 1) {
+				return ret;
+			}
+		}
+	}
+	/* Left over from a transmission or a receive armed: nothing to do. */
+	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
+	return 1;
+}
+
+/*
+ * Wait for the semaphore until @p end. -ECANCELED when the cancel function
+ * says so after the wake-up, -EAGAIN at the end, 0 otherwise.
+ */
+static int sleep_until(const struct device *dev, k_timepoint_t end)
+{
+	struct nfct_data *data = dev->data;
+	int ret = k_sem_take(&data->wake, sys_timepoint_timeout(end));
+
+	if ((data->cancel != NULL) && data->cancel(data->cancel_ctx)) {
+		return -ECANCELED;
+	}
+	return (ret == 0) ? 0 : -EAGAIN;
+}
+
+int nfct_check_id(const struct nfct_id *id)
+{
+	static const uint8_t len_of_size[] = {4U, 7U, 10U};
+	uint32_t size;
+	uint32_t sdd;
+
+	if (id == NULL) {
+		return -EINVAL;
+	}
+	size = FIELD_GET(NFCT_SENSRES_NFCIDSIZE_MASK, id->sens_res[0]);
+	sdd = id->sens_res[0] & NFCT_SENSRES_BITFRAMESDD_MASK;
+	if ((size >= ARRAY_SIZE(len_of_size)) || (len_of_size[size] != id->nfcid1_len) ||
+	    ((sdd & (sdd - 1U)) != 0U)) {
+		return -EINVAL;
+	}
+	if (((id->sens_res[0] & NFCT_SENSRES_RFU5) != 0U) ||
+	    ((((uint32_t)id->sens_res[1] << 8) & NFCT_SENSRES_RFU74_MASK) != 0U) ||
+	    ((id->sel_res & ~NFCT_SELRES_PROTOCOL_MASK) != 0U)) {
+		return -ENOTSUP;
+	}
+	return 0;
+}
+
+/* NFCID1 byte allocation, datasheet section 8.13.8, Table 43: the last byte in bits 7:0. */
+static uint32_t id_word(const uint8_t *b, size_t n)
+{
+	uint32_t w = 0U;
+
+	for (size_t i = 0; i < n; i++) {
+		w = (w << 8) | b[i];
+	}
+	return w;
+}
+
+static void program_id(const struct device *dev, const struct nfct_id *id)
+{
+	const uint8_t *n = id->nfcid1;
+	size_t len = id->nfcid1_len;
+
+	wr(dev, NFCT_SENSRES, (uint32_t)id->sens_res[0] | ((uint32_t)id->sens_res[1] << 8));
+	wr(dev, NFCT_SELRES, id->sel_res);
+	wr(dev, NFCT_NFCID1_THIRDLAST, (len == 10U) ? id_word(n, 3U) : 0U);
+	wr(dev, NFCT_NFCID1_SECONDLAST,
+	   (len == 10U) ? id_word(&n[3], 3U) : ((len == 7U) ? id_word(n, 3U) : 0U));
+	wr(dev, NFCT_NFCID1_LAST, id_word(&n[len - 4U], 4U));
+}
+
+int nfct_open(const struct device *dev, nfct_cancel_fn cancel, const void *ctx)
+{
+	struct nfct_data *data;
+	int ret;
+
+	if (dev == NULL) {
+		LOG_DBG("%s: invalid argument", __func__);
+		return -EINVAL;
+	}
+	data = dev->data;
+	if (data->open) {
+		LOG_DBG("%s: already in that state", __func__);
+		return -EALREADY;
+	}
+	if (!device_is_ready(dev) || !nfct_hw_clock_ready(hw_of(dev))) {
+		LOG_DBG("open: device or clock controller not ready");
+		return -ENODEV;
+	}
+	ret = pm_device_runtime_get(dev);
+	if (ret < 0) {
+		LOG_DBG("open: runtime PM get: %d", ret);
+		return -EIO;
+	}
+	k_sem_reset(&data->wake);
+	ret = quiet(dev);
+	if (ret != 0) {
+		(void)pm_device_runtime_put(dev);
+		return ret;
+	}
+	data->cancel = cancel;
+	data->cancel_ctx = ctx;
+	data->open = true;
+	LOG_DBG("open");
+	return 0;
+}
+
+int nfct_close(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+	int ret;
+
+	if (!data->open) {
+		LOG_DBG("%s: already in that state", __func__);
+		return -EALREADY;
+	}
+	ret = quiet(dev);
+	k_sem_reset(&data->wake);
+	data->open = false;
+	data->cancel = NULL;
+	data->cancel_ctx = NULL;
+	(void)pm_device_runtime_put(dev);
+	LOG_DBG("closed: %d", ret);
+	return ret;
+}
+
+int nfct_reset(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+
+	if (!data->open) {
+		LOG_DBG("reset: not open");
+		return -EBUSY;
+	}
+	LOG_DBG("reset");
+	return quiet(dev);
+}
+
+int nfct_listen_start(const struct device *dev, const struct nfct_id *id)
+{
+	struct nfct_data *data = dev->data;
+	int ret;
+
+	if (!data->open) {
+		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
+		return -EBUSY;
+	}
+	if (data->listening) {
+		LOG_DBG("%s: already in that state", __func__);
+		return -EALREADY;
+	}
+	ret = nfct_check_id(id);
+	if (ret != 0) {
+		return ret;
+	}
+	ret = quiet(dev);
+	if (ret != 0) {
+		return ret;
+	}
+	program_id(dev, id);
+	wr(dev, NFCT_FRAMEDELAYMODE, NFCT_FRAMEDELAYMODE_WINDOWGRID);
+	wr(dev, NFCT_FRAMEDELAYMIN, NFCT_FRAME_DELAY_MIN_FC);
+	wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_MAX_FC);
+	wr(dev, NFCT_RXD_FRAMECONFIG,
+	   NFCT_RXD_FRAMECONFIG_PARITY | NFCT_RXD_FRAMECONFIG_SOF | NFCT_RXD_FRAMECONFIG_CRC16RX);
+	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
+	wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
+	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	autocolres(dev, true);
+	ret = clock_on(dev);
+	if (ret != 0) {
+		(void)quiet(dev);
+		return ret;
+	}
+	ints(dev, NFCT_INT_USED);
+	wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
+	data->activated = true;
+	data->listening = true;
+	LOG_DBG("listening: SENS_RES %02x %02x, SEL_RES %02x, NFCID1 of %u bytes", id->sens_res[0],
+		id->sens_res[1], id->sel_res, id->nfcid1_len);
+	return 0;
+}
+
+int nfct_listen_stop(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+
+	if (!data->open) {
+		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
+		return -EBUSY;
+	}
+	if (!data->listening) {
+		LOG_DBG("%s: already in that state", __func__);
+		return -EALREADY;
+	}
+	LOG_DBG("listen stop");
+	return quiet(dev);
+}
+
+int nfct_wait(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_t rx_cap,
+	      k_timeout_t timeout)
+{
+	struct nfct_data *data = dev->data;
+	k_timepoint_t end = sys_timepoint_calc(timeout);
+	int ret;
+
+	if ((evt == NULL) || (rx == NULL) || (rx_cap == 0U)) {
+		LOG_DBG("%s: invalid argument", __func__);
+		return -EINVAL;
+	}
+	if (!data->open || !data->listening || data->frame_pending) {
+		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
+		return -EBUSY;
+	}
+	for (;;) {
+		pull(data);
+		ret = handle(dev, evt, rx, rx_cap);
+		if (ret != 1) {
+			return ret;
+		}
+		if (K_TIMEOUT_EQ(timeout, K_NO_WAIT)) {
+			return -EAGAIN;
+		}
+		ret = sleep_until(dev, end);
+		if (ret == -ECANCELED) {
+			return ret;
+		}
+		if (ret == -EAGAIN) {
+			pull(data);
+			ret = handle(dev, evt, rx, rx_cap);
+			return (ret == 1) ? -EAGAIN : ret;
+		}
+	}
+}
+
+/*
+ * Wait for the event @p bit of a transmission. -ETIMEDOUT when the field
+ * went or the frame delay timed out, -EIO when the event did not come by
+ * @p end, -ECANCELED as sleep_until().
+ */
+static int wait_tx(const struct device *dev, uint32_t bit, k_timepoint_t end)
+{
+	struct nfct_data *data = dev->data;
+	int ret = 0;
+
+	for (;;) {
+		pull(data);
+		if ((data->todo & bit) != 0U) {
+			data->todo &= ~bit;
+			return 0;
+		}
+		if ((data->todo & NFCT_INT_ERROR) != 0U) {
+			handle_error(dev);
+		}
+		if (((data->todo & NFCT_INT_FIELDLOST) != 0U) || data->timeout_seen) {
+			LOG_DBG("transmission given up: field lost or frame delay timeout");
+			return -ETIMEDOUT;
+		}
+		if (ret == -EAGAIN) {
+			LOG_DBG("no event 0x%x from the peripheral", bit);
+			return -EIO;
+		}
+		ret = sleep_until(dev, end);
+		if (ret == -ECANCELED) {
+			return ret;
+		}
+	}
+}
+
+/* Air time of a frame of @p bits with SoF, parity and @p crc, and the wait before it. */
+static k_timepoint_t tx_end_by(size_t bits, bool crc)
+{
+	size_t bytes = bits / 8U;
+	uint64_t fc = NFCT_FRAME_DELAY_MIN_FC + NFCT_BIT_FC;
+
+	/* SoF, 9 bits per byte with its parity bit, the bits of a partial byte, EoF. */
+	fc += (uint64_t)NFCT_BIT_FC *
+	      (1U + (9U * (bytes + (crc ? CRC_A_LEN : 0U))) + (bits % 8U) + 1U);
+	return sys_timepoint_calc(
+		K_USEC((uint32_t)((fc * 100U) / 1356U) + 1U + (NFCT_TRANSPORT_MS * 1000U)));
+}
+
+static bool send_args_ok(const uint8_t *tx, size_t tx_bits, uint32_t flags)
+{
+	const uint32_t known = NFCT_SEND_CRC | NFCT_SEND_THEN_SLEEP | NFCT_SEND_THEN_IDLE;
+	bool whole = ((tx_bits % 8U) == 0U) && (tx_bits >= 8U) && (tx_bits <= 8U * NFCT_MAX_FRAME);
+	bool part = (tx_bits >= 1U) && (tx_bits <= 7U);
+
+	return (tx != NULL) && ((flags & ~known) == 0U) && (whole || part) &&
+	       !(part && ((flags & NFCT_SEND_CRC) != 0U)) &&
+	       ((flags & (NFCT_SEND_THEN_SLEEP | NFCT_SEND_THEN_IDLE)) !=
+		(NFCT_SEND_THEN_SLEEP | NFCT_SEND_THEN_IDLE));
+}
+
+int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint32_t flags)
+{
+	struct nfct_data *data = dev->data;
+	bool crc = (flags & NFCT_SEND_CRC) != 0U;
+	uint32_t since;
+	int ret;
+
+	if (!send_args_ok(tx, tx_bits, flags)) {
+		LOG_DBG("%s: invalid argument", __func__);
+		return -EINVAL;
+	}
+	if (!data->open || !data->listening || !data->frame_pending) {
+		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
+		return -EBUSY;
+	}
+	data->frame_pending = false;
+	pull(data);
+	if ((data->todo & NFCT_INT_ERROR) != 0U) {
+		handle_error(dev);
+	}
+	if (((data->todo & NFCT_INT_FIELDLOST) != 0U) || !data->selected) {
+		LOG_DBG("send: the field went");
+		return -ETIMEDOUT;
+	}
+	since = k_cyc_to_us_floor32(k_cycle_get_32() - (uint32_t)atomic_get(&data->rx_end));
+	if (data->timeout_seen || (since > NFCT_REPLY_US)) {
+		LOG_DBG("send: %u us after the frame, too late", since);
+		arm_rx(dev);
+		return -ETIMEDOUT;
+	}
+
+	memcpy(data->buf, tx, DIV_ROUND_UP(tx_bits, 8U));
+	LOG_HEXDUMP_DBG(data->buf, DIV_ROUND_UP(tx_bits, 8U), "tx");
+	/* Parity on: none is added after a partial last byte (section 8.13.5). */
+	wr(dev, NFCT_TXD_FRAMECONFIG,
+	   NFCT_TXD_FRAMECONFIG_PARITY | NFCT_TXD_FRAMECONFIG_SOF |
+		   (crc ? NFCT_TXD_FRAMECONFIG_CRC16TX : 0U));
+	wr(dev, NFCT_TXD_AMOUNT, ((tx_bits / 8U) << NFCT_AMOUNT_DATABYTES_SHIFT) | (tx_bits % 8U));
+	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
+	wr(dev, NFCT_MAXLEN, DIV_ROUND_UP(tx_bits, 8U));
+	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
+	wr(dev, NFCT_TASKS_STARTTX, NFCT_TRIGGER);
+
+	ret = wait_tx(dev, NFCT_INT_STARTED, sys_timepoint_calc(K_MSEC(NFCT_TRANSPORT_MS)));
+	if (ret == 0) {
+		/* For the receive the TXFRAMEEND_ENABLERXDATA shortcut starts. */
+		wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
+		ret = wait_tx(dev, NFCT_INT_TXFRAMEEND, tx_end_by(tx_bits, crc));
+	}
+	if (ret == -ECANCELED) {
+		wr(dev, NFCT_TASKS_STOPTX, NFCT_TRIGGER);
+		return ret;
+	}
+	if (ret == -ETIMEDOUT) {
+		if ((data->todo & NFCT_INT_FIELDLOST) == 0U) {
+			arm_rx(dev);
+		}
+		return ret;
+	}
+	if (ret != 0) {
+		return ret;
+	}
+	data->rx_armed = true;
+	if ((flags & NFCT_SEND_THEN_SLEEP) != 0U) {
+		go(dev, NFCT_TASKS_GOSLEEP);
+	} else if ((flags & NFCT_SEND_THEN_IDLE) != 0U) {
+		go(dev, NFCT_TASKS_GOIDLE);
+	} else {
+		/* Stays selected; the receiver is armed. */
+	}
+	return 0;
+}
+
+int nfct_skip(const struct device *dev, enum nfct_next next)
+{
+	struct nfct_data *data = dev->data;
+
+	if ((next != NFCT_NEXT_KEEP) && (next != NFCT_NEXT_IDLE) && (next != NFCT_NEXT_SLEEP)) {
+		LOG_DBG("%s: invalid argument", __func__);
+		return -EINVAL;
+	}
+	if (!data->open || !data->listening || !data->frame_pending) {
+		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
+		return -EBUSY;
+	}
+	data->frame_pending = false;
+	switch (next) {
+	case NFCT_NEXT_IDLE:
+		go(dev, NFCT_TASKS_GOIDLE);
+		break;
+	case NFCT_NEXT_SLEEP:
+		go(dev, NFCT_TASKS_GOSLEEP);
+		break;
+	default:
+		arm_rx(dev);
+		break;
+	}
+	return 0;
+}
+
+void nfct_wake(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+
+	k_sem_give(&data->wake);
+}
+
+static int nfct_pm_action(const struct device *dev, enum pm_device_action action)
+{
+	struct nfct_data *data = dev->data;
+
+	switch (action) {
+	case PM_DEVICE_ACTION_SUSPEND:
+		if (data->open) {
+			LOG_DBG("suspend refused: open");
+			return -EBUSY;
+		}
+		/* Disabled is its lowest-power state; it is disabled already when not open. */
+		ints(dev, 0U);
+		wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);
+		return 0;
+	case PM_DEVICE_ACTION_RESUME:
+	case PM_DEVICE_ACTION_TURN_ON:
+		/* Nothing to restore: nfct_open() programs everything. */
+		return 0;
+	default:
+		return -ENOTSUP;
+	}
+}
+
+static int nfct_init(const struct device *dev)
+{
+	const struct nfct_config *config = dev->config;
+	struct nfct_data *data = dev->data;
+
+	k_sem_init(&data->wake, 0, 1);
+	ints(dev, 0U);
+	wr(dev, NFCT_SHORTS, 0U);
+	wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);
+	for (size_t i = 0; i < ARRAY_SIZE(events); i++) {
+		wr(dev, events[i].reg, 0U);
+	}
+	config->irq_connect();
+	return pm_device_driver_init(dev, nfct_pm_action);
+}
+
+#define NFCT_DEFINE(inst, name)                                                                    \
+	static void name##_irq_connect_##inst(void)                                                \
+	{                                                                                          \
+		IRQ_CONNECT(DT_INST_IRQN(inst), DT_INST_IRQ(inst, priority), nfct_isr,             \
+			    DEVICE_DT_INST_GET(inst), 0);                                          \
+		irq_enable(DT_INST_IRQN(inst));                                                    \
+	}                                                                                          \
+	static const struct nfct_config name##_config_##inst = {                                   \
+		.hw = {.base = DT_INST_REG_ADDR(inst), .irq = DT_INST_IRQN(inst)},                 \
+		.irq_connect = name##_irq_connect_##inst,                                          \
+	};                                                                                         \
+	static struct nfct_data name##_data_##inst;                                                \
+	PM_DEVICE_DT_INST_DEFINE(inst, nfct_pm_action);                                            \
+	DEVICE_DT_INST_DEFINE(inst, nfct_init, PM_DEVICE_DT_INST_GET(inst), &name##_data_##inst,   \
+			      &name##_config_##inst, POST_KERNEL,                                  \
+			      CONFIG_NFC_STACK_NFCT_INIT_PRIORITY, NULL);
+
+#define DT_DRV_COMPAT nordic_nrf_nfct
+DT_INST_FOREACH_STATUS_OKAY_VARGS(NFCT_DEFINE, nfct)
+#undef DT_DRV_COMPAT
+
+#define DT_DRV_COMPAT nordic_nrf_nfct_v2
+DT_INST_FOREACH_STATUS_OKAY_VARGS(NFCT_DEFINE, nfct_v2)
+#undef DT_DRV_COMPAT

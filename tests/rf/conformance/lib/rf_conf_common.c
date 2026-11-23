@@ -231,6 +231,19 @@ void rf_conf_step(enum rf_conf_step_kind kind, const uint8_t *data, size_t bits)
 	rf_conf_peer()->step(&s);
 }
 
+void rf_conf_field_on(void)
+{
+	static uint8_t buf[4];
+	struct nfcs_rf_listen_evt evt = {.rx = buf, .rx_cap = sizeof(buf), .rx_par = buf};
+
+	rf_conf_step(RF_CONF_STEP_FIELD_ON, NULL, 0U);
+	if (nfcs_rf_has(rf_conf_rf(), NFCS_RF_FEAT_FIELD_INFO)) {
+		zassert_equal(nfcs_rf_listen_wait(rf_conf_rf(), &evt, K_MSEC(100)), 0);
+		zassert_equal(evt.type, NFCS_RF_LISTEN_FIELD);
+		zassert_true(evt.field_present);
+	}
+}
+
 void rf_conf_frame(struct nfcs_rf_frame *frame, const uint8_t *tx, size_t tx_bytes, uint8_t *rx,
 		   size_t rx_cap)
 {

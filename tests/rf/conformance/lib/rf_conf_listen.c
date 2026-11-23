@@ -92,6 +92,7 @@ static int activated(void)
 
 	RF_CONF_NEED(t >= 0);
 	rf_conf_listening(t);
+	rf_conf_field_on();
 	rf_conf_step(RF_CONF_STEP_ACTIVATE, NULL, 0U);
 	expect_evt(NFCS_RF_LISTEN_ACTIVATED);
 	return t;
@@ -370,7 +371,8 @@ ZTEST(rf_conf, test_listen_field_loss_deactivates_before_field_off)
 		zassert_false(evt.field_present);
 	}
 	zassert_equal(wait_for(K_NO_WAIT), -EAGAIN);
-	/* The identity is still presented: a new activation works. */
+	/* The identity is still presented: a new field, a new activation. */
+	rf_conf_field_on();
 	rf_conf_step(RF_CONF_STEP_ACTIVATE, NULL, 0U);
 	expect_evt(NFCS_RF_LISTEN_ACTIVATED);
 }
@@ -459,6 +461,7 @@ ZTEST(rf_conf, test_listen_caller_parity)
 	zassert_equal(
 		nfcs_rf_listen_start_a(rf, rf_conf_default_id(NFCS_TECH_A), NFCS_RF_CALLER_PARITY),
 		0);
+	rf_conf_field_on();
 	rf_conf_step(RF_CONF_STEP_ACTIVATE, NULL, 0U);
 	expect_evt(NFCS_RF_LISTEN_ACTIVATED);
 
@@ -520,6 +523,7 @@ ZTEST(rf_conf, test_listen_event_during_the_wait)
 	RF_CONF_NEED(t >= 0);
 	RF_CONF_NEED_PEER(step);
 	rf_conf_listening(t);
+	rf_conf_field_on();
 	rf_conf_later(step_later_fn, NULL, 20U);
 	zassert_equal(wait_for(K_FOREVER), 0);
 	zassert_equal(evt.type, NFCS_RF_LISTEN_ACTIVATED);
@@ -681,6 +685,7 @@ ZTEST(rf_conf, test_listen_skip_go_sleep_not_on_f_or_v)
 		}
 		ran = true;
 		rf_conf_listening(t);
+		rf_conf_field_on();
 		rf_conf_step(RF_CONF_STEP_ACTIVATE, NULL, 0U);
 		expect_evt(NFCS_RF_LISTEN_ACTIVATED);
 		rf_conf_step(RF_CONF_STEP_FRAME, cmd, 24U);
@@ -851,6 +856,7 @@ ZTEST(rf_conf, test_listen_send_then_sleep_and_then_idle)
 {
 	RF_CONF_NEED(startable(NFCS_TECH_A));
 	rf_conf_listening(NFCS_TECH_A);
+	rf_conf_field_on();
 	rf_conf_step(RF_CONF_STEP_ACTIVATE, NULL, 0U);
 	expect_evt(NFCS_RF_LISTEN_ACTIVATED);
 	rf_conf_step(RF_CONF_STEP_FRAME, cmd, 24U);
@@ -902,6 +908,7 @@ ZTEST(rf_conf, test_listen_send_then_sleep_not_on_f_or_v)
 		}
 		ran = true;
 		rf_conf_listening(t);
+		rf_conf_field_on();
 		rf_conf_step(RF_CONF_STEP_ACTIVATE, NULL, 0U);
 		expect_evt(NFCS_RF_LISTEN_ACTIVATED);
 		rf_conf_step(RF_CONF_STEP_FRAME, cmd, 24U);
@@ -981,6 +988,7 @@ ZTEST(rf_conf, test_listen_caller_parity_short_frame_answer)
 	zassert_equal(
 		nfcs_rf_listen_start_a(rf, rf_conf_default_id(NFCS_TECH_A), NFCS_RF_CALLER_PARITY),
 		0);
+	rf_conf_field_on();
 	rf_conf_step(RF_CONF_STEP_ACTIVATE, NULL, 0U);
 	expect_evt(NFCS_RF_LISTEN_ACTIVATED);
 	rf_conf_peer()->step(&s);

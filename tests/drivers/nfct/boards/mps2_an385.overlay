@@ -1,0 +1,7 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+#include "../../../support/nfct_model.dtsi"

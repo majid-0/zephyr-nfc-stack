@@ -522,6 +522,7 @@ ZTEST(rf_conf, test_abort_cancels_listen_send_and_skip)
 
 	RF_CONF_NEED(t >= 0);
 	rf_conf_listening(t);
+	rf_conf_field_on();
 	rf_conf_step(RF_CONF_STEP_ACTIVATE, NULL, 0U);
 	rf_conf_step(RF_CONF_STEP_FRAME, cmd, 16U);
 	zassert_equal(nfcs_rf_listen_wait(rf, &evt, K_MSEC(100)), 0);

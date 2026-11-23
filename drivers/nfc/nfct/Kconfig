@@ -1,0 +1,47 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: Nordic nRF54LM20A/B Datasheet v1.0, section 8.13 (NFCT)
+
+config NFC_STACK_NFCT_MODEL
+	bool "Model of the NFCT peripheral, for tests"
+	depends on !SOC_FAMILY_NORDIC_NRF
+	depends on CPU_CORTEX_M
+	depends on DT_HAS_NORDIC_NRF_NFCT_ENABLED || DT_HAS_NORDIC_NRF_NFCT_V2_ENABLED
+	select CRC
+	help
+	  A model of the NFCT peripheral for boards that have none, such as
+	  the qemu boards: it stands where the register block stands, plays
+	  the reader for the tests and raises the node's interrupt line in
+	  the NVIC. The devicetree node of the test (compatible
+	  nordic,nrf-nfct-v2 or nordic,nrf-nfct) names a free interrupt line.
+	  Never on a Nordic SoC.
+
+config NFC_STACK_NFCT
+	bool "NFCT peripheral of the nRF54 series: NFC-A listen"
+	depends on DT_HAS_NORDIC_NRF_NFCT_ENABLED || DT_HAS_NORDIC_NRF_NFCT_V2_ENABLED
+	depends on SOC_FAMILY_NORDIC_NRF || NFC_STACK_NFCT_MODEL
+	depends on NFC_STACK_RF
+	select CLOCK_CONTROL if SOC_FAMILY_NORDIC_NRF
+	help
+	  Chip layer and radio of <nfc_stack/rf.h> for the NFCT peripheral:
+	  an NFC-A listener at 106 kbit/s that answers collision resolution
+	  itself. Off unless chosen. One radio per enabled node with
+	  compatible nordic,nrf-nfct-v2 (the nRF54 series) or nordic,nrf-nfct;
+	  the driver is written from the nRF54LM20 datasheet and refuses to
+	  build on a SoC whose NFCT lacks a register it uses. The build fails
+	  when Nordic's NFC platform library (NFC_PLATFORM) is enabled too:
+	  both would drive the same peripheral.
+
+if NFC_STACK_NFCT
+
+config NFC_STACK_NFCT_INIT_PRIORITY
+	int "Init priority"
+	default 80
+	help
+	  Device init priority, in the POST_KERNEL level.
+
+module = NFC_STACK_NFCT
+module-str = nfct
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_NFCT

@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* For the runtime PM scenario: suspended from init until nfct_open() takes a reference. */
+
+&nfct {
+	zephyr,pm-device-runtime-auto;
+};

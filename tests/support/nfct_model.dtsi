@@ -1,0 +1,27 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * An NFCT node for the qemu boards, served by the peripheral model
+ * (NFC_STACK_NFCT_MODEL). The model never touches the address; the
+ * interrupt line is one mps2/an385 leaves free, and the model pends it in
+ * the NVIC as the peripheral would assert it.
+ */
+
+/ {
+	nfc-test-nfct {
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		nfct: nfct@400 {
+			compatible = "nordic,nrf-nfct-v2";
+			reg = <0x400 0x1000>;
+			interrupt-parent = <&nvic>;
+			interrupts = <30 3>;
+			status = "okay";
+		};
+	};
+};

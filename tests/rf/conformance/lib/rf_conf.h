@@ -274,6 +274,12 @@ void rf_conf_answer(enum rf_conf_ans kind, const uint8_t *data, size_t bits);
 /** Queue a reader step. */
 void rf_conf_step(enum rf_conf_step_kind kind, const uint8_t *data, size_t bits);
 
+/**
+ * The reader switches its field on, as it must before it can activate a
+ * listener; with NFCS_RF_FEAT_FIELD_INFO the radio's field event is taken.
+ */
+void rf_conf_field_on(void);
+
 /** A whole-byte frame with both CRC flags and rf_conf_fwt(). */
 void rf_conf_frame(struct nfcs_rf_frame *frame, const uint8_t *tx, size_t tx_bytes, uint8_t *rx,
 		   size_t rx_cap);

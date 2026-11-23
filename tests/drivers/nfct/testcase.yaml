@@ -1,0 +1,31 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The NFCT chip layer against the peripheral model.
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  # No device PM.
+  nfc_stack.drivers.nfct: {}
+  # Device PM: suspend refused while open, allowed when closed.
+  nfc_stack.drivers.nfct.pm_device:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+  # Runtime PM with zephyr,pm-device-runtime-auto: suspended until opened.
+  nfc_stack.drivers.nfct.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # Build only: an NFCT node in the devicetree and the chip layer switched off.
+  nfc_stack.drivers.nfct.off:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_NFCT=n
