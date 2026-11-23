@@ -1,0 +1,278 @@
+<!--
+Copyright (c) 2026 zephyr-nfc-stack contributors
+SPDX-License-Identifier: Apache-2.0
+Sources: none
+-->
+
+# Adding an NFC chip
+
+This guide is for adding a new NFC chip. It describes the code as it is now
+and says where something is missing. Skeleton files for a new chip will come
+later.
+
+## 1. Choosing the path
+
+- **A register-level front end** (ST25R3916, the nRF54 NFCT peripheral) only
+  moves frames. The host runs the protocol. You write a chip layer under
+  `drivers/nfc/<chip>/` and a radio provider behind `include/nfc_stack/rf.h`.
+- **An NCI controller** (PN7160) runs the protocol itself. You write a thin
+  chip part under the shared NCI 2.0 core (`subsys/nfc_stack/nci/`): the
+  transport, the reset pins and the chip's own start-up steps.
+
+| | Front end | NCI controller |
+|---|---|---|
+| You write | Chip layer, devicetree binding, Kconfig, radio provider (`struct nfcs_rf_api`, `struct nfcs_rf_caps`), emulated chip or peripheral model, conformance target | Chip part: `struct nfcs_nci_chip_api`, `struct nfcs_nci_chip_desc`, transport, reset, vendor init, emulated personality, binding, Kconfig |
+| You get | The `rf.h` dispatch layer and its checks, the conformance library `tests/rf/conformance/lib`, card emulation (`ce.h`) if the radio listens on NFC-A with `NFCS_RF_FEAT_LISTEN_AUTO_SDD` | The NCI core (`nci.h`): reset and init, segmentation, credits, abort. The NCI backend (`nci_backend.h`): NFC-A poll, Type 2 on the Frame RF Interface, ISO-DEP on the ISO-DEP RF Interface, the activation data. Then the tag layers, NDEF and `rw.h` on top |
+| Registered as | `nfcs_rf_dt_<N>` (`NFCS_RF_DT_NAME()`) | `nfcs_backend_dt_<N>` (`NFCS_BACKEND_DT_NAME()`) in `subsys/nfc_stack/backend/nci_dt.c` |
+
+`NFCS_STACK_DT_DEFINE(name, node)` names no chip and works on every radio
+here: `tests/build/three_radios` builds and `tests/integration/three_radios`
+runs one stack on an ST25R3916B, a PN7160 and an NFCT in one image.
+
+### What is not there yet
+
+- **Poll on a new front end gets no reader stack.** The host-run backend
+  (`subsys/nfc_stack/backend/digital/`) calls the ST25R3916 chip layer
+  directly (`st25r3916_take()`, `st25r3916_nfca_setup()`) and is defined
+  only for `st,st25r3916` and `st,st25r3916b` nodes. It will move onto
+  `rf.h` later. Until then a new poll front end gets `rf.h` and the
+  conformance suite, but no `rw.h`, tag layers or NDEF above it.
+- **NFC-A at 106 kbit/s only.** No NFC-B, NFC-F, NFC-V or other bit rate.
+- **Roles of the existing radios:**
+
+| Radio | Interface | Role | Tier |
+|---|---|---|---|
+| ST25R3916, ST25R3916B (`rf_st25r3916.c`) | `rf.h` | Poll NFC-A | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_COLLISION_POS` |
+| ST25R3916, ST25R3916B (digital backend) | backend | Poll NFC-A: Type 2, ISO-DEP | - |
+| NFCT (`rf_nfct.c`) | `rf.h` | Listen NFC-A | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_LISTEN_AUTO_SDD`, `NFCS_RF_FEAT_FIELD_INFO`, `NFCS_RF_FEAT_LISTEN_AUTO_SLEEP` |
+| PN7160 (NCI backend) | backend | Poll NFC-A: Type 2, ISO-DEP | - |
+
+- Only the test fake (`rf_fake.c`) has a session handle.
+
+## 2. What a chip offers: tiers and features
+
+A chip advertises what it can do, as tiers and features, and nothing more:
+
+- **A frame-level radio** states, per role and technology, the tiers it
+  carries (`tiers[role][tech]` of `struct nfcs_rf_caps`) and its features:
+  which technologies it polls or listens on, and, where the chip can,
+  raw frames with the parity given by the caller
+  (`NFCS_RF_FEAT_POLL_CALLER_PARITY`, `NFCS_RF_FEAT_LISTEN_CALLER_PARITY`).
+- **A controller** offers its standard interfaces (for NCI, the Frame and
+  ISO-DEP RF Interfaces), and any vendor RF interface it has as one more
+  tier.
+
+Card families and their ciphers live in the application, never in the
+stack or in a chip part. The application tells families apart from the
+activation data (`nfcs_target_nfca()`, `nfcs_target_iso_dep()`) and speaks
+to them through the tier the chip offers. A port never adds a card-family
+API, a family's name or a cipher.
+
+Being added, and not on main yet: a raw tier for the NFCT (listen) and for
+the ST25R3916 (poll), and a vendor-interface tier for the PN7160.
+
+## 3. Front-end path
+
+1. **Chip layer.** Create `drivers/nfc/<chip>/` with a `Kconfig` that
+   defines `NFC_STACK_<CHIP>`, a `CMakeLists.txt`, and the driver. Hook them
+   into `drivers/nfc/Kconfig` (`rsource`) and `drivers/nfc/CMakeLists.txt`
+   (`add_subdirectory_ifdef`). Use the `DT_INST_…` macros and Zephyr
+   device PM. The provider's view of the chip goes in
+   `include/nfc_stack/drivers/<chip>.h` (as `st25r3916.h` and `nfct.h`).
+   The chip layer includes nothing of the stack above it.
+2. **Binding.** `dts/bindings/nfc/<vendor>,<chip>.yaml`, citing the
+   datasheet sections of its properties (`st,st25r3916-common.yaml`). The
+   NFCT uses Zephyr's own `nordic,nrf-nfct` bindings.
+3. **Register access.** For a chip on SPI or I2C, a bus file
+   (`st25r3916_bus.c`). For an on-chip peripheral, a small interface,
+   `drivers/nfc/nfct/nfct_hw.h` (`nfct_hw_read()`, `nfct_hw_write()`, three
+   clock calls), with `nfct_hw_soc.c` for the SoC and `nfct_model.c` for
+   tests (`CONFIG_NFC_STACK_NFCT_MODEL`).
+4. **Provider.** Write `subsys/nfc_stack/rf/rf_<chip>.c`. It includes
+   `rf_provider.h` and fills two constant tables. Build it from
+   `subsys/nfc_stack/CMakeLists.txt` under its own symbol: a hidden
+   `NFC_STACK_RF_<CHIP>` in `subsys/nfc_stack/rf/Kconfig` (the ST25R3916
+   pattern) or the driver's own symbol (the NFCT pattern).
+   - `struct nfcs_rf_caps`: `tiers[role][tech]` (`NFCS_TIER_RF`,
+     `NFCS_TIER_FRAME`, `NFCS_TIER_ISO_DEP`), `features` (a mask of
+     `BIT(enum nfcs_rf_feature)`), `max_frame[tech]`, `nfcid1_max`,
+     `reply_us[tech]`, `transport_ms`, `fwt_fc_max`,
+     `bitrates[role][tech]`. Anything you do not set stays 0, which means
+     "cannot".
+   - `struct nfcs_rf_api`: `abort` is required. Every other operation may be
+     NULL, but a NULL operation must match a zero capability, and a
+     non-NULL one a non-zero capability:
+
+| Operations | Non-NULL if and only if |
+|---|---|
+| `claim`, `release`, `set_mode`, `reset`, `chip_reset` | `NFCS_RF_FEAT_DIRECT_CLAIM` |
+| `field`, `transceive` | a poll tier is non-zero (`field` is NULL on a session handle) |
+| `lpcd_wait` | `NFCS_RF_FEAT_LPCD` |
+| `listen_start_a`, `_b`, `_f`, `_v` | the listen tier of that technology is non-zero |
+| `listen_wait`, `listen_send`, `listen_skip`, `listen_stop` | any listen tier is non-zero |
+
+   `nfcs_rf_provider_check()` checks this rule; the conformance suite runs
+   it. The top comment of `rf_provider.h` splits the other checks between
+   the dispatch layer (`rf.c`) and the provider, which also wakes on abort
+   (`nfcs_rf_abort_pending()`) and states the bound of each call that
+   cannot be cut short. `field(true)` should do initial RF collision
+   avoidance; the ST25R3916 provider does not yet. The provider may include
+   its own chip's header, `<nfc_stack/drivers/<chip>.h>`, and no other.
+5. **Register the radio.** For each enabled node, define
+   `const struct nfcs_rf NFCS_RF_DT_NAME(node_id)` with `.api`, `.caps`,
+   `.config`, `.data`, `.state` (a `struct nfcs_rf_state`), `.session =
+   false` and `.radio = NULL`. Use `DT_FOREACH_STATUS_OKAY(<compat>, …)`, as
+   the end of `rf_st25r3916.c` and `rf_nfct.c` does. Then add your
+   `DT_FOREACH_STATUS_OKAY(<compat>, NFCS_RF_DT_EXTERN)` lines to
+   `include/nfc_stack/rf.h`, under your Kconfig symbol. After that,
+   `NFCS_RF_DT_GET(node)` works, and `NFCS_STACK_DT_DEFINE()` uses the
+   radio (weakly referenced as `nfcs_rf_dt_<N>`) when no backend is
+   registered for the node, so a stack on it emulates a card (`ce.h`).
+   `subsys/nfc_stack/core/listen.c` needs `NFCS_RF_FEAT_LISTEN_AUTO_SDD`
+   and an NFC-A listen tier, by kind of profile: `NFCS_TIER_RF` for a
+   Type 2 image (`NFCS_CE_T2T`), `NFCS_TIER_RF` or `NFCS_TIER_FRAME` for a
+   frame handler (`NFCS_CE_FRAME`, whose short frames need `NFCS_TIER_RF`)
+   and for a Type 4 tag (`NFCS_CE_T4T`, built with
+   `CONFIG_NFC_STACK_CE_T4T`).
+6. **Emulated chip or model.** The suites run in QEMU on `mps2/an385`. The
+   ST25R3916 emulator (`st25r3916_emul.c`) sits on Zephyr's emulated SPI
+   and GPIO controllers (`tests/support/emul_buses.dtsi`); the NFCT model
+   behind `nfct_hw.h`. Write yours from the datasheet, not from your
+   driver; it counts host misuse as violations that a passing call would
+   hide. NFC-A cards are in `tests/support/nfca_card*`.
+7. **Conformance.** Add `tests/rf/<chip>/`:
+   - `CMakeLists.txt` including `tests/rf/conformance/lib/rf_conf.cmake`
+     (the 120 cases of suite `rf_conf`);
+   - a `const struct rf_conf_target rf_conf_target` (`.rf =
+     NFCS_RF_DT_GET(node)`, `.peer`, `.flags` and the others in
+     `rf_conf.h`) and a `struct rf_conf_peer` with the far-end hooks your
+     emulator can give, NULL for the rest;
+   - `prj.conf`, `boards/mps2_an385.overlay`, `boards/mps2_an385.conf`
+     (`CONFIG_QEMU_ICOUNT_SHIFT=0`), `testcase.yaml` with `timeout: 600`.
+
+   A case skips what the capabilities exclude (`RF_CONF_NEED`) or a NULL
+   hook cannot script (`RF_CONF_NEED_PEER`); each skip must be something
+   the chip cannot do. Examples: `tests/rf/st25r3916/src/target.c`,
+   `tests/rf/nfct/src/nfct_target.c`.
+8. **Green suites.** `tests/drivers/<chip>` (the chip layer, without device
+   PM, with it, and with runtime PM), `tests/rf/<chip>`,
+   `tests/rf/conformance` (the fake, unchanged), and the whole of
+   `scripts/verify.sh`.
+
+## 4. NCI path
+
+1. **Chip interface.** In `drivers/nfc/<chip>/<chip>.c`, fill a
+   `struct nfcs_nci_chip_api` (`subsys/nfc_stack/nci/nci.h`):
+   - `ready`, `pending`, `write`, `read` and `hard_reset` are called without
+     a NULL check (`ready` from `nfcs_nci_instance_init()`);
+   - `vendor_init` and `ntf_hook` are optional (NULL: none).
+
+   The device's config struct starts with a `struct nfcs_nci_config`
+   (`.desc`), and its data struct with a `struct nfcs_nci_data`. Device
+   init calls `nfcs_nci_instance_init()` first. The IRQ handler calls
+   `nfcs_nci_rx_signal()`. PM suspend calls `nfcs_nci_power_lost()`.
+2. **Chip description.** Fill a `const struct nfcs_nci_chip_desc`:
+   `boot_time_us`, `rsp_timeout_ms`, `config_rsp_timeout_ms`,
+   `credit_timeout_ms`, `write_retries`, `write_retry_delay_ms`,
+   `config_nonvolatile`, and for the backend `poll_devices_max`,
+   `nak_presence_ok` and `discovery_period_ms`. NCI 2.0 gives no response
+   or credit time. Cite your chip's document for each value, or mark it as
+   chosen; `pn7160_desc` in `drivers/nfc/pn7160/pn7160.c` is the example.
+3. **Transports.** One file per bus, each moving exactly one whole packet
+   per call (`pn7160_bus.h`, `pn7160_bus_i2c.c`, `pn7160_bus_spi.c`). Built
+   per bus with `$(dt_compat_on_bus,…)` in Kconfig. `write` returns
+   `-EAGAIN` for a packet the chip refuses; the core then retries.
+4. **Reset and vendor init.** `hard_reset` drives the reset or enable pin
+   (VEN on the PN7160), busy-waiting at most for the reset pulse; the core
+   then waits `boot_time_us`. `vendor_init` runs after `CORE_INIT_RSP` and
+   returns `NFCS_NCI_VENDOR_INIT_AGAIN` on pass 0 when it wrote
+   configuration that needs another reset (`pn7160_vendor.c`).
+5. **Register the backend.** Add one `DT_FOREACH_STATUS_OKAY(<compat>,
+   NCI_DT_DEFINE)` line to `subsys/nfc_stack/backend/nci_dt.c`. That file
+   is the only place that names NCI chips, by compatible; it includes no
+   chip header. `drivers/nfc/<chip>/Kconfig` selects `NFC_STACK_NCI`. A
+   stack on the node is then `NFCS_STACK_DT_DEFINE(name, node)`, as for
+   the PN7160 in `tests/integration/three_radios`.
+6. **Emulated personality.** `pn7160_emul.c` puts the chip's buses, pins
+   and own commands in front of the generic emulated controller
+   (`nci_emul.h`, `nci_emul_rf.h`). Write yours from the user manual.
+7. **Suites to pass.**
+   - Core suite: `tests/drivers/pn7160` builds the shared cases of
+     `tests/nci/src` and fills `nci_targets[NCI_TARGET_COUNT]` (2, one per
+     transport) in `src/fixture.c`. `tests/nci` stays green.
+   - Backend suite: the cases of `tests/nci_backend` (`src/test_conformance.c`)
+     see the backend only through a `struct conf_desc` (`src/conformance.h`);
+     a new chip needs its own application whose `fixture.c` fills one.
+   - End-to-end NDEF: `tests/integration/pn7160_ndef`, also PN7160-only;
+     a new chip needs its own of the same shape.
+
+## 5. Common to both paths
+
+- **Activation data.** A backend fills `nfca` and `iso_dep` of its target
+  with `NFCS_BE_EVT_ACTIVATED` (`backend.h`); the application reads them
+  through `nfcs_target_nfca()` and `nfcs_target_iso_dep()` (`stack.h`).
+  Both backends do so; a chip part under either gets it unchanged.
+- **Two Zephyr versions.** The module builds on Zephyr 4.5 and on Zephyr
+  4.4 as shipped in nRF Connect SDK v3.4. Write against the 4.5 names.
+  Where 4.4 has the same thing under an older name, add a rename to
+  `include/nfc_stack/compat.h`, keyed on the symbol, never on a version
+  number, and include `<nfc_stack/compat.h>` after the Zephyr header that
+  defines it (`st25r3916.c`, `pn7160.c`). `CONTRIBUTING.md` has the rule.
+
+## 6. Rules for every port
+
+- Write from the data sheet, the user manual and the NFC Forum and ISO/IEC
+  specifications only. Never open another implementation of these chips or
+  of NFC, and never write one from memory (`CONTRIBUTING.md`, rules 1 and 2;
+  `PROVENANCE.md`).
+- Every constant from a chip or a standard cites its document and section
+  next to it, for example `/* UM11495 Rev 1.8, Table 98 */`. A value no
+  document gives is marked as chosen or as tuned on the bench.
+- Every source, build and devicetree file starts with the copyright, SPDX
+  and `Sources:` lines (`scripts/check_headers.sh`).
+- `scripts/check_gates.sh` checks the layers. A chip layer includes no
+  other chip's header and nothing of the stack. Nothing under
+  `subsys/nfc_stack/` includes a chip header, with exact exemptions: a
+  provider `rf/rf_<chip>.c` its own chip's header only, and the digital
+  backend's files that include the ST25R3916 header today, listed one by
+  one until that backend moves onto `rf.h`. `subsys/nfc_stack/nci/` names
+  no chip. It also checks heap calls, citations of working documents and a
+  `=n` scenario per Kconfig option.
+- Similarity with known implementations and attribution lines are also
+  checked on every change, by rules of the project run outside this
+  repository.
+
+## 7. Bench
+
+A first hardware run should log the device ready and its identity read;
+claim, mode and field (or listen start) returning 0; for a reader, an
+activation with the NFCID1; for a listener, activation, the reader's frames
+and timely answers; and a release that leaves the field off. A reader needs
+a card (a real Type 2 tag, or an nRF54 NFCT peripheral emulating one); an
+emulating radio needs a reader (the ST25R3916 or the PN7160).
+`tests/hw/st25r3916_check` and `tests/hw/nfct_check` are the check
+applications; each README says how to run it. The ST25R3916B has run
+against real Type 2 tags and against cards emulated by the DK's own NFCT
+peripheral. The stack's NFCT radio and the PN7160 part have not run on
+hardware yet, and there is no check application for the PN7160.
+
+## 8. Checklist
+
+- [ ] `drivers/nfc/<chip>/` (driver, `NFC_STACK_<CHIP>`, CMake) hooked into
+      `drivers/nfc/`; `dts/bindings/nfc/<vendor>,<chip>.yaml`
+- [ ] Device PM; emulated chip or model, with violation counting
+- [ ] Capabilities stated as tiers and features; no card-family API
+- [ ] Front end: `subsys/nfc_stack/rf/rf_<chip>.c` with `struct nfcs_rf_caps`
+      and `struct nfcs_rf_api`; `nfcs_rf_provider_check()` returns 0
+- [ ] Front end: `NFCS_RF_DT_NAME()` defined per node; `NFCS_RF_DT_EXTERN`
+      lines in `rf.h`; built from `subsys/nfc_stack/CMakeLists.txt`
+- [ ] Front end: `tests/rf/<chip>/` with `rf_conf_target`; skips justified
+- [ ] NCI: `struct nfcs_nci_chip_api`, `struct nfcs_nci_chip_desc`,
+      transports, `hard_reset`, `vendor_init`; line in `nci_dt.c`
+- [ ] NCI: core suite on the chip part, backend conformance, end-to-end NDEF
+- [ ] `NFCS_STACK_DT_DEFINE()` on the new node builds and runs
+- [ ] `tests/drivers/<chip>/` without PM, with PM, with runtime PM, and a
+      build with the option off (or a reasoned exemption)
+- [ ] Builds on Zephyr 4.5 and 4.4; renames only in `compat.h`
+- [ ] Constants cited, file headers, `verify.sh` green
+- [ ] `README.md` and `PROVENANCE.md` updated; a first bench run, its log kept

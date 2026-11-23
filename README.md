@@ -1139,6 +1139,8 @@ west twister -T /path/to/zephyr-nfc-stack/tests/nci \
   -T /path/to/zephyr-nfc-stack/tests/integration/pn7160_ndef -p mps2/an385
 ```
 
+To add a new NFC chip, see [doc/porting.md](doc/porting.md).
+
 ## Known limits
 
 The emulated ST25R3916 holds its lock while it calls a listener's
