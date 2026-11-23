@@ -342,6 +342,11 @@ extern "C" {
  * next READ or WRITE. Before an NDEF call, select sector 0 again ("Sectors,
  * on a Type 2 tag" above).
  *
+ * A target on a controller's vendor interface (@ref NFCS_PROTO_VENDOR):
+ * the command and the answer are the interface's raw exchange as the chip's
+ * driver header states it; nfcs_rw_vendor() says how a request left
+ * unanswered blocks the target until it is released.
+ *
  * Thread only: the pump thread, never an interrupt. Blocks for one exchange
  * of the backend, within the bound its header states (digital backend:
  * digital_backend.h, exchange(), Bound); on a Type 2 tag one call can hold
@@ -359,7 +364,9 @@ extern "C" {
  * @retval -EBADMSG    The answer was damaged on air.
  * @retval -EPROTO     The answer breaks the protocol, or, on an ISO-DEP
  *                     target, an earlier exchange failed and the target has
- *                     not been released since (struct nfcs_xfer).
+ *                     not been released since (struct nfcs_xfer); on a
+ *                     vendor interface, an earlier request is still
+ *                     unanswered (nfcs_rw_vendor()).
  * @retval -EMSGSIZE   The command is longer than the target's @c max_xfer,
  *                     or the answer does not fit @c rx_cap.
  * @retval -EBUSY      Another thread is inside the stack.
@@ -751,6 +758,72 @@ int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *bu
  * @retval -EIO        The chip did not behave. The tag may have been changed.
  */
 int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len);
+
+/**
+ * @brief Run one vendor primitive on the active target.
+ *
+ * For a target activated on a controller's vendor interface
+ * (@ref NFCS_PROTO_VENDOR): a request that interface defines besides its
+ * raw exchange, which the controller carries out itself. The chip's driver
+ * header (include/nfc_stack/drivers/) lists the primitives by number, with
+ * the bytes each takes at @p in, what it gives back at @p out, and what its
+ * refusal is. The stack passes the bytes through; it neither reads nor keeps
+ * them.
+ *
+ * The raw exchange of the same interface is nfcs_rw_exchange(): one command
+ * and its answer, wrapped and unwrapped by the chip part as its driver
+ * header states; @ref NFCS_XFER_NO_RX is @c -EINVAL there, since the
+ * interface answers every request.
+ *
+ * One request at a time. A vendor interface answers each request before it
+ * takes the next. When an exchange or a primitive got no answer within its
+ * timeout (@c -ETIMEDOUT reported by the stack, not by the chip), the
+ * answer is still owed: every later exchange and primitive on the target
+ * returns @c -EPROTO and sends nothing, until the target is released.
+ *
+ * Checks, in this order: the arguments (@c -EINVAL), an active target
+ * (@c -ENOTCONN), a target on a vendor interface of a backend that has one
+ * (@c -ENOTSUP), then the primitive and its bytes in the chip part
+ * (@c -ENOTSUP for a number it does not know, @c -EINVAL for bytes its
+ * header does not allow). Only then is anything sent.
+ *
+ * Thread only: the pump thread. Blocks for one request and its answer: the
+ * backend's bound for a data message, then @p timeout.
+ *
+ * @param stack   The stack.
+ * @param op      Number of the primitive, from the chip's driver header.
+ * @param in      Its bytes; may be NULL when @p in_len is 0.
+ * @param in_len  Number of bytes at @p in.
+ * @param out     Where its answer bytes go; may be NULL when @p out_cap is 0.
+ * @param out_cap Bytes available at @p out.
+ * @param out_len Out: bytes written at @p out, on success only.
+ * @param timeout How long to wait for the answer. K_NO_WAIT and K_FOREVER
+ *                are not accepted.
+ *
+ * @retval 0           The controller carried the primitive out.
+ * @retval -EINVAL     @p stack or @p out_len is NULL, @p in is NULL with a
+ *                     length, @p out is NULL with a capacity, @p timeout is
+ *                     K_NO_WAIT or K_FOREVER, or the chip part does not allow
+ *                     the bytes. Nothing was sent.
+ * @retval -ENOTCONN   There is no active target, or the backend lost it.
+ * @retval -ENOTSUP    The target is not on a vendor interface, the backend
+ *                     has no vendor interface, or the chip part does not know
+ *                     @p op. Nothing was sent.
+ * @retval -EACCES     The controller refused the primitive (its driver header
+ *                     says when).
+ * @retval -ETIMEDOUT  No answer in time; see "One request at a time".
+ * @retval -EBADMSG    The controller reported an answer damaged on air.
+ * @retval -EPROTO     The controller reported a protocol error, or an
+ *                     earlier request is still unanswered.
+ * @retval -EMSGSIZE   The request is too long for one data message, or the
+ *                     answer does not fit @p out_cap.
+ * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -ECANCELED  nfcs_stop() was called.
+ * @retval -EIO        The chip did not behave: an answer its driver header
+ *                     does not define.
+ */
+int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t in_len, void *out,
+		   size_t out_cap, size_t *out_len, k_timeout_t timeout);
 
 /**
  * @brief Check whether the active target is still there.

@@ -22,10 +22,23 @@
  *
  * Scope: poll, NFC-A, 106 kbit/s. A Type 2 tag (PROTOCOL_T2T) on the Frame
  * RF Interface, an ISO-DEP card (PROTOCOL_ISO_DEP) on the ISO-DEP RF
- * Interface. No listen side, no other protocol: a target of any other
- * protocol is deactivated and not reported. Not done here: the Type 2 error
- * recovery of Digital Protocol 2.3 section 12.6 (a damaged, refused or
- * missing answer is returned as it is, the command is not sent again).
+ * Interface, and a target on a vendor RF interface that the chip part
+ * declares (struct nfcs_nci_vendor_intf of nci.h: a proprietary RF Protocol
+ * mapped to a proprietary RF Interface, NCI 2.0 Tables 133, 134). No listen
+ * side, no other protocol: a target of any other protocol is deactivated
+ * and not reported. Not done here: the Type 2 error recovery of Digital
+ * Protocol 2.3 section 12.6 (a damaged, refused or missing answer is
+ * returned as it is, the command is not sent again).
+ *
+ * Vendor RF interfaces. The backend knows of them only what the chip part's
+ * description gives: the protocol and interface values, and the functions
+ * that build and read their data messages. It reports such a target with
+ * NFCS_PROTO_VENDOR and the two values (stack.h), sends each raw exchange
+ * and each vendor primitive as one data message and takes one data message
+ * as its answer. One request at a time: after a request got no answer at
+ * all within its timeout (no data message and no CORE_INTERFACE_ERROR_NTF),
+ * the answer is owed, and every exchange and primitive
+ * returns -EPROTO and sends nothing until the target is released.
  *
  * Run context. No thread of its own: everything runs inside the ops, in
  * the caller's thread (the core guarantees one at a time). Only abort()
@@ -152,6 +165,13 @@ extern "C" {
 /** Longest NFCID1, in bytes. NCI 2.0 Table 68. */
 #define NFCS_NCI_BACKEND_NFCID1_MAX 10U
 
+/**
+ * Longest data message the backend builds for a vendor RF interface, in
+ * bytes. CHOSEN: one data packet, whose payload length is one octet (NCI 2.0
+ * section 3.4.3).
+ */
+#define NFCS_NCI_BACKEND_VENDOR_MSG_MAX 255U
+
 /** Backend states; see the table in the file comment. */
 enum nfcs_nci_backend_state {
 	NFCS_NCI_BE_IDLE,
@@ -214,6 +234,15 @@ struct nfcs_nci_backend_data {
 	 * since the target was activated (xfer.h).
 	 */
 	bool isodep_broken;
+	/** Entries of the description's vendor_intfs that were mapped: BIT(index). */
+	uint8_t vnd_mapped;
+	/** The vendor interface the active target is on; NULL for none. */
+	const struct nfcs_nci_vendor_intf *vnd;
+	/**
+	 * Vendor interface: a request got no answer in time, which is still
+	 * owed; nothing more is sent until the target is released.
+	 */
+	bool vnd_owed;
 	/**
 	 * Entries of @c cands from the last RF_DISCOVER_NTF series; emptied
 	 * whenever the backend enters DISCOVERY, where a new series starts.
@@ -237,6 +266,8 @@ struct nfcs_nci_backend_data {
 	uint8_t rx[NFCS_NCI_BACKEND_RX_MAX];
 	/** Every response read from the controller. */
 	uint8_t rsp[NFCS_NCI_CTRL_PAYLOAD_MAX];
+	/** The data message of a vendor request, as the chip part builds it. */
+	uint8_t vtx[NFCS_NCI_BACKEND_VENDOR_MSG_MAX];
 };
 
 /** The operations; every instance points at them. */
@@ -284,10 +315,12 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   IDLE only. pm_device_runtime_get(), nfcs_nci_init() with Reset Type
  *   0x01 (configuration reset); RF_DISCOVER_MAP_CMD with PROTOCOL_T2T to the
  *   Frame RF Interface and, when CORE_INIT_RSP lists the ISO-DEP RF
- *   Interface, PROTOCOL_ISO_DEP to it, both in Poll Mode (NCI 2.0 section
- *   6.2, Tables 48, 49); RF_DISCOVER_CMD with NFC_A_PASSIVE_POLL_MODE in
- *   every period (Table 66). -> DISCOVERY. Bound: that of nfcs_nci_init()
- *   and two waits of rsp.
+ *   Interface, PROTOCOL_ISO_DEP to it, then each vendor RF interface of the
+ *   description (at most NFCS_NCI_VENDOR_INTF_MAX, both values in 0x80 to
+ *   0xFE) whose interface CORE_INIT_RSP lists, its protocol to it, all in
+ *   Poll Mode only (NCI 2.0 section 6.2, Tables 48, 49); RF_DISCOVER_CMD
+ *   with NFC_A_PASSIVE_POLL_MODE in every period (Table 66). -> DISCOVERY.
+ *   Bound: that of nfcs_nci_init() and two waits of rsp.
  *   0          started.
  *   -EINVAL    @p cfg is NULL.
  *   -ENOTSUP   cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A).
@@ -317,12 +350,16 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   - SLEPT: the candidates of the last series not yet selected or put to
  *     sleep are reported again (DISCOVERED, -> CANDIDATES); none: Restart,
  *     then as DISCOVERY.
- *   ACTIVATED fills target: tech NFCS_TECH_A, protocol NFCS_PROTO_T2T or
- *   NFCS_PROTO_ISO_DEP, id the NFCID1 of Table 68, nfcid10 first; max_xfer
- *   for T2T the Max Data Packet Payload Size of the activation (octet 4,
- *   Table 78: one command, one data packet), for ISO-DEP
- *   NFCS_NCI_BACKEND_APDU_MAX. An RF_INTF_ACTIVATED_NTF too short for its
- *   own length fields is -EIO.
+ *   A vendor protocol counts as T2T does above once it is mapped, and is
+ *   reported when activated on its vendor interface.
+ *   ACTIVATED fills target: tech NFCS_TECH_A, protocol NFCS_PROTO_T2T,
+ *   NFCS_PROTO_ISO_DEP or NFCS_PROTO_VENDOR (with evt->vendor the two
+ *   values; max_xfer the Max Data Packet Payload Size less the interface's
+ *   xchg_overhead, and not reported when that leaves nothing), id the
+ *   NFCID1 of Table 68, nfcid10 first; max_xfer for T2T the Max Data
+ *   Packet Payload Size of the activation (octet 4, Table 78: one command,
+ *   one data packet), for ISO-DEP NFCS_NCI_BACKEND_APDU_MAX. An
+ *   RF_INTF_ACTIVATED_NTF too short for its own length fields is -EIO.
  *   Bound: @p timeout, plus the commands of a Restart or a deactivation
  *   (two waits of rsp each) for each target that is not reported.
  *   0          @p evt holds the event.
@@ -334,7 +371,8 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  * select(be, index)
  *   CANDIDATES only, @p index below the count reported. RF_DISCOVER_SELECT_CMD
  *   with the candidate's RF Discovery ID, its protocol and its interface
- *   (Frame for T2T, ISO-DEP for ISO-DEP; NCI 2.0 section 7.2, Table 77).
+ *   (Frame for T2T, ISO-DEP for ISO-DEP, its vendor interface for a vendor
+ *   protocol; NCI 2.0 section 7.2, Table 77).
  *   -> SELECTING; the ACTIVATED event comes from wait_event(). Bound: one
  *   wait of rsp.
  *   0, -EINVAL (@p index), -EBUSY (state), -ECANCELED, -EIO (a Status other
@@ -367,6 +405,12 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *     time extension itself (section 8.3.2.4), so when it runs out the call
  *     returns -ETIMEDOUT and the session is failed; the answer that comes
  *     later is dropped, and release ends what the controller still does.
+ *   - A vendor RF interface: NFCS_XFER_NO_RX is -EINVAL; while an answer
+ *     is owed (file comment) -EPROTO, nothing sent. The command goes
+ *     through the chip part's xchg_wrap() (-EMSGSIZE when it does not fit
+ *     NFCS_NCI_BACKEND_VENDOR_MSG_MAX), the answering data message through
+ *     its xchg_unwrap(), whose code is returned. No data message within
+ *     xfer->timeout: -ETIMEDOUT, and the answer is owed.
  *   Bound: nfcs_nci_data_send() of the command, then xfer->timeout.
  *   0          the answer is in @p xfer.
  *   -EINVAL    @p xfer is NULL, or NO_RX on ISO-DEP.
@@ -387,7 +431,8 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  * deactivate(be, mode)
  *   ACTIVE: with NFCS_RELEASE_DROP, RF_DEACTIVATE_CMD (Discovery) (NCI 2.0
  *   section 5.2.5, Table 80) -> DISCOVERY. With NFCS_RELEASE_SLEEP, on the
- *   Frame RF Interface first SLP_REQ (50h 00h, Digital 2.3 section 6.9,
+ *   Frame RF Interface (not on a vendor one, where a raw frame is not a
+ *   request) first SLP_REQ (50h 00h, Digital 2.3 section 6.9,
  *   Table 21) as a data message with no answer: the host sends the
  *   deactivation commands of the Frame RF Interface itself (NCI 2.0 section
  *   8.2.3.3); then RF_DEACTIVATE_CMD (Sleep Mode), on the ISO-DEP RF
@@ -411,6 +456,17 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   than STATUS_OK in the response is -EIO. An RF_DEACTIVATE_NTF meanwhile
  *   is -ENOTCONN. ACTIVE T2T target: -EAGAIN, nothing sent. Not ACTIVE:
  *   -ENOTCONN. -ECANCELED when cancelled.
+ *
+ * vendor(be, op, in, in_len, out, out_cap, out_len, timeout)
+ *   ACTIVE only (-ENOTCONN otherwise, as exchange()); a target not on a
+ *   vendor RF interface -ENOTSUP. The request is built by the chip part's
+ *   op_wrap() (its -ENOTSUP, -EINVAL, -EMSGSIZE returned, nothing sent);
+ *   then, while an answer is owed, -EPROTO, nothing sent; otherwise it is
+ *   sent as one data message, and the
+ *   answering data message read by its op_unwrap(), whose code is returned
+ *   (-EACCES: refused). No data message within @p timeout: -ETIMEDOUT, the
+ *   answer is owed. A deactivation meanwhile -ENOTCONN; interface errors
+ *   as for exchange(). Bound: as exchange().
  *
  * abort(be)
  *   nfcs_nci_abort(). Any context, interrupts included. Does not block.

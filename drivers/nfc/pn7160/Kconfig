@@ -1,6 +1,6 @@
 # Copyright (c) 2026 zephyr-nfc-stack contributors
 # SPDX-License-Identifier: Apache-2.0
-# Sources: NXP UM11495 Rev 1.8 sections 4.2, 4.3, 11 (preamble), Table 98
+# Sources: NXP UM11495 Rev 1.8 sections 4.2, 4.3, 5.4.4, 7.1.3, 11 (preamble), Table 98
 
 config NFC_STACK_PN7160
 	bool "PN7160 and PN7161 chip part"
@@ -64,6 +64,18 @@ config NFC_STACK_PN7160_POLL_CFG_LOG
 	  warning for a tag detector that is on or a poll profile that is not
 	  the NFC Forum one. Nothing is written. For a bench run; a chip that
 	  does not answer the read is logged and initialisation goes on.
+
+config NFC_STACK_PN7160_TAGCMD
+	bool "TAG-CMD RF Interface as a vendor RF interface"
+	depends on NFC_STACK_NCI_BACKEND
+	help
+	  Declare the chip's proprietary TAG-CMD RF Interface (UM11495
+	  sections 5.4.4, 7.1.3) to the NCI backend: its RF Protocol is
+	  mapped to it in Poll Mode, a target activated on it is reported
+	  with NFCS_PROTO_VENDOR, nfcs_rw_exchange() carries its raw
+	  exchange, and nfcs_rw_vendor() its authenticate request.
+	  include/nfc_stack/drivers/pn7160.h states each. Off: the mapping
+	  is not sent and such a target is not reported.
 
 config NFC_STACK_PN7160_EMUL
 	bool "PN7160 emulator"

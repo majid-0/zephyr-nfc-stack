@@ -11,7 +11,8 @@
  *          include/nfc_stack/ndef_wkt.h states them; for the activation data, NFC Forum
  *          Digital Protocol 2.3 (2021-08-03) sections 6.6.3 (SENS_RES, Table 9), 6.8.2
  *          (SEL_RES) and 14.6.2 (the RATS Response, Table 58, Reqs 14.6.2.4 to 14.6.2.6)
- *          and NFC Forum NCI 2.0 sections 7.1 (Table 68) and 8.3.2 (Table 95)
+ *          and NFC Forum NCI 2.0 sections 7.1 (Table 68) and 8.3.2 (Table 95); for the vendor
+ *          interface, NFC Forum NCI 2.0 Tables 133 and 134 (proprietary ranges)
  */
 
 /**
@@ -65,7 +66,8 @@
  * - @c -ENOENT: the tag holds no NDEF data, or no NDEF message.
  * - @c -ENOSPC: the message does not fit the tag.
  * - @c -EACCES: the tag does not grant write access, or refused a write
- *   of nfcs_rw_write_ndef().
+ *   of nfcs_rw_write_ndef(); or the controller refused a vendor primitive
+ *   of nfcs_rw_vendor() (rw.h).
  * - @c -EAGAIN: a wait ended with nothing to report; state is unchanged.
  * - @c -ETIMEDOUT: the target did not answer in time.
  * - @c -EBADMSG: the answer was damaged on air.
@@ -76,7 +78,9 @@
  *   (ndef.h), or a Text or URI payload given to ndef_wkt.h breaks Text RTD
  *   1.0 or URI RTD 1.0. A refused WRITE or UpdateBinary of nfcs_rw_write_ndef() is
  *   @c -EACCES instead. On an ISO-DEP target it also means that an earlier
- *   exchange failed and the target has not been released since.
+ *   exchange failed and the target has not been released since. On a
+ *   target on a vendor interface (@ref NFCS_PROTO_VENDOR) it also means
+ *   that an earlier request is still unanswered (rw.h, nfcs_rw_vendor()).
  * - @c -EMSGSIZE: a command, an answer, a message or a payload does not fit.
  * - @c -ECANCELED: nfcs_stop() interrupted the call.
  * - @c -EIO: the chip did not behave; stop the stack and start it again.
@@ -143,6 +147,16 @@ enum nfcs_protocol {
 	NFCS_PROTO_T3T,
 	NFCS_PROTO_ISO_DEP,
 	NFCS_PROTO_T5T,
+	/**
+	 * The target is activated on a controller's vendor interface: an RF
+	 * interface of the range NFC Forum NCI 2.0 Table 134 leaves to
+	 * proprietary use. Exchanges carry that interface's payloads, and
+	 * nfcs_rw_vendor() runs its vendor primitives; the chip's driver header
+	 * (include/nfc_stack/drivers/) says what both are. nfcs_target_vendor()
+	 * gives the interface. No tag layer reads such a target: the NDEF calls
+	 * return @c -ENOTSUP.
+	 */
+	NFCS_PROTO_VENDOR,
 };
 
 /** What to do with the target when it is released. Discovery resumes either way. */
@@ -252,6 +266,25 @@ struct nfcs_iso_dep_params {
 	uint8_t ats_len;
 };
 
+/**
+ * @brief Vendor interface of a target activated with @ref NFCS_PROTO_VENDOR.
+ *
+ * Read with nfcs_target_vendor(). The values are the controller's own, as
+ * its driver header names them.
+ */
+struct nfcs_vendor_params {
+	/**
+	 * RF Protocol the controller reported the target with, from the range
+	 * NFC Forum NCI 2.0 Table 133 leaves to proprietary use (80h to FEh).
+	 */
+	uint8_t protocol;
+	/**
+	 * RF Interface it was activated on, from the range NCI 2.0 Table 134
+	 * leaves to proprietary use (80h to FEh).
+	 */
+	uint8_t intf;
+};
+
 /** Event kinds returned by nfcs_process(). */
 enum nfcs_event_type {
 	/** A target was activated; @c target is valid. */
@@ -337,6 +370,7 @@ struct nfcs_stack {
 	struct nfcs_target target;
 	struct nfcs_nfca_params nfca;
 	struct nfcs_iso_dep_params iso_dep;
+	struct nfcs_vendor_params vendor;
 #if defined(CONFIG_NFC_STACK_CE)
 	struct nfcs_stack_ce ce;
 #endif
@@ -573,6 +607,20 @@ const struct nfcs_nfca_params *nfcs_target_nfca(const struct nfcs_target *t);
  *         @ref NFCS_PROTO_ISO_DEP), or it is no longer active.
  */
 const struct nfcs_iso_dep_params *nfcs_target_iso_dep(const struct nfcs_target *t);
+
+/**
+ * @brief The vendor interface of an activated target.
+ *
+ * As nfcs_target_nfca(), for a target activated with
+ * @ref NFCS_PROTO_VENDOR.
+ *
+ * @param t The target of the event.
+ *
+ * @return The protocol and interface values, valid as long as the target
+ *         is. NULL when @p t is NULL, its protocol is not
+ *         @ref NFCS_PROTO_VENDOR, or it is no longer active.
+ */
+const struct nfcs_vendor_params *nfcs_target_vendor(const struct nfcs_target *t);
 
 #ifdef __cplusplus
 }

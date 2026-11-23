@@ -1,9 +1,10 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.4.7, 5.4.9, 6.1-6.3,
- *          11.2.1, 13.2.1, Tables 5, 7, 10, 14, 35-38, 73, 98, 99; NXP PN7160/PN7161 data
- *          sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.2, 11.5.4, 15.2.1, Tables 15, 36, 42
+ * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.4.1, 5.4.4, 5.4.7,
+ *          5.4.9, 6.1-6.3, 7.1.3-7.1.9, 11.2.1, 13.2.1, Tables 5, 7, 10, 14, 15, 18, 35-38, 47, 50,
+ *          51, 55-58, 73, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
+ *          sections 6.1, 11.1.2.1, 11.2, 11.5.4, 15.2.1, Tables 15, 36, 42
  */
 
 /*
@@ -47,6 +48,26 @@
  *   one gone (Table 73); every activation with a Max Data Packet Payload Size
  *   of 255 and 1 credit (section 5.3.1, Table 10). A discovery period of
  *   5 ms, a test value.
+ * - The TAG-CMD RF Interface (UM11495 sections 5.4.4, 7.1.3 to 7.1.9), at
+ *   the NCI level: pn7160_emul_tagcmd_add() puts in the field a target of
+ *   RF Protocol 0x80 (Table 15) that stands for the chip and the card
+ *   together, the chip doing the cipher itself (section 7.1.9); the model
+ *   has none. Mapped to TAG-CMD (0x80, Table 18) it is activated there, and
+ *   each data message is one request (section 7.1.4, Figure 43), answered
+ *   with one response, its ID first and a status octet last (Table 47):
+ *   - authenticate (0x40, Tables 55 to 58): parameters of 2 bytes with the
+ *     key selector's b4 clear, or 8 with it set; anything else, or a
+ *     pre-loaded key (b4 clear: the model holds none), STATUS_FAILED; the
+ *     embedded key equal to the configured one STATUS_OK and the target
+ *     counts as authenticated, any other STATUS_FAILED and it does not;
+ *   - raw exchange (0x10, Tables 50, 51): before a successful authenticate
+ *     STATUS_FAILED with no data (chosen: UM11495 does not say what the chip
+ *     answers then; Table 47 has no closer code); after it, a command equal
+ *     to an entry of the configured table gets that entry's answer and
+ *     STATUS_OK, any other RF_TIMEOUT_ERROR with no data (no answer on air);
+ *   - any other request ID: STATUS_FAILED.
+ *   A deactivation or a new power-up ends the authentication. Not mapped,
+ *   the target sits on the Frame RF Interface and answers no frame.
  */
 
 #ifndef NFC_STACK_DRIVERS_NFC_PN7160_EMUL_H_
@@ -112,6 +133,68 @@ struct pn7160_emul_stats {
 	/** NCI_PROPRIETARY_ACT_CMD received. */
 	uint32_t prop_acts;
 };
+
+/** Entries of the TAG-CMD model's table. Test sizing. */
+#define PN7160_EMUL_TAGCMD_ENTRIES 4U
+
+/** Longest command and answer of a table entry, in bytes. Test sizing. */
+#define PN7160_EMUL_TAGCMD_BYTES 18U
+
+/** Key length of the authenticate request. UM11495 Table 56. */
+#define PN7160_EMUL_TAGCMD_KEY_LEN 6U
+
+/** One raw exchange the TAG-CMD model answers. */
+struct pn7160_emul_tagcmd_entry {
+	uint8_t cmd[PN7160_EMUL_TAGCMD_BYTES];
+	uint8_t cmd_len;
+	uint8_t ans[PN7160_EMUL_TAGCMD_BYTES];
+	uint8_t ans_len;
+};
+
+/** The target of the TAG-CMD model. */
+struct pn7160_emul_tagcmd {
+	/** SENS_RES, NFCID1 (4, 7 or 10 bytes) and SEL_RES it is found with. NCI 2.0 Table 68. */
+	uint8_t sens_res[2];
+	uint8_t nfcid1[10];
+	uint8_t nfcid1_len;
+	uint8_t sel_res;
+	/** The one key the authenticate request is accepted with. */
+	uint8_t key[PN7160_EMUL_TAGCMD_KEY_LEN];
+	/** The raw exchanges it answers once authenticated. */
+	struct pn7160_emul_tagcmd_entry table[PN7160_EMUL_TAGCMD_ENTRIES];
+	uint8_t entries;
+};
+
+/** What the TAG-CMD model saw since it was added. */
+struct pn7160_emul_tagcmd_stats {
+	/** Authenticate requests, and those it accepted. */
+	uint32_t auths;
+	uint32_t auths_ok;
+	/** Raw exchange requests, and those refused for want of an authentication. */
+	uint32_t xchgs;
+	uint32_t xchgs_refused;
+	/** Requests with another ID. */
+	uint32_t unknown;
+	/** Data messages on the Frame RF Interface (the protocol not mapped). */
+	uint32_t frames;
+	/** Whether it counts as authenticated now. */
+	bool authenticated;
+	/** The last authenticate request as it came, ID first. */
+	uint8_t last_auth[1U + 2U + PN7160_EMUL_TAGCMD_KEY_LEN];
+	uint8_t last_auth_len;
+};
+
+/**
+ * Put the TAG-CMD model's target in the field at @p slot (nci_emul_rf.h).
+ *
+ * @retval 0, or -EINVAL for a slot or a length out of range.
+ */
+int pn7160_emul_tagcmd_add(const struct emul *target, uint8_t slot,
+			   const struct pn7160_emul_tagcmd *cfg);
+
+/** What the TAG-CMD model saw. */
+void pn7160_emul_tagcmd_stats_get(const struct emul *target,
+				  struct pn7160_emul_tagcmd_stats *stats);
 
 /** The generic controller behind the chip, for the core's tests. */
 struct nfcs_nci_emul *pn7160_emul_nci(const struct emul *target);

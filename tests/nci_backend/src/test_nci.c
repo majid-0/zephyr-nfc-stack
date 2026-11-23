@@ -87,15 +87,21 @@ static struct nfcs_nci_emul_rf_stats rf_stats(void)
  */
 ZTEST(nci_backend, test_start_maps_and_discovers)
 {
-	static const uint8_t map[] = {
-		2, DOC_PROTO_T2T, 0x01, DOC_INTF_FRAME, DOC_PROTO_ISO_DEP, 0x01, DOC_INTF_ISO_DEP};
+	/* With the chip part's vendor interface, its mapping follows (test_vendor.c). */
+	static const uint8_t map[] = {IS_ENABLED(CONFIG_NFC_STACK_PN7160_TAGCMD) ? 3 : 2,
+				      DOC_PROTO_T2T,
+				      0x01,
+				      DOC_INTF_FRAME,
+				      DOC_PROTO_ISO_DEP,
+				      0x01,
+				      DOC_INTF_ISO_DEP};
 	static const uint8_t disc[] = {1, 0x00, 0x01};
 	uint8_t buf[32];
 	size_t n;
 
 	fx_start();
 	fx_rf_cmd_last(DOC_OID_MAP, buf, sizeof(buf), &n);
-	zassert_equal(n, sizeof(map));
+	zassert_equal(n, sizeof(map) + (IS_ENABLED(CONFIG_NFC_STACK_PN7160_TAGCMD) ? 3U : 0U));
 	zassert_mem_equal(buf, map, sizeof(map));
 	fx_rf_cmd_last(DOC_OID_DISCOVER, buf, sizeof(buf), &n);
 	zassert_equal(n, sizeof(disc));

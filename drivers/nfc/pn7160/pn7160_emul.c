@@ -69,6 +69,17 @@
 /* Static RF Connection: Max Data Packet Payload Size 255, 1 credit. UM11495 5.3.1, Table 10. */
 #define EMUL_RF_MAX_PAYLOAD 255U
 #define EMUL_RF_CREDITS     1U
+/* TAG-CMD: RF Protocol and RF Interface 0x80. UM11495 Tables 15, 18. */
+#define EMUL_TAGCMD_PROTO   0x80U
+/* REQ/RSP IDs: XCHG_DATA, authenticate. UM11495 Table 49. */
+#define EMUL_TAGCMD_XCHG    0x10U
+#define EMUL_TAGCMD_AUTH    0x40U
+/* Status octets. UM11495 Tables 47, 58. */
+#define EMUL_TAGCMD_OK      0x00U
+#define EMUL_TAGCMD_FAILED  0x03U
+#define EMUL_TAGCMD_TIMEOUT 0xB2U
+/* Key selector b4: key embedded in the request. UM11495 Table 56. */
+#define EMUL_TAGCMD_KEY_EMB BIT(4)
 
 enum {
 	DIR_NONE,
@@ -118,6 +129,9 @@ struct pn7160_emul_data {
 	uint16_t read_lens[PN7160_EMUL_READ_LOG];
 	uint32_t read_count;
 	struct pn7160_emul_stats stats;
+	/* The TAG-CMD model. */
+	struct pn7160_emul_tagcmd tagcmd;
+	struct pn7160_emul_tagcmd_stats tagcmd_stats;
 };
 
 static bool pin_level(const struct gpio_dt_spec *spec)
@@ -201,6 +215,145 @@ static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const u
 	}
 
 	return -ENOENT;
+}
+
+/* ---- The TAG-CMD model (pn7160_emul.h) ---- */
+
+static size_t tagcmd_rsp(uint8_t *ans, uint8_t id, const uint8_t *d, size_t n, uint8_t st)
+{
+	ans[0] = id;
+	if (n > 0U) {
+		memcpy(&ans[1], d, n);
+	}
+	ans[1U + n] = st;
+
+	return n + 2U;
+}
+
+static enum nfcs_nci_emul_rf_result tagcmd_data(void *ctx, uint8_t intf, const uint8_t *msg,
+						size_t len, uint8_t *ans, size_t cap,
+						size_t *ans_len)
+{
+	struct pn7160_emul_data *data = ctx;
+	struct pn7160_emul_tagcmd *tc = &data->tagcmd;
+	struct pn7160_emul_tagcmd_stats *st = &data->tagcmd_stats;
+
+	ARG_UNUSED(intf);
+	ARG_UNUSED(cap);
+
+	if (len < 1U) {
+		return NFCS_NCI_EMUL_RF_SILENT;
+	}
+	switch (msg[0]) {
+	case EMUL_TAGCMD_AUTH: {
+		bool ok;
+
+		st->auths++;
+		st->last_auth_len = (uint8_t)MIN(len, sizeof(st->last_auth));
+		memcpy(st->last_auth, msg, st->last_auth_len);
+		/* Address, key selector, and the key when b4 is set. UM11495 Table 56. */
+		ok = (len == 1U + 2U + PN7160_EMUL_TAGCMD_KEY_LEN) &&
+		     ((msg[2] & EMUL_TAGCMD_KEY_EMB) != 0U) &&
+		     (memcmp(&msg[3], tc->key, PN7160_EMUL_TAGCMD_KEY_LEN) == 0);
+		st->authenticated = ok;
+		st->auths_ok += ok ? 1U : 0U;
+		*ans_len = tagcmd_rsp(ans, EMUL_TAGCMD_AUTH, NULL, 0U,
+				      ok ? EMUL_TAGCMD_OK : EMUL_TAGCMD_FAILED);
+		break;
+	}
+	case EMUL_TAGCMD_XCHG:
+		st->xchgs++;
+		if (!st->authenticated) {
+			st->xchgs_refused++;
+			*ans_len = tagcmd_rsp(ans, EMUL_TAGCMD_XCHG, NULL, 0U, EMUL_TAGCMD_FAILED);
+			break;
+		}
+		*ans_len = tagcmd_rsp(ans, EMUL_TAGCMD_XCHG, NULL, 0U, EMUL_TAGCMD_TIMEOUT);
+		for (uint8_t i = 0U; i < tc->entries; i++) {
+			const struct pn7160_emul_tagcmd_entry *e = &tc->table[i];
+
+			if ((e->cmd_len == len - 1U) &&
+			    (memcmp(e->cmd, &msg[1], e->cmd_len) == 0)) {
+				*ans_len = tagcmd_rsp(ans, EMUL_TAGCMD_XCHG, e->ans, e->ans_len,
+						      EMUL_TAGCMD_OK);
+				break;
+			}
+		}
+		break;
+	default:
+		st->unknown++;
+		*ans_len = tagcmd_rsp(ans, msg[0], NULL, 0U, EMUL_TAGCMD_FAILED);
+		break;
+	}
+
+	return NFCS_NCI_EMUL_RF_ANSWER;
+}
+
+/* On the Frame RF Interface (not mapped): no frame is answered. */
+static enum nfcs_nci_emul_rf_result tagcmd_frame(void *ctx, const uint8_t *cmd, size_t len,
+						 uint8_t *ans, size_t cap, size_t *ans_len,
+						 uint8_t *last_bits)
+{
+	struct pn7160_emul_data *data = ctx;
+
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(len);
+	ARG_UNUSED(ans);
+	ARG_UNUSED(cap);
+	ARG_UNUSED(ans_len);
+	ARG_UNUSED(last_bits);
+	data->tagcmd_stats.frames++;
+
+	return NFCS_NCI_EMUL_RF_SILENT;
+}
+
+static void tagcmd_event(void *ctx, enum nfcs_nci_emul_rf_event ev)
+{
+	struct pn7160_emul_data *data = ctx;
+
+	if (ev != NFCS_NCI_EMUL_RF_EV_ACTIVATED) {
+		data->tagcmd_stats.authenticated = false;
+	}
+}
+
+int pn7160_emul_tagcmd_add(const struct emul *target, uint8_t slot,
+			   const struct pn7160_emul_tagcmd *cfg)
+{
+	struct pn7160_emul_data *data = target->data;
+	struct nfcs_nci_emul_rf_target t = {
+		.kind = NFCS_NCI_EMUL_RF_PROP,
+		.protocol = EMUL_TAGCMD_PROTO,
+		.frame = tagcmd_frame,
+		.prop_data = tagcmd_data,
+		.event = tagcmd_event,
+		.ctx = data,
+	};
+
+	if (cfg == NULL || cfg->entries > PN7160_EMUL_TAGCMD_ENTRIES ||
+	    cfg->nfcid1_len > sizeof(t.nfcid1)) {
+		return -EINVAL;
+	}
+	for (uint8_t i = 0U; i < cfg->entries; i++) {
+		if (cfg->table[i].cmd_len > PN7160_EMUL_TAGCMD_BYTES ||
+		    cfg->table[i].ans_len > PN7160_EMUL_TAGCMD_BYTES) {
+			return -EINVAL;
+		}
+	}
+	data->tagcmd = *cfg;
+	memset(&data->tagcmd_stats, 0, sizeof(data->tagcmd_stats));
+	memcpy(t.sens_res, cfg->sens_res, sizeof(t.sens_res));
+	memcpy(t.nfcid1, cfg->nfcid1, cfg->nfcid1_len);
+	t.nfcid1_len = cfg->nfcid1_len;
+	t.sel_res = cfg->sel_res;
+
+	return nfcs_nci_emul_rf_add(&data->nci, slot, &t);
+}
+
+void pn7160_emul_tagcmd_stats_get(const struct emul *target, struct pn7160_emul_tagcmd_stats *stats)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	*stats = data->tagcmd_stats;
 }
 
 static const struct nfcs_nci_emul_ops chip_ops = {

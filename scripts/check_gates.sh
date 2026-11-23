@@ -4,7 +4,8 @@
 # Sources: none
 #
 # Checks the gates of CONTRIBUTING.md that a script can check: which part of the
-# tree may include which, that nothing allocates from a heap, that every
+# tree may include which, that the stack names no card family, that nothing
+# allocates from a heap, that every
 # feature that can be switched off has a scenario that builds without it, and
 # that nothing cites a working document from outside the repository or
 # names a change by its working label.
@@ -117,6 +118,8 @@ self_test() {
 		subsys/nfc_stack/backend/digital/selftest_digital.c '#include <nfc_stack/drivers/st25r3916.h>'
 	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
 		subsys/nfc_stack/backend/digital/digital_nfca.c '#include <nfc_stack/drivers/st25r3916.h>'
+	plant "families: a card-family word in the stack, its public headers or its tests" \
+		subsys/nfc_stack/core/selftest_family.c '/* Reads a DESFire card. */'
 	plant "layering: the NCI core names a chip" \
 		subsys/nfc_stack/nci/selftest_chip.c '/* Written for an NXP controller. */'
 	printf 'config NFC_STACK_SELFTEST\n\tbool "Self-test option"\n' >"$tree/Kconfig.selftest"
@@ -346,6 +349,25 @@ fi
 if [ -n "$finding" ]; then
 	echo "sources: a review finding or working list item named in a comment" >&2
 	echo "$finding" | sed 's/^/  /' >&2
+	fail=1
+fi
+
+# Card families are the application's: the stack offers chip capabilities
+# only. No file of the stack's public headers (except the chip-specific
+# include/nfc_stack/drivers/, where a chip's own interface may say which
+# card type its vendor documents it for), of subsys/, or of tests/ (except
+# tests/drivers/, the chips' own suites) names one as a whole word, in any
+# case: mifare (which covers "mifare classic"; "classic" alone is a plain
+# word), desfire, crypto1, ntag. Files not yet added to git are searched too.
+family=""
+if ! family="$(search --untracked -nIiE \
+	'(^|[^[:alnum:]_])(mifare|desfire|crypto1|ntag)([^[:alnum:]_]|$)' \
+	-- include/nfc_stack subsys tests ':!include/nfc_stack/drivers' ':!tests/drivers')"; then
+	fail=1
+fi
+if [ -n "$family" ]; then
+	echo "families: a card-family word in the stack, its public headers or its tests" >&2
+	echo "$family" | sed 's/^/  /' >&2
 	fail=1
 fi
 

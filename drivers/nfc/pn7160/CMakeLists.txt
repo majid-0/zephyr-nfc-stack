@@ -8,6 +8,7 @@ zephyr_library_sources(
   pn7160.c
   pn7160_vendor.c
 )
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_PN7160_TAGCMD pn7160_tagcmd.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_PN7160_I2C pn7160_bus_i2c.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_PN7160_SPI pn7160_bus_spi.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_PN7160_EMUL pn7160_emul.c)

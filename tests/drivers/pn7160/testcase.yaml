@@ -33,6 +33,10 @@ tests:
   nfc_stack.drivers.pn7160.tick_100hz:
     extra_configs:
       - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # The TAG-CMD RF Interface declaration of the chip part (src/test_tagcmd.c).
+  nfc_stack.drivers.pn7160.tagcmd:
+    extra_configs:
+      - CONFIG_NFC_STACK_PN7160_TAGCMD=y
   # Build only: a chip on I2C only, so no SPI transport is built.
   nfc_stack.drivers.pn7160.i2c_only:
     build_only: true

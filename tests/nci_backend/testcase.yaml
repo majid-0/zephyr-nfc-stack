@@ -33,6 +33,11 @@ tests:
       - CONFIG_PM_DEVICE_RUNTIME=y
     extra_args:
       - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # The chip part's TAG-CMD RF Interface as a vendor RF interface (test_vendor.c); the
+  # scenarios above run without it, with the nci_vendor_off cases.
+  nfc_stack.nci_backend.tagcmd:
+    extra_configs:
+      - CONFIG_NFC_STACK_PN7160_TAGCMD=y
   # Build only: without the backend, the chip part and the NCI core build on their own.
   nfc_stack.nci_backend.no_backend:
     build_only: true

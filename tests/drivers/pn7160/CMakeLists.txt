@@ -38,6 +38,9 @@ if(CONFIG_NFC_STACK_PN7160_I2C AND CONFIG_NFC_STACK_PN7160_SPI)
     ${NCI_TESTS}/test_state.c
     ${NFC_STACK_ROOT}/tests/support/log_capture.c
   )
+  if(CONFIG_NFC_STACK_PN7160_TAGCMD)
+    target_sources(app PRIVATE src/test_tagcmd.c)
+  endif()
 else()
   # A chip on one bus only (i2c_only.overlay, spi_only.overlay): build and link.
   target_sources(app PRIVATE src/build_only.c)

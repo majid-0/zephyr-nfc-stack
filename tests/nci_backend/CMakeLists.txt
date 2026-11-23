@@ -32,6 +32,7 @@ target_sources(app PRIVATE
   src/test_faults.c
   src/test_nci.c
   src/test_activation_data.c
+  src/test_vendor.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
   ${NFC_STACK_ROOT}/tests/support/t2t_tag.c
   ${NFC_STACK_ROOT}/tests/support/t4t_tag.c

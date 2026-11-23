@@ -265,6 +265,41 @@ int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len)
 	return -ENOTSUP;
 }
 
+int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t in_len, void *out,
+		   size_t out_cap, size_t *out_len, k_timeout_t timeout)
+{
+	const struct nfcs_backend *be;
+	int ret;
+
+	if ((stack == NULL) || (out_len == NULL) || ((in == NULL) && (in_len != 0U)) ||
+	    ((out == NULL) && (out_cap != 0U)) || K_TIMEOUT_EQ(timeout, K_NO_WAIT) ||
+	    K_TIMEOUT_EQ(timeout, K_FOREVER)) {
+		return -EINVAL;
+	}
+
+	if (!has_target(stack)) {
+		return -ENOTCONN;
+	}
+
+	be = stack->backend;
+	if ((stack->target.protocol != NFCS_PROTO_VENDOR) || (be->api->vendor == NULL)) {
+		LOG_DBG("vendor primitive %u: target protocol %d not on a vendor interface", op,
+			stack->target.protocol);
+		return -ENOTSUP;
+	}
+
+	ret = nfcs_backend_enter(stack);
+	if (ret != 0) {
+		return ret;
+	}
+
+	ret = be->api->vendor(be, op, in, in_len, out, out_cap, out_len, timeout);
+
+	nfcs_backend_leave(stack);
+
+	return ret;
+}
+
 int nfcs_rw_presence(struct nfcs_stack *stack)
 {
 	const struct nfcs_backend *be;

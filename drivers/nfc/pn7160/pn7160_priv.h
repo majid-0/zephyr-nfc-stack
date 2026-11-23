@@ -193,11 +193,21 @@ struct pn7160_data {
  *   (UM11495 chapter 11 preamble).
  * - For the NCI backend: poll_devices_max PN7160_POLL_DEVICES_MAX;
  *   nak_presence_ok PN7160_NAK_PRESENCE_OK; discovery_period_ms
- *   PN7160_DISCOVERY_PERIOD_MS.
+ *   PN7160_DISCOVERY_PERIOD_MS; with CONFIG_NFC_STACK_PN7160_TAGCMD the
+ *   one vendor RF interface pn7160_tagcmd_intf, none without.
  * The chip's one credit per connection (UM11495 section 5.3.1) needs no
  * entry: the core takes credits from each RF_INTF_ACTIVATED_NTF.
  */
 extern const struct nfcs_nci_chip_desc pn7160_desc;
+
+#ifdef CONFIG_NFC_STACK_PN7160_TAGCMD
+/**
+ * The TAG-CMD RF Interface as a vendor RF interface of the NCI backend
+ * (include/nfc_stack/drivers/pn7160.h; pn7160_tagcmd.c). In the description
+ * with CONFIG_NFC_STACK_PN7160_TAGCMD only.
+ */
+extern const struct nfcs_nci_vendor_intf pn7160_tagcmd_intf;
+#endif
 
 #ifdef CONFIG_NFC_STACK_PN7160_I2C
 /** Chip interface of a PN7160 on I2C: the I2C transport and the functions below. */

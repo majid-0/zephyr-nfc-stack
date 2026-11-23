@@ -346,6 +346,7 @@ int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t
 			stack->target = be_evt.target;
 			stack->nfca = be_evt.nfca;
 			stack->iso_dep = be_evt.iso_dep;
+			stack->vendor = be_evt.vendor;
 			stack->state = NFCS_STATE_POLL_ACTIVE;
 			event->type = NFCS_EVT_TARGET_FOUND;
 			event->target = &stack->target;
@@ -401,4 +402,15 @@ const struct nfcs_iso_dep_params *nfcs_target_iso_dep(const struct nfcs_target *
 	}
 
 	return &stack->iso_dep;
+}
+
+const struct nfcs_vendor_params *nfcs_target_vendor(const struct nfcs_target *t)
+{
+	const struct nfcs_stack *stack = stack_of_target(t);
+
+	if ((stack == NULL) || (t->protocol != NFCS_PROTO_VENDOR)) {
+		return NULL;
+	}
+
+	return &stack->vendor;
 }

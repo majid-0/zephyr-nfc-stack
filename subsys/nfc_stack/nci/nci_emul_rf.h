@@ -12,7 +12,9 @@
  * in Poll Mode, written from the controller's side of NCI 2.0.
  *
  * - RF_DISCOVER_MAP_CMD in RFST_IDLE: the mapping of PROTOCOL_ISO_DEP in
- *   Poll Mode is kept (Frame or ISO-DEP RF Interface; section 6.2); every
+ *   Poll Mode is kept (Frame or ISO-DEP RF Interface; section 6.2), and so
+ *   is the Poll Mode mapping of each RF Protocol of the proprietary range
+ *   (0x80 to 0xFE, Table 133), up to NFCS_NCI_EMUL_RF_PROP_MAPS; every
  *   other protocol is on the Frame RF Interface.
  * - RF_DISCOVER_CMD in RFST_IDLE with NFC_A_PASSIVE_POLL_MODE: STATUS_OK,
  *   RFST_DISCOVERY; any other state DISCOVERY_ALREADY_STARTED (section 7.1).
@@ -42,6 +44,13 @@
  *   failed due to error", and a failed Sleep Mode stays in RFST_POLL_ACTIVE
  *   (section 5.2.5). On the Frame RF Interface the controller sends nothing
  *   to the target (section 8.2.3.3).
+ * - A target of a proprietary protocol (NFCS_NCI_EMUL_RF_PROP) is
+ *   activated on the interface its protocol is mapped to, Frame when none;
+ *   RF_DISCOVER_SELECT_CMD also takes that interface for it. Data on a
+ *   proprietary RF Interface (0x80 to 0xFE, Table 134) goes whole to the
+ *   target's prop_data hook, and its answer comes back whole as one data
+ *   message: the chip's emulator, which sets the hook, gives the interface
+ *   its payloads.
  * - Data on the Static RF Connection in RFST_POLL_ACTIVE: on the Frame RF
  *   Interface one frame to the target and its answer with the Status octet
  *   (section 8.2.1): STATUS_OK, STATUS_OK_n_BIT for a short frame,
@@ -96,12 +105,20 @@ struct nfcs_nci_emul;
 /** Longest frame or APDU the model hands to a target, and answer it takes. Test sizing. */
 #define NFCS_NCI_EMUL_RF_FRAME_MAX 320U
 
+/** Proprietary protocol mappings the model keeps. Test sizing. */
+#define NFCS_NCI_EMUL_RF_PROP_MAPS 2U
+
 /** What a target is. */
 enum nfcs_nci_emul_rf_kind {
 	/** A Type 2 tag: PROTOCOL_T2T (NCI 2.0 Table 133), frames. */
 	NFCS_NCI_EMUL_RF_T2T,
 	/** An ISO-DEP card: PROTOCOL_ISO_DEP, APDUs through the controller. */
 	NFCS_NCI_EMUL_RF_ISO_DEP,
+	/**
+	 * A target of the proprietary RF Protocol @c protocol: frames on the
+	 * Frame RF Interface, the prop_data hook on a proprietary interface.
+	 */
+	NFCS_NCI_EMUL_RF_PROP,
 };
 
 /** How a target answered one frame or APDU. */
@@ -162,6 +179,18 @@ struct nfcs_nci_emul_rf_target {
 					      uint8_t *last_bits);
 	/** What happened to the target; optional. */
 	void (*event)(void *ctx, enum nfcs_nci_emul_rf_event ev);
+	/** NFCS_NCI_EMUL_RF_PROP: its RF Protocol, 0x80 to 0xFE (NCI 2.0 Table 133). */
+	uint8_t protocol;
+	/**
+	 * NFCS_NCI_EMUL_RF_PROP: one data message of the host on proprietary
+	 * RF Interface @p intf. Fills @p ans with the whole data message to
+	 * send back, up to @p cap bytes, and @p ans_len; returns
+	 * NFCS_NCI_EMUL_RF_ANSWER, or NFCS_NCI_EMUL_RF_SILENT to send nothing.
+	 * Mandatory for that kind.
+	 */
+	enum nfcs_nci_emul_rf_result (*prop_data)(void *ctx, uint8_t intf, const uint8_t *msg,
+						  size_t len, uint8_t *ans, size_t cap,
+						  size_t *ans_len);
 	void *ctx;
 };
 
@@ -209,6 +238,9 @@ struct nfcs_nci_emul_rf {
 	/* RF state. */
 	uint8_t state;
 	uint8_t isodep_intf;
+	/* Proprietary protocol mappings, protocol and interface. */
+	uint8_t prop_map[NFCS_NCI_EMUL_RF_PROP_MAPS][2];
+	uint8_t prop_map_count;
 	/* Slots reported by the last RF_DISCOVER_NTF series, a bit each. */
 	uint8_t series;
 	uint8_t active;

@@ -50,12 +50,17 @@
 #define ST_TIMEOUT_EXC       0xB2U
 
 /* RF Protocols. NCI 2.0 Table 133. */
-#define PROTO_T2T     0x02U
-#define PROTO_ISO_DEP 0x04U
+#define PROTO_T2T        0x02U
+#define PROTO_ISO_DEP    0x04U
+/* The proprietary range. NCI 2.0 Table 133. */
+#define PROTO_PROP_FIRST 0x80U
+#define PROTO_PROP_LAST  0xFEU
 
-/* RF Interfaces. NCI 2.0 Table 134. */
-#define INTF_FRAME   0x01U
-#define INTF_ISO_DEP 0x02U
+/* RF Interfaces; the proprietary range. NCI 2.0 Table 134. */
+#define INTF_FRAME      0x01U
+#define INTF_ISO_DEP    0x02U
+#define INTF_PROP_FIRST 0x80U
+#define INTF_PROP_LAST  0xFEU
 
 /* NFC_A_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
 #define MODE_A_POLL 0x00U
@@ -126,7 +131,29 @@ static size_t put_tech_params(const struct nfcs_nci_emul_rf_target *t, uint8_t *
 
 static uint8_t proto_of(const struct nfcs_nci_emul_rf_target *t)
 {
+	if (t->kind == NFCS_NCI_EMUL_RF_PROP) {
+		return t->protocol;
+	}
+
 	return (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) ? PROTO_ISO_DEP : PROTO_T2T;
+}
+
+/* The interface a protocol is mapped to in Poll Mode. NCI 2.0 section 6.2. */
+static uint8_t intf_of_locked(const struct nfcs_nci_emul_rf *rf,
+			      const struct nfcs_nci_emul_rf_target *t)
+{
+	if (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) {
+		return rf->isodep_intf;
+	}
+	if (t->kind == NFCS_NCI_EMUL_RF_PROP) {
+		for (uint8_t i = 0U; i < rf->prop_map_count; i++) {
+			if (rf->prop_map[i][0] == t->protocol) {
+				return rf->prop_map[i][1];
+			}
+		}
+	}
+
+	return INTF_FRAME;
 }
 
 /* RF_INTF_ACTIVATED_NTF for @p slot on @p intf, RFST_POLL_ACTIVE. NCI 2.0 Tables 78, 95. */
@@ -198,10 +225,7 @@ static void poll_locked(struct nfcs_nci_emul_rf *rf)
 		return;
 	}
 	if (count == 1U) {
-		const struct nfcs_nci_emul_rf_target *t = &rf->targets[found[0]];
-		uint8_t intf = (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) ? rf->isodep_intf : INTF_FRAME;
-
-		activate_locked(rf, found[0], intf, 0U);
+		activate_locked(rf, found[0], intf_of_locked(rf, &rf->targets[found[0]]), 0U);
 		return;
 	}
 
@@ -259,11 +283,19 @@ static void cmd_map_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t
 	}
 	/* Unmapped protocols go to the Frame RF Interface. NCI 2.0 section 6.2. */
 	rf->isodep_intf = INTF_FRAME;
+	rf->prop_map_count = 0U;
 	for (uint8_t i = 0U; i < p[0]; i++) {
 		const uint8_t *m = &p[1U + 3U * i];
 
 		if (m[0] == PROTO_ISO_DEP && (m[1] & MAP_MODE_POLL) != 0U) {
 			rf->isodep_intf = m[2];
+		}
+		if (m[0] >= PROTO_PROP_FIRST && m[0] <= PROTO_PROP_LAST &&
+		    (m[1] & MAP_MODE_POLL) != 0U &&
+		    rf->prop_map_count < NFCS_NCI_EMUL_RF_PROP_MAPS) {
+			rf->prop_map[rf->prop_map_count][0] = m[0];
+			rf->prop_map[rf->prop_map_count][1] = m[2];
+			rf->prop_map_count++;
 		}
 	}
 	reply_status(rf, OID_DISCOVER_MAP, ST_OK);
@@ -309,7 +341,8 @@ static void cmd_select_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, siz
 	/* RF Discovery ID, RF Protocol, RF Interface. NCI 2.0 Table 77. */
 	if (len != 3U || p[0] == 0U || p[0] > NFCS_NCI_EMUL_RF_TARGETS_MAX ||
 	    (rf->series & BIT(p[0] - 1U)) == 0U || p[1] != proto_of(&rf->targets[p[0] - 1U]) ||
-	    (p[2] != INTF_FRAME && p[2] != INTF_ISO_DEP) ||
+	    (p[2] != INTF_FRAME && p[2] != INTF_ISO_DEP &&
+	     p[2] != intf_of_locked(rf, &rf->targets[p[0] - 1U])) ||
 	    (p[2] == INTF_ISO_DEP && p[1] != PROTO_ISO_DEP)) {
 		reply_status(rf, OID_DISCOVER_SELECT, ST_REJECTED);
 		return;
@@ -540,6 +573,28 @@ static void apdu_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, enum nfcs_nci
 	}
 }
 
+/*
+ * One data message on a proprietary RF Interface: whole to the target's
+ * hook, its answer whole back. Faults: SILENT, PROTOCOL and NO_NTF send
+ * nothing; CORRUPT sends nothing either, the interface's own status codes
+ * being the chip emulator's to give.
+ */
+static void prop_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, enum nfcs_nci_emul_rf_fault f,
+			const uint8_t *p, size_t len)
+{
+	const struct nfcs_nci_emul_rf_target *t = &rf->targets[slot];
+	size_t n = 0U;
+
+	if (f != NFCS_NCI_EMUL_RF_FAULT_NONE || t->prop_data == NULL) {
+		return;
+	}
+	if (t->prop_data(t->ctx, rf->active_intf, p, len, rf->ans, NFCS_NCI_EMUL_RF_FRAME_MAX,
+			 &n) != NFCS_NCI_EMUL_RF_ANSWER) {
+		return;
+	}
+	answer(rf, MIN(n, (size_t)NFCS_NCI_EMUL_RF_FRAME_MAX));
+}
+
 void nfcs_nci_emul_rf_data(struct nfcs_nci_emul *emul, const uint8_t *payload, size_t len)
 {
 	struct nfcs_nci_emul_rf *rf = rf_of(emul);
@@ -562,7 +617,9 @@ void nfcs_nci_emul_rf_data(struct nfcs_nci_emul *emul, const uint8_t *payload, s
 		}
 	}
 	f = fault_take_locked(rf, slot);
-	if (rf->active_intf == INTF_ISO_DEP) {
+	if (rf->active_intf >= INTF_PROP_FIRST && rf->active_intf <= INTF_PROP_LAST) {
+		prop_locked(rf, slot, f, payload, len);
+	} else if (rf->active_intf == INTF_ISO_DEP) {
 		apdu_locked(rf, slot, f, payload, len);
 	} else {
 		frame_locked(rf, slot, f, payload, len);
@@ -580,6 +637,7 @@ void nfcs_nci_emul_rf_reset(struct nfcs_nci_emul *emul)
 	rf->series = 0U;
 	/* The mapping is lost with the configuration. NCI 2.0 section 6.2. */
 	rf->isodep_intf = INTF_ISO_DEP;
+	rf->prop_map_count = 0U;
 	k_spin_unlock(&rf->lock, key);
 }
 
@@ -635,7 +693,10 @@ int nfcs_nci_emul_rf_add(struct nfcs_nci_emul *emul, uint8_t slot,
 
 	if (slot >= NFCS_NCI_EMUL_RF_TARGETS_MAX || target == NULL || target->frame == NULL ||
 	    (target->nfcid1_len != 4U && target->nfcid1_len != 7U && target->nfcid1_len != 10U) ||
-	    target->rats_res_len > NFCS_NCI_EMUL_RF_RATS_MAX) {
+	    target->rats_res_len > NFCS_NCI_EMUL_RF_RATS_MAX ||
+	    (target->kind == NFCS_NCI_EMUL_RF_PROP &&
+	     (target->prop_data == NULL || target->protocol < PROTO_PROP_FIRST ||
+	      target->protocol > PROTO_PROP_LAST))) {
 		return -EINVAL;
 	}
 	key = k_spin_lock(&rf->lock);

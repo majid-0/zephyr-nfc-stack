@@ -2,7 +2,7 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 1.11, 3.2-3.6, 4.1-4.3, 4.4.4, 5.2.5, 7.3.1, 12, 12.2,
- *          12.3.1, Tables 2-8, 11, 12, 15, 18, 129, 134, 139
+ *          12.3.1, Tables 2-8, 11, 12, 15, 18, 129, 133, 134, 139
  */
 
 /**
@@ -176,6 +176,11 @@ extern "C" {
 /** Status STATUS_OK. NCI 2.0 Table 129. */
 #define NFCS_NCI_STATUS_OK 0x00U
 
+/** First RF Protocol value for proprietary use. NCI 2.0 Table 133. */
+#define NFCS_NCI_RF_PROTO_PROP_FIRST 0x80U
+/** Last RF Protocol value for proprietary use. NCI 2.0 Table 133. */
+#define NFCS_NCI_RF_PROTO_PROP_LAST  0xFEU
+
 /** RF Interface: NFCEE Direct RF Interface. NCI 2.0 Table 134. */
 #define NFCS_NCI_RF_INTF_NFCEE_DIRECT 0x00U
 /** RF Interface: Frame RF Interface. NCI 2.0 Table 134. */
@@ -250,6 +255,98 @@ struct nfcs_nci_info {
 };
 
 /**
+ * Vendor RF interfaces of one chip description the NCI backend maps.
+ * Chosen, not a standard value: room for more than the one interface of the
+ * chips the stack has; further entries of a description are ignored.
+ */
+#define NFCS_NCI_VENDOR_INTF_MAX 2U
+
+/**
+ * @brief How the payloads of a vendor RF interface are built and read.
+ *
+ * Byte work only: no function here touches the bus, blocks or keeps state.
+ * The NCI backend sends what they build as one data message on the Static
+ * RF Connection, waits for one data message in answer, and hands it back to
+ * them. Every function is mandatory.
+ */
+struct nfcs_nci_vendor_ops {
+	/**
+	 * @brief Build the data message of one raw exchange.
+	 *
+	 * @param tx      The command, @p tx_len bytes, at least 1.
+	 * @param tx_len  Its length.
+	 * @param msg     Where the data message payload goes.
+	 * @param cap     Bytes available at @p msg.
+	 * @param msg_len Out: its length.
+	 *
+	 * @retval 0 on success.
+	 * @retval -EMSGSIZE if it does not fit @p cap.
+	 */
+	int (*xchg_wrap)(const uint8_t *tx, size_t tx_len, uint8_t *msg, size_t cap,
+			 size_t *msg_len);
+
+	/**
+	 * @brief Read the data message that answered a raw exchange.
+	 *
+	 * @param msg    The data message payload.
+	 * @param len    Its length.
+	 * @param rx     Where the answer goes.
+	 * @param rx_cap Bytes available at @p rx.
+	 * @param rx_len Out: bytes of the answer, on success.
+	 *
+	 * @retval 0 on success.
+	 * @retval -EMSGSIZE if the answer does not fit @p rx_cap.
+	 * @retval -ETIMEDOUT, -EBADMSG, -EPROTO as the controller reported them
+	 *         (stack.h meanings).
+	 * @retval -EIO if the message is not one the interface defines.
+	 */
+	int (*xchg_unwrap)(const uint8_t *msg, size_t len, uint8_t *rx, size_t rx_cap,
+			   size_t *rx_len);
+
+	/**
+	 * @brief Build the data message of vendor primitive @p op.
+	 *
+	 * @retval 0 on success, with @p msg_len set.
+	 * @retval -ENOTSUP if @p op is not a primitive of the interface.
+	 * @retval -EINVAL if @p in is not what the primitive takes.
+	 * @retval -EMSGSIZE if it does not fit @p cap.
+	 */
+	int (*op_wrap)(uint32_t op, const uint8_t *in, size_t in_len, uint8_t *msg, size_t cap,
+		       size_t *msg_len);
+
+	/**
+	 * @brief Read the data message that answered primitive @p op.
+	 *
+	 * @retval 0 on success, with @p out_len set.
+	 * @retval -EACCES if the controller refused the primitive.
+	 * @retval -EMSGSIZE if the answer does not fit @p out_cap.
+	 * @retval -ETIMEDOUT, -EBADMSG, -EPROTO as the controller reported them.
+	 * @retval -EIO if the message is not one the interface defines.
+	 */
+	int (*op_unwrap)(uint32_t op, const uint8_t *msg, size_t len, uint8_t *out, size_t out_cap,
+			 size_t *out_len);
+};
+
+/**
+ * @brief One vendor RF interface of a controller: an RF Protocol and an RF
+ * Interface of the ranges NCI 2.0 Tables 133 and 134 leave to proprietary
+ * use (0x80 to 0xFE), mapped to each other in Poll Mode, and its payloads.
+ */
+struct nfcs_nci_vendor_intf {
+	/** RF Protocol, 0x80 to 0xFE. NCI 2.0 Table 133. */
+	uint8_t protocol;
+	/** RF Interface, 0x80 to 0xFE. NCI 2.0 Table 134. */
+	uint8_t intf;
+	/**
+	 * Bytes xchg_wrap() adds to a command: a command may be the
+	 * activation's Max Data Packet Payload Size less these.
+	 */
+	uint8_t xchg_overhead;
+	/** How its payloads are built and read. */
+	const struct nfcs_nci_vendor_ops *ops;
+};
+
+/**
  * How long a controller takes and how it stores its configuration, as its
  * documents give it or as chosen for it. Constant; one per chip part. The
  * core reads it; the NCI backend (nci_backend.h) reads the fields marked
@@ -307,6 +404,14 @@ struct nfcs_nci_chip_desc {
 	 * again at least once in each period.
 	 */
 	uint32_t discovery_period_ms;
+	/**
+	 * Backend. Vendor RF interfaces of the controller, NULL for none
+	 * (struct nfcs_nci_vendor_intf); at most NFCS_NCI_VENDOR_INTF_MAX are
+	 * used. Each is mapped only when CORE_INIT_RSP lists its interface.
+	 */
+	const struct nfcs_nci_vendor_intf *vendor_intfs;
+	/** Backend. Entries at @p vendor_intfs. */
+	uint8_t vendor_intf_count;
 };
 
 /**

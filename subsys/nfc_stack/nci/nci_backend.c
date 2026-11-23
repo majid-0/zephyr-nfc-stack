@@ -2,9 +2,10 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 5.2, 6.2, 7.1-7.3, 8.2, 8.3, Tables 20, 48, 49, 66-68,
- *          77-81, 95, 97, 129, 131, 133, 134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
- *          section 6.9 (Table 21), Table 17, Reqs 12.3.1.1 and 12.4.1.1 (4-bit ACK); NFC Forum
- *          Digital Protocol 1.0 (2010-11-17) Table 55 (ACK value)
+ *          77-81, 95, 97, 129, 131, 133, 134 (proprietary ranges included), 139; NFC Forum
+ *          Digital Protocol 2.3 (2021-08-03) section 6.9 (Table 21), Table 17, Reqs 12.3.1.1
+ *          and 12.4.1.1 (4-bit ACK); NFC Forum Digital Protocol 1.0 (2010-11-17) Table 55
+ *          (ACK value)
  */
 
 /* The NCI backend; see nci_backend.h. */
@@ -602,13 +603,41 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 	return p[ACT_INTF];
 }
 
-static bool reportable(const struct nfcs_nci_backend_data *d, uint8_t proto)
+/* The mapped vendor RF interface of RF Protocol @p proto; NULL for none. */
+static const struct nfcs_nci_vendor_intf *vendor_of(const struct nfcs_backend *be, uint8_t proto)
 {
-	return (proto == PROTO_T2T) || ((proto == PROTO_ISO_DEP) && d->isodep_intf);
+	const struct nfcs_nci_backend_data *d = be->data;
+	const struct nfcs_nci_chip_desc *desc = desc_of(dev_of(be));
+	uint8_t n = MIN(desc->vendor_intf_count, NFCS_NCI_VENDOR_INTF_MAX);
+
+	if (desc->vendor_intfs == NULL) {
+		return NULL;
+	}
+	for (uint8_t i = 0U; i < n; i++) {
+		if (((d->vnd_mapped & BIT(i)) != 0U) && (desc->vendor_intfs[i].protocol == proto)) {
+			return &desc->vendor_intfs[i];
+		}
+	}
+
+	return NULL;
 }
 
-static uint8_t intf_for(uint8_t proto)
+static bool reportable(const struct nfcs_backend *be, uint8_t proto)
 {
+	const struct nfcs_nci_backend_data *d = be->data;
+
+	return (proto == PROTO_T2T) || ((proto == PROTO_ISO_DEP) && d->isodep_intf) ||
+	       (vendor_of(be, proto) != NULL);
+}
+
+static uint8_t intf_for(const struct nfcs_backend *be, uint8_t proto)
+{
+	const struct nfcs_nci_vendor_intf *v = vendor_of(be, proto);
+
+	if (v != NULL) {
+		return v->intf;
+	}
+
 	return (proto == PROTO_ISO_DEP) ? NFCS_NCI_RF_INTF_ISO_DEP : NFCS_NCI_RF_INTF_FRAME;
 }
 
@@ -626,7 +655,7 @@ static int report_open(const struct nfcs_backend *be, struct nfcs_backend_event 
 		if (!c->open) {
 			continue;
 		}
-		if (!reportable(d, c->protocol) || slept_hides(be, c)) {
+		if (!reportable(be, c->protocol) || slept_hides(be, c)) {
 			LOG_DBG("candidate %u (protocol 0x%02x) not reported", c->disc_id,
 				c->protocol);
 			nfcs_nci_tracef("backend: candidate %u (protocol 0x%02x) not reported",
@@ -654,7 +683,9 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	struct nfcs_nci_backend_data *d = be->data;
 	struct nfcs_nci_backend_cand c;
 	struct nfcs_iso_dep_params ats;
+	const struct nfcs_nci_vendor_intf *vnd;
 	uint8_t max_payload = 0U;
+	uint8_t overhead;
 	int intf;
 	int ret;
 
@@ -663,8 +694,10 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 		return intf;
 	}
 	set_state(d, NFCS_NCI_BE_ACTIVE);
-	if (!reportable(d, c.protocol) || (intf != intf_for(c.protocol)) || (max_payload == 0U) ||
-	    (!selected && slept_hides(be, &c))) {
+	vnd = vendor_of(be, c.protocol);
+	overhead = (vnd != NULL) ? vnd->xchg_overhead : 0U;
+	if (!reportable(be, c.protocol) || (intf != intf_for(be, c.protocol)) ||
+	    (max_payload <= overhead) || (!selected && slept_hides(be, &c))) {
 		LOG_DBG("activation of protocol 0x%02x on interface 0x%02x not reported",
 			c.protocol, intf);
 		nfcs_nci_tracef(
@@ -678,10 +711,17 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	d->active = c;
 	d->isodep = c.protocol == PROTO_ISO_DEP;
 	d->isodep_broken = false;
+	d->vnd = vnd;
+	d->vnd_owed = false;
 	memset(&d->target, 0, sizeof(d->target));
 	d->target.tech = NFCS_TECH_A;
-	d->target.protocol = d->isodep ? NFCS_PROTO_ISO_DEP : NFCS_PROTO_T2T;
-	d->target.max_xfer = d->isodep ? NFCS_NCI_BACKEND_APDU_MAX : max_payload;
+	if (vnd != NULL) {
+		d->target.protocol = NFCS_PROTO_VENDOR;
+		d->target.max_xfer = (uint16_t)(max_payload - overhead);
+	} else {
+		d->target.protocol = d->isodep ? NFCS_PROTO_ISO_DEP : NFCS_PROTO_T2T;
+		d->target.max_xfer = d->isodep ? NFCS_NCI_BACKEND_APDU_MAX : max_payload;
+	}
 	memcpy(d->target.id, c.nfcid1, c.nfcid1_len);
 	d->target.id_len = c.nfcid1_len;
 	evt->type = NFCS_BE_EVT_ACTIVATED;
@@ -689,6 +729,9 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	memcpy(evt->nfca.sens_res, c.sens_res, sizeof(evt->nfca.sens_res));
 	evt->nfca.sel_res = c.sel_res;
 	evt->iso_dep = d->isodep ? ats : (struct nfcs_iso_dep_params){0};
+	evt->vendor = (vnd != NULL) ? (struct nfcs_vendor_params){.protocol = vnd->protocol,
+								  .intf = vnd->intf}
+				    : (struct nfcs_vendor_params){0};
 	LOG_DBG("activated: protocol 0x%02x, NFCID1 of %u bytes, max_xfer %u", c.protocol,
 		c.nfcid1_len, d->target.max_xfer);
 	nfcs_nci_tracef("backend: activated and reported: protocol 0x%02x, NFCID1 of %u bytes",
@@ -763,12 +806,36 @@ static int nci_get_caps(const struct nfcs_backend *be, struct nfcs_backend_caps 
 	return 0;
 }
 
+/* Both values in the proprietary ranges of NCI 2.0 Tables 133, 134; ops complete. */
+static bool vendor_valid(const struct nfcs_nci_vendor_intf *v)
+{
+	return (v->protocol >= NFCS_NCI_RF_PROTO_PROP_FIRST) &&
+	       (v->protocol <= NFCS_NCI_RF_PROTO_PROP_LAST) &&
+	       (v->intf >= NFCS_NCI_RF_INTF_PROP_FIRST) &&
+	       (v->intf <= NFCS_NCI_RF_INTF_PROP_LAST) && (v->ops != NULL) &&
+	       (v->ops->xchg_wrap != NULL) && (v->ops->xchg_unwrap != NULL) &&
+	       (v->ops->op_wrap != NULL) && (v->ops->op_unwrap != NULL);
+}
+
+/* The controller lists RF Interface @p intf in CORE_INIT_RSP. */
+static bool intf_listed(const struct nfcs_nci_info *info, uint8_t intf)
+{
+	for (uint8_t i = 0U; i < info->rf_interface_count; i++) {
+		if (info->rf_interfaces[i] == intf) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_discovery_cfg *cfg)
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	const struct device *dev = dev_of(be);
 	struct nfcs_nci_info info;
-	uint8_t map[1U + 2U * 3U];
+	const struct nfcs_nci_chip_desc *desc = desc_of(dev);
+	uint8_t map[1U + (2U + NFCS_NCI_VENDOR_INTF_MAX) * 3U];
 	size_t n = 1U;
 	int ret;
 
@@ -818,6 +885,22 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		map[n++] = PROTO_ISO_DEP;
 		map[n++] = MAP_MODE_POLL;
 		map[n++] = NFCS_NCI_RF_INTF_ISO_DEP;
+	}
+	d->vnd_mapped = 0U;
+	for (uint8_t i = 0U; (desc->vendor_intfs != NULL) &&
+			     (i < MIN(desc->vendor_intf_count, NFCS_NCI_VENDOR_INTF_MAX));
+	     i++) {
+		const struct nfcs_nci_vendor_intf *v = &desc->vendor_intfs[i];
+
+		if (!vendor_valid(v) || !intf_listed(&info, v->intf)) {
+			LOG_DBG("start: vendor protocol 0x%02x, interface 0x%02x not mapped",
+				v->protocol, v->intf);
+			continue;
+		}
+		map[n++] = v->protocol;
+		map[n++] = MAP_MODE_POLL;
+		map[n++] = v->intf;
+		d->vnd_mapped |= (uint8_t)BIT(i);
 	}
 	map[0] = (uint8_t)((n - 1U) / 3U);
 	ret = rf_cmd(be, OID_RF_DISCOVER_MAP, map, n);
@@ -913,7 +996,7 @@ static int nci_select(const struct nfcs_backend *be, uint8_t index)
 	/* RF Discovery ID, RF Protocol, RF Interface. NCI 2.0 Table 77. */
 	cmd[0] = c->disc_id;
 	cmd[1] = c->protocol;
-	cmd[2] = intf_for(c->protocol);
+	cmd[2] = intf_for(be, c->protocol);
 	ret = rf_cmd(be, OID_RF_DISCOVER_SELECT, cmd, sizeof(cmd));
 	if (ret < 0) {
 		return ret;
@@ -995,19 +1078,27 @@ static int interface_error(const struct nfcs_nci_msg *m)
 	}
 }
 
-static int xfer_run(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
+/*
+ * Sends @p tx as one data message and, unless @p no_rx, waits up to
+ * @p timeout for the data message that answers it, left in @p m (payload
+ * in d->rx). Returns 0, -ENOTCONN (deactivated), -ETIMEDOUT (no answer in
+ * time, and then *@p silent is set when @p silent is not NULL), -EMSGSIZE
+ * (an answer too long for d->rx, dropped), the code of a
+ * CORE_INTERFACE_ERROR_NTF, or an error of the core.
+ */
+static int roundtrip(const struct nfcs_backend *be, const uint8_t *tx, size_t tx_len, bool no_rx,
+		     k_timeout_t timeout, struct nfcs_nci_msg *m, bool *silent)
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	k_timepoint_t end;
-	struct nfcs_nci_msg m;
 	int ret;
 
 	ret = drain(be);
 	if (ret < 0) {
 		return ret;
 	}
-	LOG_HEXDUMP_DBG(xfer->tx, xfer->tx_len, "command");
-	ret = nfcs_nci_data_send(dev_of(be), xfer->tx, xfer->tx_len);
+	LOG_HEXDUMP_DBG(tx, tx_len, "command");
+	ret = nfcs_nci_data_send(dev_of(be), tx, tx_len);
 	if (ret == -ENOTCONN) {
 		/* Closed by an RF_DEACTIVATE_NTF the core read meanwhile. */
 		ret = drain(be);
@@ -1017,19 +1108,22 @@ static int xfer_run(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	if (ret < 0) {
 		return core_err(ret);
 	}
-	if ((xfer->flags & NFCS_XFER_NO_RX) != 0U) {
+	if (no_rx) {
 		return 0;
 	}
 
-	end = sys_timepoint_calc(xfer->timeout);
+	end = sys_timepoint_calc(timeout);
 	for (;;) {
-		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		ret = next_msg(be, m, sys_timepoint_timeout(end));
 		if (ret == -EAGAIN) {
 			LOG_DBG("no answer in time");
+			if (silent != NULL) {
+				*silent = true;
+			}
 			return -ETIMEDOUT;
 		}
-		if ((ret == -EMSGSIZE) && (m.mt == NFCS_NCI_MT_DATA)) {
-			LOG_DBG("answer of %zu bytes dropped: too long", m.len);
+		if ((ret == -EMSGSIZE) && (m->mt == NFCS_NCI_MT_DATA)) {
+			LOG_DBG("answer of %zu bytes dropped: too long", m->len);
 			return -EMSGSIZE;
 		}
 		if (ret == -EMSGSIZE) {
@@ -1038,30 +1132,98 @@ static int xfer_run(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 		if (ret < 0) {
 			return ret;
 		}
-		if (m.mt == NFCS_NCI_MT_DATA) {
-			if (!d->isodep) {
-				return frame_answer(d, &m, xfer);
-			}
-			if (m.len > xfer->rx_cap) {
-				LOG_DBG("APDU of %zu bytes, room for %zu", m.len, xfer->rx_cap);
-				return -EMSGSIZE;
-			}
-			LOG_HEXDUMP_DBG(m.payload, m.len, "APDU answer");
-			memcpy(xfer->rx, m.payload, m.len);
-			xfer->rx_len = m.len;
-			xfer->rx_last_bits = 0U;
+		if (m->mt == NFCS_NCI_MT_DATA) {
 			return 0;
 		}
-		if (is_ntf(&m, GID_RF, OID_RF_DEACTIVATE)) {
-			lost(d, &m);
+		if (is_ntf(m, GID_RF, OID_RF_DEACTIVATE)) {
+			lost(d, m);
 			return -ENOTCONN;
 		}
-		if (is_ntf(&m, GID_CORE, OID_CORE_INTERFACE_ERROR)) {
-			return interface_error(&m);
+		if (is_ntf(m, GID_CORE, OID_CORE_INTERFACE_ERROR)) {
+			return interface_error(m);
 		}
-		LOG_DBG("dropped: MT %u GID %u OID 0x%02x, %zu bytes", m.mt, m.gid, m.oid, m.len);
-		nfcs_nci_tracef("backend: dropped: MT %u GID %u OID 0x%02x", m.mt, m.gid, m.oid);
+		LOG_DBG("dropped: MT %u GID %u OID 0x%02x, %zu bytes", m->mt, m->gid, m->oid,
+			m->len);
+		nfcs_nci_tracef("backend: dropped: MT %u GID %u OID 0x%02x", m->mt, m->gid, m->oid);
 	}
+}
+
+static int xfer_run(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	bool no_rx = (xfer->flags & NFCS_XFER_NO_RX) != 0U;
+	struct nfcs_nci_msg m;
+	int ret;
+
+	ret = roundtrip(be, xfer->tx, xfer->tx_len, no_rx, xfer->timeout, &m, NULL);
+	if ((ret < 0) || no_rx) {
+		return ret;
+	}
+	if (!d->isodep) {
+		return frame_answer(d, &m, xfer);
+	}
+	if (m.len > xfer->rx_cap) {
+		LOG_DBG("APDU of %zu bytes, room for %zu", m.len, xfer->rx_cap);
+		return -EMSGSIZE;
+	}
+	LOG_HEXDUMP_DBG(m.payload, m.len, "APDU answer");
+	memcpy(xfer->rx, m.payload, m.len);
+	xfer->rx_len = m.len;
+	xfer->rx_last_bits = 0U;
+
+	return 0;
+}
+
+/*
+ * One request on a vendor RF interface: d->vtx, @p len bytes, and its
+ * answering data message in @p m. A request left without an answer makes
+ * the answer owed (nci_backend.h, Vendor RF interfaces).
+ */
+static int vendor_roundtrip(const struct nfcs_backend *be, size_t len, k_timeout_t timeout,
+			    struct nfcs_nci_msg *m)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	bool silent = false;
+	int ret = roundtrip(be, d->vtx, len, false, timeout, m, &silent);
+
+	if (silent) {
+		LOG_DBG("vendor interface: answer owed until release");
+		d->vnd_owed = true;
+	}
+
+	return ret;
+}
+
+static int vendor_xfer(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	struct nfcs_nci_msg m;
+	size_t len = 0U;
+	int ret;
+
+	if ((xfer->flags & NFCS_XFER_NO_RX) != 0U) {
+		return -EINVAL;
+	}
+	if (d->vnd_owed) {
+		LOG_DBG("vendor interface: an answer is owed; nothing sent");
+		return -EPROTO;
+	}
+	ret = d->vnd->ops->xchg_wrap(xfer->tx, xfer->tx_len, d->vtx, sizeof(d->vtx), &len);
+	if (ret < 0) {
+		return ret;
+	}
+	ret = vendor_roundtrip(be, len, xfer->timeout, &m);
+	if (ret < 0) {
+		return ret;
+	}
+	LOG_HEXDUMP_DBG(m.payload, m.len, "vendor answer");
+	ret = d->vnd->ops->xchg_unwrap(m.payload, m.len, xfer->rx, xfer->rx_cap, &len);
+	if (ret == 0) {
+		xfer->rx_len = len;
+		xfer->rx_last_bits = 0U;
+	}
+
+	return ret;
 }
 
 static int nci_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
@@ -1078,6 +1240,9 @@ static int nci_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	if (xfer->tx_len > d->target.max_xfer) {
 		return -EMSGSIZE;
 	}
+	if (d->vnd != NULL) {
+		return vendor_xfer(be, xfer);
+	}
 	if (d->isodep && ((xfer->flags & NFCS_XFER_NO_RX) != 0U)) {
 		return -EINVAL;
 	}
@@ -1090,6 +1255,42 @@ static int nci_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	if (d->isodep && ((ret == -ETIMEDOUT) || (ret == -EBADMSG) || (ret == -EPROTO))) {
 		LOG_DBG("ISO-DEP session failed: %d", ret);
 		d->isodep_broken = true;
+	}
+
+	return ret;
+}
+
+static int nci_vendor(const struct nfcs_backend *be, uint32_t op, const void *in, size_t in_len,
+		      void *out, size_t out_cap, size_t *out_len, k_timeout_t timeout)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	struct nfcs_nci_msg m;
+	size_t len = 0U;
+	int ret;
+
+	if (d->state != NFCS_NCI_BE_ACTIVE) {
+		return -ENOTCONN;
+	}
+	if (d->vnd == NULL) {
+		return -ENOTSUP;
+	}
+	ret = d->vnd->ops->op_wrap(op, in, in_len, d->vtx, sizeof(d->vtx), &len);
+	if (ret < 0) {
+		LOG_DBG("vendor primitive %u not built: %d", op, ret);
+		return ret;
+	}
+	if (d->vnd_owed) {
+		LOG_DBG("vendor interface: an answer is owed; nothing sent");
+		return -EPROTO;
+	}
+	ret = vendor_roundtrip(be, len, timeout, &m);
+	if (ret < 0) {
+		return ret;
+	}
+	LOG_HEXDUMP_DBG(m.payload, m.len, "vendor primitive answer");
+	ret = d->vnd->ops->op_unwrap(op, m.payload, m.len, out, out_cap, &len);
+	if (ret == 0) {
+		*out_len = len;
 	}
 
 	return ret;
@@ -1124,7 +1325,7 @@ static int sleep_active(const struct nfcs_backend *be)
 	uint8_t reason = 0U;
 	int ret;
 
-	if (!d->isodep) {
+	if (!d->isodep && (d->vnd == NULL)) {
 		/* The host deactivates the tag on the Frame RF Interface. NCI 2.0 8.2.3.3. */
 		ret = nfcs_nci_data_send(dev_of(be), slp_req, sizeof(slp_req));
 		if ((ret < 0) && (ret != -ENOTCONN)) {
@@ -1290,6 +1491,8 @@ static int nci_stop(const struct nfcs_backend *be)
 	d->slept_count = 0U;
 	d->rf_idle = false;
 	d->isodep_broken = false;
+	d->vnd = NULL;
+	d->vnd_owed = false;
 	set_state(d, NFCS_NCI_BE_IDLE);
 
 	return ret;
@@ -1306,4 +1509,5 @@ const struct nfcs_backend_api nfcs_nci_backend_api = {
 	.presence = nci_presence,
 	.abort = nci_abort,
 	.stop = nci_stop,
+	.vendor = nci_vendor,
 };

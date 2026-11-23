@@ -82,6 +82,10 @@ const struct nfcs_nci_chip_desc pn7160_desc = {
 	.poll_devices_max = PN7160_POLL_DEVICES_MAX,
 	.nak_presence_ok = PN7160_NAK_PRESENCE_OK,
 	.discovery_period_ms = PN7160_DISCOVERY_PERIOD_MS,
+#ifdef CONFIG_NFC_STACK_PN7160_TAGCMD
+	.vendor_intfs = &pn7160_tagcmd_intf,
+	.vendor_intf_count = 1U,
+#endif
 };
 
 #ifdef CONFIG_NFC_STACK_PN7160_I2C

@@ -56,6 +56,7 @@ static int fake_wait_event(const struct nfcs_backend *be, struct nfcs_backend_ev
 		evt->type = next->type;
 		evt->count = next->count;
 		evt->target = next->target;
+		evt->vendor = next->vendor;
 		evt->rx_len = 0U;
 		ret = 0;
 	} else if (k_sem_take(&fake->wake, timeout) == 0) {

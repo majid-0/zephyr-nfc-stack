@@ -84,6 +84,12 @@ struct nfcs_backend_event {
 	 * @ref NFCS_BE_EVT_ACTIVATED of a target activated with ISO-DEP only.
 	 */
 	struct nfcs_iso_dep_params iso_dep;
+	/**
+	 * Out: its vendor interface, as stack.h defines it;
+	 * @ref NFCS_BE_EVT_ACTIVATED of a target activated with
+	 * @ref NFCS_PROTO_VENDOR only.
+	 */
+	struct nfcs_vendor_params vendor;
 	/** Out: command length; @ref NFCS_BE_EVT_LISTEN_DATA only. */
 	size_t rx_len;
 };
@@ -148,6 +154,16 @@ struct nfcs_backend_api {
 	 * when discovery was never started or has already been stopped.
 	 */
 	int (*stop)(const struct nfcs_backend *be);
+
+	/**
+	 * Run vendor primitive @p op on the active target, which is on a
+	 * vendor interface (@ref NFCS_PROTO_VENDOR); see nfcs_rw_vendor() in
+	 * rw.h for the arguments and the codes. The core has checked the
+	 * pointers and the timeout. Optional: NULL for a backend with no
+	 * vendor interface, which the core reports as -ENOTSUP.
+	 */
+	int (*vendor)(const struct nfcs_backend *be, uint32_t op, const void *in, size_t in_len,
+		      void *out, size_t out_cap, size_t *out_len, k_timeout_t timeout);
 };
 
 /**

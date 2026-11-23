@@ -31,7 +31,8 @@ config NFC_STACK_NCI_BACKEND
 	help
 	  The stack's backend for an NCI controller: NFC-A poll, a Type 2
 	  tag on the Frame RF Interface and an ISO-DEP card on the ISO-DEP
-	  RF Interface, over this core. One backend is defined for every
+	  RF Interface, and a target on a vendor RF interface its chip part
+	  declares, over this core. One backend is defined for every
 	  enabled controller node of a chip part on this core, for
 	  NFCS_STACK_DT_DEFINE() on the node. Without it the core serves only its own
 	  calls.
