@@ -2,9 +2,10 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.1, 8.13.2, 8.13.3, 8.13.8,
- *          8.13.14.71, 8.13.14.74;
+ *          8.13.14.57, 8.13.14.71, 8.13.14.74;
  *          NFC Forum Digital Protocol 2.3, sections 6.6.1 (SENS_REQ), 6.6.2 (ALL_REQ), 6.7 and 6.8
- * (SDD_REQ, SEL_REQ, Tables 18 to 20), 6.9.1 (Table 21, SLP_REQ)
+ * (SDD_REQ, SEL_REQ, Tables 18 to 20), 6.9.1 (Table 21, SLP_REQ);
+ *          NFC Forum Activity 2.3, section 9.2.3.20 (SLP_REQ in technology detection)
  */
 
 /* Field, collision resolution, sleep, field loss, wake-ups. */
@@ -101,6 +102,78 @@ ZTEST(nfct, test_collision_resolution_errors_are_not_reported)
 	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
 	t_expect(NFCT_EVT_SELECTED);
 	zassert_equal(nfct_model_reg(NFCT_ERRORSTATUS), 0U, "timeout of colres not cleared");
+}
+
+/* FRAMEDELAYMAX is the reset value outside the selection and the long window inside. */
+static void window_is(bool selected)
+{
+	zassert_equal(nfct_model_reg(NFCT_FRAMEDELAYMAX),
+		      selected ? NFCT_FRAME_DELAY_MAX_FC : NFCT_FRAME_DELAY_COLRES_FC);
+}
+
+ZTEST(nfct, test_slp_req_in_collision_resolution_times_out_at_the_reset_window)
+{
+	static const uint8_t slp_req[2] = {0x50, 0x00};
+
+	t_listen(&t_id7);
+	nfct_model_field(true);
+	t_expect(NFCT_EVT_FIELD_ON);
+	window_is(false);
+	/* ALL_REQ answered, SLP_REQ not (Activity 2.3 section 9.2.3.20 sends it). */
+	t_send((const uint8_t[]){0x52}, 7U, 0U);
+	t_send(slp_req, 16U, NFCT_MODEL_CRC);
+	zassert_equal(nfct_model_reg(NFCT_ERRORSTATUS), 0U);
+	/* The frame delay timer of the unanswered frame ends at the reset value (8.13.8). */
+	nfct_model_advance_fc(NFCT_FRAME_DELAY_COLRES_FC + 1U);
+	zassert_equal(nfct_model_reg(NFCT_ERRORSTATUS) & NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT,
+		      NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT);
+	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
+	window_is(false);
+	/* The next ALL_REQ finds the timer ended and is answered at nA,MIN on the grid. */
+	zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), 0);
+	t_expect(NFCT_EVT_SELECTED);
+	window_is(true);
+	zassert_equal(nfct_model_reg(NFCT_ERRORSTATUS), 0U, "timeout of colres not cleared");
+	zassert_equal(nfct_model_violations(), 0U, "%s", nfct_model_violation_reason());
+}
+
+ZTEST(nfct, test_frame_delay_window_back_on_every_way_out_of_the_selection)
+{
+	static const uint8_t slp_req[2] = {0x50, 0x00};
+	static const uint8_t read4[2] = {0x30, 0x04};
+
+	t_selected(&t_id4);
+	window_is(true);
+	/* SLP_REQ. */
+	t_send(slp_req, 16U, NFCT_MODEL_CRC);
+	t_expect(NFCT_EVT_SLEEP);
+	window_is(false);
+	zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), 0);
+	t_expect(NFCT_EVT_SELECTED);
+	window_is(true);
+	/* A frame not answered, the listener to idle. */
+	t_frame(read4, sizeof(read4));
+	zassert_equal(nfct_skip(t_dev, NFCT_NEXT_IDLE), 0);
+	window_is(false);
+	zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), 0);
+	t_expect(NFCT_EVT_SELECTED);
+	window_is(true);
+	if (IS_ENABLED(CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON)) {
+		/* A damaged frame restarts collision resolution (8.13.8). */
+		t_send(read4, 16U, NFCT_MODEL_CRC | NFCT_MODEL_BAD_CRC);
+		zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
+		window_is(false);
+		zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), 0);
+		t_expect(NFCT_EVT_SLEEP);
+		t_expect(NFCT_EVT_SELECTED);
+		window_is(true);
+	}
+	/* The field goes. */
+	nfct_model_field(false);
+	t_expect(NFCT_EVT_DESELECTED);
+	t_expect(NFCT_EVT_FIELD_OFF);
+	window_is(false);
+	zassert_equal(nfct_model_violations(), 0U, "%s", nfct_model_violation_reason());
 }
 
 ZTEST(nfct, test_slp_req_after_selection_is_sleep)

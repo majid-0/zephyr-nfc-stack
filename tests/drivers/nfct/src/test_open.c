@@ -127,7 +127,9 @@ ZTEST(nfct, test_listen_start_programs_timing_and_frames)
 	zassert_equal(nfct_model_reg(NFCT_FRAMEDELAYMODE), NFCT_FRAMEDELAYMODE_WINDOWGRID);
 	/* nA,MIN = 9 bit durations of 128/fc (Digital 2.3 Table 109). */
 	zassert_equal(nfct_model_reg(NFCT_FRAMEDELAYMIN), 9U * 128U);
-	zassert_equal(nfct_model_reg(NFCT_FRAMEDELAYMAX), NFCT_FRAMEDELAYMAX_MAX);
+	/* The reset value during collision resolution (8.13.14.57, 8.13.8). */
+	zassert_equal(NFCT_FRAME_DELAY_COLRES_FC, 0x1000U);
+	zassert_equal(nfct_model_reg(NFCT_FRAMEDELAYMAX), NFCT_FRAME_DELAY_COLRES_FC);
 	zassert_equal(nfct_model_reg(NFCT_RXD_FRAMECONFIG), NFCT_RXD_FRAMECONFIG_PARITY |
 								    NFCT_RXD_FRAMECONFIG_SOF |
 								    NFCT_RXD_FRAMECONFIG_CRC16RX);
@@ -135,7 +137,8 @@ ZTEST(nfct, test_listen_start_programs_timing_and_frames)
 	/* No receive shortcut during collision resolution (8.13.8). */
 	zassert_equal(nfct_model_reg(NFCT_SHORTS), NFCT_SHORTS_FIELDLOST_SENSE);
 	zassert_equal(nfct_model_reg(NFCT_MAXLEN), NFCT_MAXLEN_MAX);
-	/* The reply limit is FRAMEDELAYMAX at 13.56 MHz. */
+	/* The reply limit is the FRAMEDELAYMAX of the selected state at 13.56 MHz. */
+	zassert_equal(NFCT_FRAME_DELAY_MAX_FC, NFCT_FRAMEDELAYMAX_MAX);
 	zassert_equal(NFCT_REPLY_US, NFCT_FRAMEDELAYMAX_MAX * 100U / 1356U);
 }
 

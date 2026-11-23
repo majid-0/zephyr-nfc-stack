@@ -86,6 +86,23 @@
  * re-check are not acted on. The k_timer never ends early; it ends up to one
  * system tick late, plus the owner thread's wake-up.
  *
+ * Frame delay window. FRAMEDELAYMAX is its reset value, 4096 carrier periods
+ * (section 8.13.14.57), whenever the listener is not selected: the peripheral
+ * answers collision resolution itself at FRAMEDELAYMIN, and the frame delay
+ * timer of a command it does not answer (a SLP_REQ, which Activity 2.3 section
+ * 9.2.3.20 has a poller send after the first SENS_RES) then ends in the
+ * FRAMEDELAYTIMEOUT error that section 8.13.8 describes, about 0.3 ms later
+ * and before the reader's next command. The handler writes the window of the
+ * selected state (NFCT_FRAME_DELAY_MAX_FC) at SELECTED, when the peripheral
+ * has sent its last answer of collision resolution and before any STARTTX of
+ * the driver (section 8.13.7: only before STARTTX). Every way out writes the
+ * reset value back: the state tasks, the field loss, and AUTOCOLRESSTARTED
+ * when collision resolution restarts by itself after a damaged frame. That
+ * last write is made in the handler when the restart is reported; no other
+ * event tells of it. Bench finding behind this (2026-11-23, nRF54LM20 DK):
+ * with the largest window from listen start on, no FRAMEDELAYTIMEOUT came
+ * after the SLP_REQ, and the answers after it were not taken by the readers.
+ *
  * Frames. One buffer serves both directions: PACKETPTR points at it all the
  * time. A frame to send is copied there, MAXLEN set to its size (section
  * 8.13.5) and STARTTX triggered; after STARTED, MAXLEN goes back to the whole
@@ -148,6 +165,8 @@ LOG_MODULE_REGISTER(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
 #define ISR_FIELD_ARM 3
 /* It did: data->field_cyc holds that time. */
 #define ISR_FIELD_CYC 4
+/* FRAMEDELAYMAX holds the window of the selected state (selected_regs()). */
+#define ISR_WINDOW    5
 
 #define KEEP_AUTOCOLRES IS_ENABLED(CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON)
 #define CLOCK_PER_FIELD IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)
@@ -276,9 +295,24 @@ static inline void wr(const struct device *dev, uint32_t off, uint32_t val)
 static void autocolres(const struct device *dev, bool on);
 static void arm_rx_regs(const struct device *dev);
 
+/*
+ * FRAMEDELAYMAX back to its reset value on a way out of the selection, when
+ * it holds the window of the selected state. Handler and owner thread.
+ */
+static void colres_window(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+
+	if (atomic_test_and_clear_bit(&data->isr, ISR_WINDOW)) {
+		wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_COLRES_FC);
+	}
+}
+
 /* Selection: what must be done before the reader's first command (8.13.6, 8.13.8). */
 static void selected_regs(const struct device *dev)
 {
+	struct nfct_data *data = dev->data;
+
 	if (!KEEP_AUTOCOLRES) {
 		autocolres(dev, false);
 	}
@@ -286,6 +320,9 @@ static void selected_regs(const struct device *dev)
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE | NFCT_SHORTS_TXFRAMEEND_ENABLERXDATA);
 	/* The frame delay timeouts of collision resolution are cleared here (8.13.8). */
 	wr(dev, NFCT_ERRORSTATUS, NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT);
+	/* From here software answers: its window, before any STARTTX of its own (8.13.7). */
+	wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_MAX_FC);
+	atomic_set_bit(&data->isr, ISR_WINDOW);
 	arm_rx_regs(dev);
 }
 
@@ -317,6 +354,8 @@ static void nfct_isr(const struct device *dev)
 	if (KEEP_AUTOCOLRES && ((seen & NFCT_INT_AUTOCOLRESSTARTED) != 0U)) {
 		/* Restarted from ACTIVE_A (8.13.8): no shortcut during collision resolution. */
 		wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+		/* The only notice of that restart: see "Frame delay window" above. */
+		colres_window(dev);
 	}
 	if (((seen & NFCT_INT_SELECTED) != 0U) && atomic_test_bit(&data->isr, ISR_SELECT)) {
 		selected_regs(dev);
@@ -421,6 +460,7 @@ static int quiet(const struct device *dev)
 	k_timer_stop(&data->delay_timer);
 	wr(dev, NFCT_SHORTS, 0U);
 	wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);
+	wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_COLRES_FC);
 	for (unsigned int i = 0U; i < DISABLE_POLLS; i++) {
 		state = rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK;
 		if (state == NFCT_NFCTAGSTATE_DISABLED) {
@@ -501,6 +541,8 @@ static void go(const struct device *dev, uint32_t task)
 	(void)atomic_clear_bit(&data->isr, ISR_SELECT);
 	/* No shortcut during collision resolution (8.13.8); FIELDLOST_SENSE stays. */
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	/* No transmission runs here: the window of collision resolution (8.13.7). */
+	colres_window(dev);
 	if (!KEEP_AUTOCOLRES) {
 		/*
 		 * The sense mode, not disabled: section 8.13.2 says what the field
@@ -583,6 +625,7 @@ static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
 	}
 	/* In the sense mode now: not activated, so the setting may be made (8.13.14.71). */
 	autocolres(dev, true);
+	colres_window(dev);
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
 	if (CLOCK_PER_FIELD) {
 		/* Allowed off in the sense mode (8.13.1). */
@@ -1019,7 +1062,7 @@ int nfct_listen_start(const struct device *dev, const struct nfct_id *id)
 	program_id(dev, id);
 	wr(dev, NFCT_FRAMEDELAYMODE, NFCT_FRAMEDELAYMODE_WINDOWGRID);
 	wr(dev, NFCT_FRAMEDELAYMIN, NFCT_FRAME_DELAY_MIN_FC);
-	wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_MAX_FC);
+	wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_COLRES_FC);
 	wr(dev, NFCT_RXD_FRAMECONFIG,
 	   NFCT_RXD_FRAMECONFIG_PARITY | NFCT_RXD_FRAMECONFIG_SOF | NFCT_RXD_FRAMECONFIG_CRC16RX);
 	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);

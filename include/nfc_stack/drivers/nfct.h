@@ -61,11 +61,21 @@ extern "C" {
 #define NFCT_MAX_FRAME 255U
 
 /**
- * FRAMEDELAYMAX the driver programs, in carrier periods: the largest value of
- * the 20-bit register (section 8.13.14.57), so that software has the most time
- * to answer (chosen).
+ * FRAMEDELAYMAX the driver programs while the listener is selected, in carrier
+ * periods: the largest value of the 20-bit register (section 8.13.14.57), so
+ * that software has the most time to answer (chosen).
  */
 #define NFCT_FRAME_DELAY_MAX_FC 0xFFFFFU
+
+/**
+ * FRAMEDELAYMAX the driver programs while the listener is not selected, in
+ * carrier periods: the register's reset value (section 8.13.14.57). The
+ * peripheral answers collision resolution itself at FRAMEDELAYMIN, and with
+ * this value the frame delay timer of a command it does not answer, such as a
+ * SLP_REQ, ends in the FRAMEDELAYTIMEOUT that section 8.13.8 describes before
+ * the reader's next command.
+ */
+#define NFCT_FRAME_DELAY_COLRES_FC 0x1000U
 
 /**
  * Latest entry of nfct_send() after the end of the received frame, in
@@ -238,7 +248,8 @@ int nfct_check_id(const struct nfct_id *id);
  * Owner thread; blocks for at most 1 ms plus the start of the crystal
  * oscillator (@ref NFCT_TRANSPORT_MS). Programs the identity, the frame
  * timing (window on the bit grid between FRAMEDELAYMIN and
- * @ref NFCT_FRAME_DELAY_MAX_FC) and activates the peripheral, so that a
+ * @ref NFCT_FRAME_DELAY_COLRES_FC until selected, @ref NFCT_FRAME_DELAY_MAX_FC
+ * while selected) and activates the peripheral, so that a
  * field already present is seen (section 8.13.2: the sense mode reports no
  * field that is present when it starts); without a field the peripheral goes
  * on to its sense mode.
