@@ -3,7 +3,8 @@
 # Sources: none
 
 # NFC-V poll on the host (activity_nfcv.h) over the ST25R3916B radio on the
-# emulated chip, with modelled NFC-V tags; the Type 5 tag layer on top.
+# emulated chip, with modelled NFC-V tags; the Type 5 tag layer on top; and
+# the NFC-B and NFC-F activities on the same radio with modelled cards.
 common:
   tags: nfc_stack
   platform_allow:
