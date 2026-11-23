@@ -347,7 +347,7 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
   puts one NFC-A card on the antenna of an emulated reader, so that an
   application tests its tag-handling code through the stack on each chip.
   A new chip's emulator presents it too: it registers one
-  `struct nfcs_card_model_antenna` per instance from its init, with the
+  `struct nfcs_card_model_antenna` per instance at boot, with the
   reader's device and a `place` function, and calls the model from its frame
   path with its own lock held. A front-end emulator, which carries frames
   as they go on air, calls `nfcs_card_model_field()` and
