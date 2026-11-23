@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NFC Forum Digital Protocol 2.3, sections 6.6.3 (SENS_RES), 6.9.1 (Table 21, SLP_REQ);
+ * Sources: NFC Forum Digital Protocol 2.3, sections 6.3.3 (Standard Frame, parity bits), 6.6.3
+ *          (SENS_RES), 6.9.1 (Table 21, SLP_REQ);
  *          Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.2 (states) and 8.13.8 (Table 43)
  */
 
@@ -11,7 +12,10 @@
  * peripheral model as the far end. A reader thread plays the reader steps in
  * order, as a reader on air would: an activation waits until the peripheral
  * is activated, and a frame until the receiver is armed, each for at most
- * READER_PATIENCE.
+ * READER_PATIENCE. A frame step with parity bits goes on air with exactly
+ * those, each after its byte (Digital 2.3 section 6.3.3), and no CRC_A; a
+ * frame the radio sent without the peripheral's parity, whole bytes packed
+ * with their parity bits as 9 bits each, is read back the same way.
  */
 
 #include <errno.h>
@@ -24,6 +28,7 @@
 #include "rf_conf.h"
 
 #define STEP_MAX        32U
+#define GROUP_BITS      9U
 #define READER_POLL     K_USEC(200)
 #define READER_PATIENCE 1000U
 #define READER_STACK    3072
@@ -35,6 +40,8 @@ struct step {
 	enum rf_conf_step_kind kind;
 	uint8_t data[STEP_MAX];
 	size_t bits;
+	bool has_par;
+	uint8_t par[STEP_MAX / 8U];
 	atomic_val_t gen;
 };
 
@@ -62,8 +69,36 @@ static bool activatable(void)
 	return (s == NFCT_MODEL_IDLE) || (s == NFCT_MODEL_SLEEP);
 }
 
+static bool bit_of(const uint8_t *b, size_t i)
+{
+	return ((b[i / 8U] >> (i % 8U)) & 1U) != 0U;
+}
+
+static void put_bit(uint8_t *b, size_t i, bool v)
+{
+	if (v) {
+		b[i / 8U] |= (uint8_t)BIT(i % 8U);
+	}
+}
+
+/* The bits on air of a frame with the given parity bits: 9 per whole byte. */
+static size_t air_of(const struct step *s, uint8_t *air)
+{
+	size_t n = 0U;
+
+	for (size_t i = 0; i < s->bits; i++) {
+		put_bit(air, n++, bit_of(s->data, i));
+		if ((i % 8U) == 7U) {
+			put_bit(air, n++, bit_of(s->par, i / 8U));
+		}
+	}
+	return n;
+}
+
 static void play(const struct step *s)
 {
+	uint8_t air[DIV_ROUND_UP(STEP_MAX * GROUP_BITS, 8U)] = {0};
+
 	uint8_t sel_res;
 	uint8_t resp[8];
 	size_t resp_bits;
@@ -87,6 +122,12 @@ static void play(const struct step *s)
 		}
 		break;
 	default:
+		if (s->has_par && (s->kind == RF_CONF_STEP_FRAME)) {
+			if (until(nfct_model_rx_ready, s->gen)) {
+				(void)nfct_model_reader_send_air(air, air_of(s, air));
+			}
+			break;
+		}
 		if (until(nfct_model_rx_ready, s->gen)) {
 			(void)nfct_model_reader_send(
 				s->data, s->bits,
@@ -132,6 +173,11 @@ static void peer_step(const struct rf_conf_step *in)
 	if (in->data != NULL) {
 		memcpy(s.data, in->data, MIN(DIV_ROUND_UP(in->bits, 8U), STEP_MAX));
 	}
+	if (in->par != NULL) {
+		s.has_par = true;
+		memcpy(s.par, in->par, MIN(DIV_ROUND_UP(in->bits / 8U, 8U), sizeof(s.par)));
+	}
+	s.bits = MIN(s.bits, 8U * STEP_MAX);
 	zassert_equal(k_msgq_put(&steps, &s, K_NO_WAIT), 0, "reader queue full");
 }
 
@@ -143,9 +189,36 @@ static size_t peer_sent_count(void)
 static bool peer_sent(size_t i, struct rf_conf_sent *out)
 {
 	static struct nfct_model_frame f;
+	static uint8_t data[NFCT_MODEL_FRAME_MAX];
+	static uint8_t par[DIV_ROUND_UP(NFCT_MODEL_FRAME_MAX, 8U)];
+	size_t groups;
+	size_t n = 0U;
 
 	if (!nfct_model_sent(i, &f)) {
 		return false;
+	}
+	if (!f.parity && (f.air_bits >= 8U)) {
+		/* Caller parity: 9 bits on air per byte, a partial last byte without one. */
+		memset(data, 0, sizeof(data));
+		memset(par, 0, sizeof(par));
+		groups = f.air_bits / GROUP_BITS;
+		for (size_t g = 0; g < groups; g++) {
+			for (size_t b = 0; b < 8U; b++) {
+				put_bit(data, n++, bit_of(f.air, (GROUP_BITS * g) + b));
+			}
+			put_bit(par, g, bit_of(f.air, (GROUP_BITS * g) + 8U));
+		}
+		for (size_t b = GROUP_BITS * groups; b < f.air_bits; b++) {
+			put_bit(data, n++, bit_of(f.air, b));
+		}
+		*out = (struct rf_conf_sent){
+			.listen = true,
+			.flags = NFCS_RF_CALLER_PARITY,
+			.tx = data,
+			.tx_bits = n,
+			.tx_par = par,
+		};
+		return true;
 	}
 	*out = (struct rf_conf_sent){
 		.listen = true,

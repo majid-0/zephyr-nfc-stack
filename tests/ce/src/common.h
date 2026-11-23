@@ -42,6 +42,8 @@ extern struct nfcs_stack ce_slow_stack;
 #define CE_SMALL_FRAME 29U
 /** On node ce_small: as ce_frame, but frames of CE_SMALL_FRAME bytes. */
 extern struct nfcs_stack ce_small_stack;
+/** On node ce_raw: as ce_radio, with caller parity in listen. */
+extern struct nfcs_stack ce_raw_stack;
 /** On node ce_bare: neither. */
 extern struct nfcs_stack ce_bare_stack;
 

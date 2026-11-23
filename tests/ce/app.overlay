@@ -40,6 +40,11 @@
 		status = "okay";
 	};
 
+	ce_raw: ce-raw {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
 	ce_bare: ce-bare {
 		compatible = "vnd,device";
 		status = "okay";

@@ -15,6 +15,10 @@
  * timer after its air time so that the driver sees STARTED before
  * TXFRAMEEND, as on the peripheral. The frame delay timer counts only what
  * nfct_model_advance_fc() hands it.
+ *
+ * Air. A frame goes between the reader and the model as its bits on air
+ * (nfct_model.h); assemble() and disassemble() play the frame assembler and
+ * disassembler on them.
  */
 
 #include <errno.h>
@@ -48,6 +52,9 @@
 #define BIT_FC    128U
 #define FDT_ADJ_0 20U
 #define FDT_ADJ_1 84U
+
+/* A byte and its parity bit on air (Digital 2.3 section 6.3.3). */
+#define GROUP_BITS 9U
 
 /* Register file: offsets 0 to PADCONFIG. */
 #define REG_COUNT ((NFCT_PADCONFIG / 4U) + 1U)
@@ -111,6 +118,49 @@ static struct {
 } m;
 
 static void tx_done(struct k_timer *timer);
+
+static bool bit_of(const uint8_t *b, size_t i)
+{
+	return ((b[i / 8U] >> (i % 8U)) & 1U) != 0U;
+}
+
+static void put_bit(uint8_t *b, size_t i, bool v)
+{
+	if (v) {
+		b[i / 8U] |= (uint8_t)BIT(i % 8U);
+	} else {
+		b[i / 8U] &= (uint8_t)~BIT(i % 8U);
+	}
+}
+
+/* Append the @p bits low bits of @p v, least significant first, at bit *@p n of @p air. */
+static void air_put(uint8_t *air, size_t *n, uint32_t v, size_t bits)
+{
+	for (size_t i = 0; i < bits; i++) {
+		put_bit(air, *n, ((v >> i) & 1U) != 0U);
+		(*n)++;
+	}
+}
+
+/* The odd parity bit of @p b (Digital 2.3 section 6.3.3). */
+static uint32_t odd_par(uint8_t b)
+{
+	uint32_t ones = 0U;
+
+	for (unsigned int i = 0U; i < 8U; i++) {
+		ones += (b >> i) & 1U;
+	}
+	return (ones & 1U) ^ 1U;
+}
+
+/* One byte as a Standard Frame carries it: 8 data bits and, when @p par, its odd parity bit. */
+static void air_byte(uint8_t *air, size_t *n, uint8_t b, bool par)
+{
+	air_put(air, n, b, 8U);
+	if (par) {
+		air_put(air, n, odd_par(b), 1U);
+	}
+}
 
 K_TIMER_DEFINE(model_tx_timer, tx_done, NULL);
 
@@ -249,8 +299,8 @@ static void task_activate(void)
 
 static uint32_t tx_air_us(const struct nfct_model_frame *f)
 {
-	size_t bytes = f->bits / 8U + (f->crc ? 2U : 0U);
-	uint64_t fc = (uint64_t)BIT_FC * (1U + (9U * bytes) + (f->bits % 8U) + 1U);
+	/* SoF, the bits, EoF. */
+	uint64_t fc = (uint64_t)BIT_FC * (1U + f->air_bits + 1U);
 
 	return (uint32_t)((fc * 100U) / 1356U) + 1U;
 }
@@ -277,6 +327,44 @@ static uint32_t tx_start_fc(void)
 		}
 		return (n * BIT_FC) + adj;
 	}
+}
+
+/*
+ * The frame assembler (section 8.13.5, Figure 71): the frame read from RAM to
+ * its bits on air as TXD.FRAMECONFIG says. A parity bit follows each whole
+ * byte and, with DiscardStart, the partial first byte (model choice: the odd
+ * parity of the bits sent), never a partial last byte. CRC_A covers the
+ * whole bytes read and goes after them, its bytes with parity bits too.
+ */
+static void assemble(struct nfct_model_frame *f, size_t bytes, size_t bits, uint32_t cfg)
+{
+	bool par = (cfg & NFCT_TXD_FRAMECONFIG_PARITY) != 0U;
+	bool start = ((cfg & NFCT_TXD_FRAMECONFIG_DISCARDSTART) != 0U) && (bits != 0U);
+	size_t first = start ? 1U : 0U;
+	size_t n = 0U;
+
+	memset(f->air, 0, sizeof(f->air));
+	if (start) {
+		uint8_t part = (uint8_t)(f->data[0] >> (8U - bits));
+
+		air_put(f->air, &n, part, bits);
+		if (par) {
+			air_put(f->air, &n, odd_par(part), 1U);
+		}
+	}
+	for (size_t i = 0; i < bytes; i++) {
+		air_byte(f->air, &n, f->data[first + i], par);
+	}
+	if (!start && (bits != 0U)) {
+		air_put(f->air, &n, f->data[bytes], bits);
+	}
+	if (f->crc) {
+		uint16_t crc = crc16_ccitt(CRC_A_PRESET, &f->data[first], bytes);
+
+		air_byte(f->air, &n, (uint8_t)crc, par);
+		air_byte(f->air, &n, (uint8_t)(crc >> 8), par);
+	}
+	f->air_bits = n;
 }
 
 static void task_starttx(void)
@@ -321,6 +409,7 @@ static void task_starttx(void)
 	m.tx.crc = (cfg & NFCT_TXD_FRAMECONFIG_CRC16TX) != 0U;
 	m.tx.parity = (cfg & NFCT_TXD_FRAMECONFIG_PARITY) != 0U;
 	m.tx.sof = (cfg & NFCT_TXD_FRAMECONFIG_SOF) != 0U;
+	assemble(&m.tx, MIN(bytes, nread), (bytes < nread) ? bits : 0U, cfg);
 	m.tx.start_fc = tx_start_fc();
 	m.fdt_running = false;
 	m.tx_busy = true;
@@ -634,20 +723,6 @@ static size_t cascade_bytes(uint8_t level, uint8_t out[5])
 	return levels;
 }
 
-static bool bit_of(const uint8_t *b, size_t i)
-{
-	return ((b[i / 8U] >> (i % 8U)) & 1U) != 0U;
-}
-
-static void put_bit(uint8_t *b, size_t i, bool v)
-{
-	if (v) {
-		b[i / 8U] |= (uint8_t)BIT(i % 8U);
-	} else {
-		b[i / 8U] &= (uint8_t)~BIT(i % 8U);
-	}
-}
-
 static void colres_fail(void)
 {
 	m.state = (m.state == NFCT_MODEL_READY_SLEEP) ? NFCT_MODEL_SLEEP : NFCT_MODEL_IDLE;
@@ -746,34 +821,76 @@ static size_t colres(const uint8_t *f, size_t bits, bool crc_ok, bool has_crc, u
 	return 40U - known;
 }
 
-/* A frame for the driver through EasyDMA (sections 8.13.4, 8.13.6). */
-static void dma_in(const uint8_t *air, size_t air_bits, bool bad_parity)
+/*
+ * The frame disassembler (section 8.13.6, Figure 72): bits on air to data as
+ * RXD.FRAMECONFIG says. With parity, 9 bits per byte, the parity bit
+ * checked and removed; bits after the last whole group are a partial last
+ * byte (model choice: without a parity bit). Without parity, the bits are
+ * the data. Returns the data bits at @p d; sets PARITYSTATUS in @p status.
+ */
+static size_t disassemble(const uint8_t *air, size_t air_bits, uint8_t *d, uint32_t *status)
 {
-	size_t bytes = air_bits / 8U;
-	size_t bits = air_bits % 8U;
-	size_t n = bytes + ((bits != 0U) ? 1U : 0U);
+	size_t groups;
+	size_t n = 0U;
+
+	memset(d, 0, DIV_ROUND_UP(air_bits, 8U));
+	if (((m.rx_cfg & NFCT_RXD_FRAMECONFIG_PARITY) == 0U) || (air_bits < GROUP_BITS)) {
+		memcpy(d, air, DIV_ROUND_UP(air_bits, 8U));
+		return air_bits;
+	}
+	groups = air_bits / GROUP_BITS;
+	for (size_t g = 0; g < groups; g++) {
+		uint8_t b = 0U;
+
+		for (size_t i = 0; i < 8U; i++) {
+			b |= (uint8_t)((bit_of(air, (GROUP_BITS * g) + i) ? 1U : 0U) << i);
+		}
+		if ((bit_of(air, (GROUP_BITS * g) + 8U) ? 1U : 0U) != odd_par(b)) {
+			*status |= NFCT_FRAMESTATUS_RX_PARITYSTATUS;
+		}
+		air_put(d, &n, b, 8U);
+	}
+	for (size_t i = GROUP_BITS * groups; i < air_bits; i++) {
+		put_bit(d, n, bit_of(air, i));
+		n++;
+	}
+	return n;
+}
+
+/* A frame for the driver through EasyDMA (sections 8.13.4, 8.13.6). */
+static void dma_in(const uint8_t *air, size_t air_bits)
+{
+	static uint8_t d[NFCT_MODEL_AIR_MAX];
 	uint32_t status = 0U;
-	size_t put = MIN(n, (size_t)m.rx_max);
+	size_t dbits;
+	size_t bytes;
+	size_t bits;
+	size_t n;
+	size_t put;
 
 	if (!m.rx_armed) {
 		m.frames_lost++;
 		return;
 	}
 	m.rx_armed = false;
-	memcpy((void *)m.rx_ptr, air, put);
+	dbits = disassemble(air, air_bits, d, &status);
+	/* The frame timing controller takes the last data bit received (section 8.13.7). */
+	m.last_bit = bit_of(d, dbits - 1U) ? 1U : 0U;
+	bytes = dbits / 8U;
+	bits = dbits % 8U;
+	n = bytes + ((bits != 0U) ? 1U : 0U);
+	put = MIN(n, (size_t)m.rx_max);
+	memcpy((void *)m.rx_ptr, d, put);
 	if (n > m.rx_max) {
 		status |= NFCT_FRAMESTATUS_RX_OVERRUN;
 	}
 	if ((m.rx_cfg & NFCT_RXD_FRAMECONFIG_CRC16RX) != 0U) {
 		/* Model choice: no room for a CRC_A, or a partial byte, is a CRC error. */
 		if ((bits != 0U) || (bytes < 3U) ||
-		    (crc16_ccitt(CRC_A_PRESET, air, bytes - 2U) !=
-		     (uint16_t)(air[bytes - 2U] | ((uint16_t)air[bytes - 1U] << 8)))) {
+		    (crc16_ccitt(CRC_A_PRESET, d, bytes - 2U) !=
+		     (uint16_t)(d[bytes - 2U] | ((uint16_t)d[bytes - 1U] << 8)))) {
 			status |= NFCT_FRAMESTATUS_RX_CRCERROR;
 		}
-	}
-	if (bad_parity) {
-		status |= NFCT_FRAMESTATUS_RX_PARITYSTATUS;
 	}
 	*reg(NFCT_RXD_AMOUNT) = (uint32_t)((MIN(bytes, put) << NFCT_AMOUNT_DATABYTES_SHIFT) |
 					   ((n > m.rx_max) ? 0U : bits));
@@ -786,10 +903,54 @@ static void dma_in(const uint8_t *air, size_t air_bits, bool bad_parity)
 	raise(NFCT_EVENTS_RXFRAMEEND);
 }
 
+/*
+ * The reader's Standard Frame on air: @p bits of @p data, each whole byte
+ * with its odd parity bit (the first one inverted with @p bad_parity), a
+ * partial last byte without one; a frame of fewer than 8 bits is a Short
+ * Frame, no parity (Digital 2.3 sections 6.3.2, 6.3.3). Returns the bits.
+ */
+static size_t reader_air(const uint8_t *data, size_t bits, bool bad_parity, uint8_t *air)
+{
+	size_t n = 0U;
+
+	memset(air, 0, NFCT_MODEL_AIR_MAX);
+	for (size_t i = 0; i < (bits / 8U); i++) {
+		air_put(air, &n, data[i], 8U);
+		air_put(air, &n, odd_par(data[i]) ^ (((i == 0U) && bad_parity) ? 1U : 0U), 1U);
+	}
+	air_put(air, &n, data[bits / 8U], bits % 8U);
+	return n;
+}
+
+/* A Standard Frame with valid parity bits and, from 3 bytes on, a valid CRC_A; or a Short Frame. */
+static bool standard_frame_ok(const uint8_t *air, size_t air_bits)
+{
+	static uint8_t d[NFCT_MODEL_AIR_MAX];
+	uint32_t status = 0U;
+	uint32_t cfg = m.rx_cfg;
+	size_t dbits;
+	size_t bytes;
+
+	if (air_bits < 8U) {
+		return true;
+	}
+	if ((air_bits % GROUP_BITS) != 0U) {
+		return false;
+	}
+	m.rx_cfg = NFCT_RXD_FRAMECONFIG_PARITY;
+	dbits = disassemble(air, air_bits, d, &status);
+	m.rx_cfg = cfg;
+	bytes = dbits / 8U;
+	return (status == 0U) && (bytes >= 3U) &&
+	       (crc16_ccitt(CRC_A_PRESET, d, bytes - 2U) ==
+		(uint16_t)(d[bytes - 2U] | ((uint16_t)d[bytes - 1U] << 8)));
+}
+
 int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uint8_t *resp,
 			   size_t resp_cap, size_t *resp_bits)
 {
 	static uint8_t air[NFCT_MODEL_FRAME_MAX + 3U];
+	static uint8_t on_air[NFCT_MODEL_AIR_MAX];
 	k_spinlock_key_t key = k_spin_lock(&m.lock);
 	bool has_crc = (flags & NFCT_MODEL_CRC) != 0U;
 	size_t n = DIV_ROUND_UP(bits, 8U);
@@ -841,7 +1002,8 @@ int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uin
 				 */
 				m.state = NFCT_MODEL_SLEEP;
 			}
-			dma_in(air, air_bits, (flags & NFCT_MODEL_BAD_PARITY) != 0U);
+			dma_in(on_air, reader_air(air, air_bits,
+						  (flags & NFCT_MODEL_BAD_PARITY) != 0U, on_air));
 		}
 	} else if (autocol && ((flags & NFCT_MODEL_BAD_PARITY) == 0U)) {
 		if ((*reg(NFCT_SHORTS) & NFCT_SHORTS_TXFRAMEEND_ENABLERXDATA) != 0U) {
@@ -856,6 +1018,38 @@ int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uin
 	*resp_bits = ans;
 	k_spin_unlock(&m.lock, key);
 	return 0;
+}
+
+int nfct_model_reader_send_air(const uint8_t *air, size_t air_bits)
+{
+	k_spinlock_key_t key = k_spin_lock(&m.lock);
+	bool autocol = m.autocol;
+	int ret = 0;
+
+	if ((air == NULL) || (air_bits == 0U) || (air_bits > (8U * NFCT_MODEL_AIR_MAX))) {
+		ret = -EINVAL;
+	} else if (!m.field || !activated()) {
+		m.frames_lost++;
+		ret = -ENODEV;
+	} else if (m.state != NFCT_MODEL_ACTIVE) {
+		m.frames_lost++;
+	} else {
+		m.last_bit = bit_of(air, air_bits - 1U) ? 1U : 0U;
+		m.fdt_fc = 0U;
+		m.fdt_expired = false;
+		m.fdt_running = *reg(NFCT_FRAMEDELAYMODE) != NFCT_FRAMEDELAYMODE_FREERUN;
+		if (autocol && !standard_frame_ok(air, air_bits)) {
+			/* Section 8.13.8: collision resolution restarts. */
+			m.state = NFCT_MODEL_IDLE;
+			m.level = 0U;
+			m.rx_armed = false;
+			raise(NFCT_EVENTS_AUTOCOLRESSTARTED);
+		} else {
+			dma_in(air, air_bits);
+		}
+	}
+	k_spin_unlock(&m.lock, key);
+	return ret;
 }
 
 int nfct_model_reader_activate(uint8_t *sel_res)

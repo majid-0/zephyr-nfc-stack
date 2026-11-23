@@ -20,6 +20,16 @@
  * (section 8.13.7), and raises events, pending the peripheral's interrupt
  * line in the NVIC when its interrupt is enabled.
  *
+ * Air side. Between the reader and the model every frame is the bit
+ * stream between SoF and EoF, as on air: for a Standard Frame each byte's 8
+ * data bits, least significant first, then its odd parity bit (Digital 2.3
+ * section 6.3.3), CRC_A bytes included. The frame assembler and disassembler
+ * of the model go from and to that stream as TXD.FRAMECONFIG and
+ * RXD.FRAMECONFIG say (sections 8.13.5, 8.13.6): with parity off the stream
+ * is the data, 9 bits per byte when the driver packs a parity bit with each.
+ * A test checks the exact stream in struct nfct_model_frame and sends one
+ * with nfct_model_reader_send_air().
+ *
  * The calls below play the reader and look inside. Each takes the model's
  * lock; any thread may call them, and nfct_model_field() also an interrupt.
  *
@@ -90,6 +100,9 @@ enum nfct_model_fault {
 /** Largest frame the model keeps, in bytes: MAXLEN (section 8.13.14.60). */
 #define NFCT_MODEL_FRAME_MAX NFCT_MAXLEN_MAX
 
+/** Bytes of the longest bit stream on air: MAXLEN bytes and CRC_A, 9 bits each. */
+#define NFCT_MODEL_AIR_MAX DIV_ROUND_UP((NFCT_MODEL_FRAME_MAX + 2U) * 9U, 8U)
+
 /** Frames the model remembers; older ones are overwritten. */
 #define NFCT_MODEL_LOG_LEN 8U
 
@@ -105,6 +118,13 @@ struct nfct_model_frame {
 	bool parity;
 	/** SoF added. */
 	bool sof;
+	/**
+	 * The bits on air between SoF and EoF, bit i of the stream at bit
+	 * (i % 8) of air[i / 8]: data, parity bits and CRC_A as assembled.
+	 */
+	uint8_t air[NFCT_MODEL_AIR_MAX];
+	/** Number of bits at @c air. */
+	size_t air_bits;
 	/** Carrier periods from the end of the frame received to the start of this one. */
 	uint32_t start_fc;
 };
@@ -136,6 +156,26 @@ void nfct_model_field(bool on);
  */
 int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uint8_t *resp,
 			   size_t resp_cap, size_t *resp_bits);
+
+/**
+ * @brief The reader sends an exact bit stream after selection.
+ *
+ * The bits between SoF and EoF, as struct nfct_model_frame lays out @c air:
+ * whatever parity bits and CRC the reader chose. The frame disassembler
+ * takes it as RXD.FRAMECONFIG says. Model choice: only a selected listener
+ * (ACTIVE_A) takes such a stream; in any other state it is lost (counted by
+ * nfct_model_frames_lost()). With collision resolution on, a stream that is
+ * not a Standard Frame with valid parity, or whose last two bytes are not
+ * its CRC_A, counts as damaged (section 8.13.8).
+ *
+ * @param air      The stream.
+ * @param air_bits Its bits, 1 to 8 x @ref NFCT_MODEL_AIR_MAX.
+ *
+ * @retval 0       Sent.
+ * @retval -ENODEV No field, or the peripheral is not activated.
+ * @retval -EINVAL @p air_bits out of range.
+ */
+int nfct_model_reader_send_air(const uint8_t *air, size_t air_bits);
 
 /**
  * @brief The reader runs collision resolution with ALL_REQ, every cascade level.

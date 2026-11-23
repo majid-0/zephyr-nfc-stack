@@ -2,8 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13 (NFC-A listen at 106 kbit/s),
- *          8.13.7 and 8.13.14.57 (frame delay), 8.13.8 (collision resolution), 8.13.14.72 and
- *          8.13.14.73 (SENSRES, SELRES);
+ *          8.13.5 and 8.13.6 (parity on or off), 8.13.7 and 8.13.14.57 (frame delay), 8.13.8
+ *          (collision resolution), 8.13.14.72 and 8.13.14.73 (SENSRES, SELRES);
  *          NFC Forum NCI 2.0, section 6.1.8 (Table 33)
  */
 
@@ -20,7 +20,20 @@
  *   (section 8.13.8);
  * - NFCS_RF_FEAT_FIELD_INFO: FIELDDETECTED and FIELDLOST;
  * - NFCS_RF_FEAT_LISTEN_AUTO_SLEEP: SLP_REQ after selection is handled by
- *   the chip layer, which puts the listener to sleep;
+ *   the chip layer, which puts the listener to sleep; with caller parity
+ *   too, when its parity bits and CRC_A are valid;
+ * - NFCS_RF_FEAT_LISTEN_CALLER_PARITY, at the listen RF tier of NFC-A, the
+ *   one mode there is (106 kbit/s both ways): from selection on, frames go
+ *   both ways with the caller's parity bits and no CRC_A, the chip layer
+ *   packing each byte and its parity bit as 9 data bits of the peripheral,
+ *   whose parity can only be switched on or off (sections 8.13.5, 8.13.6;
+ *   nfct_listen_start_opts()). A 4-bit answer goes as a short frame without
+ *   a parity bit. Such a frame is at most NFCT_RAW_MAX_FRAME (228) bytes
+ *   either way, below the NFCT_MAX_FRAME (255) of NFCS_RF_LIMIT_MAX_FRAME,
+ *   which holds for the frames with standard parity: a longer answer is
+ *   -EMSGSIZE from listen_send, a longer frame received -EMSGSIZE from
+ *   listen_wait. The answer starts on the NFC-A bit grid as every answer
+ *   does (WindowGrid, section 8.13.7);
  * - NFCID1 of 4, 7 or 10 bytes;
  * - NFCS_RF_LIMIT_REPLY_US from FRAMEDELAYMAX (NFCT_REPLY_US).
  *
@@ -28,7 +41,7 @@
  * NCI 2.0 Table 33 lets a host set. Bit b6 of SENS_RES byte 1 (RFU5),
  * b8-b5 of byte 2 (RFU74) and every SEL_RES bit but b7-b6 "shall be 0"
  * (sections 8.13.14.72, 8.13.14.73); the cascade bit is the peripheral's.
- * Such an identity is -ENOTSUP. No caller parity, no poll, no LPCD.
+ * Such an identity is -ENOTSUP. No poll, no LPCD.
  *
  * Bounds: claim, release, set_mode, reset and chip_reset each disable the
  * peripheral and wait at most 1 ms for NFCTAGSTATE to read Disabled.
@@ -126,8 +139,6 @@ static int rf_nfct_listen_start_a(const struct nfcs_rf *rf, const struct nfcs_li
 	};
 	int ret;
 
-	/* Caller parity is not advertised, so the dispatch passes none. */
-	ARG_UNUSED(flags);
 	memcpy(nid.nfcid1, id->nfcid1, id->nfcid1_len);
 	ret = nfct_check_id(&nid);
 	if (ret != 0) {
@@ -135,14 +146,17 @@ static int rf_nfct_listen_start_a(const struct nfcs_rf *rf, const struct nfcs_li
 			id->sens_res[0], id->sens_res[1], id->sel_res);
 		return -ENOTSUP;
 	}
-	return nfct_listen_start(dev_of(rf), &nid);
+	/* The dispatch passes NFCS_RF_CALLER_PARITY only with the feature, at 106 kbit/s. */
+	return nfct_listen_start_opts(
+		dev_of(rf), &nid,
+		((flags & NFCS_RF_CALLER_PARITY) != 0U) ? NFCT_LISTEN_CALLER_PARITY : 0U);
 }
 
 static int rf_nfct_listen_wait(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt,
 			       k_timeout_t timeout)
 {
 	struct nfct_evt e;
-	int ret = nfct_wait(dev_of(rf), &e, evt->rx, evt->rx_cap, timeout);
+	int ret = nfct_wait_par(dev_of(rf), &e, evt->rx, evt->rx_par, evt->rx_cap, timeout);
 
 	if (ret != 0) {
 		return ret;
@@ -180,6 +194,9 @@ static int rf_nfct_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_fr
 	}
 	if ((frame->flags & NFCS_RF_THEN_IDLE) != 0U) {
 		flags |= NFCT_SEND_THEN_IDLE;
+	}
+	if ((frame->flags & NFCS_RF_CALLER_PARITY) != 0U) {
+		return nfct_send_par(dev_of(rf), frame->tx, frame->tx_par, frame->tx_bits, flags);
 	}
 	return nfct_send(dev_of(rf), frame->tx, frame->tx_bits, flags);
 }
@@ -224,7 +241,8 @@ static const struct nfcs_rf_api rf_nfct_api = {
 static const struct nfcs_rf_caps rf_nfct_caps = {
 	.tiers = {[NFCS_RF_ROLE_LISTEN] = {[NFCS_TECH_A] = NFCS_TIER_RF}},
 	.features = BIT(NFCS_RF_FEAT_DIRECT_CLAIM) | BIT(NFCS_RF_FEAT_LISTEN_AUTO_SDD) |
-		    BIT(NFCS_RF_FEAT_FIELD_INFO) | BIT(NFCS_RF_FEAT_LISTEN_AUTO_SLEEP),
+		    BIT(NFCS_RF_FEAT_FIELD_INFO) | BIT(NFCS_RF_FEAT_LISTEN_AUTO_SLEEP) |
+		    BIT(NFCS_RF_FEAT_LISTEN_CALLER_PARITY),
 	.max_frame = {[NFCS_TECH_A] = NFCT_MAX_FRAME},
 	.nfcid1_max = 10U,
 	.reply_us = {[NFCS_TECH_A] = NFCT_REPLY_US},

@@ -14,7 +14,9 @@
  *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2, 5.1, 5.1.2.1, 5.2 and
  *          5.5 (Tables 4, 8, 10 to 25, 28); ISO/IEC 14443-4:2018 sections 5.4, 5.5, 5.7.2,
  *          7.2.2 and 7.6 (PPS, PCB checks, CID, block rules); ISO/IEC 7816-4:2020 sections 5.6
- *          and 11.3.2 (Tables 6 and 7, status bytes)
+ *          and 11.3.2 (Tables 6 and 7, status bytes);
+ *          NFC Forum Digital Protocol 2.3 sections 6.3.2 and 6.3.3 (Short and Standard Frames,
+ *          parity bits)
  */
 
 /**
@@ -26,7 +28,7 @@
  * nfcs_start() in @c listen of struct nfcs_discovery_cfg instead of
  * @c poll_techs, and is borrowed from nfcs_start() until nfcs_stop().
  *
- * Three kinds exist:
+ * Four kinds exist:
  * - NFCS_CE_T2T_DEFINE(): a Type 2 tag. The stack answers READ, WRITE and
  *   SECTOR SELECT itself from a memory image the application owns, with the
  *   lock rules below. No application code runs between a command and its
@@ -38,6 +40,12 @@
  *   answer. Needs CONFIG_NFC_STACK_CE_T4T.
  * - NFCS_CE_FRAME_A_DEFINE(): the application's handler gets the payload of
  *   each frame after activation and returns what to do.
+ * - NFCS_CE_RAW_A_DEFINE(): the application's handler gets each frame after
+ *   activation bit for bit, with its parity bits and nothing checked, and
+ *   returns the frame to send with its parity bits, or what to do instead:
+ *   for cards whose frames do not follow the standard parity rule or carry
+ *   no CRC_A. The stack adds, removes and checks nothing in these frames;
+ *   all card logic is the handler's.
  *
  * Radio. A stack emulates on a radio of rf.h that answers NFC-A collision
  * resolution itself (@ref NFCS_RF_FEAT_LISTEN_AUTO_SDD), listens at
@@ -48,8 +56,10 @@
  * least 30 bytes, CRC_A not counted, from both the radio
  * (@ref NFCS_RF_LIMIT_MAX_FRAME) and CONFIG_NFC_STACK_CE_FRAME_MAX: the
  * smallest frame size a listener may announce is 32 bytes with CRC_A
- * (Digital 2.3 Table 114, FSC_T4AT,MIN). nfcs_start() returns @c -ENOTSUP
- * otherwise, and on a stack that runs on a backend.
+ * (Digital 2.3 Table 114, FSC_T4AT,MIN). The raw kind needs
+ * @ref NFCS_RF_FEAT_LISTEN_CALLER_PARITY and @ref NFCS_TIER_RF in listen
+ * NFC-A. nfcs_start() returns @c -ENOTSUP otherwise, and on a stack that
+ * runs on a backend.
  *
  * Run context. Emulation runs in the thread that calls nfcs_start() and
  * then nfcs_process(), the pump. nfcs_process() waits for the reader,
@@ -79,6 +89,11 @@
  *   not seen, so the next activation counts as from sleep and OTHER sends
  *   the card to sleep instead of idle. For the frame kind this applies
  *   to frames of fewer than 8 bits only; the handler decides on whole bytes.
+ *   The raw kind applies none of these rules: every frame the radio
+ *   delivers goes to the handler, short frames and SLP_REQ included, and
+ *   the handler's action moves the card (a radio with
+ *   @ref NFCS_RF_FEAT_LISTEN_AUTO_SLEEP handles an SLP_REQ with valid parity
+ *   bits and CRC_A itself, and @ref NFCS_EVT_CE_DEACTIVATED is reported).
  * A frame the radio received damaged never reaches the stack: the radio
  * drops it and goes on waiting (rf.h, nfcs_rf_listen_wait()). The listen
  * state rule for a damaged frame (a transmission error in ACTIVE_A sends the
@@ -295,6 +310,8 @@ enum nfcs_ce_kind {
 	NFCS_CE_FRAME,
 	/** A Type 4A tag with one NDEF file; the stack answers every command. */
 	NFCS_CE_T4T,
+	/** Each frame after activation, with its parity bits, goes to an application handler. */
+	NFCS_CE_RAW_A,
 };
 
 /** What a frame handler tells the stack to do. */
@@ -336,6 +353,46 @@ enum nfcs_ce_action {
  */
 typedef enum nfcs_ce_action (*nfcs_ce_frame_fn)(void *user, const uint8_t *cmd, size_t cmd_len,
 						uint8_t *rsp, size_t rsp_cap, size_t *rsp_bits);
+
+/**
+ * @brief A raw NFC-A frame handler.
+ *
+ * Called in the pump thread, inside nfcs_process(), once per frame the
+ * reader sends after activation, whatever its length and content. Must not
+ * call the stack. Its time counts against the radio's reply time
+ * (@ref NFCS_RF_LIMIT_REPLY_US); an answer ready later is not sent. The
+ * radio starts the answer on the NFC-A reply grid (rf.h).
+ *
+ * Bits and parity bits are laid out as in struct nfcs_rf_frame: bit 0 of
+ * byte 0 first on air; the parity bit after data byte i is bit (i % 8) of
+ * byte (i / 8) of the parity array; a partial last byte has none.
+ *
+ * @param user     The pointer given to NFCS_CE_RAW_A_DEFINE().
+ * @param cmd      The frame's data bits as received, nothing checked or
+ *                 removed (a CRC_A the reader sent is part of them). Valid
+ *                 during the call.
+ * @param cmd_par  Its parity bits as received, one per whole byte.
+ * @param cmd_bits Bits at @p cmd, at least 1; fewer than 8 for a short
+ *                 frame, which has no parity bit.
+ * @param rsp      Where to write the answer's data bits; the stack's buffer.
+ * @param rsp_par  Where to write its parity bits, one per whole byte; the
+ *                 stack's buffer, cleared before the call.
+ * @param rsp_cap  Bytes at @p rsp: CONFIG_NFC_STACK_CE_FRAME_MAX.
+ * @param rsp_bits Out, with @ref NFCS_CE_SEND: bits of the answer. 8 or
+ *                 more, a multiple of 8: whole bytes, each sent followed by
+ *                 its bit of @p rsp_par, nothing added. 1 to 7: a short frame
+ *                 without a parity bit (a 4-bit answer), bit 0 of rsp[0]
+ *                 first. Any other count, or more than @p rsp_cap bytes,
+ *                 sends nothing, as @ref NFCS_CE_SILENT does; a frame longer
+ *                 than the radio carries with caller parity is not sent
+ *                 either.
+ *
+ * @return What to do. A value outside enum nfcs_ce_action is taken as
+ *         @ref NFCS_CE_SILENT.
+ */
+typedef enum nfcs_ce_action (*nfcs_ce_raw_fn)(void *user, const uint8_t *cmd,
+					      const uint8_t *cmd_par, size_t cmd_bits, uint8_t *rsp,
+					      uint8_t *rsp_par, size_t rsp_cap, size_t *rsp_bits);
 
 /** @cond INTERNAL_HIDDEN */
 
@@ -389,8 +446,8 @@ struct nfcs_ce_t4t_data {
 /** @endcond */
 
 /**
- * @brief A card to emulate. Define with NFCS_CE_T2T_DEFINE(), NFCS_CE_T4T_DEFINE() or
- *        NFCS_CE_FRAME_A_DEFINE().
+ * @brief A card to emulate. Define with NFCS_CE_T2T_DEFINE(), NFCS_CE_T4T_DEFINE(),
+ *        NFCS_CE_FRAME_A_DEFINE() or NFCS_CE_RAW_A_DEFINE().
  *
  * The fields are private to the stack.
  */
@@ -405,6 +462,7 @@ struct nfcs_ce_profile {
 	nfcs_ce_frame_fn fn;
 	void *user;
 	struct nfcs_ce_t4t_data *t4t;
+	nfcs_ce_raw_fn raw_fn;
 	/** @endcond */
 };
 
@@ -503,6 +561,29 @@ struct nfcs_ce_profile {
 		.kind = NFCS_CE_FRAME,                                                             \
 		.listen_a = (_listen_a),                                                           \
 		.fn = (_fn),                                                                       \
+		.user = (_user),                                                                   \
+	}
+
+/**
+ * @brief Define a raw NFC-A card profile: frames with the caller's parity bits.
+ *
+ * Defines `const struct nfcs_ce_profile _name`, not static; use it once, at
+ * file scope. The radio answers collision resolution from the identity with
+ * standard frames; from activation on, frames go to @p _fn and back as
+ * nfcs_ce_raw_fn says.
+ *
+ * @param _name     Name of the profile.
+ * @param _listen_a Pointer to the NFC-A identity, a `const struct
+ *                  nfcs_listen_a` (rf.h) that outlives the profile.
+ * @param _fn       The raw frame handler, a nfcs_ce_raw_fn; not NULL, or
+ *                  nfcs_start() returns @c -EINVAL.
+ * @param _user     Passed to @p _fn as is.
+ */
+#define NFCS_CE_RAW_A_DEFINE(_name, _listen_a, _fn, _user)                                         \
+	const struct nfcs_ce_profile _name = {                                                     \
+		.kind = NFCS_CE_RAW_A,                                                             \
+		.listen_a = (_listen_a),                                                           \
+		.raw_fn = (_fn),                                                                   \
 		.user = (_user),                                                                   \
 	}
 

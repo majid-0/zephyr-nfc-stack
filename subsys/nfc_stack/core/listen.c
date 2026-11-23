@@ -31,12 +31,17 @@
  * A Type 4 tag takes every frame after activation to ce/ce_isodep.c, SLP_REQ
  * included: before RATS it applies the rules above, after it those of
  * CARD_EMULATOR_4A (Activity 2.3 section 6.10), where SLP_REQ is OTHER.
+ *
+ * The raw kind listens with NFCS_RF_CALLER_PARITY and takes every frame
+ * after activation to its handler with its parity bits: the engine applies
+ * no listen state rule to it and looks into no frame.
  */
 
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -82,6 +87,8 @@ static int check_profile(const struct nfcs_ce_profile *p)
 		return ((p->listen_a->sel_res & SEL_RES_PROTOCOL) != 0U) ? -EINVAL : 0;
 	case NFCS_CE_FRAME:
 		return (p->fn == NULL) ? -EINVAL : 0;
+	case NFCS_CE_RAW_A:
+		return (p->raw_fn == NULL) ? -EINVAL : 0;
 	case NFCS_CE_T4T:
 		if (!IS_ENABLED(CONFIG_NFC_STACK_CE_T4T) || (p->t4t == NULL)) {
 			return -ENOTSUP;
@@ -109,7 +116,9 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 	tiers = nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A);
 	if (!nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_AUTO_SDD) ||
 	    ((tiers & (NFCS_TIER_RF | NFCS_TIER_FRAME)) == 0U) ||
-	    ((p->kind == NFCS_CE_T2T) && ((tiers & NFCS_TIER_RF) == 0U))) {
+	    ((p->kind == NFCS_CE_T2T) && ((tiers & NFCS_TIER_RF) == 0U)) ||
+	    ((p->kind == NFCS_CE_RAW_A) && (((tiers & NFCS_TIER_RF) == 0U) ||
+					    !nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_CALLER_PARITY)))) {
 		LOG_DBG("start: radio cannot emulate kind %d (tiers 0x%x)", (int)p->kind, tiers);
 		return -ENOTSUP;
 	}
@@ -143,7 +152,8 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 				       NFCS_BITRATE_106);
 	}
 	if (ret == 0) {
-		ret = nfcs_rf_listen_start_a(rf, p->listen_a, 0U);
+		ret = nfcs_rf_listen_start_a(
+			rf, p->listen_a, (p->kind == NFCS_CE_RAW_A) ? NFCS_RF_CALLER_PARITY : 0U);
 	}
 	if (ret != 0) {
 		LOG_DBG("start: %d", ret);
@@ -230,6 +240,12 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 	};
 	int ret;
 
+	if ((bits >= 8U) && (stack->ce.profile->kind == NFCS_CE_RAW_A)) {
+		/* The handler's parity bits, nothing added (rf.h, NFCS_RF_CALLER_PARITY). */
+		frame.flags = NFCS_RF_CALLER_PARITY;
+		frame.tx_par = stack->ce.tx_par;
+	}
+
 	if ((fdt_us != 0U) && ((reply_us == 0U) || (fdt_us < reply_us))) {
 		/* The protocol's own latest start is the earlier one. */
 		reply_us = fdt_us;
@@ -251,6 +267,11 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 		/* The radio's reply time had passed; nothing sent, the session goes on. */
 		LOG_DBG("radio reply time passed, not sent");
 		return 0;
+	}
+	if (ret == -EMSGSIZE) {
+		/* Longer than the radio carries in this mode: nothing sent, the frame waits. */
+		LOG_ERR("answer of %zu bits too long for the radio, not sent", bits);
+		return skip(stack, next);
 	}
 	if (ret != 0) {
 		LOG_DBG("listen send: %d", ret);
@@ -359,10 +380,44 @@ static int handler_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 	}
 }
 
+/* The raw kind: the frame as received, with its parity bits, to the handler. */
+static int raw_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
+{
+	const struct nfcs_ce_profile *p = stack->ce.profile;
+	size_t bits = 0U;
+	enum nfcs_ce_action action;
+
+	memset(stack->ce.tx_par, 0, sizeof(stack->ce.tx_par));
+	action = p->raw_fn(p->user, stack->ce.rx, stack->ce.rx_par, rx_bits, stack->ce.tx,
+			   stack->ce.tx_par, sizeof(stack->ce.tx), &bits);
+	switch (action) {
+	case NFCS_CE_SEND:
+		if (!answer_bits_valid(stack, bits)) {
+			LOG_ERR("raw handler answer of %zu bits cannot be sent", bits);
+			return skip(stack, NFCS_RF_LISTEN_KEEP);
+		}
+		return answer(stack, bits, NFCS_RF_LISTEN_KEEP, t0);
+	case NFCS_CE_GO_IDLE:
+		return skip(stack, NFCS_RF_LISTEN_GO_IDLE);
+	case NFCS_CE_GO_SLEEP:
+		return skip(stack, NFCS_RF_LISTEN_GO_SLEEP);
+	case NFCS_CE_SILENT:
+		return skip(stack, NFCS_RF_LISTEN_KEEP);
+	default:
+		LOG_ERR("raw handler action %d unknown: silent", (int)action);
+		return skip(stack, NFCS_RF_LISTEN_KEEP);
+	}
+}
+
 static int on_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 {
 	const uint8_t *rx = stack->ce.rx;
 	int ret;
+
+	if (stack->ce.profile->kind == NFCS_CE_RAW_A) {
+		LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
+		return raw_frame(stack, rx_bits, t0);
+	}
 
 #if defined(CONFIG_NFC_STACK_CE_T4T)
 	if (stack->ce.profile->kind == NFCS_CE_T4T) {
@@ -395,6 +450,7 @@ int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_ti
 		evt = (struct nfcs_rf_listen_evt){
 			.rx = stack->ce.rx,
 			.rx_cap = sizeof(stack->ce.rx),
+			.rx_par = stack->ce.rx_par,
 		};
 		ret = nfcs_rf_listen_wait(stack->rf, &evt, sys_timepoint_timeout(end));
 		t0 = k_cycle_get_32();

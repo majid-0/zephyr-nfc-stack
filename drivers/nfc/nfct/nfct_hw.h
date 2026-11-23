@@ -161,6 +161,8 @@ extern "C" {
 #define NFCT_TXD_FRAMECONFIG_DISCARDSTART BIT(1)
 #define NFCT_TXD_FRAMECONFIG_SOF          BIT(2)
 #define NFCT_TXD_FRAMECONFIG_CRC16TX      BIT(4)
+/** Reset value of TXD.FRAMECONFIG: parity, discard at start, SoF, CRC16TX. */
+#define NFCT_TXD_FRAMECONFIG_RESET        0x17U
 #define NFCT_TXD_AMOUNT                   0x51CU
 #define NFCT_AMOUNT_DATABITS_MASK         GENMASK(2, 0)
 #define NFCT_AMOUNT_DATABYTES_SHIFT       3U
@@ -169,6 +171,8 @@ extern "C" {
 #define NFCT_RXD_FRAMECONFIG_PARITY       BIT(0)
 #define NFCT_RXD_FRAMECONFIG_SOF          BIT(2)
 #define NFCT_RXD_FRAMECONFIG_CRC16RX      BIT(4)
+/** Reset value of RXD.FRAMECONFIG: parity, SoF, CRC16RX. */
+#define NFCT_RXD_FRAMECONFIG_RESET        0x15U
 #define NFCT_RXD_AMOUNT                   0x524U
 /** @} */
 

@@ -33,6 +33,7 @@ if(CONFIG_NFC_STACK_CE)
     src/test_t2t_reader.c
     src/test_listen.c
     src/test_frame.c
+    src/test_raw.c
     src/test_stop.c
   )
   if(CONFIG_NFC_STACK_CE_T4T)

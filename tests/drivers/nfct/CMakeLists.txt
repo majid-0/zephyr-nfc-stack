@@ -21,6 +21,7 @@ if(CONFIG_NFC_STACK_NFCT)
       src/test_frames.c
       src/test_power.c
       src/test_timing.c
+      src/test_raw.c
     )
   endif()
 else()

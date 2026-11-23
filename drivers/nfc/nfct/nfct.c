@@ -4,8 +4,9 @@
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.1.7 and 8.1.10.1 (events, interrupt
  *          clearing), 8.13.1, 8.13.2, 8.13.3, 8.13.4 to 8.13.8, 8.13.12 and 8.13.14 (NFCT),
  *          8.13.14.55 (FIELDPRESENT);
- *          NFC Forum Digital Protocol 2.3, sections 6.9.1 (Table 21, SLP_REQ), 6.10.1 (Table 22,
- *          FDTA,LISTEN) and Appendix B.2 (Table 109, nA,MIN);
+ *          NFC Forum Digital Protocol 2.3, sections 6.3.3 (Standard Frame, odd parity), 6.4
+ *          (CRC_A), 6.9.1 (Table 21, SLP_REQ), 6.10.1 (Table 22, FDTA,LISTEN) and Appendix B.2
+ *          (Table 109, nA,MIN);
  *          NFC Forum Activity 2.3, section 9.2.3.20 (SLP_REQ in technology detection)
  */
 
@@ -24,7 +25,8 @@
  *   command: automatic collision resolution off (only with
  *   CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n), the shortcuts of the
  *   selected state, the frame delay timeout of collision resolution cleared
- *   (section 8.13.8), and the receiver armed (PACKETPTR, MAXLEN,
+ *   (section 8.13.8), with caller parity the receive frame configuration
+ *   (section 8.13.6), and then the receiver armed (PACKETPTR, MAXLEN,
  *   ENABLERXDATA; section 8.13.6). No shortcut or PPI link goes from SELECTED
  *   to ENABLERXDATA (section 8.13.14.47), so the handler is the earliest place.
  * - At the STARTED of a transmission it sets MAXLEN back to the whole buffer
@@ -34,7 +36,8 @@
  * - With CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON (the default), at AUTOCOLRESSTARTED it
  *   switches the TXFRAMEEND_ENABLERXDATA shortcut off: a damaged frame
  *   restarts collision resolution from ACTIVE_A, during which no unwanted
- *   shortcut may be on (section 8.13.8).
+ *   shortcut may be on (section 8.13.8); with caller parity it also puts
+ *   both frame configurations back to their reset values.
  * Each is enabled by the owner thread through data->isr. SELECTED comes only
  * during collision resolution, when the owner thread writes none of those
  * registers, and the STARTED of a transmission only while the owner thread
@@ -111,6 +114,20 @@
  * the frame ends (sections 8.13.4, 8.13.6). The frame timing controller runs
  * in WindowGrid mode, so an answer starts on the NFC-A bit grid between
  * FRAMEDELAYMIN and FRAMEDELAYMAX (section 8.13.7).
+ *
+ * Caller parity (NFCT_LISTEN_CALLER_PARITY). The peripheral can only switch
+ * parity on or off (TXD.FRAMECONFIG, RXD.FRAMECONFIG; sections 8.13.5,
+ * 8.13.6), so the caller's parity bits travel as data: with parity and CRC
+ * off, each byte and its parity bit are 9 data bits of the frame, least
+ * significant data bit first and the parity bit last (Digital 2.3 section
+ * 6.3.3; datasheet section 8.13.4 for the bit order in RAM). The driver
+ * packs them into the buffer before STARTTX and unpacks a received frame
+ * after RXFRAMEEND. Collision resolution keeps its standard frames: the
+ * receive configuration changes in the interrupt handler at SELECTED, before
+ * it arms the receiver, and both configurations go back to their reset
+ * values on every way back: before the state tasks of every move to the idle
+ * or sleep state, when the field goes, and at a restart of collision
+ * resolution.
  */
 
 #include <errno.h>
@@ -148,8 +165,18 @@ LOG_MODULE_REGISTER(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
 #define NFCT_BIT_FC 128U
 
 /* SLP_REQ, Digital 2.3 section 6.9.1, Table 21. */
-#define SLP_REQ_0 0x50U
-#define SLP_REQ_1 0x00U
+#define SLP_REQ_0     0x50U
+#define SLP_REQ_1     0x00U
+/* CRC_A of SLP_REQ, 50h 00h, LSByte first (Digital 2.3 section 6.4). */
+#define SLP_REQ_CRC_0 0x57U
+#define SLP_REQ_CRC_1 0xCDU
+/* SLP_REQ with its CRC_A: 4 bytes. */
+#define SLP_REQ_LEN   4U
+
+/* A byte and its parity bit with caller parity: 9 bits on air (Digital 2.3 section 6.3.3). */
+#define GROUP_BITS 9U
+BUILD_ASSERT((GROUP_BITS * NFCT_RAW_MAX_FRAME) <= (8U * NFCT_MAXLEN_MAX),
+	     "a frame of NFCT_RAW_MAX_FRAME bytes with caller parity fits MAXLEN");
 
 /* CRC_A bytes the peripheral writes after a received frame (section 8.13.4). */
 #define CRC_A_LEN 2U
@@ -221,6 +248,11 @@ struct nfct_data {
 	uint32_t delay_us;
 	nfct_cancel_fn cancel;
 	const void *cancel_ctx;
+	/*
+	 * Listening with caller parity. Written by the owner thread at listen
+	 * start, before the interrupts are enabled; read by the handler.
+	 */
+	bool raw;
 	/* Owner thread only from here on. */
 	uint32_t todo;
 	bool open;
@@ -251,6 +283,8 @@ struct nfct_data {
 	uint32_t tr_tail;
 	uint32_t tr_seen[TRACE_RING];
 #endif
+	/* nfct_wait_par(): where the parity bits of a frame go. */
+	uint8_t *rx_par;
 	uint8_t buf[NFCT_MAXLEN_MAX] __aligned(4);
 };
 
@@ -298,6 +332,8 @@ static inline void wr(const struct device *dev, uint32_t off, uint32_t val)
 }
 
 static void autocolres(const struct device *dev, bool on);
+static void frames_for_caller(const struct device *dev);
+static void frames_for_colres(const struct device *dev);
 static void arm_rx_regs(const struct device *dev);
 
 /*
@@ -313,12 +349,24 @@ static void colres_window(const struct device *dev)
 	}
 }
 
+/*
+ * Collision resolution stays on while selected: with
+ * CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON, and not with caller parity.
+ * With it on, a frame with a parity or CRC error restarts collision
+ * resolution (section 8.13.8), and the section does not say how a frame
+ * received with both checks off is judged; off, no frame can.
+ */
+static bool keep_autocolres(const struct nfct_data *data)
+{
+	return KEEP_AUTOCOLRES && !data->raw;
+}
+
 /* Selection: what must be done before the reader's first command (8.13.6, 8.13.8). */
 static void selected_regs(const struct device *dev)
 {
 	struct nfct_data *data = dev->data;
 
-	if (!KEEP_AUTOCOLRES) {
+	if (!keep_autocolres(data)) {
 		autocolres(dev, false);
 	}
 	/* Only now: no shortcut may act during collision resolution (8.13.8). */
@@ -328,6 +376,8 @@ static void selected_regs(const struct device *dev)
 	/* From here software answers: its window, before any STARTTX of its own (8.13.7). */
 	wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_MAX_FC);
 	atomic_set_bit(&data->isr, ISR_WINDOW);
+	/* Caller parity: the receive configuration before ENABLERXDATA takes it (8.13.6). */
+	frames_for_caller(dev);
 	arm_rx_regs(dev);
 }
 
@@ -361,6 +411,8 @@ static void nfct_isr(const struct device *dev)
 		wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
 		/* The only notice of that restart: see "Frame delay window" above. */
 		colres_window(dev);
+		/* Caller parity: collision resolution runs with standard frames. */
+		frames_for_colres(dev);
 	}
 	if (((seen & NFCT_INT_SELECTED) != 0U) && atomic_test_bit(&data->isr, ISR_SELECT)) {
 		selected_regs(dev);
@@ -417,6 +469,34 @@ static void autocolres(const struct device *dev, bool on)
 	/* Bit 1 is written as 1 with every write (section 8.13.14.71). */
 	wr(dev, NFCT_AUTOCOLRESCONFIG,
 	   NFCT_AUTOCOLRESCONFIG_BIT1 | (on ? 0U : NFCT_AUTOCOLRESCONFIG_DISABLED));
+}
+
+/*
+ * Caller parity, at SELECTED: the frame disassembler without parity and CRC,
+ * SoF expected (section 8.13.6). The assembler is set for each frame.
+ */
+static void frames_for_caller(const struct device *dev)
+{
+	const struct nfct_data *data = dev->data;
+
+	if (data->raw) {
+		wr(dev, NFCT_RXD_FRAMECONFIG, NFCT_RXD_FRAMECONFIG_SOF);
+	}
+}
+
+/*
+ * Caller parity, before collision resolution answers again: both frame
+ * configurations back to their reset values (sections 8.13.14.61,
+ * 8.13.14.63), the ones collision resolution runs with.
+ */
+static void frames_for_colres(const struct device *dev)
+{
+	const struct nfct_data *data = dev->data;
+
+	if (data->raw) {
+		wr(dev, NFCT_TXD_FRAMECONFIG, NFCT_TXD_FRAMECONFIG_RESET);
+		wr(dev, NFCT_RXD_FRAMECONFIG, NFCT_RXD_FRAMECONFIG_RESET);
+	}
 }
 
 static void clock_off(const struct device *dev)
@@ -548,7 +628,9 @@ static void go(const struct device *dev, uint32_t task)
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
 	/* No transmission runs here: the window of collision resolution (8.13.7). */
 	colres_window(dev);
-	if (!KEEP_AUTOCOLRES) {
+	/* Standard frames again before collision resolution can run (both branches). */
+	frames_for_colres(dev);
+	if (!keep_autocolres(data)) {
 		/*
 		 * The sense mode, not disabled: section 8.13.2 says what the field
 		 * events do there (no FIELDLOST, no FIELDDETECTED for a field
@@ -631,6 +713,7 @@ static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
 	/* In the sense mode now: not activated, so the setting may be made (8.13.14.71). */
 	autocolres(dev, true);
 	colres_window(dev);
+	frames_for_colres(dev);
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
 	if (CLOCK_PER_FIELD) {
 		/* Allowed off in the sense mode (8.13.1). */
@@ -719,6 +802,139 @@ static void on_selected(const struct device *dev, struct nfct_evt *evt)
 	evt->type = NFCT_EVT_SELECTED;
 }
 
+static bool air_bit(const uint8_t *air, size_t i)
+{
+	return ((air[i / 8U] >> (i % 8U)) & 1U) != 0U;
+}
+
+/* Odd parity of @p b: the bit that makes the count of ones odd (Digital 2.3 section 6.3.3). */
+static uint8_t odd_parity(uint8_t b)
+{
+	uint8_t x = b;
+
+	x ^= x >> 4;
+	x ^= x >> 2;
+	x ^= x >> 1;
+	return (uint8_t)((x & 1U) ^ 1U);
+}
+
+/* Data bits of a frame of @p n bits on air with caller parity (nfct_wait_par()). */
+static size_t data_bits_of(size_t n)
+{
+	return (n < GROUP_BITS) ? n : ((8U * (n / GROUP_BITS)) + (n % GROUP_BITS));
+}
+
+/*
+ * Unpack @p n bits on air (the buffer, @p cap bytes) into data bytes and
+ * parity bits as nfct_wait_par() lays them out. @p data and @p par hold
+ * data_bits_of(n) bits and one bit per whole byte.
+ */
+static void unpack(const uint8_t *air, size_t cap, size_t n, uint8_t *data, uint8_t *par)
+{
+	size_t groups = (n < GROUP_BITS) ? 0U : (n / GROUP_BITS);
+	size_t bytes = DIV_ROUND_UP(data_bits_of(n), 8U);
+	size_t rest = n - (GROUP_BITS * groups);
+
+	memset(par, 0, DIV_ROUND_UP(bytes, 8U));
+	for (size_t i = 0; i < groups; i++) {
+		size_t s = GROUP_BITS * i;
+		size_t o = s % 8U;
+		uint32_t w = air[s / 8U];
+
+		if (((s / 8U) + 1U) < cap) {
+			w |= (uint32_t)air[(s / 8U) + 1U] << 8;
+		}
+		data[i] = (uint8_t)(w >> o);
+		par[i / 8U] |= (uint8_t)((uint32_t)((w >> (o + 8U)) & 1U) << (i % 8U));
+	}
+	if (rest != 0U) {
+		uint8_t last = 0U;
+
+		for (size_t b = 0; b < rest; b++) {
+			last |= (uint8_t)((air_bit(air, (GROUP_BITS * groups) + b) ? 1U : 0U) << b);
+		}
+		data[groups] = last;
+	}
+}
+
+/*
+ * Pack @p bytes data bytes and their parity bits into 9 bits each on air
+ * (Digital 2.3 section 6.3.3) at @p air. Returns the bits written.
+ */
+static size_t pack(const uint8_t *data, const uint8_t *par, size_t bytes, uint8_t *air)
+{
+	size_t n = GROUP_BITS * bytes;
+
+	memset(air, 0, DIV_ROUND_UP(n, 8U));
+	for (size_t i = 0; i < bytes; i++) {
+		size_t s = GROUP_BITS * i;
+		size_t o = s % 8U;
+		uint32_t p = ((uint32_t)par[i / 8U] >> (i % 8U)) & 1U;
+		uint32_t w = ((uint32_t)data[i] | (p << 8)) << o;
+
+		air[s / 8U] |= (uint8_t)w;
+		air[(s / 8U) + 1U] |= (uint8_t)(w >> 8);
+	}
+	return n;
+}
+
+/* SLP_REQ with its CRC_A and valid parity, in @p n bits on air at the buffer. */
+static bool is_raw_slp_req(const struct nfct_data *data, size_t n)
+{
+	static const uint8_t slp[SLP_REQ_LEN] = {SLP_REQ_0, SLP_REQ_1, SLP_REQ_CRC_0,
+						 SLP_REQ_CRC_1};
+	uint8_t got[SLP_REQ_LEN];
+	uint8_t par = 0U;
+
+	if (n != (GROUP_BITS * SLP_REQ_LEN)) {
+		return false;
+	}
+	unpack(data->buf, sizeof(data->buf), n, got, &par);
+	for (size_t i = 0; i < SLP_REQ_LEN; i++) {
+		if ((got[i] != slp[i]) || (((par >> i) & 1U) != odd_parity(got[i]))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+ * A frame ended while listening with caller parity: delivered as received,
+ * nothing checked (nfct_wait_par()). @p amount is RXD.AMOUNT. Returns 1 when
+ * it is dropped and the wait goes on.
+ */
+static int on_caller_frame(const struct device *dev, struct nfct_evt *evt, uint8_t *rx,
+			   size_t rx_cap, uint32_t amount)
+{
+	struct nfct_data *data = dev->data;
+	size_t n = (8U * ((amount & NFCT_AMOUNT_DATABYTES_MASK) >> NFCT_AMOUNT_DATABYTES_SHIFT)) +
+		   (amount & NFCT_AMOUNT_DATABITS_MASK);
+	size_t bits = data_bits_of(n);
+
+	if (n == 0U) {
+		arm_rx(dev);
+		return 1;
+	}
+	LOG_HEXDUMP_DBG(data->buf, DIV_ROUND_UP(n, 8U), "rx on air");
+	if (is_raw_slp_req(data, n)) {
+		go(dev, NFCT_TASKS_GOSLEEP);
+		evt->type = NFCT_EVT_SLEEP;
+		return 0;
+	}
+	if (DIV_ROUND_UP(bits, 8U) > rx_cap) {
+		LOG_DBG("frame of %u bits, room for %u bytes", (unsigned int)bits,
+			(unsigned int)rx_cap);
+		arm_rx(dev);
+		return -EMSGSIZE;
+	}
+	unpack(data->buf, sizeof(data->buf), n, rx, data->rx_par);
+	evt->type = NFCT_EVT_FRAME;
+	evt->rx_bits = bits;
+	data->frame_pending = true;
+	data->timeout_seen = false;
+	return 0;
+}
+
 /* A frame ended. Returns 1 when it is dropped and the wait goes on. */
 static int on_frame(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_t rx_cap)
 {
@@ -735,6 +951,9 @@ static int on_frame(const struct device *dev, struct nfct_evt *evt, uint8_t *rx,
 		LOG_DBG("frame longer than the buffer");
 		arm_rx(dev);
 		return -EMSGSIZE;
+	}
+	if (data->raw) {
+		return on_caller_frame(dev, evt, rx, rx_cap, amount);
 	}
 	if ((bytes == 0U) && (bits != 0U) && ((status & NFCT_FRAMESTATUS_RX_PARITYSTATUS) == 0U)) {
 		/* A short frame has no CRC_A (Digital 2.3 section 6.4): CRCERROR means nothing. */
@@ -1046,9 +1265,18 @@ int nfct_reset(const struct device *dev)
 
 int nfct_listen_start(const struct device *dev, const struct nfct_id *id)
 {
+	return nfct_listen_start_opts(dev, id, 0U);
+}
+
+int nfct_listen_start_opts(const struct device *dev, const struct nfct_id *id, uint32_t opts)
+{
 	struct nfct_data *data = dev->data;
 	int ret;
 
+	if ((opts & ~(uint32_t)NFCT_LISTEN_CALLER_PARITY) != 0U) {
+		LOG_DBG("%s: invalid argument", __func__);
+		return -EINVAL;
+	}
 	if (!data->open) {
 		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
 		return -EBUSY;
@@ -1066,11 +1294,14 @@ int nfct_listen_start(const struct device *dev, const struct nfct_id *id)
 		return ret;
 	}
 	program_id(dev, id);
+	data->raw = (opts & NFCT_LISTEN_CALLER_PARITY) != 0U;
 	wr(dev, NFCT_FRAMEDELAYMODE, NFCT_FRAMEDELAYMODE_WINDOWGRID);
 	wr(dev, NFCT_FRAMEDELAYMIN, NFCT_FRAME_DELAY_MIN_FC);
 	wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_COLRES_FC);
 	wr(dev, NFCT_RXD_FRAMECONFIG,
 	   NFCT_RXD_FRAMECONFIG_PARITY | NFCT_RXD_FRAMECONFIG_SOF | NFCT_RXD_FRAMECONFIG_CRC16RX);
+	/* Also after a session with caller parity that was stopped while selected. */
+	wr(dev, NFCT_TXD_FRAMECONFIG, NFCT_TXD_FRAMECONFIG_RESET);
 	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
 	wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
@@ -1097,8 +1328,9 @@ int nfct_listen_start(const struct device *dev, const struct nfct_id *id)
 	      rdu(dev, NFCT_PADCONFIG));
 	TRACE("trace: TASKS_ACTIVATE at listen start, no TASKS_SENSE; NFCTAGSTATE %u",
 	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK));
-	LOG_DBG("listening: SENS_RES %02x %02x, SEL_RES %02x, NFCID1 of %u bytes", id->sens_res[0],
-		id->sens_res[1], id->sel_res, id->nfcid1_len);
+	LOG_DBG("listening: SENS_RES %02x %02x, SEL_RES %02x, NFCID1 of %u bytes%s",
+		id->sens_res[0], id->sens_res[1], id->sel_res, id->nfcid1_len,
+		data->raw ? ", caller parity" : "");
 	return 0;
 }
 
@@ -1121,6 +1353,12 @@ int nfct_listen_stop(const struct device *dev)
 int nfct_wait(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_t rx_cap,
 	      k_timeout_t timeout)
 {
+	return nfct_wait_par(dev, evt, rx, NULL, rx_cap, timeout);
+}
+
+int nfct_wait_par(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, uint8_t *rx_par,
+		  size_t rx_cap, k_timeout_t timeout)
+{
 	struct nfct_data *data = dev->data;
 	k_timepoint_t end = sys_timepoint_calc(timeout);
 	int ret;
@@ -1133,6 +1371,11 @@ int nfct_wait(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_
 		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
 		return -EBUSY;
 	}
+	if (data->raw && (rx_par == NULL)) {
+		LOG_DBG("%s: caller parity needs a parity buffer", __func__);
+		return -EINVAL;
+	}
+	data->rx_par = rx_par;
 	for (;;) {
 		pull(data);
 		ret = handle(dev, evt, rx, rx_cap);
@@ -1188,15 +1431,13 @@ static int wait_tx(const struct device *dev, uint32_t bit, k_timepoint_t end)
 	}
 }
 
-/* Air time of a frame of @p bits with SoF, parity and @p crc, and the wait before it. */
-static k_timepoint_t tx_end_by(size_t bits, bool crc)
+/* Air time of a frame of @p air_bits between SoF and EoF, and the wait before it. */
+static k_timepoint_t tx_end_by(size_t air_bits)
 {
-	size_t bytes = bits / 8U;
 	uint64_t fc = NFCT_FRAME_DELAY_MIN_FC + NFCT_BIT_FC;
 
-	/* SoF, 9 bits per byte with its parity bit, the bits of a partial byte, EoF. */
-	fc += (uint64_t)NFCT_BIT_FC *
-	      (1U + (9U * (bytes + (crc ? CRC_A_LEN : 0U))) + (bits % 8U) + 1U);
+	/* SoF, the bits, EoF. */
+	fc += (uint64_t)NFCT_BIT_FC * (1U + air_bits + 1U);
 	return sys_timepoint_calc(
 		K_USEC((uint32_t)((fc * 100U) / 1356U) + 1U + (NFCT_TRANSPORT_MS * 1000U)));
 }
@@ -1213,21 +1454,15 @@ static bool send_args_ok(const uint8_t *tx, size_t tx_bits, uint32_t flags)
 		(NFCT_SEND_THEN_SLEEP | NFCT_SEND_THEN_IDLE));
 }
 
-int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint32_t flags)
+/*
+ * The frame that waits is answered now: it no longer waits. 0 when the
+ * answer can go; -ETIMEDOUT when the field went or the reply time passed.
+ */
+static int send_begin(const struct device *dev)
 {
 	struct nfct_data *data = dev->data;
-	bool crc = (flags & NFCT_SEND_CRC) != 0U;
 	uint32_t since;
-	int ret;
 
-	if (!send_args_ok(tx, tx_bits, flags)) {
-		LOG_DBG("%s: invalid argument", __func__);
-		return -EINVAL;
-	}
-	if (!data->open || !data->listening || !data->frame_pending) {
-		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
-		return -EBUSY;
-	}
 	data->frame_pending = false;
 	pull(data);
 	if ((data->todo & NFCT_INT_ERROR) != 0U) {
@@ -1243,20 +1478,28 @@ int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint3
 		arm_rx(dev);
 		return -ETIMEDOUT;
 	}
+	return 0;
+}
 
-	memcpy(data->buf, tx, DIV_ROUND_UP(tx_bits, 8U));
-	LOG_HEXDUMP_DBG(data->buf, DIV_ROUND_UP(tx_bits, 8U), "tx");
-	/* Parity on: none is added after a partial last byte (section 8.13.5). */
-	wr(dev, NFCT_TXD_FRAMECONFIG,
-	   NFCT_TXD_FRAMECONFIG_PARITY | NFCT_TXD_FRAMECONFIG_SOF |
-		   (crc ? NFCT_TXD_FRAMECONFIG_CRC16TX : 0U));
-	wr(dev, NFCT_TXD_AMOUNT, ((tx_bits / 8U) << NFCT_AMOUNT_DATABYTES_SHIFT) | (tx_bits % 8U));
+/*
+ * Send the frame in the buffer: @p bits for TXD.AMOUNT, assembled with
+ * @p cfg (TXD.FRAMECONFIG), @p air_bits on air between SoF and EoF.
+ */
+static int send_buf(const struct device *dev, size_t bits, uint32_t cfg, size_t air_bits,
+		    uint32_t flags)
+{
+	struct nfct_data *data = dev->data;
+	int ret;
+
+	LOG_HEXDUMP_DBG(data->buf, DIV_ROUND_UP(bits, 8U), "tx");
+	wr(dev, NFCT_TXD_FRAMECONFIG, cfg);
+	wr(dev, NFCT_TXD_AMOUNT, ((bits / 8U) << NFCT_AMOUNT_DATABYTES_SHIFT) | (bits % 8U));
 	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
 	/* A STARTED of the receive armed before is not this transmission's. */
 	wr(dev, NFCT_EVENTS_STARTED, 0U);
 	(void)atomic_and(&data->fired, ~(atomic_val_t)(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND));
 	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
-	wr(dev, NFCT_MAXLEN, DIV_ROUND_UP(tx_bits, 8U));
+	wr(dev, NFCT_MAXLEN, DIV_ROUND_UP(bits, 8U));
 	/* From here the handler sets MAXLEN back at STARTED. */
 	atomic_set_bit(&data->isr, ISR_TX);
 	wr(dev, NFCT_TASKS_STARTTX, NFCT_TRIGGER);
@@ -1267,7 +1510,7 @@ int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint3
 		wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
 	}
 	if (ret == 0) {
-		ret = wait_tx(dev, NFCT_INT_TXFRAMEEND, tx_end_by(tx_bits, crc));
+		ret = wait_tx(dev, NFCT_INT_TXFRAMEEND, tx_end_by(air_bits));
 	}
 	if (ret == -ECANCELED) {
 		wr(dev, NFCT_TASKS_STOPTX, NFCT_TRIGGER);
@@ -1291,6 +1534,80 @@ int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint3
 		/* Stays selected; the receiver is armed. */
 	}
 	return 0;
+}
+
+int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint32_t flags)
+{
+	struct nfct_data *data = dev->data;
+	bool crc = (flags & NFCT_SEND_CRC) != 0U;
+	size_t bytes = (tx_bits / 8U) + (crc ? CRC_A_LEN : 0U);
+	int ret;
+
+	if (!send_args_ok(tx, tx_bits, flags)) {
+		LOG_DBG("%s: invalid argument", __func__);
+		return -EINVAL;
+	}
+	if (!data->open || !data->listening || !data->frame_pending) {
+		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
+		return -EBUSY;
+	}
+	if (data->raw && (tx_bits >= 8U)) {
+		LOG_DBG("%s: whole bytes with caller parity go through nfct_send_par()", __func__);
+		return -EINVAL;
+	}
+	ret = send_begin(dev);
+	if (ret != 0) {
+		return ret;
+	}
+	memcpy(data->buf, tx, DIV_ROUND_UP(tx_bits, 8U));
+	/* Parity on: none is added after a partial last byte (section 8.13.5). */
+	return send_buf(dev, tx_bits,
+			NFCT_TXD_FRAMECONFIG_PARITY | NFCT_TXD_FRAMECONFIG_SOF |
+				(crc ? NFCT_TXD_FRAMECONFIG_CRC16TX : 0U),
+			(GROUP_BITS * bytes) + (tx_bits % 8U), flags);
+}
+
+int nfct_send_par(const struct device *dev, const uint8_t *tx, const uint8_t *tx_par,
+		  size_t tx_bits, uint32_t flags)
+{
+	const uint32_t then = NFCT_SEND_THEN_SLEEP | NFCT_SEND_THEN_IDLE;
+	struct nfct_data *data = dev->data;
+	bool whole = ((tx_bits % 8U) == 0U) && (tx_bits >= 8U);
+	bool part = (tx_bits >= 1U) && (tx_bits <= 7U);
+	size_t bits;
+	int ret;
+
+	if ((tx == NULL) || ((flags & ~then) != 0U) || ((flags & then) == then) ||
+	    !(whole || part) || (whole && (tx_par == NULL))) {
+		LOG_DBG("%s: invalid argument", __func__);
+		return -EINVAL;
+	}
+	if (!data->open || !data->listening || !data->frame_pending) {
+		LOG_DBG("%s: not open, not listening, or no frame in that state", __func__);
+		return -EBUSY;
+	}
+	if (!data->raw) {
+		LOG_DBG("%s: not listening with caller parity", __func__);
+		return -EINVAL;
+	}
+	if ((tx_bits / 8U) > NFCT_RAW_MAX_FRAME) {
+		LOG_DBG("%s: %u bytes above %u", __func__, (unsigned int)(tx_bits / 8U),
+			NFCT_RAW_MAX_FRAME);
+		return -EMSGSIZE;
+	}
+	ret = send_begin(dev);
+	if (ret != 0) {
+		return ret;
+	}
+	if (part) {
+		/* A frame of fewer than 8 bits has no parity bit (Digital 2.3 section 6.3.2). */
+		data->buf[0] = tx[0];
+		bits = tx_bits;
+	} else {
+		bits = pack(tx, tx_par, tx_bits / 8U, data->buf);
+	}
+	/* Parity and CRC off, unused bits of the last byte discarded at its end (8.13.5). */
+	return send_buf(dev, bits, NFCT_TXD_FRAMECONFIG_SOF, bits, flags);
 }
 
 int nfct_skip(const struct device *dev, enum nfct_next next)

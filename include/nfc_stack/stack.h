@@ -313,6 +313,9 @@ struct nfcs_stack_ce {
 	bool from_sleep;
 	uint8_t rx[CONFIG_NFC_STACK_CE_FRAME_MAX];
 	uint8_t tx[CONFIG_NFC_STACK_CE_FRAME_MAX];
+	/* Parity bits of rx and tx for the raw kind: one per byte, laid out as in rf.h. */
+	uint8_t rx_par[(CONFIG_NFC_STACK_CE_FRAME_MAX + 7) / 8];
+	uint8_t tx_par[(CONFIG_NFC_STACK_CE_FRAME_MAX + 7) / 8];
 };
 #endif
 

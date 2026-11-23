@@ -62,6 +62,9 @@ config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	  no reader found the emulated tag (one activation in over a hundred
 	  field events). The cause is not yet known. It may still be wanted
 	  for the damaged-frame behaviour once the cause is found.
+	  A listener started with caller parity switches it off at SELECTED
+	  either way (the peripheral model judges a caller-parity frame
+	  damaged with it on; open for the bench).
 
 config NFC_STACK_NFCT_CLOCK_PER_FIELD
 	bool "Request the crystal oscillator per field, not per listening"

@@ -3,9 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.4 (MAXLEN), 8.13.7 (frame timing
  *          controller), 8.13.8 (collision resolution), 8.13.14.57 (FRAMEDELAYMAX), 8.13.14.72 and
- *          8.13.14.73 (SENSRES, SELRES);
+ *          8.13.14.73 (SENSRES, SELRES), 8.13.5 and 8.13.6 (frame assembler and
+ *          disassembler), 8.13.14.61 and 8.13.14.63 (frame configurations);
  *          NFC Forum Digital Protocol 2.3, sections 6.6.3 (SENS_RES), 6.7.2 (NFCID1),
- *          6.8.2 (SEL_RES), 6.9 (SLP_REQ), 1.11 (RF carrier 13.56 MHz)
+ *          6.8.2 (SEL_RES), 6.9 (SLP_REQ), 1.11 (RF carrier 13.56 MHz), 6.3.3 (Standard
+ *          Frame, parity), 6.10.1 (Table 22, FDTA,LISTEN)
  */
 
 /**
@@ -59,6 +61,14 @@ extern "C" {
  * (datasheet sections 8.13.4, 8.13.14.60).
  */
 #define NFCT_MAX_FRAME 255U
+
+/**
+ * Largest frame, in bytes, either way, when listening with
+ * @ref NFCT_LISTEN_CALLER_PARITY: each byte travels with its parity bit as 9
+ * data bits of the peripheral, and MAXLEN takes at most 257 bytes (datasheet
+ * sections 8.13.4, 8.13.14.60): 257 x 8 / 9 = 228, rounded down.
+ */
+#define NFCT_RAW_MAX_FRAME 228U
 
 /**
  * FRAMEDELAYMAX the driver programs while the listener is selected, in carrier
@@ -156,6 +166,18 @@ struct nfct_evt {
 #define NFCT_SEND_THEN_SLEEP BIT(1)
 /** After the answer the listener goes to its idle state. */
 #define NFCT_SEND_THEN_IDLE  BIT(2)
+/** @} */
+
+/** @name Options of nfct_listen_start_opts() @{ */
+/**
+ * Caller parity. After selection every frame is exchanged with its parity
+ * bits as data: the peripheral's parity and CRC_A are off both ways, a
+ * received frame is delivered as it came, with its parity bits, nothing
+ * checked, and a frame is sent with the parity bits the caller gives, no
+ * CRC_A added. Collision resolution, before selection, still uses standard
+ * frames.
+ */
+#define NFCT_LISTEN_CALLER_PARITY BIT(0)
 /** @} */
 
 /** Where the listener goes after a frame left unanswered. */
@@ -268,6 +290,53 @@ int nfct_check_id(const struct nfct_id *id);
 int nfct_listen_start(const struct device *dev, const struct nfct_id *id);
 
 /**
+ * @brief Start listening with @p id and options.
+ *
+ * As nfct_listen_start(), which is this call with @p opts 0.
+ *
+ * With @ref NFCT_LISTEN_CALLER_PARITY the peripheral runs collision
+ * resolution with standard frames, as without it; when it reports SELECTED
+ * the driver switches the frame disassembler to no parity and no CRC
+ * (RXD.FRAMECONFIG, section 8.13.6) before it arms the receiver, and every
+ * move to the idle or sleep state, a field lost and every listen start put
+ * both frame configurations back to their reset values, which collision
+ * resolution runs with (sections 8.13.14.61, 8.13.14.63). Frames are then received
+ * with nfct_wait_par() and answered with nfct_send_par(), at most
+ * @ref NFCT_RAW_MAX_FRAME bytes. SLP_REQ with valid parity and CRC_A is
+ * still handled by the driver (@ref NFCT_EVT_SLEEP). Automatic collision
+ * resolution is switched off at SELECTED with this option also when
+ * CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON keeps it on otherwise: with it
+ * on, a frame with a parity or CRC error restarts collision resolution
+ * (section 8.13.8), which does not say how a frame received with both checks
+ * off is judged. The way back to idle or sleep then goes through TASKS_SENSE
+ * and TASKS_ACTIVATE as in the default.
+ *
+ * Timing. The answer starts as without the option: the frame timing
+ * controller runs in WindowGrid mode (section 8.13.7), so the first
+ * modulation of the answer falls on the NFC-A bit grid, n x 128/fc plus
+ * 20/fc or 84/fc after the end of the reader's frame (Digital 2.3 section
+ * 6.10.1, Table 22), at the first grid point that is not before
+ * FRAMEDELAYMIN (n = 9) and not before STARTTX. The peripheral takes the
+ * last data bit it received for the 20/fc or 84/fc: with parity off that is
+ * the last bit on air, the reader's last parity bit, as Table 22 counts it.
+ * n depends on when software triggers STARTTX: the answer is always on the
+ * grid, but at a grid point that software latency chooses, one bit duration
+ * (128/fc, about 9.4 us) per step.
+ *
+ * @param dev  The NFCT device.
+ * @param id   The identity; read during the call only.
+ * @param opts 0 or @ref NFCT_LISTEN_CALLER_PARITY.
+ *
+ * @retval 0         Listening.
+ * @retval -EBUSY    Not open.
+ * @retval -EALREADY Listening already.
+ * @retval -EINVAL   As nfct_check_id(), or an unknown bit in @p opts.
+ * @retval -ENOTSUP  As nfct_check_id().
+ * @retval -EIO      As nfct_listen_start().
+ */
+int nfct_listen_start_opts(const struct device *dev, const struct nfct_id *id, uint32_t opts);
+
+/**
  * @brief Stop listening; the peripheral is disabled.
  *
  * Owner thread; blocks for at most 1 ms. Not listening on every return but
@@ -297,7 +366,8 @@ int nfct_listen_stop(const struct device *dev);
  * @param timeout How long to wait; K_NO_WAIT and K_FOREVER are allowed.
  *
  * @retval 0           @p evt holds one event.
- * @retval -EINVAL     A NULL pointer or @p rx_cap 0.
+ * @retval -EINVAL     A NULL pointer or @p rx_cap 0, or listening with
+ *                     @ref NFCT_LISTEN_CALLER_PARITY (nfct_wait_par()).
  * @retval -EBUSY      Not open or not listening, or a frame still waits
  *                     for nfct_send() or nfct_skip().
  * @retval -EAGAIN     Nothing within @p timeout.
@@ -308,6 +378,39 @@ int nfct_listen_stop(const struct device *dev);
  */
 int nfct_wait(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_t rx_cap,
 	      k_timeout_t timeout);
+
+/**
+ * @brief Wait for one event, with the parity bits of a frame.
+ *
+ * As nfct_wait(), which is this call with @p rx_par NULL. Listening with
+ * @ref NFCT_LISTEN_CALLER_PARITY, a frame is delivered as the reader sent it
+ * and nothing is checked: from the bits on air between SoF and EoF, taken in
+ * groups of 9 (8 data bits, least significant first, then the parity bit;
+ * Digital 2.3 section 6.3.3), the 8 data bits of group i go to rx[i] and
+ * its parity bit to bit (i % 8) of rx_par[i / 8]. Bits after the last whole
+ * group are a partial last byte, without a parity bit; a frame of fewer than
+ * 9 bits (a 7-bit short frame) is that partial byte alone. @c rx_bits counts
+ * the data bits. (Chosen: 8 bits after the last whole group come as a whole
+ * byte whose parity bit reads 0.) Without the option @p rx_par is not
+ * written.
+ *
+ * @param dev     The NFCT device.
+ * @param evt     Out: the event.
+ * @param rx      Buffer for a received frame.
+ * @param rx_par  Its parity bits: room for (@p rx_cap + 7) / 8 bytes. Needed
+ *                when listening with caller parity, otherwise may be NULL.
+ * @param rx_cap  Bytes at @p rx, at least 1.
+ * @param timeout How long to wait; K_NO_WAIT and K_FOREVER are allowed.
+ *
+ * @retval -EINVAL A NULL @p evt or @p rx, @p rx_cap 0, or @p rx_par NULL
+ *                 when listening with caller parity.
+ * @retval -EMSGSIZE A frame did not fit @p rx_cap, or the driver's buffer
+ *                   (more than @ref NFCT_RAW_MAX_FRAME bytes with caller
+ *                   parity); it is dropped and the receiver armed again.
+ * @return Otherwise as nfct_wait().
+ */
+int nfct_wait_par(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, uint8_t *rx_par,
+		  size_t rx_cap, k_timeout_t timeout);
 
 /**
  * @brief Answer the frame of the last NFCT_EVT_FRAME.
@@ -328,7 +431,8 @@ int nfct_wait(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_
  *
  * @retval 0           Sent.
  * @retval -EINVAL     A NULL @p tx, a length or a combination of options not
- *                     allowed above.
+ *                     allowed above, or whole bytes while listening with
+ *                     @ref NFCT_LISTEN_CALLER_PARITY (nfct_send_par()).
  * @retval -EBUSY      Not open, not listening, or no frame waits.
  * @retval -ETIMEDOUT  @ref NFCT_REPLY_US had passed since the end of the
  *                     frame, the peripheral reported its frame delay timeout,
@@ -339,6 +443,36 @@ int nfct_wait(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_
  * @retval -EIO        The peripheral did not start or end the frame in time.
  */
 int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint32_t flags);
+
+/**
+ * @brief Answer with the caller's parity bits, listening with caller parity.
+ *
+ * As nfct_send(), for a listener started with
+ * @ref NFCT_LISTEN_CALLER_PARITY, where nfct_send() takes only a frame of 1
+ * to 7 bits. Whole bytes are sent each followed by the parity bit the caller
+ * gives, bit (i % 8) of tx_par[i / 8] after tx[i], as 9 data bits per byte
+ * with the peripheral's parity and CRC_A off (TXD.FRAMECONFIG, section
+ * 8.13.5); TXD.AMOUNT counts all of them. A frame of 1 to 7 bits (a 4-bit
+ * ACK or NACK) is sent without a parity bit and @p tx_par is not read.
+ * The answer starts as nfct_listen_start_opts() states.
+ *
+ * @param dev     The NFCT device.
+ * @param tx      The data bits.
+ * @param tx_par  The parity bits, (@p tx_bits / 8 + 7) / 8 bytes; may be
+ *                NULL for a frame of 1 to 7 bits.
+ * @param tx_bits A multiple of 8 from 8 to 8 x @ref NFCT_RAW_MAX_FRAME, or
+ *                1 to 7.
+ * @param flags   At most one of @ref NFCT_SEND_THEN_SLEEP and
+ *                @ref NFCT_SEND_THEN_IDLE; never @ref NFCT_SEND_CRC.
+ *
+ * @retval -EINVAL  Not listening with caller parity, a NULL @p tx, a NULL
+ *                  @p tx_par with whole bytes, a length, or options not
+ *                  allowed above.
+ * @retval -EMSGSIZE More than @ref NFCT_RAW_MAX_FRAME bytes.
+ * @return Otherwise as nfct_send().
+ */
+int nfct_send_par(const struct device *dev, const uint8_t *tx, const uint8_t *tx_par,
+		  size_t tx_bits, uint32_t flags);
 
 /**
  * @brief Leave the frame of the last NFCT_EVT_FRAME unanswered.
