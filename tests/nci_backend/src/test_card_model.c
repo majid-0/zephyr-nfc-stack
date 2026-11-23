@@ -43,8 +43,8 @@ static const struct nfcs_card_model_a iso_id = {
 	.hist = {0x80U},
 	.hist_len = 1U,
 };
-static const uint8_t select_app[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76,
-				     0x00, 0x00, 0x85, 0x01, 0x01, 0x00};
+/* SELECT by name of the NDEF Tag Application, with Le. T4TOP Tables 10 and 11. */
+static uint8_t select_app[13] = {0x00U, 0xA4U, 0x04U, 0x00U, 0x07U, 0xD2U, 0x76U};
 
 static void after(void *f)
 {
@@ -104,8 +104,7 @@ ZTEST(nci_card_model, test_t2t_read_write_nack)
 	zassert_equal(bits, 4U);
 	zassert_equal(rx[0] & 0x0FU, 0x0AU);
 	zassert_mem_equal(&mem[20], &write[2], 4);
-	zassert_equal(xchg(write0, sizeof(write0), rx, sizeof(rx), &n, &bits), -EPROTO,
-		      "NACK");
+	zassert_equal(xchg(write0, sizeof(write0), rx, sizeof(rx), &n, &bits), -EPROTO, "NACK");
 }
 
 ZTEST(nci_card_model, test_t2t_silent_is_timeout)
@@ -129,6 +128,9 @@ ZTEST(nci_card_model, test_isodep_apdu_and_faults)
 	struct nfcs_target t;
 	struct nfcs_card_model_stats st;
 
+	select_app[9] = 0x85U; /* D2760000 85 0101: bytes 7 and 8 stay 00h */
+	select_app[10] = 0x01U;
+	select_app[11] = 0x01U;
 	zassert_ok(nfcs_card_model_t4t_init(&t4, file, sizeof(file), false));
 	zassert_ok(nfcs_card_model_init_apdu(&card, &iso_id, nfcs_card_model_t4t_apdu, &t4));
 	t = place_and_find();
