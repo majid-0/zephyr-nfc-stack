@@ -1,0 +1,24 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The NFC-B and NFC-F poll activities over rf.h, against a radio whose far
+# end is modelled NFC-B and NFC-F cards (tests/support/bf_field.c).
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - qemu_cortex_m3
+    - mps2/an385
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  nfc_stack.backend.nfcbf: {}
+  # Without the NFC-B activities: the NFC-F ones still build and run.
+  nfc_stack.backend.nfcbf.no_poll_b:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL_B=n
+  # Without the NFC-F activities.
+  nfc_stack.backend.nfcbf.no_poll_f:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL_F=n

@@ -30,6 +30,14 @@ zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL_ISODEP backend/digital/digital_isodep.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE backend/digital/digital_trace.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_POLL_V backend/digital/activity_nfcv.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_POLL_B
+  backend/digital/activity_nfcb.c
+  backend/digital/digital_nfcb.c
+)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_POLL_F
+  backend/digital/activity_nfcf.c
+  backend/digital/digital_nfcf.c
+)
 
 if(CONFIG_NFC_STACK_NCI_BACKEND)
   zephyr_library_include_directories(nci)

@@ -244,6 +244,37 @@ module-str = nfc_stack_poll_v
 source "subsys/logging/Kconfig.template.log_config"
 endif # NFC_STACK_POLL_V
 
+config NFC_STACK_POLL_B
+	bool "NFC-B poll activities over the radio interface"
+	depends on NFC_STACK_RF
+	help
+	  NFC-B commands (ALLB_REQ, SENSB_REQ, SLOT_MARKER, SLPB_REQ, ATTRIB)
+	  and the NFC-B parts of Technology Detection, Collision Resolution
+	  and Type 4B activation, run on the host over any radio that polls
+	  NFC-B at the RF tier (rf.h). A building block for a backend: no
+	  backend calls it yet. Needs the radio interface.
+
+if NFC_STACK_POLL_B
+module = NFC_STACK_POLL_B
+module-str = nfc_stack_poll_b
+source "subsys/logging/Kconfig.template.log_config"
+endif # NFC_STACK_POLL_B
+
+config NFC_STACK_POLL_F
+	bool "NFC-F poll activities over the radio interface"
+	depends on NFC_STACK_RF
+	help
+	  SENSF_REQ and SENSF_RES and the NFC-F parts of Technology Detection
+	  and Collision Resolution at 212 and 424 kbit/s, run on the host over
+	  any radio that polls NFC-F at the RF tier (rf.h). A building block
+	  for a backend: no backend calls it yet. Needs the radio interface.
+
+if NFC_STACK_POLL_F
+module = NFC_STACK_POLL_F
+module-str = nfc_stack_poll_f
+source "subsys/logging/Kconfig.template.log_config"
+endif # NFC_STACK_POLL_F
+
 module = NFC_STACK
 module-str = nfc_stack
 source "subsys/logging/Kconfig.template.log_config"
