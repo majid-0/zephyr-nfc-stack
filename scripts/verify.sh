@@ -10,6 +10,8 @@
 #   scripts/verify.sh [--rev <commit>] [--coverage]
 #       The whole check on a clean checkout of <commit> (default HEAD), so a
 #       file that was never added to git fails the build. It runs:
+#         scripts/check_gates.sh --self-test (first: a gate that cannot catch
+#                 the violation it plants would pass on anything)
 #         west twister -T tests -T samples -p qemu_cortex_m3 -p mps2/an385 -c \
 #                 -x CONFIG_COMPILER_WARNINGS_AS_ERRORS=y
 #         scripts/check_headers.sh
@@ -119,6 +121,14 @@ result() { # result <name> <status> [<detail>]
 }
 
 echo "verify: $what"
+
+# The gates' self-test, from the tree under test, before anything else. Its
+# scratch copy goes under the output directory.
+if TMPDIR="$out" "$src/scripts/check_gates.sh" --self-test >>"$log" 2>&1; then
+	result gate-selftest PASS
+else
+	result gate-selftest FAIL "$(tail -n 1 "$log")"
+fi
 
 # Twister
 (cd "$ZEPHYR_BASE/.." && west twister "${twister_dirs[@]}" "${platforms[@]}" "${twister_mode[@]}" \

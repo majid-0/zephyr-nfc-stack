@@ -8,12 +8,142 @@
 # feature that can be switched off has a scenario that builds without it, and
 # that nothing cites a working document from outside the repository or
 # names a change by its working label.
+#
+#   scripts/check_gates.sh              the gates, on this tree
+#   scripts/check_gates.sh --self-test  plants one violation per gate in a
+#                                       scratch copy of this tree (under
+#                                       $TMPDIR) and fails if a gate does not
+#                                       report it
+#
+# The patterns are POSIX extended expressions with POSIX character classes
+# only: the grep and git grep of some hosts (macOS) do not know \b, \s, \w or
+# \d, and a pattern that uses them there matches nothing and passes. A word
+# boundary is written out: (^|[^[:alnum:]_]) before a word, ([^[:alnum:]_]|$)
+# after it, and (.*[^[:alnum:]_])? after a comment leader, which itself ends
+# in a character that is not part of a word.
 
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 fail=0
+
+# search <git grep arguments>...: git grep, where finding nothing (status 1) is
+# a pass and any other failure is a failure of the check, not a pass.
+search() {
+	local rc=0
+	git grep "$@" || rc=$?
+	if [ "$rc" -gt 1 ]; then
+		echo "gates: git grep failed with status $rc" >&2
+		return 1
+	fi
+	return 0
+}
+
+# self_test: copies the files of this tree (those in git and the new ones git
+# does not ignore) to a scratch directory, plants one violation per gate there,
+# runs the gates on the copy and checks that each gate lists its planted line
+# under its own heading. Violations already in the tree do not matter here.
+self_test() {
+	local scratch tree chip f n planted=0 caught=0 rc=0
+	scratch="$(mktemp -d "${TMPDIR:-/tmp}/check_gates.XXXXXX")"
+	# shellcheck disable=SC2064
+	trap "rm -rf '$scratch'" EXIT
+	tree="$scratch/tree"
+	mkdir -p "$tree"
+	while IFS= read -r -d '' f; do
+		if [ -f "$f" ]; then
+			mkdir -p "$tree/$(dirname "$f")"
+			cp -p "$f" "$tree/$f"
+		fi
+	done < <(git ls-files -z -co --exclude-standard)
+	git -C "$tree" init -q
+
+	chip=""
+	for f in drivers/nfc/*/; do
+		if [ -d "$f" ]; then
+			chip="$(basename "$f")"
+			break
+		fi
+	done
+	if [ -z "$chip" ]; then
+		echo "gates: self-test: no chip layer under drivers/nfc to plant against" >&2
+		return 1
+	fi
+
+	# plant <heading the gate prints> <file> <line>: appends <line> to <file>
+	# in the copy and records where the gate must report it.
+	local expect="$scratch/expected"
+	: >"$expect"
+	plant() {
+		mkdir -p "$tree/$(dirname "$2")"
+		printf '%s\n' "$3" >>"$tree/$2"
+		n="$(wc -l <"$tree/$2")"
+		printf '%s\t%s:%d:\n' "$1" "$2" "$n" >>"$expect"
+	}
+	plant "layering: selftest_chip includes a header of $chip" \
+		drivers/nfc/selftest_chip/selftest_other.c "#include \"$chip/selftest.h\""
+	plant "layering: a chip layer includes the stack's API or the backend interface" \
+		drivers/nfc/selftest_chip/selftest_up.c '#include <nfc_stack/stack.h>'
+	plant "layering: code above the backend interface includes a chip header" \
+		subsys/nfc_stack/core/selftest_chip.c '#include <drivers/selftest.h>'
+	plant "layering: a tag layer includes a backend's internals" \
+		subsys/nfc_stack/tag/selftest_backend.c '#include "backend/selftest/selftest.h"'
+	plant "layering: the NDEF codec includes the stack, a tag layer or a backend" \
+		subsys/nfc_stack/ndef/selftest_tag.c '#include "tag/t2t.h"'
+	plant "layering: a public header includes a private one" \
+		include/nfc_stack/ndef.h '#include "selftest_priv.h"'
+	plant "memory: heap call" \
+		subsys/nfc_stack/core/selftest_heap.c 'static void *p(void) { return malloc(4); }'
+	plant "sources: a citation of a working document that is not in the repository" \
+		subsys/nfc_stack/core/selftest_cite.c '/* As the contract memo says. */'
+	plant "sources: a ruling, fix list or contract memo named in a comment" \
+		subsys/nfc_stack/core/selftest_ruling.c '//ruling: keep it.'
+	plant "sources: a change named by its working label in a comment" \
+		subsys/nfc_stack/core/selftest_label.c '/* The behaviour before c1. */'
+	plant "sources: a review finding or working list item named in a comment" \
+		subsys/nfc_stack/core/selftest_finding.c '/* Closes LR-R1. */'
+	printf 'config NFC_STACK_SELFTEST\n\tbool "Self-test option"\n' >"$tree/Kconfig.selftest"
+	printf '%s\t\n' "kconfig: no test or sample scenario builds with CONFIG_NFC_STACK_SELFTEST=n" >>"$expect"
+
+	bash "$tree/scripts/check_gates.sh" >"$scratch/stdout" 2>"$scratch/stderr" || rc=$?
+	if [ "$rc" -ne 1 ]; then
+		echo "gates: self-test: the gates exited with $rc on the planted copy, not 1" >&2
+		sed 's/^/  /' "$scratch/stderr" >&2
+		return 1
+	fi
+	# One line per reported hit: the heading it was listed under, a tab, the hit.
+	# A heading without hits below it (the Kconfig gate) stands for itself.
+	awk '/^  / { print head "\t" substr($0, 3); next }
+		{ head = $0; print head "\t" }' "$scratch/stderr" >"$scratch/reported"
+	while IFS="$(printf '\t')" read -r head where; do
+		planted=$((planted + 1))
+		if awk -F '\t' -v h="$head" -v w="$where" \
+			'$1 == h && substr($2, 1, length(w)) == w { found = 1 } END { exit !found }' \
+			"$scratch/reported"; then
+			caught=$((caught + 1))
+		else
+			echo "gates: self-test: not caught: ${where:-(no hit)} under \"$head\"" >&2
+		fi
+	done <"$expect"
+	if [ "$caught" -ne "$planted" ]; then
+		echo "gates: self-test: $caught of $planted planted violations caught" >&2
+		return 1
+	fi
+	echo "gates: self-test: $caught of $planted planted violations caught"
+}
+
+case "${1:-}" in
+"") ;;
+--self-test)
+	self_test
+	exit
+	;;
+*)
+	echo "usage: $0 [--self-test]" >&2
+	exit 2
+	;;
+esac
 
 # forbid <what the rule says> <pattern in the included path> <where to look>...
 forbid() {
@@ -77,7 +207,7 @@ forbid "a public header includes a private one" \
 
 # Static allocation only.
 heap="$(grep -rnE --include='*.c' --include='*.h' \
-	'\b(k_malloc|k_calloc|k_realloc|k_free|k_heap_alloc|k_heap_free|malloc|calloc|realloc|free)\(' \
+	'(^|[^[:alnum:]_])(k_malloc|k_calloc|k_realloc|k_free|k_heap_alloc|k_heap_free|malloc|calloc|realloc|free)\(' \
 	drivers subsys include samples tests 2>/dev/null || true)"
 if [ -n "$heap" ]; then
 	echo "memory: heap call" >&2
@@ -93,9 +223,12 @@ fi
 # A working file is also named by its ending: -fixes.md, -review.md,
 # -rulings.md, -memo.md.
 # Files not yet added to git are searched too, so a new file cannot slip by.
-internal="$(git grep --untracked -nIiE \
-	'open point [0-9]|\bruling(s)? ([A-Z0-9]|[A-Z]*[0-9][A-Z0-9]*)\b|\brulings of\b|\b(contract )?memo\b|\bfix list\b|decisions\.md|STATE\.md|nfc-reference|-(fixes|review|rulings|memo)\.md\b' \
-	-- . ':!scripts/check_gates.sh' 2>/dev/null || true)"
+internal=""
+if ! internal="$(search --untracked -nIiE \
+	'open point [0-9]|(^|[^[:alnum:]_])ruling(s)? ([A-Z0-9]|[A-Z]*[0-9][A-Z0-9]*)([^[:alnum:]_]|$)|(^|[^[:alnum:]_])rulings of([^[:alnum:]_]|$)|(^|[^[:alnum:]_])(contract )?memo([^[:alnum:]_]|$)|(^|[^[:alnum:]_])fix list([^[:alnum:]_]|$)|decisions\.md|STATE\.md|nfc-reference|-(fixes|review|rulings|memo)\.md([^[:alnum:]_]|$)' \
+	-- . ':!scripts/check_gates.sh')"; then
+	fail=1
+fi
 if [ -n "$internal" ]; then
 	echo "sources: a citation of a working document that is not in the repository" >&2
 	echo "$internal" | sed 's/^/  /' >&2
@@ -107,9 +240,12 @@ fi
 # those are working documents, and the comment states the fact and the
 # public document's section instead. "Ruling out" (excluding) is not one.
 # Only text after a comment leader is searched, as below.
-working="$(git grep --untracked -nIiE \
-	'(/\*|//|^[[:space:]]*\*|#).*(\brulings?([[:space:]]+([^o[:space:]]|o[^u]|ou[^t])|[^[:alpha:][:space:]]|$)|\bfix list\b|\bcontract memo\b)' \
-	-- drivers dts include samples subsys tests 2>/dev/null || true)"
+working=""
+if ! working="$(search --untracked -nIiE \
+	'(/\*|//|^[[:space:]]*\*|#)(.*[^[:alnum:]_])?(rulings?([[:space:]]+([^o[:space:]]|o[^u]|ou[^t])|[^[:alpha:][:space:]]|$)|fix list([^[:alnum:]_]|$)|contract memo([^[:alnum:]_]|$))' \
+	-- drivers dts include samples subsys tests)"; then
+	fail=1
+fi
 if [ -n "$working" ]; then
 	echo "sources: a ruling, fix list or contract memo named in a comment" >&2
 	echo "$working" | sed 's/^/  /' >&2
@@ -123,9 +259,12 @@ fi
 # the bit names b1 to b8 (Digital Protocol numbers bits that way), section
 # numbers such as s2.2, and labels in upper case, which here are hex bytes
 # and register fields (C2, E1, SW1).
-label="$(git grep --untracked -nIE \
-	'(/\*|//|^[[:space:]]*\*|#).*\b([Bb]efore|[Aa]fter|[Ss]ince|[Bb]y|[Ii]n|[Aa]s)[[:space:]]+([a-z][a-z][0-9]+|[ac-z][0-9]+|b([09]|[0-9][0-9]+))([^[:alnum:]_.]|\.([^0-9]|$)|$)' \
-	-- . ':!scripts/check_gates.sh' 2>/dev/null || true)"
+label=""
+if ! label="$(search --untracked -nIE \
+	'(/\*|//|^[[:space:]]*\*|#)(.*[^[:alnum:]_])?([Bb]efore|[Aa]fter|[Ss]ince|[Bb]y|[Ii]n|[Aa]s)[[:space:]]+([a-z][a-z][0-9]+|[ac-z][0-9]+|b([09]|[0-9][0-9]+))([^[:alnum:]_.]|\.([^0-9]|$)|$)' \
+	-- . ':!scripts/check_gates.sh')"; then
+	fail=1
+fi
 if [ -n "$label" ]; then
 	echo "sources: a change named by its working label in a comment" >&2
 	echo "$label" | sed 's/^/  /' >&2
@@ -140,9 +279,12 @@ fi
 # comment leader is searched, as above. Not matched: a finding label without
 # the hyphen (D6, R2), which here cannot be told from a register field or a
 # hex byte, and a phrase split across lines.
-finding="$(git grep --untracked -nIE \
-	'(/\*|//|^[[:space:]]*\*|#).*(\b[A-Z]{2,3}-[A-Z][0-9]+\b|\b[Cc]lose list\b|\b[Rr]eview item|\b([Pp]er|[Ii]tems?|[Ss]ee)[[:space:]]+[A-Z]{1,3}[0-9]+\b)' \
-	-- . ':!scripts/check_gates.sh' 2>/dev/null || true)"
+finding=""
+if ! finding="$(search --untracked -nIE \
+	'(/\*|//|^[[:space:]]*\*|#)(.*[^[:alnum:]_])?([A-Z]{2,3}-[A-Z][0-9]+([^[:alnum:]_]|$)|[Cc]lose list([^[:alnum:]_]|$)|[Rr]eview item|([Pp]er|[Ii]tems?|[Ss]ee)[[:space:]]+[A-Z]{1,3}[0-9]+([^[:alnum:]_]|$))' \
+	-- . ':!scripts/check_gates.sh')"; then
+	fail=1
+fi
 if [ -n "$finding" ]; then
 	echo "sources: a review finding or working list item named in a comment" >&2
 	echo "$finding" | sed 's/^/  /' >&2
