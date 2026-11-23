@@ -149,10 +149,14 @@ static void b_reserved(struct ndef_raw *w)
 }
 
 #define VEC(n, b, f, r, flt, off, idx)                                                             \
-	{                                                                                          \
-		.name = (n), .bytes = (b), .len = sizeof(b), .build = (f), .ret = (r),             \
-		.fault = (flt), .offset = (off), .record = (idx)                                   \
-	}
+	{.name = (n),                                                                              \
+	 .bytes = (b),                                                                             \
+	 .len = sizeof(b),                                                                         \
+	 .build = (f),                                                                             \
+	 .ret = (r),                                                                               \
+	 .fault = (flt),                                                                           \
+	 .offset = (off),                                                                          \
+	 .record = (idx)}
 
 /* Passing vectors carry their record count in .record; .fault and .offset are unused. */
 const struct ndef_vec ndef_vecs[] = {

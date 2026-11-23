@@ -55,7 +55,9 @@ struct nfcs_script {
 /** Start a script from its first step. */
 #define NFCS_SCRIPT_INIT(_steps, _max_xfer)                                                        \
 	{                                                                                          \
-		.steps = (_steps), .count = ARRAY_SIZE(_steps), .max_xfer = (_max_xfer),           \
+		.steps = (_steps),                                                                 \
+		.count = ARRAY_SIZE(_steps),                                                       \
+		.max_xfer = (_max_xfer),                                                           \
 	}
 
 /**

@@ -15,17 +15,25 @@
 /* Identity bytes after power-up: DS12484 Table 117 (2Ah); DS13541 Table 121 (31h). */
 #define TEST_CHIP_A(node, chip_name)                                                               \
 	{                                                                                          \
-		.name = chip_name, .dev = DEVICE_DT_GET(node), .emul = EMUL_DT_GET(node),          \
-		.irq = GPIO_DT_SPEC_GET(node, irq_gpios), .ic_type = ST25R3916_IC_TYPE_ST25R3916,  \
-		.identity = 0x2A, .supply_3v3 = DT_ENUM_IDX(node, st_supply_mode) == 0,            \
+		.name = chip_name,                                                                 \
+		.dev = DEVICE_DT_GET(node),                                                        \
+		.emul = EMUL_DT_GET(node),                                                         \
+		.irq = GPIO_DT_SPEC_GET(node, irq_gpios),                                          \
+		.ic_type = ST25R3916_IC_TYPE_ST25R3916,                                            \
+		.identity = 0x2A,                                                                  \
+		.supply_3v3 = DT_ENUM_IDX(node, st_supply_mode) == 0,                              \
 		.strong_io_drive = DT_PROP(node, st_strong_io_drive),                              \
 	}
 
 #define TEST_CHIP_B(node, chip_name)                                                               \
 	{                                                                                          \
-		.name = chip_name, .dev = DEVICE_DT_GET(node), .emul = EMUL_DT_GET(node),          \
-		.irq = GPIO_DT_SPEC_GET(node, irq_gpios), .ic_type = ST25R3916_IC_TYPE_ST25R3916B, \
-		.identity = 0x31, .supply_3v3 = DT_ENUM_IDX(node, st_supply_mode) == 0,            \
+		.name = chip_name,                                                                 \
+		.dev = DEVICE_DT_GET(node),                                                        \
+		.emul = EMUL_DT_GET(node),                                                         \
+		.irq = GPIO_DT_SPEC_GET(node, irq_gpios),                                          \
+		.ic_type = ST25R3916_IC_TYPE_ST25R3916B,                                           \
+		.identity = 0x31,                                                                  \
+		.supply_3v3 = DT_ENUM_IDX(node, st_supply_mode) == 0,                              \
 		.strong_io_drive = DT_PROP(node, st_strong_io_drive),                              \
 	}
 

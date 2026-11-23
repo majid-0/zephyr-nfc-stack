@@ -252,10 +252,7 @@ extern "C" {
  * byte first. T4TOP Table 10; Figures 3 and 4 give the same name for mapping
  * versions 2.0 and 3.0.
  */
-#define NFCS_T4T_APP_NAME                                                                          \
-	{                                                                                          \
-		0xD2U, 0x76U, 0x00U, 0x00U, 0x85U, 0x01U, 0x01U                                    \
-	}
+#define NFCS_T4T_APP_NAME {0xD2U, 0x76U, 0x00U, 0x00U, 0x85U, 0x01U, 0x01U}
 
 /** Le of the application select: response data may be present. T4TOP Tables 10, 11. */
 #define NFCS_T4T_LE_APP 0x00U

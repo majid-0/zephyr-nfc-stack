@@ -1779,108 +1779,67 @@ struct sweep_row {
 	struct sweep_op op[SWEEP_OPS_MAX];
 };
 
-#define OP_RX1(m, v, f)                                                                            \
-	{                                                                                          \
-		ST25R3916_REG_RECEIVER_CONFIGURATION_1, (m), (v), (f), "T40", false                \
-	}
-#define OP_RX2(m, v, f)                                                                            \
-	{                                                                                          \
-		ST25R3916_REG_RECEIVER_CONFIGURATION_2, (m), (v), (f), "T41", false                \
-	}
-#define OP_RX3(m, v, f)                                                                            \
-	{                                                                                          \
-		ST25R3916_REG_RECEIVER_CONFIGURATION_3, (m), (v), (f), "T42", false                \
-	}
-#define OP_RX4(m, v, f)                                                                            \
-	{                                                                                          \
-		ST25R3916_REG_RECEIVER_CONFIGURATION_4, (m), (v), (f), "T43", false                \
-	}
-#define OP_CORR(m, v, f)                                                                           \
-	{                                                                                          \
-		ST25R3916_REG_CORRELATOR_CONFIGURATION_1, (m), (v), (f), "T46", false              \
-	}
-#define OP_SQT(v)                                                                                  \
-	{                                                                                          \
-		ST25R3916_REG_SQUELCH_TIMER, SQT_ALL, (v), "sqt", "T56", false                     \
-	}
+#define OP_RX1(m, v, f)  {ST25R3916_REG_RECEIVER_CONFIGURATION_1, (m), (v), (f), "T40", false}
+#define OP_RX2(m, v, f)  {ST25R3916_REG_RECEIVER_CONFIGURATION_2, (m), (v), (f), "T41", false}
+#define OP_RX3(m, v, f)  {ST25R3916_REG_RECEIVER_CONFIGURATION_3, (m), (v), (f), "T42", false}
+#define OP_RX4(m, v, f)  {ST25R3916_REG_RECEIVER_CONFIGURATION_4, (m), (v), (f), "T43", false}
+#define OP_CORR(m, v, f) {ST25R3916_REG_CORRELATOR_CONFIGURATION_1, (m), (v), (f), "T46", false}
+#define OP_SQT(v)        {ST25R3916_REG_SQUELCH_TIMER, SQT_ALL, (v), "sqt", "T56", false}
 #define OP_EMD_START(v)                                                                            \
-	{                                                                                          \
-		ST25R3916_REG_EMD_SUPPRESSION_CONFIGURATION, ST25R3916_BIT_RX_START_EMV, (v),      \
-			"rx_start_emv", "T38", false                                               \
-	}
-#define OP_AUXMOD(m, v, f)                                                                         \
-	{                                                                                          \
-		ST25R3916_REG_AUXILIARY_MODULATION_SETTING, (m), (v), (f), "T79", false            \
-	}
+	{ST25R3916_REG_EMD_SUPPRESSION_CONFIGURATION,                                              \
+	 ST25R3916_BIT_RX_START_EMV,                                                               \
+	 (v),                                                                                      \
+	 "rx_start_emv",                                                                           \
+	 "T38",                                                                                    \
+	 false}
+#define OP_AUXMOD(m, v, f) {ST25R3916_REG_AUXILIARY_MODULATION_SETTING, (m), (v), (f), "T79", false}
 #define OP_AMSINK(v)                                                                               \
-	{                                                                                          \
-		ST25R3916_REG_IO_CONFIGURATION_2, ST25R3916_BIT_ACT_AMSINK, (v), "act_amsink",     \
-			"B T21", true                                                              \
-	}
+	{ST25R3916_REG_IO_CONFIGURATION_2,                                                         \
+	 ST25R3916_BIT_ACT_AMSINK,                                                                 \
+	 (v),                                                                                      \
+	 "act_amsink",                                                                             \
+	 "B T21",                                                                                  \
+	 true}
 #define OP_AAT_EN(v)                                                                               \
-	{                                                                                          \
-		ST25R3916_REG_IO_CONFIGURATION_2, ST25R3916_BIT_AAT_EN, (v), "aat_en",             \
-			"T20 / B T21", false                                                       \
-	}
-#define OP_AM_MOD(v)                                                                               \
-	{                                                                                          \
-		ST25R3916_REG_TX_DRIVER, ST25R3916_FIELD_AM_MOD, (v), "am_mod", "T76", false       \
-	}
-#define OP_AWS1(v)                                                                                 \
-	{                                                                                          \
-		ST25R3916_REG_AWS_CONFIG_1, REG_ALL, (v), "AWS config 1", "B T96", true            \
-	}
+	{ST25R3916_REG_IO_CONFIGURATION_2,                                                         \
+	 ST25R3916_BIT_AAT_EN,                                                                     \
+	 (v),                                                                                      \
+	 "aat_en",                                                                                 \
+	 "T20 / B T21",                                                                            \
+	 false}
+#define OP_AM_MOD(v) {ST25R3916_REG_TX_DRIVER, ST25R3916_FIELD_AM_MOD, (v), "am_mod", "T76", false}
+#define OP_AWS1(v)   {ST25R3916_REG_AWS_CONFIG_1, REG_ALL, (v), "AWS config 1", "B T96", true}
 #define OP_AWS2(v)                                                                                 \
-	{                                                                                          \
-		ST25R3916_REG_AWS_CONFIG_2, AWS2_FIELDS, (v), "am_sym,en_modsink,am_filt",         \
-			"B T97/T7", true                                                           \
-	}
-#define OP_AWST1(v)                                                                                \
-	{                                                                                          \
-		ST25R3916_REG_AWS_TIME_1, REG_ALL, (v), "AWS time 1", "B T107/T7", true            \
-	}
-#define OP_AWST3(v)                                                                                \
-	{                                                                                          \
-		ST25R3916_REG_AWS_TIME_3, REG_ALL, (v), "AWS time 3", "B T109/T7", true            \
-	}
-#define OP_AWST4(v)                                                                                \
-	{                                                                                          \
-		ST25R3916_REG_AWS_TIME_4, REG_ALL, (v), "AWS time 4", "B T110/T7", true            \
-	}
-#define OP_AAT_A(v)                                                                                \
-	{                                                                                          \
-		ST25R3916_REG_ANTENNA_TUNING_CONTROL_1, REG_ALL, (v), "aat_A", "T74", false        \
-	}
-#define OP_AAT_B(v)                                                                                \
-	{                                                                                          \
-		ST25R3916_REG_ANTENNA_TUNING_CONTROL_2, REG_ALL, (v), "aat_B", "T75", false        \
-	}
+	{ST25R3916_REG_AWS_CONFIG_2,  AWS2_FIELDS, (v),                                            \
+	 "am_sym,en_modsink,am_filt", "B T97/T7",  true}
+#define OP_AWST1(v) {ST25R3916_REG_AWS_TIME_1, REG_ALL, (v), "AWS time 1", "B T107/T7", true}
+#define OP_AWST3(v) {ST25R3916_REG_AWS_TIME_3, REG_ALL, (v), "AWS time 3", "B T109/T7", true}
+#define OP_AWST4(v) {ST25R3916_REG_AWS_TIME_4, REG_ALL, (v), "AWS time 4", "B T110/T7", true}
+#define OP_AAT_A(v) {ST25R3916_REG_ANTENNA_TUNING_CONTROL_1, REG_ALL, (v), "aat_A", "T74", false}
+#define OP_AAT_B(v) {ST25R3916_REG_ANTENNA_TUNING_CONTROL_2, REG_ALL, (v), "aat_B", "T75", false}
 /* Written after every field on, which writes Operation control whole. */
-#define OP_OPCTL(m, v, f)                                                                          \
-	{                                                                                          \
-		ST25R3916_REG_OPERATION_CONTROL, (m), (v), (f), "T21 / B T22", false               \
-	}
+#define OP_OPCTL(m, v, f) {ST25R3916_REG_OPERATION_CONTROL, (m), (v), (f), "T21 / B T22", false}
 
 /* A row of register changes only. */
 #define ROW(n, ...)                                                                                \
 	{                                                                                          \
-		.name = (n), .op = { __VA_ARGS__ }                                                 \
+		.name = (n), .op = {__VA_ARGS__}                                                   \
 	}
 /* A row on one chip only. */
 #define ROW_CHIP(n, c, ...)                                                                        \
 	{                                                                                          \
-		.name = (n), .chip = (c), .op = { __VA_ARGS__ }                                    \
+		.name = (n), .chip = (c), .op = {__VA_ARGS__}                                      \
 	}
 /* A row with its own no-response wait. */
 #define ROW_NRT(n, nrt, ...)                                                                       \
 	{                                                                                          \
-		.name = (n), .no_response_fc = (nrt), .op = { __VA_ARGS__ }                        \
+		.name = (n), .no_response_fc = (nrt), .op = {__VA_ARGS__}                          \
 	}
 /* Correlator configuration 1 with corr_s6 1, and for the SDD_REQ corr_s6 0, corr_s<1:0> s10. */
 #define ROW_CORR_SDD(n, s10)                                                                       \
 	{                                                                                          \
 		.name = (n), .sdd_corr = true, .sdd_corr_s10 = (s10),                              \
-		.op = { OP_CORR(CORR1_S6, 1, "corr_s6") }                                          \
+		.op = {OP_CORR(CORR1_S6, 1, "corr_s6")}                                            \
 	}
 
 /*
@@ -2090,10 +2049,7 @@ static const struct sweep_row sweep_rows[] = {
  * All lie within ST25R3916_NFCA_MASK_RX_FC_MIN and _MAX (Table 48). It shows
  * at which mask the answers to each command stop coming back clean.
  */
-#define SCAN_ROW(fc)                                                                               \
-	{                                                                                          \
-		.name = "mask" #fc, .mask_rx_fc = (fc)                                             \
-	}
+#define SCAN_ROW(fc) {.name = "mask" #fc, .mask_rx_fc = (fc)}
 
 static const struct sweep_row sweep_scan[] = {
 	SCAN_ROW(256),  SCAN_ROW(512),  SCAN_ROW(640),  SCAN_ROW(704),  SCAN_ROW(768),
@@ -2622,7 +2578,7 @@ static __noinline void sweep_row_run(size_t idx, const uint8_t *saved)
 	}
 	if (row->sdd_corr) {
 		ctx.sdd_corr = true;
-		ctx.corr_sdd = (ctx.corr_row & (uint8_t) ~(CORR1_S6 | CORR1_S_1_0)) |
+		ctx.corr_sdd = (ctx.corr_row & (uint8_t)~(CORR1_S6 | CORR1_S_1_0)) |
 			       FIELD_PREP(CORR1_S_1_0, row->sdd_corr_s10);
 	}
 

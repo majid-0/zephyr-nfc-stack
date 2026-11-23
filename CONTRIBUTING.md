@@ -98,7 +98,10 @@ samples/                      applications on the public API
 ## Style
 
 - Zephyr coding style: tabs, 100 columns, braces on every block.
-- Format with Zephyr's `.clang-format`; check with Zephyr's `checkpatch.pl`
+- Format with Zephyr's `.clang-format` and clang-format version 23.1.5 exactly
+  (`pip install clang-format==23.1.5`); `scripts/verify.sh` refuses any other
+  version, because versions disagree on macro initialisers and line wrapping.
+  Check with Zephyr's `checkpatch.pl`
   run from the Zephyr tree so it picks up Zephyr's options. Neither file is
   copied into this repository.
 - Devicetree access in a chip layer through the `DT_INST_…` and

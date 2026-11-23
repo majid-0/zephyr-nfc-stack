@@ -65,16 +65,16 @@ extern const uint16_t doc_frame_size[16];
 #define DOC_TRETRANS_MAX_FC (4096U << 12)
 
 /** CHOSEN in digital_isodep.h: margin inside Delta T_T4AT,POLL, 13560 fc. */
-#define TEST_ISO_MARGIN_FC        13560U
+#define TEST_ISO_MARGIN_FC    13560U
 /** CHOSEN in digital_isodep.h: the reader holds FSC to 256 (NFCS_DIG_ISODEP_FSCI_MAX). */
-#define TEST_ISO_FSC_CAP          256U
+#define TEST_ISO_FSC_CAP      256U
 /** The protocol wait after a block for an FWT (or FWT_TEMP), as digital_isodep.h computes it. */
-#define TEST_ISO_WAIT_FC(fwt)     ((uint32_t)(fwt) + DOC_DFWT_FC + DOC_DTPOLL_FC - TEST_ISO_MARGIN_FC)
+#define TEST_ISO_WAIT_FC(fwt) ((uint32_t)(fwt) + DOC_DFWT_FC + DOC_DTPOLL_FC - TEST_ISO_MARGIN_FC)
 /**
  * After RATS: FWT_T4AT,ACTIVATION + Delta FWT_T4AT + Delta T_T4AT,POLL -
  * margin = 71680 + 49152 + 222384 - 13560 = 329656 fc (Req 14.8.1.1).
  */
-#define TEST_ISO_RATS_WAIT_FC     (DOC_FWT_ACT_FC + DOC_DFWT_FC + DOC_DTPOLL_FC - TEST_ISO_MARGIN_FC)
+#define TEST_ISO_RATS_WAIT_FC (DOC_FWT_ACT_FC + DOC_DFWT_FC + DOC_DTPOLL_FC - TEST_ISO_MARGIN_FC)
 /**
  * After S(DESELECT): FWT_ISODEP,DEACTIVATION = 71680 fc, no margin. The
  * reader waits at least that long (Req 16.2.7.3) and has a Timeout Error
@@ -147,15 +147,13 @@ struct iso_frame {
 /** A reader frame and a card frame, for iso_expect_log(). */
 #define ISO_R(...)                                                                                 \
 	{                                                                                          \
-		.card = false, .len = sizeof((const uint8_t[]){__VA_ARGS__}), .bytes = {           \
-			__VA_ARGS__                                                                \
-		}                                                                                  \
+		.card = false, .len = sizeof((const uint8_t[]){__VA_ARGS__}),                      \
+		.bytes = {__VA_ARGS__}                                                             \
 	}
 #define ISO_C(...)                                                                                 \
 	{                                                                                          \
-		.card = true, .len = sizeof((const uint8_t[]){__VA_ARGS__}), .bytes = {            \
-			__VA_ARGS__                                                                \
-		}                                                                                  \
+		.card = true, .len = sizeof((const uint8_t[]){__VA_ARGS__}),                       \
+		.bytes = {__VA_ARGS__}                                                             \
 	}
 
 /**

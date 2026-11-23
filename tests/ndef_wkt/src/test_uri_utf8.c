@@ -40,22 +40,10 @@ struct u8vec {
 	int8_t bad;
 };
 
-#define V1(a, r)                                                                                   \
-	{                                                                                          \
-		{a}, 1, r                                                                          \
-	}
-#define V2(a, b, r)                                                                                \
-	{                                                                                          \
-		{a, b}, 2, r                                                                       \
-	}
-#define V3(a, b, c, r)                                                                             \
-	{                                                                                          \
-		{a, b, c}, 3, r                                                                    \
-	}
-#define V4(a, b, c, d, r)                                                                          \
-	{                                                                                          \
-		{a, b, c, d}, 4, r                                                                 \
-	}
+#define V1(a, r)          {{a}, 1, r}
+#define V2(a, b, r)       {{a, b}, 2, r}
+#define V3(a, b, c, r)    {{a, b, c}, 3, r}
+#define V4(a, b, c, d, r) {{a, b, c, d}, 4, r}
 
 /* RFC 3629 section 4. Every row: octets, then OK or the offset of the failing lead octet. */
 static const struct u8vec vecs[] = {
