@@ -1,0 +1,21 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * Runtime PM enabled at init: every chip starts suspended. The fixture takes
+ * a reference on the two of the core suite; the backend takes its own.
+ */
+&nci_a {
+	zephyr,pm-device-runtime-auto;
+};
+
+&nci_b {
+	zephyr,pm-device-runtime-auto;
+};
+
+&nfc {
+	zephyr,pm-device-runtime-auto;
+};

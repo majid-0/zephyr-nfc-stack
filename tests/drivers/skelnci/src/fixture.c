@@ -22,6 +22,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/emul.h>
 #include <zephyr/init.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/ztest.h>
 
 #include <nfc_stack/stack.h>
@@ -216,6 +217,12 @@ static int fixture_init(void)
 
 		nci_cmd_before_init[i] = nci_test_cmd(nci_targets[i], rsp, sizeof(rsp), &len);
 	}
+#ifdef CONFIG_PM_DEVICE_RUNTIME
+	/* The core suite drives its chips directly: they stay resumed under it. */
+	ARRAY_FOR_EACH(chips, i) {
+		(void)pm_device_runtime_get(chips[i]->t.dev);
+	}
+#endif
 	return 0;
 }
 

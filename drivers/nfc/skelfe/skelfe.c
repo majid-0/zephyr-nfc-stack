@@ -36,7 +36,7 @@
 
 #include "skelfe_reg.h"
 
-/* After the Zephyr headers whose names it renames on Zephyr 4.4 (doc/porting.md, "Common to both paths"). */
+/* After the Zephyr headers it renames on Zephyr 4.4 (doc/porting.md, "Common to both paths"). */
 #include <nfc_stack/compat.h>
 
 LOG_MODULE_REGISTER(skelfe, CONFIG_NFC_STACK_SKELFE_LOG_LEVEL);

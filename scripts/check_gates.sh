@@ -202,7 +202,7 @@ done
 
 # A chip layer knows nothing of the stack above it.
 forbid "a chip layer includes the stack's API or the backend interface" \
-	'nfc_stack/(stack|rw|xfer)\.h|backend\.h|stack_priv\.h' drivers/nfc
+	'nfc_stack/(stack|rw|xfer|rf|ce)\.h|rf_provider\.h|backend\.h|stack_priv\.h' drivers/nfc
 
 # The core, the tag layers and the codec reach a chip only through a backend.
 chip_pattern="$(IFS='|'; echo "${chips[*]}")"

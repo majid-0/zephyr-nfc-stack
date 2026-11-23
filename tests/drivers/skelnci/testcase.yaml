@@ -19,3 +19,10 @@ tests:
   nfc_stack.drivers.skelnci.pm_device:
     extra_configs:
       - CONFIG_PM_DEVICE=y
+  # Runtime PM: the chips start suspended, EN low, until a reference is taken.
+  nfc_stack.drivers.skelnci.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
