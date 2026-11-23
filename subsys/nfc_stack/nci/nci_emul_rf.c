@@ -649,6 +649,13 @@ static void cmd_deactivate_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p,
 	type = p[0];
 	rf->stats.deactivate_cmds[MIN(type, 3U)]++;
 	rf->stats.last_deactivate = type;
+	if (rf->loss_before_deact && (rf->state == NFCS_NCI_EMUL_RFST_POLL_ACTIVE)) {
+		/* nfcs_nci_emul_rf_link_loss_before_deactivate(): lost first. */
+		rf->loss_before_deact = false;
+		(void)nfcs_nci_emul_deactivate(rf->emul, DEACT_DISCOVERY, REASON_LINK, 0U);
+		target_event(rf, rf->active, NFCS_NCI_EMUL_RF_EV_DEACTIVATED);
+		rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
+	}
 
 	switch (rf->state) {
 	case NFCS_NCI_EMUL_RFST_DISCOVERY:
@@ -1159,6 +1166,15 @@ int nfcs_nci_emul_rf_link_loss(struct nfcs_nci_emul *emul)
 	k_spin_unlock(&rf->lock, key);
 
 	return ret;
+}
+
+void nfcs_nci_emul_rf_link_loss_before_deactivate(struct nfcs_nci_emul *emul)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	rf->loss_before_deact = true;
+	k_spin_unlock(&rf->lock, key);
 }
 
 uint8_t nfcs_nci_emul_rf_state(struct nfcs_nci_emul *emul)

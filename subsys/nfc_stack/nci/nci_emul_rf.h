@@ -317,6 +317,8 @@ struct nfcs_nci_emul_rf {
 	uint8_t max_payload;
 	uint8_t credits;
 	uint32_t answer_delay_us;
+	/* nfcs_nci_emul_rf_link_loss_before_deactivate() is armed. */
+	bool loss_before_deact;
 	/* Field. */
 	struct nfcs_nci_emul_rf_target targets[NFCS_NCI_EMUL_RF_TARGETS_MAX];
 	bool present[NFCS_NCI_EMUL_RF_TARGETS_MAX];
@@ -419,6 +421,15 @@ void nfcs_nci_emul_rf_answer_delay(struct nfcs_nci_emul *emul, uint32_t us);
  * @retval 0, or -ENOTCONN outside RFST_POLL_ACTIVE.
  */
 int nfcs_nci_emul_rf_link_loss(struct nfcs_nci_emul *emul);
+
+/**
+ * @brief Once: the link is lost just before the next RF_DEACTIVATE_CMD is
+ * taken in RFST_POLL_ACTIVE, as nfcs_nci_emul_rf_link_loss() does, so that
+ * its RF_DEACTIVATE_NTF goes out ahead of the response and the command is
+ * answered from RFST_DISCOVERY (response only, RFST_IDLE; NCI 2.0 section
+ * 5.2.2).
+ */
+void nfcs_nci_emul_rf_link_loss_before_deactivate(struct nfcs_nci_emul *emul);
 
 /**
  * @brief Start a reader: it is served at once when the controller listens

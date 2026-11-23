@@ -315,6 +315,33 @@ ZTEST(nci_backend, test_link_loss)
 }
 
 /*
+ * The link is lost just before the controller takes the host's
+ * RF_DEACTIVATE_CMD: its RF_DEACTIVATE_NTF (Discovery, RF_Link_Loss) comes
+ * ahead of the response, and from RFST_DISCOVERY the command is answered
+ * with the response only and RFST_IDLE (NCI 2.0 section 5.2.2). That
+ * notification is not the answer: one that follows the command carries
+ * DH_Request (section 7.3.2, below Table 81). Discovery must be started
+ * again, after a release and after a release to sleep.
+ */
+ZTEST(nci_backend, test_link_loss_ahead_of_the_deactivate_response)
+{
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	nfcs_nci_emul_rf_link_loss_before_deactivate(fx_nci());
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_DROP));
+	zassert_equal(nfcs_nci_emul_rf_state(fx_nci()), NFCS_NCI_EMUL_RFST_DISCOVERY,
+		      "controller state %d", (int)nfcs_nci_emul_rf_state(fx_nci()));
+	(void)fx_find();
+	zassert_ok(xchg(read0, sizeof(read0), K_MSEC(100)));
+
+	nfcs_nci_emul_rf_link_loss_before_deactivate(fx_nci());
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP));
+	zassert_equal(nfcs_nci_emul_rf_state(fx_nci()), NFCS_NCI_EMUL_RFST_DISCOVERY,
+		      "controller state %d", (int)nfcs_nci_emul_rf_state(fx_nci()));
+}
+
+/*
  * A card that has left fails Sleep Mode (reason "DH request failed due to
  * error", NCI 2.0 section 5.2.5): the backend deactivates with Discovery.
  */

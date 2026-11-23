@@ -78,10 +78,11 @@ LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVE
 #define NTF_TYPE_MORE 0x02U
 
 /* Deactivation Types and Reasons. NCI 2.0 Tables 80, 81. */
-#define DEACT_IDLE      0x00U
-#define DEACT_SLEEP     0x01U
-#define DEACT_DISCOVERY 0x03U
-#define REASON_DH       0x00U
+#define DEACT_IDLE       0x00U
+#define DEACT_SLEEP      0x01U
+#define DEACT_DISCOVERY  0x03U
+#define REASON_DH        0x00U
+#define REASON_DH_FAILED 0x04U
 
 /* RF_INTF_ACTIVATED_NTF octets. NCI 2.0 Table 78. */
 #define ACT_ID          0U
@@ -341,8 +342,17 @@ static int drain(const struct nfcs_backend *be)
 }
 
 /*
- * Waits up to the response time for RF_DEACTIVATE_NTF. Returns its type,
- * with its reason at @p reason, or -EAGAIN, or an error.
+ * Waits up to the response time for the RF_DEACTIVATE_NTF that answers the
+ * host's RF_DEACTIVATE_CMD. Returns its type, with its reason at @p reason,
+ * or -EAGAIN, or an error.
+ *
+ * One that follows the command carries DH_Request, or "DH request failed
+ * due to error" for a Sleep Mode that failed (NCI 2.0 section 7.3.2, below
+ * Table 81). Any other reason is the controller's own, sent before it took
+ * the command: it had left RFST_POLL_ACTIVE already, took the command in
+ * RFST_DISCOVERY and is in RFST_IDLE with the response only (section
+ * 5.2.2). That is returned as DEACT_IDLE, so that discovery is started
+ * again.
  */
 static int wait_deactivate_ntf(const struct nfcs_backend *be, uint8_t *reason)
 {
@@ -365,6 +375,15 @@ static int wait_deactivate_ntf(const struct nfcs_backend *be, uint8_t *reason)
 				return -EIO;
 			}
 			*reason = m.payload[1];
+			if ((*reason != REASON_DH) && (*reason != REASON_DH_FAILED)) {
+				LOG_DBG("RF_DEACTIVATE_NTF type %u reason %u from before the "
+					"command: RFST_IDLE",
+					m.payload[0], *reason);
+				nfcs_nci_tracef("backend: deactivated before the command, reason "
+						"%u: idle",
+						*reason);
+				return DEACT_IDLE;
+			}
 			return m.payload[0];
 		}
 		LOG_DBG("dropped while deactivating: MT %u GID %u OID 0x%02x", m.mt, m.gid, m.oid);
