@@ -5,7 +5,8 @@
  *          clearing), 8.13.1, 8.13.2, 8.13.3, 8.13.4 to 8.13.8, 8.13.12 and 8.13.14 (NFCT),
  *          8.13.14.55 (FIELDPRESENT);
  *          NFC Forum Digital Protocol 2.3, sections 6.9.1 (Table 21, SLP_REQ), 6.10.1 (Table 22,
- *          FDTA,LISTEN) and Appendix B.2 (Table 109, nA,MIN)
+ *          FDTA,LISTEN) and Appendix B.2 (Table 109, nA,MIN);
+ *          NFC Forum Activity 2.3, section 9.2.3.20 (SLP_REQ in technology detection)
  */
 
 /*
@@ -186,10 +187,14 @@ LOG_MODULE_REGISTER(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
 /* Entries of the handler's bitmap ring (a power of two, chosen). */
 #define TRACE_RING 16U
 
+/* With the bench trace only, to show them in its bitmaps: not acted on (8.13.8). */
+#define NFCT_INT_TRACED                                                                            \
+	(IS_ENABLED(CONFIG_NFC_STACK_NFCT_TRACE) ? (NFCT_INT_COLLISION | NFCT_INT_RXERROR) : 0U)
+
 /* The interrupts the driver uses; AUTOCOLRESSTARTED only with collision resolution kept on. */
 #define NFCT_INT_USED                                                                              \
 	(NFCT_INT_FIELDDETECTED | NFCT_INT_FIELDLOST | NFCT_INT_SELECTED | NFCT_INT_RXFRAMEEND |   \
-	 NFCT_INT_ERROR | NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND |                                 \
+	 NFCT_INT_ERROR | NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND | NFCT_INT_TRACED |               \
 	 (KEEP_AUTOCOLRES ? NFCT_INT_AUTOCOLRESSTARTED : 0U))
 
 struct nfct_config {
@@ -905,7 +910,8 @@ static int handle(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, s
 		}
 	}
 	/* Left over from a transmission, a receive armed or collision resolution. */
-	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND | NFCT_INT_AUTOCOLRESSTARTED);
+	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND | NFCT_INT_AUTOCOLRESSTARTED |
+			NFCT_INT_TRACED);
 	return 1;
 }
 
