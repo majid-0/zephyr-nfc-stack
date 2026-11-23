@@ -11,12 +11,14 @@
  * @file
  * @brief NDEF detection, read and write on an NFC Forum Type 2 tag.
  *
- * Internal to the stack. The core calls nfcs_t2t_read_ndef() and
- * nfcs_t2t_write_ndef() when the active target's protocol is
- * NFCS_PROTO_T2T. The layer reaches the tag only through an
- * nfcs_exchange_fn and its context, keeps nothing between calls, and runs
- * the NDEF detection procedure (T2TOP section 6.4.1) at the start of every
- * read and every write.
+ * Internal to the stack. The core calls nfcs_t2t_ndef_len(),
+ * nfcs_t2t_read_ndef(), nfcs_t2t_read_ndef_range() and nfcs_t2t_write_ndef()
+ * when the active target's protocol is NFCS_PROTO_T2T. The layer reaches the
+ * tag only through an nfcs_exchange_fn and its context, keeps nothing between
+ * calls, and runs the NDEF detection procedure (T2TOP section 6.4.1) at the
+ * start of every call (CHOSEN for the length and range calls too: nothing
+ * found by one call is used by the next, include/nfc_stack/rw.h, "The length
+ * of the message, and a part of it").
  *
  * Scope. The static and the dynamic memory structure (T2TOP sections 2.1,
  * 2.2), in every sector its data can lie in (Sectors, below). The layer
@@ -226,8 +228,8 @@
  * its exchanges, one after another, and for nothing else. Its number of
  * exchanges is at most, with B and A (the areas recorded, at most
  * NFCS_T2T_AREAS_MAX) of the final layout:
- * - detect and read: NFCS_T2T_READ_MAX_READS(B, A) READs and
- *   NFCS_T2T_READ_MAX_SELECTS(B) selections;
+ * - detect, length, read and range read: NFCS_T2T_READ_MAX_READS(B, A) READs
+ *   and NFCS_T2T_READ_MAX_SELECTS(B) selections;
  * - write: NFCS_T2T_WRITE_MAX_READS(B, A) READs, the WRITEs, whose number
  *   is fixed by the write procedure below and is at most B, and
  *   NFCS_T2T_WRITE_MAX_SELECTS(B) selections.
@@ -374,6 +376,14 @@ extern "C" {
 
 /** Longest value field a 1-byte L field codes. T2TOP RQ_T2T_MEM_014. */
 #define NFCS_T2T_LEN_1BYTE_MAX 254U
+
+/**
+ * Longest NDEF message a tag can hold: NFCS_T2T_DATA_SIZE_MAX less the T byte
+ * and a 3-byte L field (detection's check t + 1 + Lf + n <= D, with t = 0;
+ * T2TOP section 6.1 item 3, RQ_T2T_MEM_014). 2036. Its users are the tests,
+ * which check the code and the limit in rw.h against it.
+ */
+#define NFCS_T2T_MSG_LEN_MAX (NFCS_T2T_DATA_SIZE_MAX - 1U - 3U)
 
 /**
  * Size byte 00h of a Lock Control TLV (bits) or Memory Control TLV
@@ -704,6 +714,98 @@ int nfcs_t2t_detect(nfcs_exchange_fn fn, void *ctx, struct nfcs_t2t_tag *tag);
  *                   SECTOR SELECT, the code of its last try.
  */
 int nfcs_t2t_read_ndef(nfcs_exchange_fn fn, void *ctx, uint8_t *msg, size_t cap, size_t *len);
+
+/**
+ * @brief Give the length of the NDEF message of a Type 2 tag.
+ *
+ * T2TOP section 6.4.1 (its NOTE: detection reads the stored length and does
+ * not parse the message), in this order:
+ * 1. nfcs_t2t_detect() steps 1 to 3; its errors are returned (after step 4).
+ * 2. Length 0: -ENOENT (T2TOP RQ_T2T_NDA_011 step 4: no NDEF message).
+ *    CHOSEN, as nfcs_t2t_read_ndef() step 2.
+ * 3. *len = n.
+ * 4. The return to sector 0 (file comment), on every result but -EIO,
+ *    -ECANCELED and -ENOTCONN; a failure of it replaces the result, and *len
+ *    keeps what step 3 wrote.
+ * Every READ is sent for a block that detection needs (the READ rules of the
+ * file comment), none for the message bytes, and no WRITE at all. The length
+ * is that of nfcs_t2t_read_ndef() on the same tag; it is at most
+ * NFCS_T2T_MSG_LEN_MAX.
+ *
+ * Thread only; blocks for the exchanges of detection, within
+ * NFCS_T2T_READ_MAX_READS() READs and NFCS_T2T_READ_MAX_SELECTS() selections.
+ *
+ * @param fn  The exchange function.
+ * @param ctx Its context, passed unchanged.
+ * @param len Where to store the message length; written in step 3 only.
+ *
+ * @retval 0         *len holds the message length, 1 to NFCS_T2T_MSG_LEN_MAX;
+ *                   the tag is in sector 0.
+ * @retval -EINVAL   @p fn or @p len is NULL. Nothing was sent.
+ * @retval -ENOENT   The tag holds no NDEF message: CC0 is not E1h, read
+ *                   access is not granted, or the length is 0.
+ * @retval -ENOTSUP  The major version is not 1, or a fifth area was found.
+ * @retval -EPROTO   As for nfcs_t2t_detect().
+ * @retval <0        Any other error of the exchange, unchanged; from a
+ *                   SECTOR SELECT, the code of its last try.
+ */
+int nfcs_t2t_ndef_len(nfcs_exchange_fn fn, void *ctx, size_t *len);
+
+/**
+ * @brief Read a byte range of the NDEF message of a Type 2 tag.
+ *
+ * T2TOP sections 6.4.1 and 6.4.2, over part of the message, in this order:
+ * 1. nfcs_t2t_detect() steps 1 to 3; its errors are returned (after step 6).
+ * 2. Length 0: -ENOENT, whatever @p offset (T2TOP RQ_T2T_NDA_015).
+ * 3. @p offset past n: *msg_len = n when @p msg_len is given, and -EINVAL
+ *    (after step 6), with no READ for the message (include/nfc_stack/rw.h,
+ *    the edges of nfcs_ndef_payload_copy()). Otherwise m = MIN(@p cap,
+ *    n - @p offset), 0 when @p offset is n.
+ * 4. The message bytes @p offset to @p offset + m - 1, that is data index
+ *    t + 1 + Lf + @p offset to t + Lf + @p offset + m (none when m is 0,
+ *    and then no READ for the message), are read with READ
+ *    (T2TOP RQ_T2T_NDA_016, here over a part of the message: a CHOSEN
+ *    departure, the document speaks of the whole message), each in its own
+ *    sector (RQ_T2T_NDA_018), jumping over the areas (RQ_T2T_NDA_017), and
+ *    copied to @p buf in order. Every READ is sent for a block that holds a
+ *    byte detection needs or a byte of the range (the READ rules of the file
+ *    comment).
+ * 5. *len = m, *msg_len = n when @p msg_len is given.
+ * 6. The return to sector 0 (file comment), on every result but -EIO,
+ *    -ECANCELED and -ENOTCONN; a failure of it replaces the result, and
+ *    *len, *msg_len and @p buf keep what steps 3 to 5 wrote.
+ * CHOSEN: with @p offset 0 and @p cap >= n this sends the commands
+ * nfcs_t2t_read_ndef() sends on the same tag and writes the same bytes, so
+ * that call can be this one with those arguments (and its -EMSGSIZE check
+ * first). The message content is not parsed.
+ *
+ * Thread only; blocks for at most NFCS_T2T_READ_MAX_READS() READs and
+ * NFCS_T2T_READ_MAX_SELECTS() selections.
+ *
+ * @param fn      The exchange function.
+ * @param ctx     Its context, passed unchanged.
+ * @param offset  First message byte to read.
+ * @param buf     Where to store the bytes. Borrowed for the call. Written only
+ *                in step 4, in order; an error in step 4 leaves the bytes
+ *                read so far in it.
+ * @param cap     Bytes available at @p buf, at least 1.
+ * @param len     Where to store m; written in step 5 only.
+ * @param msg_len Where to store n, or NULL; written in steps 3 and 5 only.
+ *
+ * @retval 0         @p buf holds the *len bytes from @p offset, *msg_len the
+ *                   message length; *len is 0 when @p offset is n; the tag is
+ *                   in sector 0.
+ * @retval -EINVAL   @p fn, @p buf or @p len is NULL, or @p cap is 0: nothing
+ *                   was sent. Or @p offset is past n (step 3).
+ * @retval -ENOENT   The tag holds no NDEF message: CC0 is not E1h, read
+ *                   access is not granted, or the length is 0.
+ * @retval -ENOTSUP  The major version is not 1, or a fifth area was found.
+ * @retval -EPROTO   As for nfcs_t2t_read_ndef().
+ * @retval <0        Any other error of the exchange, unchanged; from a
+ *                   SECTOR SELECT, the code of its last try.
+ */
+int nfcs_t2t_read_ndef_range(nfcs_exchange_fn fn, void *ctx, size_t offset, uint8_t *buf,
+			     size_t cap, size_t *len, size_t *msg_len);
 
 /**
  * @brief Write an NDEF message to a Type 2 tag.

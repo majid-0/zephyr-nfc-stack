@@ -119,8 +119,10 @@ static int tag_xfer(void *ctx, struct nfcs_xfer *xfer)
  * builds: its longest, an UpdateBinary of NFCS_T4T_BUF_LEN bytes. With a
  * smaller limit a write would clear NLEN (a 7-byte command) and then fail to
  * send the message, leaving the tag empty, and a read would see the refused
- * command as an answer too long for its buffer (t4t.h, "Exchanges"). So both
- * NDEF calls are refused before anything is sent.
+ * command as an answer too long for its buffer (t4t.h, "Exchanges"). So every
+ * NDEF call is refused before anything is sent, the length and range calls
+ * too, whose own commands are shorter: one target passes this check for every
+ * NDEF call or for none (rw.h).
  */
 static bool t4t_fits(struct nfcs_stack *stack, const char *what)
 {
@@ -162,6 +164,71 @@ int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t
 #endif
 
 	LOG_DBG("read NDEF: no tag layer for protocol %d", stack->target.protocol);
+
+	return -ENOTSUP;
+}
+
+int nfcs_rw_ndef_len(struct nfcs_stack *stack, size_t *len)
+{
+	if ((stack == NULL) || (len == NULL)) {
+		LOG_DBG("NDEF length: bad argument");
+		return -EINVAL;
+	}
+
+	if (!has_target(stack)) {
+		LOG_DBG("NDEF length: no active target");
+		return -ENOTCONN;
+	}
+
+#ifdef CONFIG_NFC_STACK_TAG_T2T
+	if (stack->target.protocol == NFCS_PROTO_T2T) {
+		return nfcs_t2t_ndef_len(tag_xfer, stack, len);
+	}
+#endif
+
+#ifdef CONFIG_NFC_STACK_TAG_T4T
+	if (stack->target.protocol == NFCS_PROTO_ISO_DEP) {
+		if (!t4t_fits(stack, "length")) {
+			return -ENOTSUP;
+		}
+		return nfcs_t4t_ndef_len(tag_xfer, stack, len);
+	}
+#endif
+
+	LOG_DBG("NDEF length: no tag layer for protocol %d", stack->target.protocol);
+
+	return -ENOTSUP;
+}
+
+int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *buf, size_t cap,
+			    size_t *len, size_t *msg_len)
+{
+	if ((stack == NULL) || (buf == NULL) || (cap == 0U) || (len == NULL)) {
+		LOG_DBG("read NDEF range: bad argument");
+		return -EINVAL;
+	}
+
+	if (!has_target(stack)) {
+		LOG_DBG("read NDEF range: no active target");
+		return -ENOTCONN;
+	}
+
+#ifdef CONFIG_NFC_STACK_TAG_T2T
+	if (stack->target.protocol == NFCS_PROTO_T2T) {
+		return nfcs_t2t_read_ndef_range(tag_xfer, stack, offset, buf, cap, len, msg_len);
+	}
+#endif
+
+#ifdef CONFIG_NFC_STACK_TAG_T4T
+	if (stack->target.protocol == NFCS_PROTO_ISO_DEP) {
+		if (!t4t_fits(stack, "range read")) {
+			return -ENOTSUP;
+		}
+		return nfcs_t4t_read_ndef_range(tag_xfer, stack, offset, buf, cap, len, msg_len);
+	}
+#endif
+
+	LOG_DBG("read NDEF range: no tag layer for protocol %d", stack->target.protocol);
 
 	return -ENOTSUP;
 }

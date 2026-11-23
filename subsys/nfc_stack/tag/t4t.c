@@ -287,13 +287,15 @@ int nfcs_t4t_resp_check(enum nfcs_t4t_cmd cmd, int ret, const struct nfcs_xfer *
 	return 0;
 }
 
-int nfcs_t4t_pieces(size_t n, uint16_t ml, uint8_t *piece, size_t *count)
+int nfcs_t4t_range_pieces(size_t offset, size_t n, uint16_t ml, uint8_t *piece, size_t *count)
 {
+	/* Highest message offset a ReadBinary or UpdateBinary can start at: 7FFFh - 2. */
+	const size_t last = NFCS_T4T_OFFSET_MAX - NFCS_T4T_MSG_OFFSET;
 	size_t p;
 	size_t c;
 
 	if ((piece == NULL) || (count == NULL) || (n == 0U) || (ml == 0U)) {
-		LOG_DBG("pieces: bad argument, n %zu, ml %u", n, ml);
+		LOG_DBG("pieces: bad argument, offset %zu, n %zu, ml %u", offset, n, ml);
 		return -EINVAL;
 	}
 
@@ -304,16 +306,22 @@ int nfcs_t4t_pieces(size_t n, uint16_t ml, uint8_t *piece, size_t *count)
 	*count = c;
 
 	/*
-	 * 2 + (c - 1) x p > 7FFFh, written so that it cannot overflow:
-	 * (c - 1) x p > 7FFDh holds exactly when c - 1 > 7FFDh / p.
+	 * 2 + offset + (c - 1) x p > 7FFFh, written so that it cannot overflow:
+	 * offset > 7FFDh, or else (c - 1) x p > 7FFDh - offset, which holds
+	 * exactly when c - 1 > (7FFDh - offset) / p.
 	 */
-	if (c - 1U > (NFCS_T4T_OFFSET_MAX - NFCS_T4T_MSG_OFFSET) / p) {
-		LOG_DBG("pieces: %zu bytes in pieces of %zu need an offset above %04x", n, p,
-			NFCS_T4T_OFFSET_MAX);
+	if ((offset > last) || (c - 1U > (last - offset) / p)) {
+		LOG_DBG("pieces: %zu bytes from %zu in pieces of %zu need an offset above %04x", n,
+			offset, p, NFCS_T4T_OFFSET_MAX);
 		return -ENOTSUP;
 	}
 
 	return 0;
+}
+
+int nfcs_t4t_pieces(size_t n, uint16_t ml, uint8_t *piece, size_t *count)
+{
+	return nfcs_t4t_range_pieces(0U, n, ml, piece, count);
 }
 
 /*
@@ -462,6 +470,33 @@ int nfcs_t4t_detect(nfcs_exchange_fn fn, void *ctx, struct nfcs_t4t_tag *tag)
 	return run_detect(&io, tag);
 }
 
+/*
+ * T4TOP section 5.5.6, read procedure item 2, over message bytes @p offset to
+ * @p offset + @p m - 1: @p count ReadBinary of @p pr bytes (the last of what
+ * is left), ascending from file offset NFCS_T4T_MSG_OFFSET + @p offset, their
+ * data copied to @p buf in order. nfcs_t4t_range_pieces() has checked that
+ * every offset is at most NFCS_T4T_OFFSET_MAX.
+ */
+static int read_pieces(struct t4t_io *io, size_t offset, size_t m, uint8_t pr, size_t count,
+		       uint8_t *buf)
+{
+	int ret;
+
+	for (size_t k = 0; k < count; k++) {
+		size_t at = k * pr;
+		uint8_t size = (uint8_t)MIN((size_t)pr, m - at);
+
+		ret = read_binary(io, (uint16_t)(NFCS_T4T_MSG_OFFSET + offset + at), size);
+		if (ret != 0) {
+			LOG_DBG("read: piece %zu of %zu failed, %d", k, count, ret);
+			return ret;
+		}
+		memcpy(&buf[at], io->buf, size);
+	}
+
+	return 0;
+}
+
 int nfcs_t4t_read_ndef(nfcs_exchange_fn fn, void *ctx, uint8_t *msg, size_t cap, size_t *len)
 {
 	struct t4t_io io = {.fn = fn, .ctx = ctx};
@@ -499,21 +534,108 @@ int nfcs_t4t_read_ndef(nfcs_exchange_fn fn, void *ctx, uint8_t *msg, size_t cap,
 	}
 
 	/* T4TOP section 5.5.6, read procedure item 2: the message, piece by piece, ascending. */
-	for (size_t k = 0; k < count; k++) {
-		size_t at = k * pr;
-		uint8_t size = (uint8_t)MIN((size_t)pr, n - at);
-
-		ret = read_binary(&io, (uint16_t)(NFCS_T4T_MSG_OFFSET + at), size);
-		if (ret != 0) {
-			LOG_DBG("read: piece %zu of %zu failed, %d", k, count, ret);
-			return ret;
-		}
-		memcpy(&msg[at], io.buf, size);
+	ret = read_pieces(&io, 0U, n, pr, count, msg);
+	if (ret != 0) {
+		return ret;
 	}
 
 	*len = n;
 
 	LOG_DBG("read: %zu bytes in %zu pieces of %u", n, count, pr);
+
+	return 0;
+}
+
+int nfcs_t4t_ndef_len(nfcs_exchange_fn fn, void *ctx, size_t *len)
+{
+	struct t4t_io io = {.fn = fn, .ctx = ctx};
+	struct nfcs_t4t_tag tag;
+	int ret;
+
+	if ((fn == NULL) || (len == NULL)) {
+		LOG_DBG("length: bad argument");
+		return -EINVAL;
+	}
+
+	ret = run_detect(&io, &tag);
+	if (ret != 0) {
+		return ret;
+	}
+
+	if (tag.nlen == 0U) {
+		LOG_DBG("length: NLEN 0, no NDEF message");
+		return -ENOENT;
+	}
+
+	*len = tag.nlen;
+
+	return 0;
+}
+
+int nfcs_t4t_read_ndef_range(nfcs_exchange_fn fn, void *ctx, size_t offset, uint8_t *buf,
+			     size_t cap, size_t *len, size_t *msg_len)
+{
+	struct t4t_io io = {.fn = fn, .ctx = ctx};
+	struct nfcs_t4t_tag tag;
+	size_t count;
+	size_t n;
+	size_t m;
+	uint8_t pr;
+	int ret;
+
+	if ((fn == NULL) || (buf == NULL) || (len == NULL) || (cap == 0U)) {
+		LOG_DBG("range: bad argument");
+		return -EINVAL;
+	}
+
+	ret = run_detect(&io, &tag);
+	if (ret != 0) {
+		return ret;
+	}
+
+	n = tag.nlen;
+	if (n == 0U) {
+		LOG_DBG("range: NLEN 0, no NDEF message");
+		return -ENOENT;
+	}
+
+	if (offset > n) {
+		LOG_DBG("range: offset %zu past the end of a message of %zu bytes", offset, n);
+		if (msg_len != NULL) {
+			*msg_len = n;
+		}
+		return -EINVAL;
+	}
+
+	if (offset == n) {
+		/* No byte left: no ReadBinary, so no piece to lay out. */
+		*len = 0U;
+		if (msg_len != NULL) {
+			*msg_len = n;
+		}
+		LOG_DBG("range: offset %zu at the end of the message", offset);
+		return 0;
+	}
+
+	m = MIN(cap, n - offset);
+
+	ret = nfcs_t4t_range_pieces(offset, m, tag.cc.mle, &pr, &count);
+	if (ret != 0) {
+		return ret;
+	}
+
+	ret = read_pieces(&io, offset, m, pr, count, buf);
+	if (ret != 0) {
+		return ret;
+	}
+
+	*len = m;
+	if (msg_len != NULL) {
+		*msg_len = n;
+	}
+
+	LOG_DBG("range: %zu bytes from %zu in %zu pieces of %u, message of %zu bytes", m, offset,
+		count, pr, n);
 
 	return 0;
 }

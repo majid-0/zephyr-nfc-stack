@@ -12,12 +12,14 @@
  * @file
  * @brief NDEF detection, read and write on an NFC Forum Type 4 tag.
  *
- * Internal to the stack. The core calls nfcs_t4t_read_ndef() and
- * nfcs_t4t_write_ndef() when the active target's protocol is
- * NFCS_PROTO_ISO_DEP. The layer reaches the tag only through an
- * nfcs_exchange_fn and its context, keeps nothing between calls, and runs
- * the NDEF detection procedure (T4TOP section 5.5.1, RQ_T4T_NDA_014) at the
- * start of every read and every write.
+ * Internal to the stack. The core calls nfcs_t4t_ndef_len(),
+ * nfcs_t4t_read_ndef(), nfcs_t4t_read_ndef_range() and nfcs_t4t_write_ndef()
+ * when the active target's protocol is NFCS_PROTO_ISO_DEP. The layer reaches
+ * the tag only through an nfcs_exchange_fn and its context, keeps nothing
+ * between calls, and runs the NDEF detection procedure (T4TOP section 5.5.1,
+ * RQ_T4T_NDA_014) at the start of every call (CHOSEN for the length and
+ * range calls too: nothing found by one call is used by the next,
+ * include/nfc_stack/rw.h, "The length of the message, and a part of it").
  *
  * Scope. A reader and writer of mapping version 2.x under T4TOP 3.0: the
  * NDEF Tag Application named NFCS_T4T_APP_NAME and a Capability Container
@@ -175,8 +177,12 @@
  * here. The procedures block for their exchanges, one after another, and for
  * nothing else; the pure helpers do not block. With n the message length:
  * - detection: NFCS_T4T_DETECT_XFERS exchanges;
+ * - length: NFCS_T4T_DETECT_XFERS exchanges;
  * - read: NFCS_T4T_READ_XFERS(n, MLe) exchanges, at most
  *   NFCS_T4T_DETECT_XFERS + 2185 = 2190 (MLe 15, n = 32775);
+ * - range read of m bytes: NFCS_T4T_READ_XFERS(m, MLe) exchanges, the same
+ *   bound of 2190 (the pieces of a range start at or below
+ *   NFCS_T4T_OFFSET_MAX, so there are at most 2185 of 15 bytes);
  * - write: NFCS_T4T_WRITE_XFERS(n, MLc) exchanges, at most
  *   NFCS_T4T_DETECT_XFERS + 2 + 16383 = 16390 (MLc 2, n = 32766).
  * Each exchange is given NFCS_T4T_XFER_TIMEOUT_MS; how long one lasts in all
@@ -696,6 +702,42 @@ int nfcs_t4t_resp_check(enum nfcs_t4t_cmd cmd, int ret, const struct nfcs_xfer *
 int nfcs_t4t_pieces(size_t n, uint16_t ml, uint8_t *piece, size_t *count);
 
 /**
+ * @brief Lay out the pieces of a byte range of a message and check they can be addressed.
+ *
+ * Pure. As nfcs_t4t_pieces(), for the @p n message bytes from message byte
+ * @p offset: p = MIN(@p ml, NFCS_T4T_PIECE_MAX), *piece = p, *count =
+ * ceil(@p n / p); piece k covers message bytes @p offset + k x p to
+ * @p offset + MIN((k + 1) x p, @p n) - 1, at NDEF file offset
+ * NFCS_T4T_MSG_OFFSET + @p offset + k x p. CHOSEN: pieces are laid from the
+ * range's first byte and are not moved, so nfcs_t4t_range_pieces(0, n, ml)
+ * gives what nfcs_t4t_pieces(n, ml) gives, for every input. The last piece's
+ * file offset, 2 + @p offset + (*count - 1) x p, above NFCS_T4T_OFFSET_MAX is
+ * -ENOTSUP (T4TOP Tables 17, 18: a higher offset needs an offset data
+ * object, mapping 3.x). Computed without overflow for every @p offset and
+ * @p n up to SIZE_MAX. A message byte i can lie in some readable range when
+ * 2 + i <= NFCS_T4T_OFFSET_MAX + p - 1: the first 32765 + p bytes.
+ *
+ * Example: offset 32765, n 255, ml 255: piece 255, count 1, file offset
+ * 7FFFh, 0. offset 32766, n 1, ml 255: -ENOTSUP. offset 100, n 100, ml 52:
+ * piece 52, count 2, file offsets 0066h and 009Ah.
+ *
+ * Thread only (it logs the cause of an error at debug level); does not
+ * block.
+ *
+ * @param offset First message byte of the range.
+ * @param n      Bytes in the range, at least 1.
+ * @param ml     MLe; at least 1.
+ * @param piece  Where to store p; written on 0 and on -ENOTSUP.
+ * @param count  Where to store the number of pieces; written on 0 and on
+ *               -ENOTSUP.
+ *
+ * @retval 0        Every piece can be addressed.
+ * @retval -EINVAL  A pointer is NULL, or @p n or @p ml is 0.
+ * @retval -ENOTSUP The last piece would start above NFCS_T4T_OFFSET_MAX.
+ */
+int nfcs_t4t_range_pieces(size_t offset, size_t n, uint16_t ml, uint8_t *piece, size_t *count);
+
+/**
  * @brief Run the NDEF detection procedure.
  *
  * T4TOP section 5.5.1, in this order, the first failure ending the call
@@ -807,6 +849,101 @@ int nfcs_t4t_detect(nfcs_exchange_fn fn, void *ctx, struct nfcs_t4t_tag *tag);
  * @retval <0        Any other error of the exchange, unchanged.
  */
 int nfcs_t4t_read_ndef(nfcs_exchange_fn fn, void *ctx, uint8_t *msg, size_t cap, size_t *len);
+
+/**
+ * @brief Give the length of the NDEF message of a Type 4 tag.
+ *
+ * T4TOP section 5.5.1 (its NOTE: detection reads the stored length and does
+ * not parse the message), in this order:
+ * 1. Arguments as below, else -EINVAL with nothing sent.
+ * 2. nfcs_t4t_detect(); its errors are returned.
+ * 3. NLEN 0: -ENOENT (section 5.5.1 item 7: no NDEF message). CHOSEN, as
+ *    nfcs_t4t_read_ndef() step 3.
+ * 4. *len = NLEN.
+ * CHOSEN: NLEN is not judged against what nfcs_t4t_read_ndef() can address
+ * (nfcs_t4t_pieces()); a message it would refuse with -ENOTSUP still has its
+ * length given, at most NFCS_T4T_FILE_SIZE_MAX - NFCS_T4T_NLEN_LEN (detection
+ * step 8). No command after detection is sent.
+ *
+ * Example (T4TOP Appendix C tag, NLEN 0003h of Table 30 and Appendix E.2):
+ * the five commands of detection, *len 3, 0.
+ *
+ * Thread only; blocks for at most NFCS_T4T_DETECT_XFERS exchanges.
+ *
+ * @param fn  The exchange function.
+ * @param ctx Its context, passed unchanged.
+ * @param len Where to store NLEN; written on 0 only.
+ *
+ * @retval 0         *len holds NLEN, at least 1.
+ * @retval -EINVAL   @p fn or @p len is NULL. Nothing was sent.
+ * @retval -ENOENT   The tag holds no NDEF message: no NDEF Tag Application
+ *                   of mapping 2.x, read access not 00h, or NLEN 0.
+ * @retval -ENOTSUP  The major mapping version is not 2 (a tag of mapping 3.x
+ *                   included).
+ * @retval -EPROTO   As for nfcs_t4t_detect().
+ * @retval <0        Any other error of the exchange, unchanged.
+ */
+int nfcs_t4t_ndef_len(nfcs_exchange_fn fn, void *ctx, size_t *len);
+
+/**
+ * @brief Read a byte range of the NDEF message of a Type 4 tag.
+ *
+ * T4TOP section 5.5.6, over part of the message, in this order:
+ * 1. Arguments as below, else -EINVAL with nothing sent.
+ * 2. nfcs_t4t_detect(); its errors are returned. Its NLEN is used, as
+ *    nfcs_t4t_read_ndef() step 2 says.
+ * 3. NLEN 0: -ENOENT, whatever @p offset (section 5.5.1 item 7).
+ * 4. @p offset past NLEN: *msg_len = NLEN when @p msg_len is given, and
+ *    -EINVAL. @p offset equal to NLEN: *len = 0, *msg_len = NLEN when
+ *    @p msg_len is given, and 0, before step 5, so also where step 5 would
+ *    refuse a range at that offset. Both with no READ for the message
+ *    (include/nfc_stack/rw.h, the edges of nfcs_ndef_payload_copy()).
+ *    Otherwise m = MIN(@p cap, NLEN - @p offset).
+ * 5. nfcs_t4t_range_pieces(@p offset, m, MLe); its -ENOTSUP is returned. No
+ *    READ for the message has been sent and @p buf is not written.
+ * 6. For each piece k, READ offset 2 + @p offset + k x pr, le the piece's
+ *    length (the read procedure's item 2, over a part of the message: a
+ *    CHOSEN departure, the procedure reads the message); its data bytes are
+ *    copied to @p buf + k x pr.
+ * 7. *len = m, *msg_len = NLEN when @p msg_len is given.
+ * Bytes of the file past NLEN + 2 are never asked for, so the strict length
+ * rule of "Exchanges" for a ReadBinary answer holds here too. CHOSEN: with
+ * @p offset 0 and @p cap >= NLEN the commands are those of
+ * nfcs_t4t_read_ndef() on the same tag, and the -ENOTSUP of step 5 is that
+ * call's. The message content is not parsed.
+ *
+ * Example (T4TOP Appendix C tag, NLEN 0003h, MLe 59): offset 1, cap 8: after
+ * detection, 00 B0 00 03 02, answered 00 00 90 00; @p buf holds 00 00, *len
+ * 2, *msg_len 3.
+ *
+ * Thread only; blocks for at most NFCS_T4T_READ_XFERS(m, MLe) exchanges.
+ *
+ * @param fn      The exchange function.
+ * @param ctx     Its context, passed unchanged.
+ * @param offset  First message byte to read.
+ * @param buf     Where to store the bytes. Borrowed for the call. Written only
+ *                in step 6, in order; an error in step 6 leaves the pieces
+ *                read so far in it.
+ * @param cap     Bytes available at @p buf, at least 1.
+ * @param len     Where to store m; written in steps 4 (0) and 7 only.
+ * @param msg_len Where to store NLEN, or NULL; written in steps 4 and 7 only.
+ *
+ * @retval 0         @p buf holds the *len bytes from @p offset, *msg_len NLEN;
+ *                   *len is 0 when @p offset is NLEN.
+ * @retval -EINVAL   @p fn, @p buf or @p len is NULL, or @p cap is 0: nothing
+ *                   was sent. Or @p offset is past NLEN (step 4).
+ * @retval -ENOENT   The tag holds no NDEF message: no NDEF Tag Application
+ *                   of mapping 2.x, read access not 00h, or NLEN 0.
+ * @retval -ENOTSUP  The major mapping version is not 2 (a tag of mapping 3.x
+ *                   included), or the range would need a ReadBinary offset
+ *                   above 7FFFh with pieces of at most NFCS_T4T_PIECE_MAX
+ *                   bytes laid from @p offset.
+ * @retval -EPROTO   As for nfcs_t4t_detect(), for every ReadBinary of the
+ *                   range too.
+ * @retval <0        Any other error of the exchange, unchanged.
+ */
+int nfcs_t4t_read_ndef_range(nfcs_exchange_fn fn, void *ctx, size_t offset, uint8_t *buf,
+			     size_t cap, size_t *len, size_t *msg_len);
 
 /**
  * @brief Write an NDEF message to a Type 4 tag.

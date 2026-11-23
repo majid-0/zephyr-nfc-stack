@@ -2,7 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) sections 2 (sector of 1024 bytes),
- *          2.1.2 and 2.2.2 (lock bits), 2.3 (NDEF Message TLV, Terminator TLV), 5.1, 5.2,
+ *          2.1.2 and 2.2.2 (lock bits), 2.3 (L field formats, RQ_T2T_MEM_014),
+ *          2.3.4 (NDEF Message TLV), 2.3.6 (Terminator TLV), 5.1, 5.2,
  *          5.4 (READ, WRITE, ACK and NACK), 5.3 (SECTOR SELECT, sector 0 after power-up),
  *          6.1 (CC2, CC3), 6.3, 6.4.1 to 6.4.3; NFC Forum Digital Protocol 2.3 (2021-08-03)
  *          Reqs 12.3.1.1 and 12.4.1.1 (4-bit ACK), section 12.6
@@ -11,8 +12,9 @@
  *          and Appendix A.5 Table 118 (Type 2 waits);
  *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2.1 (length fields,
  *          RQ_T4T_CSE_003), 5.1.1 and Table 5 (mapping version), 5.1.2.1 (access conditions,
- *          maximum NDEF file size), 5.1.2.3, 5.2 (NLEN), 5.3, 5.4.3 (READ-ONLY), 5.5.1 to 5.5.7,
- *          Tables 17 and 25 (offset 7FFFh), Tables 18 and 26 (offset data object);
+ *          maximum NDEF file size), 5.1.2.3, 5.2 and Table 8 (NLEN), 5.3, 5.4.3 (READ-ONLY),
+ *          5.5.1 to 5.5.7, Tables 17 and 25 (offset 7FFFh), Tables 18 and 26 (offset data
+ *          object);
  *          ST DS13541 Rev 11 Table 38 (the chip's 512/fc start-detection delay) only as
  *          include/nfc_stack/drivers/st25r3916.h states it (ST25R3916_NFCA_RX_START_DETECT_FC)
  */
@@ -27,12 +29,18 @@
  * A target that has left the field shows as @c -ETIMEDOUT or @c -ENOTCONN from
  * these calls. It stays the active target until it is released.
  *
- * NDEF calls. nfcs_rw_read_ndef() and nfcs_rw_write_ndef() check, in this
+ * NDEF calls. nfcs_rw_ndef_len(), nfcs_rw_read_ndef(), nfcs_rw_read_ndef_range()
+ * and nfcs_rw_write_ndef() check, in this
  * order: their arguments (@c -EINVAL), then that a target is active
  * (@c -ENOTCONN), then that the target's protocol has a tag layer in this
  * build (@c -ENOTSUP), then, for an ISO-DEP target, that its @c max_xfer is
  * at least 260 bytes, the longest command of the Type 4 layer (@c -ENOTSUP).
- * Only then is anything sent.
+ * Only then is anything sent. (CHOSEN: the two calls added for the length and
+ * a part of the message apply the same @c max_xfer rule, although their own
+ * commands are shorter, so that one target passes this check for every NDEF
+ * call or for none.) One @c -EINVAL comes after that: an @p offset of
+ * nfcs_rw_read_ndef_range() past the end of the message, which only the
+ * tag's detection can tell.
  *
  * What the Type 4 tag layer reads and writes. Tags of mapping version 2.x,
  * as NFC Forum Type 4 Tag Operation 3.0 specifies them (section 5.1.1). Its
@@ -69,7 +77,10 @@
  * Sectors, on a Type 2 tag. An NDEF call takes the tag to be in sector 0
  * when it starts, and before it returns it selects sector 0 again, unless it
  * returns @c -EIO, @c -ECANCELED or @c -ENOTCONN; when that last selection
- * fails, the call returns its code instead of its own result. An
+ * fails, the call returns its code instead of its own result, and the
+ * out-parameters and the buffer keep what the call had written before it
+ * (so *len, and *msg_len of nfcs_rw_read_ndef_range(), may hold values
+ * although an error is returned). An
  * application that selects another sector with nfcs_rw_exchange() selects
  * sector 0 again before its next NDEF call. After a Type 2 NDEF call that
  * returned @c -EBADMSG or @c -EPROTO, release the target before the next
@@ -228,6 +239,67 @@
  * each code below. An @c -EPROTO that the tag layer raises itself (a refused
  * command, an answer of the wrong length) leaves the session usable, but the
  * caller cannot tell it from the other and releases the target either way.
+ *
+ * The length of the message, and a part of it. nfcs_rw_ndef_len() gives the
+ * length of the NDEF message without reading it; nfcs_rw_read_ndef_range()
+ * reads a byte range of it (CHOSEN names: "len" as everywhere in this file
+ * for the message, since a Type 4 tag's "maximum NDEF file size" is its
+ * capacity, not the message). Both run the tag's NDEF detection, as
+ * nfcs_rw_read_ndef() does, and both find the length where that call finds
+ * it: in the L field of the first NDEF Message TLV on a Type 2 tag (Type 2
+ * Tag Operation 1.1 sections 2.3, 2.3.4, 6.4.1), in NLEN on a Type 4 tag
+ * (Type 4 Tag Operation 3.0 Table 8, section 5.5.1 item 7). Mapping 3.x, and
+ * so ENLEN, stays unimplemented (@c -ENOTSUP, as above). Limits, by tag type:
+ * - Type 2: a message is at most 2036 bytes (a data area of at most 2040
+ *   bytes, section 6.1 item 3, less the T byte and a 3-byte L field), and
+ *   every byte of it can be read by either call.
+ * - Type 4: NLEN can be up to 65532 (maximum NDEF file size FFFEh, section
+ *   5.1.2.1, less the 2 bytes of NLEN: NLEN <= maximum NDEF file size - 2,
+ *   section 5.5.1 item 7). nfcs_rw_ndef_len() gives it whatever it is
+ *   (CHOSEN), also when nfcs_rw_read_ndef() would refuse the message with
+ *   @c -ENOTSUP. nfcs_rw_read_ndef_range() reads a range in ReadBinary
+ *   commands of pr = MIN(MLe, 255) bytes at file offsets 2 + offset,
+ *   2 + offset + pr, and so on; the range can be read when the last of them
+ *   starts at or below 7FFFh (Tables 17 and 25 give no higher offset without
+ *   an offset data object, which needs mapping 3.x, Table 18), otherwise the
+ *   call is @c -ENOTSUP before any of them is sent. Whether a range can be
+ *   read so depends on where it starts: one of at most pr bytes that starts
+ *   at or below message byte 32765 always can, one that starts above it never
+ *   can. So message byte i can be read when 2 + i <= 7FFFh + pr - 1 by a
+ *   range that starts close enough to it: the first 32765 + pr bytes (33020
+ *   with pr = 255), more than the 32895 bytes nfcs_rw_read_ndef() reaches
+ *   with pieces laid from offset 2. A caller that reads a longer message in
+ *   chunks of c bytes from offset 0 gets every chunk at an offset o with
+ *   o + (ceil(c / pr) - 1) x pr <= 32765, and then @c -ENOTSUP, so how far
+ *   it gets depends on MLe: with c = 64, the first 32768 bytes when pr is
+ *   64 or more, but the first 32704 when pr is 63 or 21.
+ * CHOSEN: nothing is kept between calls. Every call runs the detection again
+ * and reads the length again, so a call never uses what an earlier one found.
+ * The stack cannot tell that the message changed between two calls: no tag
+ * type it implements marks a change (the documents give no counter or flag).
+ * What a caller sees of a change, in a later nfcs_rw_read_ndef_range():
+ * - a new length: in *msg_len, which the caller compares with the length it
+ *   had; a range that now starts past the end returns @c -EINVAL, with
+ *   *msg_len written all the same, and one that starts at the end reads 0
+ *   bytes;
+ * - no message any more (length 0, or no NDEF data): @c -ENOENT;
+ * - a change that keeps the length: nothing at all, and a message read in
+ *   several ranges may then mix old and new bytes.
+ * The tag
+ * can change only by a write: an nfcs_rw_write_ndef() or nfcs_rw_exchange()
+ * of the application between the calls, or another interface of a tag that
+ * has one. A tag taken away and another put in its place between calls is
+ * not a change of the message but of the target, and the calls do not check
+ * for it: a target stays active until nfcs_rw_release(), and a tag that left
+ * the field shows as @c -ETIMEDOUT or @c -ENOTCONN (above). Through the
+ * digital backend a Type 2 tag that stops answering is activated again by
+ * the identifier it was found with (one SEL_REQ per cascade level, no new
+ * collision resolution; digital_backend.h, exchange()), so another tag
+ * answers only if it has the same identifier; an ISO-DEP session does not
+ * go on with another card (the exchange fails, "A failed NDEF call on a
+ * Type 4 tag" above). A tag that shares the identifier is not told apart.
+ * For a copy of the whole message taken in one detection, use
+ * nfcs_rw_read_ndef().
  */
 
 #ifndef NFC_STACK_RW_H_
@@ -397,6 +469,147 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer);
  * @retval -EIO        The chip did not behave.
  */
 int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t *len);
+
+/**
+ * @brief Give the length of the NDEF message on the active target, without reading it.
+ *
+ * Runs the tag's NDEF detection, as nfcs_rw_read_ndef() does, and stops
+ * there: no command for the message itself is sent, and nothing is written
+ * to the tag. The length is the one nfcs_rw_read_ndef() would find at the
+ * same moment; see "The length of the message, and a part of it" above for
+ * the limits per tag type and for what a later call may find. The same two
+ * kinds of target as for nfcs_rw_read_ndef() have a tag layer, and the same
+ * rules for sectors (Type 2) and for a failed call (Type 4) apply.
+ *
+ * CHOSEN: a message of length 0 (an empty NDEF Message TLV, or NLEN 0000h)
+ * is @c -ENOENT, as for nfcs_rw_read_ndef(), so that a length given by this
+ * call is always at least 1 and always the length of a message that call
+ * would read.
+ *
+ * Thread only: the pump thread, never an interrupt. Blocks for the exchanges
+ * of the detection, one after another, each made as for nfcs_rw_read_ndef()
+ * (CHOSEN: the bounds below are that call's, no new ones):
+ * on a Type 2 tag no more than nfcs_rw_read_ndef() makes on the same tag
+ * with a buffer that holds the message (at most 69, or 225 when its data go
+ * beyond its first 1024 bytes), on a Type 4
+ * tag 5, each given 5000 ms; see "How long an NDEF call takes" above.
+ *
+ * @param stack The stack.
+ * @param len   Where to store the message length in bytes; written on 0
+ *              only (on a Type 2 tag, see also "Sectors, on a Type 2 tag").
+ *
+ * @retval 0           *len holds the message length, at least 1.
+ * @retval -EINVAL     @p stack or @p len is NULL. Nothing was sent.
+ * @retval -ENOTCONN   As for nfcs_rw_read_ndef().
+ * @retval -ENOTSUP    The active target's protocol has no tag layer in this
+ *                     build, or, as for nfcs_rw_read_ndef(), the Type 2
+ *                     mapping major version is not 1 or there are more than 4
+ *                     lock or reserved areas, or the ISO-DEP target's
+ *                     @c max_xfer is below 260 bytes (nothing is sent) or its
+ *                     mapping major version is not 2 (mapping 3.x included).
+ *                     Not for a Type 4 message too long for
+ *                     nfcs_rw_read_ndef(): its length is given (CHOSEN).
+ * @retval -ENOENT     The tag holds no NDEF message, as for
+ *                     nfcs_rw_read_ndef(), length 0 included.
+ * @retval -EPROTO     As for nfcs_rw_read_ndef(), for the exchanges of the
+ *                     detection.
+ * @retval -ETIMEDOUT  The target did not answer in time.
+ * @retval -EBADMSG    An answer was damaged on air. Type 2: release the
+ *                     target before the next NDEF call ("Sectors, on a Type
+ *                     2 tag" above).
+ * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -ECANCELED  As for nfcs_rw_read_ndef().
+ * @retval -EIO        The chip did not behave.
+ */
+int nfcs_rw_ndef_len(struct nfcs_stack *stack, size_t *len);
+
+/**
+ * @brief Read a byte range of the NDEF message on the active target.
+ *
+ * Runs the tag's NDEF detection, as nfcs_rw_read_ndef() does, and then reads
+ * the message bytes from @p offset on, as many as are left and fit @p cap:
+ * MIN(@p cap, n - @p offset) bytes, n being the message length detection
+ * found. Each call stands alone: it reads the length again and reads only
+ * what it returns (see "The length of the message, and a part of it" above
+ * for the limits per tag type and for a tag that changes between calls). The
+ * message content is not parsed. The same two kinds of target as for
+ * nfcs_rw_read_ndef() have a tag layer, and the same rules for sectors (Type
+ * 2) and for a failed call (Type 4) apply. Nothing is written to the tag.
+ *
+ * How it relates to nfcs_rw_read_ndef(). CHOSEN: with @p offset 0 and @p cap
+ * at least n, on the same tag, this call sends the same commands, gives the
+ * same bytes and returns the same code, *len then being n. With @p cap below
+ * n, nfcs_rw_read_ndef() returns @c -EMSGSIZE and reads nothing of the
+ * message, while this call reads the first @p cap bytes. On a Type 4 tag a
+ * range of a message too long for nfcs_rw_read_ndef() can still be read
+ * when its last ReadBinary starts at or below 7FFFh.
+ *
+ * Edges; nfcs_ndef_payload_copy() has the same for a payload except the one
+ * marked:
+ * - @p offset equal to n: 0, *len 0, *msg_len n, @p buf unchanged, no
+ *   command for the message is sent.
+ * - @p offset past n: @c -EINVAL after the detection, *msg_len n, *len and
+ *   @p buf unchanged, no command for the message is sent.
+ * - @p offset + @p cap above n: a short read, *len n - @p offset.
+ * - @p cap 0: @c -EINVAL, nothing sent (payload copy: allowed;
+ *   nfcs_rw_ndef_len() gives the length alone).
+ * So a caller that walks a message by offset, adding *len to it, may stop
+ * on a read with *len below @p cap, or go on until a read gives *len 0.
+ *
+ * Thread only: the pump thread, never an interrupt. Blocks for its
+ * exchanges, one after another, each made as for nfcs_rw_read_ndef() (CHOSEN:
+ * the bounds below are that call's, no new ones): on a Type 2 tag no more
+ * than nfcs_rw_read_ndef() makes on the same tag with a buffer that holds the
+ * message (at most 69, or 225 when its data go beyond its first 1024 bytes);
+ * on a Type 4 tag 5 + ceil(m / MIN(MLe, 255)) with m the bytes read, 2190 at
+ * most, each given 5000 ms; see "How long an NDEF call takes" above.
+ *
+ * @param stack   The stack.
+ * @param offset  First message byte to read, 0 for the first.
+ * @param buf     Where to store the bytes. Borrowed for the call. Written only
+ *                once the range is known to be readable, in order from the
+ *                byte at @p offset; an error while the bytes are being read
+ *                leaves the bytes read so far in it, any other error leaves it
+ *                unchanged.
+ * @param cap     Bytes available at @p buf, at least 1.
+ * @param len     Where to store the number of bytes read; written on 0 only
+ *                (on a Type 2 tag, see also "Sectors, on a Type 2 tag").
+ * @param msg_len Where to store n, the message length detection found, or
+ *                NULL when the caller does not need it; written on 0 and on
+ *                the @c -EINVAL of an @p offset past n only (on a Type 2
+ *                tag, see also "Sectors, on a Type 2 tag"). A caller
+ *                that reads a message in several ranges compares it across
+ *                calls; one that does not need it saves a call of
+ *                nfcs_rw_ndef_len() per range.
+ *
+ * @retval 0           *len bytes from @p offset are at @p buf, and *msg_len,
+ *                     when given, holds n; *len is 0 when @p offset is n.
+ * @retval -EINVAL     @p stack, @p buf or @p len is NULL, or @p cap is 0;
+ *                     nothing was sent. Or, after the detection, @p offset
+ *                     is past n; *msg_len, when given, holds n, and no
+ *                     command for the message was sent.
+ * @retval -ENOTCONN   As for nfcs_rw_read_ndef().
+ * @retval -ENOTSUP    As for nfcs_rw_ndef_len(). Type 4: also the range would
+ *                     need a ReadBinary offset above 7FFFh: with m =
+ *                     MIN(@p cap, n - @p offset) and pr = MIN(MLe, 255), its
+ *                     last ReadBinary, at file offset 2 + @p offset +
+ *                     (ceil(m / pr) - 1) x pr, would start above it. No
+ *                     command for the message was sent.
+ * @retval -ENOENT     The tag holds no NDEF message, as for
+ *                     nfcs_rw_read_ndef(), length 0 included, whatever
+ *                     @p offset.
+ * @retval -EPROTO     As for nfcs_rw_read_ndef(), for every exchange of the
+ *                     call.
+ * @retval -ETIMEDOUT  The target did not answer in time.
+ * @retval -EBADMSG    An answer was damaged on air. Type 2: release the
+ *                     target before the next NDEF call ("Sectors, on a Type
+ *                     2 tag" above).
+ * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -ECANCELED  As for nfcs_rw_read_ndef().
+ * @retval -EIO        The chip did not behave.
+ */
+int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *buf, size_t cap,
+			    size_t *len, size_t *msg_len);
 
 /**
  * @brief Write an NDEF message to the active target.

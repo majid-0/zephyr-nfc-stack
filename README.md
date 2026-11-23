@@ -150,8 +150,8 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `include/nfc_stack/ndef_wkt.h` | The payloads of the well-known Text and URI records: read their fields, build one |
 | `subsys/nfc_stack/backend/backend.h` | The internal interface a chip backend implements |
 | `subsys/nfc_stack/backend/digital/` | The backend for the ST25R3916: NFC-A discovery, collision resolution, activation, Type 2 exchange and ISO-DEP for Type 4A cards on the host; NFC-A, the activities and the Type 2 exchange from NFC Forum Digital Protocol 2.3 and Activity 2.3, ISO-DEP from Digital Protocol 2.3 with Activity 2.3 for its activation and release |
-| `subsys/nfc_stack/tag/` | Tag layers. `t2t`: the NDEF message of an NFC Forum Type 2 tag, detect, read and write, from Type 2 Tag Operation 1.1 |
-| `subsys/nfc_stack/tag/t4t.c` | The NDEF message of an NFC Forum Type 4 tag, mapping version 2.x: detect, read and write, from Type 4 Tag Operation 3.0 |
+| `subsys/nfc_stack/tag/` | Tag layers. `t2t`: the NDEF message of an NFC Forum Type 2 tag, detect, its length, read whole or a byte range of it, and write, from Type 2 Tag Operation 1.1 |
+| `subsys/nfc_stack/tag/t4t.c` | The NDEF message of an NFC Forum Type 4 tag, mapping version 2.x: detect, its length, read whole or a byte range of it, and write, from Type 4 Tag Operation 3.0 |
 | `subsys/nfc_stack/core/` | Discovery pump, stop protocol, reader/writer path, argument checks |
 | `subsys/nfc_stack/ndef/` | The NDEF record codec (`ndef.c`), from NFC Forum NDEF 1.0 and RTD 1.0, and the Text and URI payloads (`wkt.c`), from NFC Forum Text RTD 1.0 and URI RTD 1.0 with RFC 3629 for UTF-8. It needs no tag, backend or chip |
 | `dts/bindings/nfc/` | Devicetree bindings: `st,st25r3916`, `st,st25r3916b` |
@@ -721,6 +721,39 @@ third bench runs, above).
   of every select and ReadBinary, the command of every UpdateBinary).
   Not counted, as above: the SPI and GPIO drivers, logging and interrupts.
   Not measured on a board.
+
+## The length of an NDEF message, and a part of it
+
+`nfcs_rw_ndef_len()` gives the length of the NDEF message on the active
+Type 2 or Type 4 tag without reading the message, and
+`nfcs_rw_read_ndef_range()` reads a byte range of it, so that a message
+can be read in chunks into a small buffer. `rw.h` has the full contract.
+
+- **Each call runs the tag's detection again**, as `nfcs_rw_read_ndef()`
+  does, and keeps nothing for the next call. The tag types implemented
+  give no way to see that a message changed between two calls; a range
+  call gives the length it found (`*msg_len`, which may be NULL), so a
+  caller sees a change of length, but not a change that keeps it. For one
+  consistent copy, read the whole message with `nfcs_rw_read_ndef()`.
+- **Edges**, those of `nfcs_ndef_payload_copy()` for a payload: a range
+  that runs past the end is read short; an offset equal to the length
+  reads 0 bytes (0, `*len` 0); an offset beyond it is `-EINVAL`, after
+  the detection. `*msg_len` is written in both cases. A caller reading in
+  chunks stops on a read shorter than its buffer, or reads on until
+  `*len` is 0. Unlike payload copy, a buffer of 0 bytes is `-EINVAL`. A
+  range at offset 0 into a buffer that holds the message sends the
+  commands `nfcs_rw_read_ndef()` sends.
+- **Type 2**: a message is at most 2036 bytes, and every byte can be read.
+- **Type 4**: the length (NLEN) is given whatever it is, up to 65 532
+  (the maximum NDEF file size FFFEh of Type 4 Tag Operation 3.0 section
+  5.1.2.1, less 2 by section 5.5.1 item 7). A range is read in pieces of
+  at most 255 bytes, or the tag's MLe, laid from its first byte; it is `-ENOTSUP`, before any of them is sent, when the
+  last piece would start above file offset 7FFFh. A range that starts
+  close enough reaches the first 33 020 bytes of a message with 255-byte
+  pieces. How far chunks of a fixed size from offset 0 reach depends on
+  MLe: 64-byte chunks reach the first 32 768 bytes when the pieces are of
+  64 bytes or more, the first 32 704 when they are of 63 or 21.
+- Run against models and scripted exchanges only; not on a real tag.
 
 ## NDEF records
 

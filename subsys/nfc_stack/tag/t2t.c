@@ -726,11 +726,31 @@ int nfcs_t2t_detect(nfcs_exchange_fn fn, void *ctx, struct nfcs_t2t_tag *tag)
 	return back_to_sector_0(&io, detect(&io, tag));
 }
 
+/*
+ * Message bytes @p offset to @p offset + @p m - 1 of the tag detection found,
+ * copied to @p buf in order: T2TOP RQ_T2T_NDA_016 to RQ_T2T_NDA_018, the
+ * areas jumped over by data_byte() and each READ made in its block's sector.
+ */
+static int copy_msg(struct t2t_io *io, struct nfcs_t2t_tag *tag, uint32_t offset, uint32_t m,
+		    uint8_t *buf)
+{
+	uint32_t first = tag->tlv + 1U + tag->len_size + offset;
+	int ret;
+
+	for (uint32_t k = 0; k < m; k++) {
+		ret = data_byte(io, tag, first + k, &buf[k]);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
 /* Steps 1 to 4 of nfcs_t2t_read_ndef(). */
 static int read_ndef(struct t2t_io *io, uint8_t *msg, size_t cap, size_t *len)
 {
 	struct nfcs_t2t_tag tag;
-	uint32_t first;
 	uint32_t n;
 	int ret;
 
@@ -751,12 +771,9 @@ static int read_ndef(struct t2t_io *io, uint8_t *msg, size_t cap, size_t *len)
 		return -EMSGSIZE;
 	}
 
-	first = tag.tlv + 1U + tag.len_size;
-	for (uint32_t k = 0; k < n; k++) {
-		ret = data_byte(io, &tag, first + k, &msg[k]);
-		if (ret != 0) {
-			return ret;
-		}
+	ret = copy_msg(io, &tag, 0U, n, msg);
+	if (ret != 0) {
+		return ret;
 	}
 
 	*len = n;
@@ -774,6 +791,100 @@ int nfcs_t2t_read_ndef(nfcs_exchange_fn fn, void *ctx, uint8_t *msg, size_t cap,
 	}
 
 	return back_to_sector_0(&io, read_ndef(&io, msg, cap, len));
+}
+
+/* Steps 1 to 3 of nfcs_t2t_ndef_len(). */
+static int ndef_len(struct t2t_io *io, size_t *len)
+{
+	struct nfcs_t2t_tag tag;
+	int ret;
+
+	ret = detect(io, &tag);
+	if (ret != 0) {
+		return ret;
+	}
+
+	if (tag.msg_len == 0U) {
+		LOG_DBG("length: the NDEF Message TLV is empty");
+		return -ENOENT;
+	}
+
+	*len = tag.msg_len;
+
+	LOG_DBG("length: %u bytes", tag.msg_len);
+
+	return 0;
+}
+
+int nfcs_t2t_ndef_len(nfcs_exchange_fn fn, void *ctx, size_t *len)
+{
+	struct t2t_io io = {.fn = fn, .ctx = ctx};
+
+	if ((fn == NULL) || (len == NULL)) {
+		LOG_DBG("length: bad argument");
+		return -EINVAL;
+	}
+
+	return back_to_sector_0(&io, ndef_len(&io, len));
+}
+
+/* Steps 1 to 5 of nfcs_t2t_read_ndef_range(). */
+static int read_range(struct t2t_io *io, size_t offset, uint8_t *buf, size_t cap, size_t *len,
+		      size_t *msg_len)
+{
+	struct nfcs_t2t_tag tag;
+	uint32_t n;
+	uint32_t m;
+	int ret;
+
+	ret = detect(io, &tag);
+	if (ret != 0) {
+		return ret;
+	}
+
+	n = tag.msg_len;
+	if (n == 0U) {
+		LOG_DBG("range: the NDEF Message TLV is empty");
+		return -ENOENT;
+	}
+
+	if (offset > n) {
+		LOG_DBG("range: offset %zu past the end of a message of %u bytes", offset, n);
+		if (msg_len != NULL) {
+			*msg_len = n;
+		}
+		return -EINVAL;
+	}
+
+	/* offset <= n, so n - offset does not wrap; m is at most n, 0 at offset n. */
+	m = (uint32_t)MIN(cap, (size_t)(n - offset));
+
+	ret = copy_msg(io, &tag, (uint32_t)offset, m, buf);
+	if (ret != 0) {
+		return ret;
+	}
+
+	*len = m;
+	if (msg_len != NULL) {
+		*msg_len = n;
+	}
+
+	LOG_DBG("range: %u bytes from %zu of a message of %u bytes", m, offset, n);
+
+	return 0;
+}
+
+int nfcs_t2t_read_ndef_range(nfcs_exchange_fn fn, void *ctx, size_t offset, uint8_t *buf,
+			     size_t cap, size_t *len, size_t *msg_len)
+{
+	struct t2t_io io = {.fn = fn, .ctx = ctx};
+
+	if ((fn == NULL) || (buf == NULL) || (len == NULL) || (cap == 0U)) {
+		LOG_DBG("range: bad argument");
+		return -EINVAL;
+	}
+
+	return back_to_sector_0(&io, read_range(&io, offset, buf, cap, len, msg_len));
 }
 
 /*

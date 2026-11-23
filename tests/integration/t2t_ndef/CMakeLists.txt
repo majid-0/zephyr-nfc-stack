@@ -23,6 +23,7 @@ target_include_directories(app PRIVATE
 
 target_sources(app PRIVATE
   src/itest.c
+  src/test_range.c
   src/test_read.c
   src/test_write.c
   src/test_two_tags.c

@@ -48,9 +48,10 @@
  *   something the stack does not implement (for a Type 2 tag: a mapping
  *   major version other than 1, or more than four lock or reserved areas;
  *   for a Type 4 tag: a mapping major
- *   version other than 2, mapping 3.x included, an MLc of 1, or a message
- *   longer than file offsets up to 7FFFh reach in pieces of at most 255
- *   bytes; rw.h states these limits), or the target takes commands too
+ *   version other than 2, mapping 3.x included, an MLc of 1, or a message,
+ *   or a range of one read with nfcs_rw_read_ndef_range(), whose bytes
+ *   file offsets up to 7FFFh do not reach in pieces of at most 255 bytes;
+ *   rw.h states these limits), or the target takes commands too
  *   short for its tag layer (an ISO-DEP target whose max_xfer is below 260
  *   bytes).
  * - @c -EALREADY: start when started, or stop when stopped.
@@ -89,8 +90,9 @@
  *   is nothing to stop.
  * - nfcs_process(): the stack is started and discovering, no target is
  *   active. Call nfcs_stop(), then nfcs_start().
- * - nfcs_rw_exchange(), nfcs_rw_read_ndef(), nfcs_rw_write_ndef() and
- *   nfcs_rw_release(): the target stays active and the stack started.
+ * - nfcs_rw_exchange(), nfcs_rw_ndef_len(), nfcs_rw_read_ndef(),
+ *   nfcs_rw_read_ndef_range(), nfcs_rw_write_ndef() and nfcs_rw_release():
+ *   the target stays active and the stack started.
  *   Call nfcs_stop(), which drops the target, then nfcs_start().
  * - nfcs_stop(): the stack is stopped all the same, but the chip may not be
  *   idle: its field may still be on, or it may not have been put into its

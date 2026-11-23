@@ -141,6 +141,19 @@ none.
   other side, the sectors in the tag and card models with the tests. ISO-DEP and the
   Type 4 tag layer are tested together in `tests/integration/t4t_ndef/`,
   through the chip layer down to the emulated chip.
+- The length of the NDEF message and the read of a byte range of it
+  (`nfcs_rw_ndef_len()` and `nfcs_rw_read_ndef_range()` in `rw.h`, and the
+  calls below them in `t2t.*` and `t4t.*`) were added the same way, from
+  Type 2 Tag Operation 1.1 (the L field, section 2.3; detection and the
+  read procedure, sections 6.4.1 and 6.4.2) and Type 4 Tag Operation 3.0
+  (NLEN, Table 8; detection and the read procedure, sections 5.5.1 and
+  5.5.6; the ReadBinary offsets, Tables 17 and 18): a cited digest, then
+  the contract headers with the open points settled, then the
+  implementation on one side and the tests on the other, written without
+  sight of each other's files. The implementation reuses the detection and
+  the read loop of the existing read, so that a range from offset 0 into a
+  buffer that holds the message sends the same commands. Not run on a real
+  tag.
 - The NDEF record codec (`subsys/nfc_stack/ndef/ndef.c`) was written the
   same way from NFC Forum NDEF 1.0 and RTD 1.0: a cited digest of both,
   then the contract header (`include/nfc_stack/ndef.h`), then two halves
