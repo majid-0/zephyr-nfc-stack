@@ -38,13 +38,9 @@
  */
 
 #include <errno.h>
-#include <stdbool.h>
 
 #include <zephyr/device.h>
-#include <zephyr/devicetree.h>
-#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/sys/util.h>
 
 #include <nfc_stack/drivers/skelfe.h>
 #include <nfc_stack/rf.h>

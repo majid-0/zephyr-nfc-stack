@@ -14,14 +14,9 @@
 #include <errno.h>
 #include <string.h>
 
-#include <zephyr/device.h>
 #include <zephyr/drivers/emul.h>
-#include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
-#include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/i2c_emul.h>
-#include <zephyr/kernel.h>
-#include <zephyr/sys/util.h>
 
 #include "nci_emul.h"
 #include "nci_emul_rf.h"

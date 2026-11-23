@@ -18,19 +18,12 @@
 #define DT_DRV_COMPAT vnd_skelfe
 
 #include <errno.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <string.h>
 
-#include <zephyr/device.h>
-#include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/spi.h>
-#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
 #include <zephyr/pm/device_runtime.h>
-#include <zephyr/sys/util.h>
 
 #include <nfc_stack/drivers/skelfe.h>
 
@@ -71,7 +64,7 @@ struct skelfe_data {
 
 /* Register access. PORT: the chip's SPI frame (skelfe_reg.h). */
 
-static int reg_read(const struct device *dev, uint8_t addr, uint8_t *buf, size_t len)
+static int spi_regs_get(const struct device *dev, uint8_t addr, uint8_t *buf, size_t len)
 {
 	const struct skelfe_config *cfg = dev->config;
 	uint8_t cmd = (uint8_t)((addr & SKELFE_ADDR_MASK) | SKELFE_SPI_READ);
@@ -83,7 +76,7 @@ static int reg_read(const struct device *dev, uint8_t addr, uint8_t *buf, size_t
 	return (spi_transceive_dt(&cfg->spi, &txs, &rxs) == 0) ? 0 : -EIO;
 }
 
-static int reg_write(const struct device *dev, uint8_t addr, const uint8_t *buf, size_t len)
+static int spi_regs_put(const struct device *dev, uint8_t addr, const uint8_t *buf, size_t len)
 {
 	const struct skelfe_config *cfg = dev->config;
 	uint8_t cmd = (uint8_t)(addr & SKELFE_ADDR_MASK);
@@ -95,12 +88,12 @@ static int reg_write(const struct device *dev, uint8_t addr, const uint8_t *buf,
 
 static int reg_get(const struct device *dev, uint8_t addr, uint8_t *val)
 {
-	return reg_read(dev, addr, val, 1U);
+	return spi_regs_get(dev, addr, val, 1U);
 }
 
 static int reg_set(const struct device *dev, uint8_t addr, uint8_t val)
 {
-	return reg_write(dev, addr, &val, 1U);
+	return spi_regs_put(dev, addr, &val, 1U);
 }
 
 static int command(const struct device *dev, uint8_t cmd)
@@ -302,7 +295,7 @@ static int read_answer(const struct device *dev, struct skelfe_frame *frame, uin
 	size_t bytes;
 	int ret;
 
-	ret = reg_read(dev, SKELFE_REG_RXBITS, b, sizeof(b));
+	ret = spi_regs_get(dev, SKELFE_REG_RXBITS, b, sizeof(b));
 	if (ret != 0) {
 		return ret;
 	}
@@ -317,7 +310,7 @@ static int read_answer(const struct device *dev, struct skelfe_frame *frame, uin
 		return -EMSGSIZE;
 	}
 	if (bytes > 0U) {
-		ret = reg_read(dev, SKELFE_REG_FIFO, frame->rx, bytes);
+		ret = spi_regs_get(dev, SKELFE_REG_FIFO, frame->rx, bytes);
 		if (ret != 0) {
 			return ret;
 		}
@@ -335,7 +328,7 @@ static int read_answer(const struct device *dev, struct skelfe_frame *frame, uin
 	frame->rx_status =
 		stat & (SKELFE_RX_PARITY | SKELFE_RX_CRC_ERR | SKELFE_RX_FRAMING | SKELFE_RX_COLL);
 	if ((stat & SKELFE_RXSTAT_COLL) != 0U) {
-		ret = reg_read(dev, SKELFE_REG_COLLPOS, b, sizeof(b));
+		ret = spi_regs_get(dev, SKELFE_REG_COLLPOS, b, sizeof(b));
 		if (ret != 0) {
 			return ret;
 		}
@@ -379,9 +372,9 @@ int skelfe_transceive(const struct device *dev, struct skelfe_frame *frame)
 	regs[2] = (uint8_t)(frame->tx_bits >> 8);
 	regs[3] = (uint8_t)(fwt & 0xFFU);
 	regs[4] = (uint8_t)(fwt >> 8);
-	ret = reg_write(dev, SKELFE_REG_FRAME, regs, sizeof(regs));
+	ret = spi_regs_put(dev, SKELFE_REG_FRAME, regs, sizeof(regs));
 	if (ret == 0) {
-		ret = reg_write(dev, SKELFE_REG_FIFO, frame->tx, tx_bytes);
+		ret = spi_regs_put(dev, SKELFE_REG_FIFO, frame->tx, tx_bytes);
 	}
 	if (ret == 0) {
 		ret = command(dev, SKELFE_CMD_TRANSCEIVE);

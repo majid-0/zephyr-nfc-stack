@@ -22,17 +22,11 @@
 #define DT_DRV_COMPAT vnd_skelnci
 
 #include <errno.h>
-#include <stdbool.h>
-#include <stdint.h>
 
-#include <zephyr/device.h>
-#include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
-#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
-#include <zephyr/sys/util.h>
 
 #include "nci.h"
 #include "skelnci.h"

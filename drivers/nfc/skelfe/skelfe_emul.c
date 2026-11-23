@@ -17,15 +17,9 @@
 #include <errno.h>
 #include <string.h>
 
-#include <zephyr/device.h>
 #include <zephyr/drivers/emul.h>
-#include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
-#include <zephyr/drivers/spi.h>
 #include <zephyr/drivers/spi_emul.h>
-#include <zephyr/kernel.h>
-#include <zephyr/spinlock.h>
-#include <zephyr/sys/util.h>
 
 #include "skelfe_emul.h"
 #include "skelfe_reg.h"
