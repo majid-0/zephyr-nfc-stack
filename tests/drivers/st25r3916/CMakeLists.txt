@@ -29,6 +29,7 @@ target_sources(app PRIVATE
   src/test_power.c
   src/test_rf.c
   src/test_rf_emul.c
+  src/test_rf_share.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
 )

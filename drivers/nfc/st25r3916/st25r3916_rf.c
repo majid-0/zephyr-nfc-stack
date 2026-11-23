@@ -33,7 +33,8 @@ LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /* Every flag a frame may carry. */
 #define NFCA_FLAGS_ALL                                                                             \
-	(ST25R3916_NFCA_TX_CRC | ST25R3916_NFCA_RX_CRC | ST25R3916_NFCA_ANTICOLLISION)
+	(ST25R3916_NFCA_TX_CRC | ST25R3916_NFCA_RX_CRC | ST25R3916_NFCA_ANTICOLLISION |            \
+	 ST25R3916_NFCA_RX_SHORT)
 
 /* CRC bytes at the end of an answer checked with ST25R3916_NFCA_RX_CRC (the public header). */
 #define NFCA_CRC_LEN 2U
@@ -295,6 +296,11 @@ static int frame_check(const struct st25r3916_nfca_frame *frame, struct nrt_sett
 		return -EINVAL;
 	}
 
+	if (((frame->flags & ST25R3916_NFCA_RX_SHORT) != 0U) &&
+	    ((frame->flags & ST25R3916_NFCA_RX_CRC) == 0U)) {
+		return -EINVAL;
+	}
+
 	if ((frame->rx == NULL) || (frame->rx_cap == 0U)) {
 		return -EINVAL;
 	}
@@ -481,9 +487,9 @@ static int tx_wait(const struct device *dev, const struct st25r3916_nfca_frame *
 	uint32_t seen;
 	int ret;
 
-	ret = st25r3916_irq_wait(dev, ST25R3916_IRQ_TXE,
-				 fc_bound((uint64_t)(bytes + NFCA_CRC_LEN) * RF_BYTE_BOUND_FC),
-				 &seen);
+	ret = st25r3916_irq_wait_abortable(
+		dev, ST25R3916_IRQ_TXE,
+		fc_bound((uint64_t)(bytes + NFCA_CRC_LEN) * RF_BYTE_BOUND_FC), &seen);
 	if (ret == -EAGAIN) {
 		LOG_ERR("%s: no end of transmission in time", dev->name);
 		return -EIO;
@@ -579,8 +585,8 @@ static int rx_lost_end(const struct device *dev)
  *
  * @p reports gets the error and collision interrupts. Returns 0 at the end
  * of reception, -ETIMEDOUT if the timer ran out first, -EBADMSG for an
- * answer without an end, -EIO for a timer still running at the bound or a
- * bus error.
+ * answer without an end, -ECANCELED for the holder's abort mark, -EIO for a
+ * timer still running at the bound or a bus error.
  */
 static int rx_wait(const struct device *dev, const struct st25r3916_nfca_frame *frame,
 		   const struct nrt_setting *nrt, uint32_t *reports)
@@ -589,8 +595,8 @@ static int rx_wait(const struct device *dev, const struct st25r3916_nfca_frame *
 	uint32_t seen;
 	int ret;
 
-	ret = st25r3916_irq_wait(dev, ST25R3916_IRQ_RXE | ST25R3916_IRQ_NRE, fc_bound(bound_fc),
-				 &seen);
+	ret = st25r3916_irq_wait_abortable(dev, ST25R3916_IRQ_RXE | ST25R3916_IRQ_NRE,
+					   fc_bound(bound_fc), &seen);
 	if (ret == -EAGAIN) {
 		return rx_lost_end(dev);
 	}
@@ -629,52 +635,67 @@ static int rx_wait(const struct device *dev, const struct st25r3916_nfca_frame *
  * - I_par, np_lb: damage on air.
  * - I_err2 alone: not an error, because the chip reports the data as intact.
  * - No bytes at all; with the CRC checked, a partial last byte or no byte
- *   besides the CRC.
+ *   besides the CRC, except a single partial byte with ST25R3916_NFCA_RX_SHORT.
+ *
+ * Every cause found goes into @p damage (ST25R3916_NFCA_DAMAGE_ bits).
  */
 static int answer_check(const struct device *dev, const struct st25r3916_nfca_frame *frame,
-			uint32_t reports, uint8_t fifo_st2, size_t count)
+			uint32_t reports, uint8_t fifo_st2, size_t count, uint8_t *damage)
 {
 	bool anticoll = (frame->flags & ST25R3916_NFCA_ANTICOLLISION) != 0U;
-	bool rx_crc = (frame->flags & ST25R3916_NFCA_RX_CRC) != 0U;
 	bool collided = anticoll && ((reports & ST25R3916_IRQ_COL) != 0U);
+	bool rx_crc = (frame->flags & ST25R3916_NFCA_RX_CRC) != 0U;
+	uint8_t bad = 0U;
+
+	/*
+	 * ST25R3916_NFCA_RX_SHORT: an answer of fewer than 8 bits, one partial
+	 * byte, has no CRC (Digital 2.3 section 6.4), so neither the chip's CRC
+	 * error nor the CRC length rule apply to it.
+	 */
+	if (rx_crc && ((frame->flags & ST25R3916_NFCA_RX_SHORT) != 0U) && (count == 1U) &&
+	    (FIELD_GET(ST25R3916_FIELD_FIFO_LB, fifo_st2) != 0U)) {
+		rx_crc = false;
+	}
 
 	if ((reports & ST25R3916_IRQ_ERR1) != 0U) {
 		LOG_DBG("%s: hard framing error", dev->name);
-		return -EBADMSG;
+		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
 	if (((reports & ST25R3916_IRQ_COL) != 0U) && !anticoll) {
 		LOG_DBG("%s: collision in a standard frame", dev->name);
-		return -EBADMSG;
+		bad |= ST25R3916_NFCA_DAMAGE_COLLISION;
 	}
 
 	if (rx_crc && ((reports & ST25R3916_IRQ_CRC) != 0U)) {
 		LOG_DBG("%s: CRC error", dev->name);
-		return -EBADMSG;
+		bad |= ST25R3916_NFCA_DAMAGE_CRC;
 	}
 
 	if (!collided && ((reports & ST25R3916_IRQ_PAR) != 0U)) {
 		LOG_DBG("%s: parity error", dev->name);
-		return -EBADMSG;
+		bad |= ST25R3916_NFCA_DAMAGE_PARITY;
 	}
 
 	if (count == 0U) {
 		LOG_DBG("%s: empty answer", dev->name);
-		return -EBADMSG;
+		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
 	if (!collided && ((fifo_st2 & ST25R3916_BIT_NP_LB) != 0U)) {
 		LOG_DBG("%s: parity bit missing in the last byte", dev->name);
-		return -EBADMSG;
+		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
 	if (rx_crc &&
 	    ((FIELD_GET(ST25R3916_FIELD_FIFO_LB, fifo_st2) != 0U) || (count <= NFCA_CRC_LEN))) {
 		LOG_DBG("%s: answer too short or partial for its CRC", dev->name);
-		return -EBADMSG;
+		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
-	return 0;
+	*damage = bad;
+
+	return (bad != 0U) ? -EBADMSG : 0;
 }
 
 /*
@@ -686,7 +707,7 @@ static int answer_check(const struct device *dev, const struct st25r3916_nfca_fr
  * activities clears it.
  */
 static int answer_read(const struct device *dev, struct st25r3916_nfca_frame *frame,
-		       uint32_t reports)
+		       uint32_t reports, uint8_t *damage)
 {
 	bool collided = ((frame->flags & ST25R3916_NFCA_ANTICOLLISION) != 0U) &&
 			((reports & ST25R3916_IRQ_COL) != 0U) &&
@@ -731,7 +752,7 @@ static int answer_read(const struct device *dev, struct st25r3916_nfca_frame *fr
 		LOG_DBG("%s: collision, display 0x%02x", dev->name, col);
 	}
 
-	ret = answer_check(dev, frame, reports, st[1], count);
+	ret = answer_check(dev, frame, reports, st[1], count, damage);
 	if (ret < 0) {
 		return ret;
 	}
@@ -743,10 +764,14 @@ static int answer_read(const struct device *dev, struct st25r3916_nfca_frame *fr
 	 */
 	if ((col & ST25R3916_BIT_C_PB) != 0U) {
 		LOG_DBG("%s: collision in a parity bit", dev->name);
+		*damage = ST25R3916_NFCA_DAMAGE_PARITY;
 		return -EBADMSG;
 	}
 
-	len = ((frame->flags & ST25R3916_NFCA_RX_CRC) != 0U) ? (count - NFCA_CRC_LEN) : count;
+	/* A short answer with ST25R3916_NFCA_RX_SHORT came through answer_check() with no CRC. */
+	len = (((frame->flags & ST25R3916_NFCA_RX_CRC) != 0U) && (count > NFCA_CRC_LEN))
+		      ? (count - NFCA_CRC_LEN)
+		      : count;
 	if (len > frame->rx_cap) {
 		LOG_DBG("%s: answer of %u bytes, room for %u", dev->name, (unsigned int)len,
 			(unsigned int)frame->rx_cap);
@@ -769,10 +794,24 @@ static int answer_read(const struct device *dev, struct st25r3916_nfca_frame *fr
 	return 0;
 }
 
+/*
+ * After the holder's abort ended a wait: Stop all activities ends the
+ * transmission or the reception and stops both timers (section 4.4.2); the
+ * field stays as it is.
+ */
+static int frame_cancel(const struct device *dev)
+{
+	LOG_DBG("%s: frame aborted", dev->name);
+	(void)st25r3916_cmd(dev, ST25R3916_CMD_STOP_ALL_ACTIVITIES);
+
+	return -ECANCELED;
+}
+
 int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_frame *frame)
 {
 	struct nrt_setting nrt;
 	uint32_t reports;
+	uint8_t damage = ST25R3916_NFCA_DAMAGE_FRAMING;
 	int ret;
 
 	ret = frame_check(frame, &nrt);
@@ -795,14 +834,24 @@ int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_fr
 	 * starts with Stop all activities, which ends whatever is still going.
 	 */
 	ret = tx_wait(dev, frame);
+	if (ret == -ECANCELED) {
+		return frame_cancel(dev);
+	}
 	if (ret < 0) {
 		return ret;
 	}
 
+	/* An answer without an end (-EBADMSG here) is a framing fault. */
 	ret = rx_wait(dev, frame, &nrt, &reports);
-	if (ret < 0) {
-		return ret;
+	if (ret == 0) {
+		ret = answer_read(dev, frame, reports, &damage);
+	}
+	if (ret == -ECANCELED) {
+		return frame_cancel(dev);
+	}
+	if (ret == -EBADMSG) {
+		frame->damage = damage;
 	}
 
-	return answer_read(dev, frame, reports);
+	return ret;
 }

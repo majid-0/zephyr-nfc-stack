@@ -346,7 +346,10 @@ uint8_t nfcs_digital_slept_poll(struct nfcs_digital_data *data,
  *   -ENOTSUP  cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A).
  *             (struct nfcs_discovery_cfg has no listen request to refuse.)
  *   -ENODEV   the chip device is not ready (device_is_ready()).
- *   -EBUSY    not IDLE.
+ *   -EBUSY    not IDLE, or the chip is held by another user: a radio of
+ *             <nfc_stack/rf.h> claimed on the same chip (st25r3916_take()).
+ *             From a successful start until stop() the backend holds the
+ *             chip, and such a claim fails with -EBUSY in turn.
  *   -ECANCELED cancelled.
  *   On error nothing changes.
  *

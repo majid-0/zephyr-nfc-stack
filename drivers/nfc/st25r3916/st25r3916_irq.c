@@ -187,7 +187,8 @@ int st25r3916_irq_poll(const struct device *dev, uint32_t irqs, uint32_t *seen)
 	return 0;
 }
 
-int st25r3916_irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout, uint32_t *seen)
+static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout, uint32_t *seen,
+		    bool abortable)
 {
 	const struct st25r3916_config *cfg = dev->config;
 	struct st25r3916_data *data = dev->data;
@@ -214,6 +215,10 @@ int st25r3916_irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t time
 	end = sys_timepoint_calc(timeout);
 
 	for (;;) {
+		if (abortable && st25r3916_abort_marked(dev)) {
+			return -ECANCELED;
+		}
+
 		hit = data->irq_collected & irqs;
 		if (hit != 0U) {
 			data->irq_collected &= ~hit;
@@ -261,4 +266,15 @@ int st25r3916_irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t time
 			return -EAGAIN;
 		}
 	}
+}
+
+int st25r3916_irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout, uint32_t *seen)
+{
+	return irq_wait(dev, irqs, timeout, seen, false);
+}
+
+int st25r3916_irq_wait_abortable(const struct device *dev, uint32_t irqs, k_timeout_t timeout,
+				 uint32_t *seen)
+{
+	return irq_wait(dev, irqs, timeout, seen, true);
 }

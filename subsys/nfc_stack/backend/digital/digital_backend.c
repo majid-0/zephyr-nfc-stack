@@ -514,6 +514,12 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		return -EBUSY;
 	}
 
+	/* The chip has one user at a time: a claimed radio on it keeps the backend out. */
+	if (st25r3916_take(config->chip, be->data) != 0) {
+		LOG_DBG("discovery_start: chip %s in use by a radio claim", config->chip->name);
+		return -EBUSY;
+	}
+
 	set_state(data, NFCS_DIGITAL_POLLING, "discovery started");
 
 	return 0;
@@ -992,7 +998,16 @@ static int dig_stop(const struct nfcs_backend *be)
 	struct nfcs_digital_data *data = be->data;
 	int ret;
 
-	ret = release_chip(cfg, data);
+	/*
+	 * Touch the chip only if it is the backend's to touch: a radio claimed
+	 * on it (st25r3916_take()) keeps its field whatever a stopped stack does.
+	 */
+	if (st25r3916_take(cfg->chip, be->data) == 0) {
+		ret = release_chip(cfg, data);
+	} else {
+		LOG_DBG("stop: chip %s held by a radio claim, left alone", cfg->chip->name);
+		ret = 0;
+	}
 	/* A new discovery polls at once, once tFIELD_OFF since the last field-off has passed. */
 	data->next_poll = data->field_on_ok;
 
@@ -1005,6 +1020,8 @@ static int dig_stop(const struct nfcs_backend *be)
 	}
 	data->slept_count = 0U;
 	set_state(data, NFCS_DIGITAL_IDLE, "stopped");
+	/* After the chip's release: from here on a radio claim may take it. */
+	st25r3916_give(cfg->chip, be->data);
 
 	if (ret != 0) {
 		LOG_DBG("stop: chip did not release (%d)", ret);

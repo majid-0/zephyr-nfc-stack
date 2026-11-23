@@ -134,6 +134,24 @@ int st25r3916_irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t time
 		       uint32_t *seen);
 
 /**
+ * @brief As st25r3916_irq_wait(), but ended by the holder's abort mark.
+ *
+ * Checks the mark (st25r3916_abort_marked()) before each sleep and after
+ * each wake-up, before it looks at the interrupts; st25r3916_abort() gives
+ * the semaphore this wait sleeps on. For the waits of a frame only.
+ *
+ * @param dev     Chip device.
+ * @param irqs    As st25r3916_irq_wait().
+ * @param timeout As st25r3916_irq_wait().
+ * @param seen    As st25r3916_irq_wait().
+ *
+ * @retval -ECANCELED if the mark is set. Nothing is consumed.
+ * @retval otherwise as st25r3916_irq_wait().
+ */
+int st25r3916_irq_wait_abortable(const struct device *dev, uint32_t irqs, k_timeout_t timeout,
+				 uint32_t *seen);
+
+/**
  * @brief Read the status registers once, whatever the IRQ pin shows.
  *
  * For a caller that has to know what the chip reported, masked interrupts

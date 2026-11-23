@@ -1,0 +1,42 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * The emulated chip on the emulated SPI bus of tests/support/emul_buses.dtsi with its IRQ line on the
+ * emulated GPIO controller, as in tests/backend/digital. A second chip of the
+ * other kind, ready, for a second radio. A third chip whose device init never
+ * runs, for a radio whose chip is not ready.
+ */
+
+#include "../../../support/emul_buses.dtsi"
+
+&emul_spi {
+	nfc: st25r3916b@0 {
+		compatible = "st,st25r3916b";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&emul_gpio 2 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		st,strong-io-drive;
+	};
+
+	nfc2: st25r3916@2 {
+		compatible = "st,st25r3916";
+		reg = <2>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&emul_gpio 4 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "5v";
+	};
+
+	nfc_unready: st25r3916b@1 {
+		compatible = "st,st25r3916b";
+		reg = <1>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&emul_gpio 3 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		zephyr,deferred-init;
+	};
+};

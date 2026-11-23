@@ -16,9 +16,12 @@
  * be on before the first command belong to the caller, which has the
  * standard.
  *
- * Public header of the chip layer, for a backend. The device must be resumed
- * (the chip in Ready mode) for every call. Calls block and must come from a thread; only one
- * thread may be inside the chip layer at a time.
+ * Public header of the chip layer, for a backend or a radio provider. The
+ * device must be resumed (the chip in Ready mode) for every call, and calls
+ * block and must come from a thread; only one thread may be inside the chip
+ * layer at a time. The four user and abort calls at the end need no resumed
+ * device and do not block; st25r3916_abort() may also come from an
+ * interrupt and from another thread while a frame runs.
  *
  * The receiver and the antenna driver run on what the chip holds after Set
  * default; this layer writes none of their registers. Those settings depend
@@ -162,6 +165,40 @@ enum st25r3916_nfca_tx {
  */
 #define ST25R3916_NFCA_ANTICOLLISION BIT(2)
 
+/**
+ * Only together with ST25R3916_NFCA_RX_CRC: an answer of fewer than 8 bits is
+ * returned as it came, in rx[0] with rx_len 1 and rx_last_bits its bit count,
+ * instead of being damage. Such an answer carries no CRC (NFC Forum Digital
+ * Protocol 2.3 section 6.4: CRC_A follows the data bytes of a standard frame;
+ * a 4-bit answer is not one), so the CRC error the chip reports for it is
+ * not taken. Every answer of 8 bits or more is checked as with
+ * ST25R3916_NFCA_RX_CRC alone.
+ */
+#define ST25R3916_NFCA_RX_SHORT BIT(3)
+
+/**
+ * @name Why an answer was damaged
+ * Bits of st25r3916_nfca_frame.damage, written when st25r3916_nfca_transceive()
+ * returns -EBADMSG. Every cause the chip reported is set, not only the first.
+ * @{
+ */
+/** The chip found a CRC error, with ST25R3916_NFCA_RX_CRC. */
+#define ST25R3916_NFCA_DAMAGE_CRC       BIT(0)
+/**
+ * A parity bit was wrong, or the first collision the chip found in an
+ * anticollision frame was in a parity bit.
+ */
+#define ST25R3916_NFCA_DAMAGE_PARITY    BIT(1)
+/**
+ * The frame broke its format: a framing error that damaged the data, a last
+ * byte without its parity bit, an answer of no bytes, an answer too short or
+ * partial for its CRC, or an answer whose end the chip never reported.
+ */
+#define ST25R3916_NFCA_DAMAGE_FRAMING   BIT(2)
+/** A bit collision in a frame without ST25R3916_NFCA_ANTICOLLISION. */
+#define ST25R3916_NFCA_DAMAGE_COLLISION BIT(3)
+/** @} */
+
 /** One frame to a card and its answer. Buffers are borrowed for the call. */
 struct st25r3916_nfca_frame {
 	/** What to send. */
@@ -230,6 +267,11 @@ struct st25r3916_nfca_frame {
 	uint8_t collision_bytes;
 	/** Out: bits the chip counted before the collision in the byte after those. */
 	uint8_t collision_bits;
+	/**
+	 * Out: ST25R3916_NFCA_DAMAGE_ bits, written on -EBADMSG only (the other
+	 * out fields are not written then).
+	 */
+	uint8_t damage;
 };
 
 /**
@@ -298,6 +340,7 @@ int st25r3916_field_off(const struct device *dev);
  *         for a data frame; a partial last byte without
  *         ST25R3916_NFCA_ANTICOLLISION, or that flag with a CRC flag;
  *         ST25R3916_NFCA_RX_CRC without ST25R3916_NFCA_TX_CRC;
+ *         ST25R3916_NFCA_RX_SHORT without ST25R3916_NFCA_RX_CRC;
  *         @p tx_last_bits above 7; @p no_response_fc of 0 or above
  *         ST25R3916_NFCA_NO_RESPONSE_FC_MAX; @p mask_rx_fc below
  *         ST25R3916_NFCA_MASK_RX_FC_MIN or above ST25R3916_NFCA_MASK_RX_FC_MAX;
@@ -320,6 +363,11 @@ int st25r3916_field_off(const struct device *dev);
  *         when, at the end of Brx, the status registers show the start or
  *         the end of a reception or an error, or the No-response timer has
  *         stopped without running out.
+ * @retval -ECANCELED if st25r3916_abort() was called by the holder of the
+ *         chip (st25r3916_take()) and not cleared, before or during the
+ *         waits. The call then sends Stop all activities, which ends the
+ *         transmission or reception and stops both timers, and returns; the
+ *         field stays as it was. A frame may have gone on air.
  * @retval -EIO on a bus error, or if the chip did not report the end of the
  *         transmission in time, or if at the end of Brx it shows no answer
  *         and its No-response timer is still running.
@@ -352,5 +400,86 @@ int st25r3916_field_off(const struct device *dev);
  *   way, counting the CRC bytes of the answer.
  */
 int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_frame *frame);
+
+/*
+ * One user at a time, and a way to cut a frame short.
+ *
+ * Two layers above may drive the chip: a backend of a stack, and a provider
+ * of the frame-level radio interface. They must not use it at once. Each
+ * takes the chip with st25r3916_take() before its first call and gives it
+ * back with st25r3916_give(); the token is any address unique to the user,
+ * such as its own mutable state. The holder and the abort mark are two
+ * atomic words of the device's data; no lock is taken and nothing is sent to
+ * the chip.
+ *
+ * The holder may also have a blocked st25r3916_nfca_transceive() return
+ * early: st25r3916_abort() sets an abort mark and wakes the
+ * thread waiting for the chip's interrupt. The mark belongs to the holder
+ * that set it: a call naming a token that does not hold the chip changes
+ * nothing, and taking or giving the chip clears the mark, so an abort meant
+ * for one user can never cut short a frame of the next. The mark stays until
+ * st25r3916_abort_clear(), st25r3916_give() or a new st25r3916_take().
+ *
+ * The reasoning, from how the chip is driven rather than from the chip: the
+ * waits for the end of a transmission and of a reception are the only waits
+ * of this layer that can last long (up to the No-response time a caller
+ * gives), and both sleep on the semaphore the IRQ pin's callback gives. A
+ * second giver of that semaphore wakes them without any bus access; the
+ * waiting thread then sees the mark, sends Stop all activities itself and
+ * returns. The other waits (oscillator, Adjust regulators, RC calibration)
+ * are bounded by a few milliseconds and are never cut short.
+ */
+
+/**
+ * @brief Take the chip for one user.
+ *
+ * Thread only; does not block, sends nothing.
+ *
+ * @param dev Chip device.
+ * @param who The user's token; not NULL.
+ *
+ * @retval 0 if @p who holds the chip now, also if it held it already (the
+ *         abort mark is then left as it is).
+ * @retval -EBUSY if another user holds it.
+ * @retval -EINVAL if @p who is NULL.
+ */
+int st25r3916_take(const struct device *dev, void *who);
+
+/**
+ * @brief Give the chip back.
+ *
+ * Thread only; does not block, sends nothing. Clears the abort
+ * mark. Does nothing if @p who does not hold the chip.
+ *
+ * @param dev Chip device.
+ * @param who The token given to st25r3916_take().
+ */
+void st25r3916_give(const struct device *dev, void *who);
+
+/**
+ * @brief Make a blocked or later st25r3916_nfca_transceive() return -ECANCELED.
+ *
+ * Any thread or interrupt, once the device is initialised (device_is_ready());
+ * does not block and makes no bus transfer. Sets the abort mark if @p who
+ * holds the chip, then wakes a thread waiting for the chip's interrupt; with
+ * another holder or none it does nothing but that wake-up, which the waiting
+ * thread takes as spurious. The mark is sticky: every frame from then on
+ * returns -ECANCELED once it waits, until st25r3916_abort_clear().
+ *
+ * @param dev Chip device.
+ * @param who The holder's token.
+ */
+void st25r3916_abort(const struct device *dev, void *who);
+
+/**
+ * @brief Clear the abort mark.
+ *
+ * Thread only; does not block, sends nothing. Does nothing if
+ * @p who does not hold the chip.
+ *
+ * @param dev Chip device.
+ * @param who The holder's token.
+ */
+void st25r3916_abort_clear(const struct device *dev, void *who);
 
 #endif /* NFC_STACK_DRIVERS_ST25R3916_H_ */

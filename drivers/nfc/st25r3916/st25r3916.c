@@ -25,8 +25,12 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/spi.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/kernel.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
+
+#include <nfc_stack/drivers/st25r3916.h>
 
 #include "st25r3916_bus.h"
 #include "st25r3916_irq.h"
@@ -66,6 +70,100 @@ int st25r3916_check_id(const struct device *dev)
 		(unsigned int)FIELD_GET(ST25R3916_FIELD_IC_REV, id));
 
 	return 0;
+}
+
+/*
+ * The holder and the abort mark (st25r3916_priv.h): two atomics, no lock.
+ * @c holder is the token of the user holding the chip. @c abort_state counts
+ * the takes and gives in its upper bits and carries the mark in bit 0; every
+ * take and give moves the count on and clears the mark in one
+ * compare-and-swap, and an abort sets the mark only with a compare-and-swap
+ * on the value it read while its token held the chip. A mark therefore
+ * belongs to one holding: an abort meant for one user never cuts short a
+ * frame of the next. No logging: these may run in an interrupt.
+ */
+
+/*
+ * The next holding: count moved on, mark cleared. Worked on unsigned; the
+ * result stays within ST25R3916_HOLDING_COUNT, so it converts back as is.
+ */
+static void abort_state_next(struct st25r3916_data *data)
+{
+	atomic_val_t old;
+	unsigned long next;
+
+	do {
+		old = atomic_get(&data->abort_state);
+		next = (((unsigned long)old) + ST25R3916_HOLDING_STEP) & ST25R3916_HOLDING_COUNT;
+	} while (!atomic_cas(&data->abort_state, old, (atomic_val_t)next));
+}
+
+/* Set (@p mark true) or clear the mark while @p who holds the chip; nothing otherwise. */
+static void abort_state_mark(const struct device *dev, void *who, bool mark)
+{
+	struct st25r3916_data *data = dev->data;
+	atomic_val_t old;
+	unsigned long next;
+
+	if (who == NULL) {
+		return;
+	}
+	do {
+		old = atomic_get(&data->abort_state);
+		if (atomic_ptr_get(&data->holder) != who) {
+			return;
+		}
+		next = (unsigned long)old;
+		next = mark ? (next | ST25R3916_ABORT_MARK) : (next & ~ST25R3916_ABORT_MARK);
+	} while (!atomic_cas(&data->abort_state, old, (atomic_val_t)next));
+}
+
+int st25r3916_take(const struct device *dev, void *who)
+{
+	struct st25r3916_data *data = dev->data;
+
+	if (who == NULL) {
+		return -EINVAL;
+	}
+
+	if (atomic_ptr_cas(&data->holder, NULL, who)) {
+		abort_state_next(data);
+		return 0;
+	}
+
+	return (atomic_ptr_get(&data->holder) == who) ? 0 : -EBUSY;
+}
+
+void st25r3916_give(const struct device *dev, void *who)
+{
+	struct st25r3916_data *data = dev->data;
+
+	if ((who == NULL) || (atomic_ptr_get(&data->holder) != who)) {
+		return;
+	}
+	abort_state_next(data);
+	(void)atomic_ptr_cas(&data->holder, who, NULL);
+}
+
+void st25r3916_abort(const struct device *dev, void *who)
+{
+	struct st25r3916_data *data = dev->data;
+
+	abort_state_mark(dev, who, true);
+	/* Wakes a frame's wait, which then looks at the mark. */
+	k_sem_give(&data->irq_sem);
+}
+
+void st25r3916_abort_clear(const struct device *dev, void *who)
+{
+	abort_state_mark(dev, who, false);
+}
+
+bool st25r3916_abort_marked(const struct device *dev)
+{
+	struct st25r3916_data *data = dev->data;
+
+	return (((unsigned long)atomic_get(&data->abort_state)) & ST25R3916_ABORT_MARK) != 0UL;
 }
 
 static int st25r3916_init(const struct device *dev)

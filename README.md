@@ -149,7 +149,7 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `include/nfc_stack/ndef.h` | The NDEF record codec: check and walk the records of a message, build one record by record |
 | `include/nfc_stack/ndef_wkt.h` | The payloads of the well-known Text and URI records: read their fields, build one |
 | `include/nfc_stack/rf.h` | Frame-level access to one radio: capability queries, claim and release, mode, field, one frame and its answer, low-power card detection, listening with an identity per technology, abort |
-| `subsys/nfc_stack/rf/` | The dispatch layer behind `rf.h` (`rf.c`): owner thread, state, frame options and capabilities checked before a radio provider is called; the internal provider interface (`rf_provider.h`) |
+| `subsys/nfc_stack/rf/` | The dispatch layer behind `rf.h` (`rf.c`): owner thread, state, frame options and capabilities checked before a radio provider is called; the internal provider interface (`rf_provider.h`); the radio provider for the ST25R3916 and ST25R3916B (`rf_st25r3916.c`), poll NFC-A at 106 kbit/s over the chip layer |
 | `subsys/nfc_stack/backend/backend.h` | The internal interface a chip backend implements |
 | `subsys/nfc_stack/backend/digital/` | The backend for the ST25R3916: NFC-A discovery, collision resolution, activation, Type 2 exchange and ISO-DEP for Type 4A cards on the host; NFC-A, the activities and the Type 2 exchange from NFC Forum Digital Protocol 2.3 and Activity 2.3, ISO-DEP from Digital Protocol 2.3 with Activity 2.3 for its activation and release |
 | `subsys/nfc_stack/tag/` | Tag layers. `t2t`: the NDEF message of an NFC Forum Type 2 tag, detect, its length, read whole or a byte range of it, and write, from Type 2 Tag Operation 1.1 |
@@ -163,6 +163,8 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `tests/ndef/` | Tests of the NDEF record codec, written from NDEF 1.0 and RTD 1.0 with their own record writer, in QEMU |
 | `tests/ndef_wkt/` | Tests of the Text and URI payload helpers, written blind from `ndef_wkt.h` and the documents (Text RTD 1.0, URI RTD 1.0, RFC 3629 section 4) with payloads written by hand, in QEMU |
 | `tests/drivers/st25r3916/` | Tests of the chip layer against the emulated chip, on `mps2/an385` in QEMU: without device PM, with it, with runtime PM, and at a 100 Hz system tick |
+| `tests/rf/conformance/` | The conformance suite every radio provider runs, as a library, and its run against a fake provider in five poses |
+| `tests/rf/st25r3916/` | The conformance suite against the ST25R3916 provider on the emulated chip (`mps2/an385`, without device PM, with it, with runtime PM), with scripted NFC-A cards as its far end, and the provider's own cases: real cards activated and read through it, two cards and the split anticollision frame, the wait and mask handed to the chip, the one-user rule with the digital backend |
 | `tests/backend/digital/` | Tests of that backend through the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
 | `tests/tag/t2t/` | Tests of the Type 2 tag layer against a model of a tag's memory (`tests/support/t2t_tag.c`), with no chip |
 | `tests/tag/t4t/` | Tests of the Type 4 tag layer against a model of a tag's files at command level (`tests/support/t4t_tag.c`) |
@@ -835,10 +837,12 @@ gathered with `nfcs_ndef_payload_copy()`, its type told with
 ## Frame-level radio interface
 
 `include/nfc_stack/rf.h` (`CONFIG_NFC_STACK_RF`, off by default) gives one
-radio frame by frame. In this tree it is the interface and its dispatch
-layer only: no radio provider exists yet, so no radio can be reached
-through it, and `NFCS_RF_DT_GET()` is a build error for every node. The
-stack and the digital backend do not use it yet.
+radio frame by frame. One radio provider exists: the ST25R3916 and
+ST25R3916B (`subsys/nfc_stack/rf/rf_st25r3916.c`,
+`CONFIG_NFC_STACK_RF_ST25R3916`, on whenever the interface and the chip
+layer are both on), so `NFCS_RF_DT_GET()` gives a radio for every enabled
+`st,st25r3916` or `st,st25r3916b` node and is a build error for any other.
+The stack and the digital backend do not use the interface yet.
 
 - **What a radio carries is advertised in advance**, per role and
   technology, as tiers, features and limits. A call the radio cannot carry
@@ -877,6 +881,34 @@ stack and the digital backend do not use it yet.
   the session handle carries frames for the stack's pump thread. An abort on
   the radio's own handle aborts the open session too.
 - Nothing allocated; the record of each radio's state is one static object.
+
+The ST25R3916 radio:
+
+- **Poll NFC-A at 106 kbit/s, at the RF tier, and nothing else**: no
+  listen, no low-power card detection, no caller parity, no session handle.
+  It reports collision positions after an anticollision frame and allows a
+  direct claim. Frames of up to 510 bytes either way (the 512-byte FIFO less
+  CRC_A); waits up to 65535 x 4096/fc, the chip's longest.
+- **Short frames**: only SENS_REQ and ALL_REQ (26h, 52h, 7 bits), which the
+  chip makes itself; any other short frame is `-ENOTSUP` and nothing is sent.
+- **Waits**: a wait shorter than FDT_A,LISTEN,MIN (1236/fc) is raised to it,
+  as the receiver is masked for 768/fc after every frame (the value the
+  digital backend uses, tuned on the bench) and no card answers sooner.
+- **CRC**: with `NFCS_RF_RX_CRC` and `NFCS_RF_TX_CRC` the chip checks CRC_A,
+  and a 4-bit answer comes back whole. With `NFCS_RF_RX_CRC` alone CRC_A is
+  checked by the provider, and `rx_cap` must then hold its two bytes too.
+- **Departures from `rf.h`**: the field goes on without initial RF collision
+  avoidance (`nfcs_rf_field()` never returns `-EAGAIN`); a first collision in
+  a parity bit is reported as a parity error, not a collision.
+- **One user at a time**: while the digital backend has started on a chip,
+  `nfcs_rf_claim()` on that chip's radio returns `-EBUSY`, and while the radio
+  is claimed the backend's start returns `-EBUSY` (one holder in the chip
+  layer, `st25r3916_take()`).
+- **Power**: a claim takes a runtime PM reference and the release gives it
+  back; without runtime PM the chip stays in Ready mode with the field off,
+  as with the digital backend. `nfcs_rf_chip_reset()` suspends and resumes
+  the device.
+- Not run on hardware.
 
 ## Build and test
 

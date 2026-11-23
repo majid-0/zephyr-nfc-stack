@@ -659,6 +659,11 @@ struct nfcs_rf;
  */
 #define NFCS_RF_DT_EXTERN(_node_id) extern const struct nfcs_rf NFCS_RF_DT_NAME(_node_id);
 
+#if defined(CONFIG_NFC_STACK_RF_ST25R3916)
+DT_FOREACH_STATUS_OKAY(st_st25r3916, NFCS_RF_DT_EXTERN)
+DT_FOREACH_STATUS_OKAY(st_st25r3916b, NFCS_RF_DT_EXTERN)
+#endif
+
 /** @endcond */
 
 /**

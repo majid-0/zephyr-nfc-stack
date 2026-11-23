@@ -66,6 +66,7 @@ none.
 | `include/nfc_stack/ndef.h`, `subsys/nfc_stack/ndef/ndef.c`, `tests/ndef/`, `tests/support/ndef_raw*` | NFC Forum NDEF 1.0 (2006-07-24) and NFC Forum RTD 1.0 (2006-07-24); the sections are on each file's Sources line |
 | `include/nfc_stack/ndef_wkt.h`, `subsys/nfc_stack/ndef/wkt.c`, `tests/ndef_wkt/` | NFC Forum Text RTD 1.0 (2006-07-24) and NFC Forum URI RTD 1.0 (2006-07-24); NFC Forum NDEF 1.0 (2006-07-24) section 3.2.9 for the range of a payload length, and for the tests also section 3.2 for the whole records some of them check; IETF RFC 3629 (November 2003) section 4 for what is valid UTF-8, a definition this stack chose because the URI RTD names none. `tests/ndef_wkt/` was written blind, from the header and the documents, without sight of `wkt.c`. The sections are on each file's Sources line |
 | `include/nfc_stack/rf.h`, `subsys/nfc_stack/rf/rf.c`, `subsys/nfc_stack/rf/rf_provider.h`, `subsys/nfc_stack/rf/Kconfig` | NFC Forum Digital Protocol 2.3 (2021-08-03) sections 3.1 and 3.2, 6.3 to 6.8, 6.10, 7.3 to 7.6, 8.3 to 8.6, 9.3 to 9.7 and 14.6.2 (frame formats, EoD, divisors, reply timing and the listen identities); NFC Forum Activity 2.3 (2023-02-03) sections 3.3, 6.2.1.13, 6.6.1, 6.10.1 and 6.14.1 (collision avoidance, the System Code match, the listen states); NFC Forum NCI 2.0 sections 5.3, 6.1.8 to 6.1.11, 7.3, 8.2.1 and 8.2.4.2 (the shapes of identities, events, activation and the frame tier); the sections are on each file's Sources line. The dispatch layer holds no chip code |
+| `subsys/nfc_stack/rf/rf_st25r3916.c`, `tests/rf/st25r3916/` | ST DS12484 Rev 8 and DS13541 Rev 11, section 4.3.1 (FIFO) and Tables 48 to 51 (the timers), as the chip layer's header states them; NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.3.2 to 6.3.4 and 6.4 (short, standard and bit oriented SDD frames, CRC_A), Tables 7, 8, 22 and 23 (ALL_REQ, SENS_REQ, FDT_A,LISTEN,MIN), and for the tests sections 6.6 to 6.8 (SENS_REQ, SDD_REQ, SEL_REQ); Type 2 Tag Operation 1.1 section 5 for the READ a test sends. The mask receive time is the bench-tuned value of the digital backend |
 | `samples/tag_scan/` | NFC Forum Type 2 Tag Operation 1.1 sections 2 and 5.1 (the READ command and the block layout) and Digital Protocol 1.0 section 9.9 (the wait for a READ) |
 | `samples/ndef_rw/` | NFC Forum NDEF 1.0 (2006-07-24) sections 2.3.1, 2.3.3 and 3.2 and Table 1, and NFC Forum RTD 1.0 (2006-07-24) sections 2.2 and 3, for the records it prints and the message it writes (README); NFC Forum Text RTD 1.0 (2006-07-24) sections 3.2.1 and 3.4 and NFC Forum URI RTD 1.0 (2006-07-24) sections 3.2.1, 3.2.2 and 3.2.3, only as `ndef_wkt.h` states them, for the Text and URI records it prints and writes; NFC Forum Type 4 Tag Operation 3.0 (2014-01-23), only as `rw.h` states it, for the meaning of each code on a Type 4 tag |
 | `LICENSE` | The Apache License 2.0 text, as distributed with Zephyr 4.5.0 |
@@ -205,6 +206,15 @@ none.
   see each other's files: the dispatch layer (`subsys/nfc_stack/rf/rf.c`)
   on one side, and a fake radio provider and a conformance suite every
   later provider runs on the other.
+- The ST25R3916 radio provider (`subsys/nfc_stack/rf/rf_st25r3916.c`) was
+  written against the conformance suite and the chip layer's public header
+  only, with its own cases and a far end of scripted NFC-A cards in
+  `tests/rf/st25r3916/`. For it the chip layer gained a holder and an
+  abort mark (`st25r3916_take()`, `st25r3916_give()`, `st25r3916_abort()`,
+  `st25r3916_abort_clear()`), the `ST25R3916_NFCA_RX_SHORT` option and the
+  damage causes of `-EBADMSG`, each with cases in
+  `tests/drivers/st25r3916/src/test_rf_share.c`; the digital backend takes
+  and gives the chip through the same holder.
 - Where the datasheets are silent or contradict themselves, the emulated chip
   had to pick a behaviour. Those choices are listed under "Assumptions" at
   the top of `st25r3916_emul.c`; they are assumptions until checked on a chip.

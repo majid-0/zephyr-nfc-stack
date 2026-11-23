@@ -1,0 +1,543 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.3.4 (Bit Oriented SDD Frame),
+ *          6.4 (CRC_A), 6.7.1 and Tables 8, 12 to 15 and 18 (SENS_REQ, SDD_REQ, SEL_CMD, SEL_PAR,
+ *          SEL_REQ), Tables 22, 23 (FDT_A,LISTEN,MIN); NFC Forum Type 2 Tag Operation 1.1
+ *          section 5 (READ, Table 3);
+ *          ST DS12484 Rev 8 and DS13541 Rev 11, section 4.3.1 (FIFO), Tables 48 to 51
+ */
+
+/*
+ * The ST25R3916 provider's own cases: its capability values, how each frame
+ * option of rf.h reaches the chip layer and comes back, cards that a reader
+ * really activates, the chip's limits, power, and the one-user rule between
+ * the provider and the digital backend.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/kernel.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/ztest.h>
+
+#include <nfc_stack/drivers/st25r3916.h>
+#include <nfc_stack/rf.h>
+#include <nfc_stack/stack.h>
+
+#include "backend.h"
+#include "nfca_card.h"
+#include "nfca_card_emul.h"
+#include "rf_provider.h"
+#include "st25r3916_emul.h"
+#include "st25r3916_reg.h"
+#include "target.h"
+
+#define CHIP_NODE DT_NODELABEL(nfc)
+
+static const struct nfcs_rf *const rf = NFCS_RF_DT_GET(CHIP_NODE);
+static const struct nfcs_rf *const rf2 = NFCS_RF_DT_GET(DT_NODELABEL(nfc2));
+static const struct nfcs_rf *const rf_unready = NFCS_RF_DT_GET(DT_NODELABEL(nfc_unready));
+static const struct device *const chip = DEVICE_DT_GET(CHIP_NODE);
+
+#define test_be NFCS_BACKEND_DT_NAME(CHIP_NODE)
+extern const struct nfcs_backend test_be;
+
+/*
+ * SENS_REQ (Digital 2.3 Table 8); SEL_CMD of cascade level 1 (Table 13); SEL_PAR
+ * of an SDD_REQ with no NFCID1 bit and of a SEL_REQ (section 6.7.1, Tables 12,
+ * 14, 15 and 18).
+ */
+#define SENS_REQ   0x26U
+#define SEL_CMD_1  0x93U
+#define NVB_EMPTY  0x20U
+#define NVB_SELECT 0x70U
+/* READ. Type 2 Tag Operation 1.1 section 5, Table 3. */
+#define T2T_READ   0x30U
+
+/* A wait of 4096/fc, far above FDT_A,LISTEN,MIN (Digital 2.3 Table 22). Chosen. */
+#define FWT_FC 4096U
+
+/* CRC_A preset, low byte first on air. Digital 2.3 section 6.4. */
+#define CRC_A_PRESET 0x6363U
+
+/* Values the provider states, written out so that a changed one fails here. */
+/* FIFO of 512 bytes (DS12484 section 4.3.1) less the two bytes of CRC_A (Digital 2.3 6.4). */
+#define DOC_MAX_FRAME 510U
+/* 65535 steps of 4096/fc (DS12484 Tables 49 and 50). */
+#define DOC_FWT_MAX   (65535U * 4096U)
+/* The mask receive time, 12 steps of 64/fc (DS12484 Table 48), tuned on the bench. */
+#define DOC_MASK_FC   768U
+/* The shortest wait the provider loads: FDT_A,LISTEN,MIN after a 1 (Digital 2.3 Table 22). */
+#define DOC_FWT_FLOOR 1236U
+/* The chip's detection delay the chip layer adds, 4 x 128/fc (st25r3916.h). */
+#define DOC_DETECT_FC 512U
+
+static struct nfca_card cards[2];
+static struct nfca_card_config cfgs[2];
+static uint8_t memory[2][64];
+static uint8_t rx[600];
+
+static void provider_before(void *f)
+{
+	ARG_UNUSED(f);
+	(void)nfcs_rf_release(rf);
+	(void)nfcs_rf_release(rf2);
+	(void)test_be.api->stop(&test_be);
+	target_far_end_reset();
+	st25r3916_emul_listeners_clear(target_emul);
+}
+
+static void provider_after(void *f)
+{
+	ARG_UNUSED(f);
+	(void)nfcs_rf_release(rf);
+	(void)test_be.api->stop(&test_be);
+	st25r3916_emul_listeners_clear(target_emul);
+	st25r3916_emul_answer_clear(target_emul);
+	st25r3916_emul_rf_faults(target_emul, 0U);
+}
+
+ZTEST_SUITE(rf_st25r3916, NULL, NULL, provider_before, provider_after, NULL);
+
+static void poll_a(const struct nfcs_rf *r)
+{
+	zassert_ok(nfcs_rf_claim(r));
+	zassert_ok(nfcs_rf_set_mode(r, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_ok(nfcs_rf_field(r, true));
+}
+
+static void card_add(size_t i, const uint8_t nfcid1[4])
+{
+	memset(&cfgs[i], 0, sizeof(cfgs[i]));
+	memcpy(cfgs[i].nfcid1, nfcid1, 4);
+	cfgs[i].nfcid1_len = 4;
+	/* Single-size NFCID1, bit frame SDD b1 (Digital 2.3 Table 10); a Type 2 platform. */
+	cfgs[i].sens_res[0] = 0x01;
+	cfgs[i].sel_res = NFCA_CARD_SEL_RES_T2T;
+	for (size_t b = 0; b < sizeof(memory[i]); b++) {
+		memory[i][b] = (uint8_t)(b + 0x40U * i + 1U);
+	}
+	cfgs[i].memory = memory[i];
+	cfgs[i].memory_size = sizeof(memory[i]);
+	nfca_card_init(&cards[i], &cfgs[i]);
+	zassert_ok(nfca_card_emul_attach(target_emul, &cards[i]));
+}
+
+static int xfer(struct nfcs_rf_frame *f)
+{
+	return nfcs_rf_transceive(rf, f);
+}
+
+static struct nfcs_rf_frame frame_of(uint32_t flags, const uint8_t *tx, size_t tx_bits)
+{
+	return (struct nfcs_rf_frame){
+		.flags = flags,
+		.tx = tx,
+		.tx_bits = tx_bits,
+		.fwt_fc = FWT_FC,
+		.rx = rx,
+		.rx_cap = sizeof(rx),
+	};
+}
+
+/* Bits @p from to @p from + @p n - 1 of @p in, from bit 0 of out[0]. */
+static void bits_from(const uint8_t *in, size_t from, size_t n, uint8_t *out)
+{
+	memset(out, 0, DIV_ROUND_UP(n, 8U));
+	for (size_t i = 0; i < n; i++) {
+		size_t s = from + i;
+
+		if ((in[s / 8U] >> (s % 8U)) & 1U) {
+			out[i / 8U] |= (uint8_t)BIT(i % 8U);
+		}
+	}
+}
+
+static struct st25r3916_emul_rf_frame last_rec(void)
+{
+	struct st25r3916_emul_rf_frame rec;
+
+	zassert_ok(st25r3916_emul_rf_frame_get(target_emul, 0, &rec));
+	return rec;
+}
+
+ZTEST(rf_st25r3916, test_capabilities)
+{
+	zassert_ok(nfcs_rf_provider_check(rf));
+	zassert_ok(nfcs_rf_provider_check(rf2));
+	zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A), NFCS_TIER_RF);
+	for (int t = NFCS_TECH_B; t < NFCS_TECH_COUNT; t++) {
+		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, t), 0U, "tech %d", t);
+	}
+	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
+		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, t), 0U, "tech %d", t);
+	}
+	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_DIRECT_CLAIM));
+	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_COLLISION_POS));
+	for (int f = NFCS_RF_FEAT_POLL_CALLER_PARITY; f <= NFCS_RF_FEAT_LISTEN_AUTO_SLEEP; f++) {
+		zassert_false(nfcs_rf_has(rf, f), "feature %d", f);
+	}
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A), DOC_MAX_FRAME);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_B), 0U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_A), DOC_FWT_MAX);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_POLL_BITRATES, NFCS_TECH_A),
+		      BIT(NFCS_BITRATE_106));
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, NFCS_TECH_A), 0U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_NFCID1_MAX, NFCS_TECH_A), 0U);
+	zassert_true(nfcs_rf_limit(rf, NFCS_RF_LIMIT_TRANSPORT_MS, NFCS_TECH_A) > 0U);
+}
+
+ZTEST(rf_st25r3916, test_unready_chip_is_enodev_and_second_chip_works)
+{
+	zassert_equal(nfcs_rf_claim(rf_unready), -ENODEV);
+	zassert_equal(nfcs_rf_release(rf_unready), -EALREADY);
+	nfcs_rf_abort(rf_unready);
+
+	poll_a(rf2);
+	zassert_ok(nfcs_rf_field(rf2, false));
+	zassert_ok(nfcs_rf_release(rf2));
+}
+
+/* A real card, activated through the provider: SENS_REQ, SDD_REQ, SEL_REQ, then READ. */
+ZTEST(rf_st25r3916, test_card_activation_and_read)
+{
+	static const uint8_t uid[4] = {0x04, 0x5A, 0x6B, 0x7C};
+	static const uint8_t sens[1] = {SENS_REQ};
+	static const uint8_t sdd[2] = {SEL_CMD_1, NVB_EMPTY};
+	static const uint8_t read[2] = {T2T_READ, 0x00};
+	uint8_t sel[7] = {SEL_CMD_1, NVB_SELECT};
+	uint8_t bcc = uid[0] ^ uid[1] ^ uid[2] ^ uid[3];
+	struct nfcs_rf_frame f;
+	struct st25r3916_emul_rf_frame rec;
+
+	card_add(0, uid);
+	poll_a(rf);
+
+	f = frame_of(NFCS_RF_SHORT_FRAME, sens, 7U);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 16U);
+	zassert_equal(rx[0], cfgs[0].sens_res[0]);
+	rec = last_rec();
+	zassert_equal(rec.cmd, ST25R3916_CMD_TRANSMIT_REQA);
+
+	f = frame_of(NFCS_RF_SDD_FRAME, sdd, 16U);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 40U);
+	zassert_mem_equal(rx, uid, 4);
+	zassert_equal(rx[4], bcc);
+	rec = last_rec();
+	zassert_true(rec.antcl && !rec.tx_crc);
+
+	memcpy(&sel[2], uid, 4);
+	sel[6] = bcc;
+	f = frame_of(NFCS_RF_TX_CRC | NFCS_RF_RX_CRC, sel, 56U);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 8U, "SEL_RES of %u bits", f.rx_bits);
+	zassert_equal(rx[0], NFCA_CARD_SEL_RES_T2T);
+	rec = last_rec();
+	zassert_true(rec.tx_crc && rec.crc_check);
+
+	f = frame_of(NFCS_RF_TX_CRC | NFCS_RF_RX_CRC, read, 16U);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 128U);
+	zassert_mem_equal(rx, memory[0], 16);
+}
+
+/*
+ * Two cards whose NFCID1 first differ at bit 10 (byte 1, bit 2): the
+ * collision position, then the split SDD_REQ that names bit 10 as 1 and the
+ * rest of the one card that still answers, from bit 0 of rx[0].
+ */
+ZTEST(rf_st25r3916, test_two_cards_collision_then_split_sdd)
+{
+	static const uint8_t uid_a[4] = {0x01, 0x02, 0x03, 0x04};
+	static const uint8_t uid_b[4] = {0x01, 0x06, 0x03, 0x04};
+	static const uint8_t sens[1] = {SENS_REQ};
+	static const uint8_t sdd[2] = {SEL_CMD_1, NVB_EMPTY};
+	uint8_t stream_b[5];
+	uint8_t want[4];
+	/* SEL_CMD, SEL_PAR 3 bytes + 3 bits, nfcid10, bits 8 to 10 of B (Digital 2.3 Table 15). */
+	uint8_t split[4] = {SEL_CMD_1, 0x33, 0x01, 0x06};
+	struct nfcs_rf_frame f;
+
+	memcpy(stream_b, uid_b, 4);
+	stream_b[4] = uid_b[0] ^ uid_b[1] ^ uid_b[2] ^ uid_b[3];
+	card_add(0, uid_a);
+	card_add(1, uid_b);
+	poll_a(rf);
+
+	f = frame_of(NFCS_RF_SHORT_FRAME, sens, 7U);
+	(void)xfer(&f);
+
+	f = frame_of(NFCS_RF_SDD_FRAME, sdd, 16U);
+	zassert_equal(xfer(&f), -EBADMSG);
+	zassert_equal(f.rx_status, NFCS_RF_RX_COLLISION);
+	zassert_equal(f.coll_bit, 10U, "collision at %u", f.coll_bit);
+	zassert_equal(rx[0], 0x01U);
+	zassert_equal(rx[1] & 0x03U, 0x02U);
+
+	f = frame_of(NFCS_RF_SDD_FRAME, split, 27U);
+	zassert_ok(xfer(&f), "rx_status 0x%x", f.rx_status);
+	zassert_equal(f.rx_bits, 40U - 11U);
+	bits_from(stream_b, 11U, 29U, want);
+	zassert_mem_equal(rx, want, 3);
+	zassert_equal(rx[3] & 0x1FU, want[3] & 0x1FU);
+	zassert_equal(last_rec().last_bits, 3U);
+}
+
+ZTEST(rf_st25r3916, test_short_frames_other_than_wake_up_are_enotsup)
+{
+	static const uint8_t vals[3] = {0x35, 0x26, 0x52};
+	struct nfcs_rf_frame f;
+	uint32_t sent;
+
+	poll_a(rf);
+	sent = st25r3916_emul_rf_frame_count(target_emul);
+	f = frame_of(NFCS_RF_SHORT_FRAME, &vals[0], 7U);
+	zassert_equal(xfer(&f), -ENOTSUP);
+	/* SENS_REQ's value in fewer bits is another frame. */
+	f = frame_of(NFCS_RF_SHORT_FRAME, &vals[1], 6U);
+	zassert_equal(xfer(&f), -ENOTSUP);
+	f = frame_of(NFCS_RF_SHORT_FRAME | NFCS_RF_NO_RX, &vals[2], 4U);
+	zassert_equal(xfer(&f), -ENOTSUP);
+	zassert_equal(st25r3916_emul_rf_frame_count(target_emul), sent);
+	/* Bit 7 of tx[0] is not sent: ALL_REQ with it set is still ALL_REQ. */
+	{
+		static const uint8_t all_req_b8[1] = {0xD2};
+
+		f = frame_of(NFCS_RF_SHORT_FRAME | NFCS_RF_NO_RX, all_req_b8, 7U);
+		zassert_ok(xfer(&f));
+		zassert_equal(last_rec().cmd, ST25R3916_CMD_TRANSMIT_WUPA);
+	}
+}
+
+ZTEST(rf_st25r3916, test_wait_and_mask_reach_the_chip)
+{
+	static const uint8_t tx[2] = {0x30, 0x00};
+	struct nfcs_rf_frame f;
+	struct st25r3916_emul_rf_frame rec;
+
+	poll_a(rf);
+
+	/* A wait above the floor: plus the detection delay, up to the 64/fc step. */
+	f = frame_of(NFCS_RF_TX_CRC | NFCS_RF_RX_CRC, tx, 16U);
+	f.fwt_fc = 100000U;
+	zassert_equal(xfer(&f), -ETIMEDOUT);
+	rec = last_rec();
+	zassert_equal(rec.nrt_fc, ROUND_UP(100000U + DOC_DETECT_FC, 64U), "nrt %u", rec.nrt_fc);
+	zassert_equal(rec.mrt_fc, DOC_MASK_FC);
+
+	/* A wait below FDT_A,LISTEN,MIN is raised to it. */
+	f.fwt_fc = 1U;
+	zassert_equal(xfer(&f), -ETIMEDOUT);
+	rec = last_rec();
+	zassert_equal(rec.nrt_fc, ROUND_UP(DOC_FWT_FLOOR + DOC_DETECT_FC, 64U), "nrt %u",
+		      rec.nrt_fc);
+
+	/* The longest wait: the timer's longest count in its long step. */
+	f.fwt_fc = DOC_FWT_MAX;
+	f.flags |= NFCS_RF_NO_RX;
+	zassert_ok(xfer(&f));
+	f.flags &= ~NFCS_RF_NO_RX;
+	f.fwt_fc = DOC_FWT_MAX + 1U;
+	zassert_equal(xfer(&f), -EINVAL);
+}
+
+ZTEST(rf_st25r3916, test_no_rx_sends_and_takes_no_answer)
+{
+	static const uint8_t uid[4] = {0x04, 0x11, 0x22, 0x33};
+	static const uint8_t sens[1] = {SENS_REQ};
+	struct nfcs_rf_frame f = {
+		.flags = NFCS_RF_SHORT_FRAME | NFCS_RF_NO_RX, .tx = sens, .tx_bits = 7U};
+
+	uint32_t sent;
+
+	card_add(0, uid);
+	poll_a(rf);
+	sent = st25r3916_emul_rf_frame_count(target_emul);
+	/* The card answers; nothing is taken, and the call does not wait for it. */
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 0U);
+	zassert_equal(f.rx_status, 0U);
+	zassert_equal(st25r3916_emul_rf_frame_count(target_emul), sent + 1U);
+}
+
+static void scripted(const uint8_t *data, size_t len, uint8_t last_bits)
+{
+	const struct st25r3916_emul_answer a = {
+		/* After the mask, before the shortest wait the provider loads. Chosen. */
+		.delay_fc = 1000U,
+		.data = data,
+		.len = len,
+		.last_bits = last_bits,
+	};
+
+	zassert_ok(st25r3916_emul_answer_push(target_emul, &a));
+}
+
+/* RX_CRC without TX_CRC: the chip is not asked to check; the provider checks CRC_A itself. */
+ZTEST(rf_st25r3916, test_rx_crc_without_tx_crc)
+{
+	static const uint8_t tx[2] = {0x31, 0x42};
+	uint8_t ans[4] = {0xA1, 0xB2};
+	static const uint8_t ack[1] = {0x0A};
+	struct nfcs_rf_frame f;
+
+	sys_put_le16(crc16_ccitt(CRC_A_PRESET, ans, 2), &ans[2]);
+	poll_a(rf);
+
+	f = frame_of(NFCS_RF_RX_CRC, tx, 16U);
+	scripted(ans, sizeof(ans), 0);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 16U);
+	zassert_mem_equal(rx, ans, 2);
+	zassert_false(last_rec().tx_crc);
+	zassert_false(last_rec().crc_check);
+
+	ans[3] ^= 0x01U;
+	f = frame_of(NFCS_RF_RX_CRC, tx, 16U);
+	scripted(ans, sizeof(ans), 0);
+	zassert_equal(xfer(&f), -EBADMSG);
+	zassert_equal(f.rx_status, NFCS_RF_RX_CRC_ERR);
+
+	f = frame_of(NFCS_RF_RX_CRC, tx, 16U);
+	scripted(ack, sizeof(ack), 4);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 4U);
+
+	/* A whole-byte answer shorter than its CRC_A cannot be right. */
+	f = frame_of(NFCS_RF_RX_CRC, tx, 16U);
+	scripted(ans, 1, 0);
+	zassert_equal(xfer(&f), -EBADMSG);
+	zassert_equal(f.rx_status, NFCS_RF_RX_CRC_ERR);
+}
+
+ZTEST(rf_st25r3916, test_answer_longer_than_max_frame_is_emsgsize)
+{
+	static uint8_t big[ST25R3916_FIFO_SIZE];
+	static const uint8_t tx[2] = {0x31, 0x42};
+	struct nfcs_rf_frame f;
+
+	poll_a(rf);
+	f = frame_of(NFCS_RF_TX_CRC, tx, 16U);
+	scripted(big, DOC_MAX_FRAME + 1U, 0);
+	zassert_equal(xfer(&f), -EMSGSIZE);
+
+	f = frame_of(NFCS_RF_TX_CRC, tx, 16U);
+	scripted(big, DOC_MAX_FRAME, 0);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 8U * DOC_MAX_FRAME);
+}
+
+/* The one-user rule: a stack's backend and a direct claim never hold the chip at once. */
+ZTEST(rf_st25r3916, test_backend_and_claim_exclude_each_other)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A)};
+
+	uint32_t spi;
+
+	poll_a(rf);
+	zassert_equal(test_be.api->discovery_start(&test_be, &cfg), -EBUSY);
+	/* A stop of the stack's backend leaves the claimed radio's chip alone. */
+	spi = st25r3916_emul_frame_count(target_emul);
+	zassert_ok(test_be.api->stop(&test_be));
+	zassert_true(st25r3916_emul_field_is_on(target_emul));
+	zassert_equal(st25r3916_emul_frame_count(target_emul), spi);
+	zassert_ok(nfcs_rf_release(rf));
+
+	zassert_ok(test_be.api->discovery_start(&test_be, &cfg));
+	zassert_equal(nfcs_rf_claim(rf), -EBUSY);
+	/* A radio abort meanwhile is not the backend's. */
+	nfcs_rf_abort(rf);
+	zassert_ok(test_be.api->stop(&test_be));
+	zassert_ok(nfcs_rf_claim(rf));
+	/* The other chip is not affected. */
+	zassert_ok(nfcs_rf_claim(rf2));
+}
+
+ZTEST(rf_st25r3916, test_power_follows_claim_and_release)
+{
+	enum pm_device_state state;
+
+	poll_a(rf);
+	zassert_ok(nfcs_rf_release(rf));
+	zassert_false(st25r3916_emul_field_is_on(target_emul));
+	if (!IS_ENABLED(CONFIG_PM_DEVICE)) {
+		return;
+	}
+	zassert_ok(pm_device_state_get(chip, &state));
+	if (IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
+		zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
+		zassert_ok(nfcs_rf_claim(rf));
+		zassert_ok(pm_device_state_get(chip, &state));
+		zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
+		/* The chip reset steps end with the chip awake. */
+		zassert_ok(nfcs_rf_chip_reset(rf));
+		zassert_ok(pm_device_state_get(chip, &state));
+		zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
+	} else {
+		zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
+	}
+}
+
+ZTEST(rf_st25r3916, test_chip_reset_then_frames_work)
+{
+	static const uint8_t uid[4] = {0x04, 0x01, 0x02, 0x03};
+	static const uint8_t sens[1] = {SENS_REQ};
+	uint32_t violations = st25r3916_emul_violations(target_emul);
+	struct nfcs_rf_frame f;
+
+	card_add(0, uid);
+	poll_a(rf);
+	zassert_ok(nfcs_rf_chip_reset(rf));
+	zassert_false(st25r3916_emul_field_is_on(target_emul));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_ok(nfcs_rf_field(rf, true));
+	f = frame_of(NFCS_RF_SHORT_FRAME, sens, 7U);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 16U);
+	zassert_equal(st25r3916_emul_violations(target_emul), violations, "%s",
+		      st25r3916_emul_violation_reason(target_emul));
+}
+
+static const struct nfcs_rf *timer_rf;
+
+static void provider_abort_fn(struct k_timer *t)
+{
+	ARG_UNUSED(t);
+	nfcs_rf_abort(timer_rf);
+}
+
+K_TIMER_DEFINE(provider_abort_timer, provider_abort_fn, NULL);
+
+/* A working chip, no card, a long wait: an abort from an interrupt ends it within 30 ms. */
+ZTEST(rf_st25r3916, test_abort_ends_a_long_wait_on_a_working_chip)
+{
+	static const uint8_t tx[2] = {0x30, 0x00};
+	struct nfcs_rf_frame f;
+	int64_t start;
+	int64_t took;
+
+	poll_a(rf);
+	f = frame_of(NFCS_RF_TX_CRC | NFCS_RF_RX_CRC, tx, 16U);
+	/* 1 s. */
+	f.fwt_fc = ST25R3916_FC_HZ;
+	timer_rf = rf;
+	start = k_uptime_get();
+	k_timer_start(&provider_abort_timer, K_MSEC(20), K_NO_WAIT);
+	zassert_equal(xfer(&f), -ECANCELED);
+	took = k_uptime_get() - start;
+	zassert_true(took >= 19 && took <= 20 + 30, "returned after %lld ms", took);
+	zassert_false(st25r3916_emul_rf_busy(target_emul));
+	zassert_true(st25r3916_emul_field_is_on(target_emul));
+	zassert_ok(nfcs_rf_reset(rf));
+}

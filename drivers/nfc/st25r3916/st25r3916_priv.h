@@ -17,6 +17,7 @@
 #include <zephyr/drivers/spi.h>
 #include <zephyr/kernel.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/sys/atomic.h>
 
 /*
  * How long to wait for the oscillator after setting en. The datasheets give
@@ -67,7 +68,38 @@ struct st25r3916_data {
 	struct k_sem irq_sem;
 	/** Interrupts read from the chip and not yet consumed by a wait. */
 	uint32_t irq_collected;
+	/** The token of the user holding the chip (st25r3916_take()), NULL for none. */
+	atomic_ptr_t holder;
+	/**
+	 * Bit 0: the holder called st25r3916_abort() (ST25R3916_ABORT_MARK).
+	 * The bits above count takes and gives, so that a mark belongs to one
+	 * holding only.
+	 */
+	atomic_t abort_state;
 };
+
+/** Bit 0 of st25r3916_data.abort_state: the holder's abort mark. */
+#define ST25R3916_ABORT_MARK 1UL
+
+/** One take or give in st25r3916_data.abort_state, above the mark. */
+#define ST25R3916_HOLDING_STEP 2UL
+
+/**
+ * The count of takes and gives in st25r3916_data.abort_state: bits 1 to 30,
+ * so the word stays a positive value; the count wraps after 2^30 holdings.
+ */
+#define ST25R3916_HOLDING_COUNT 0x7FFFFFFEUL
+
+/**
+ * @brief Whether the holder of the chip has an abort pending.
+ *
+ * Any context; reads one word.
+ *
+ * @param dev Chip device.
+ *
+ * @return true if st25r3916_abort() set the mark and nothing cleared it.
+ */
+bool st25r3916_abort_marked(const struct device *dev);
 
 /**
  * @brief Check that the chip on the bus is the one devicetree describes.

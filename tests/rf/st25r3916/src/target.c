@@ -1,0 +1,365 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 3.1 (bit duration), 6.3.3 and 6.3.4
+ *          (Standard Frame and Bit Oriented SDD Frame, odd parity), 6.4 (CRC_A), Tables 22, 23
+ *          and 109 (FDT_A,LISTEN,MIN)
+ */
+
+/*
+ * The radio the conformance suite runs against: the ST25R3916 provider on the
+ * emulated chip of node "nfc", and its far end.
+ *
+ * The far end is one or two scripted NFC-A cards in the chip's field
+ * (listeners of st25r3916_emul.h). A case queues what the next frame is
+ * answered with; the card plays it as bit periods on air, with the parity
+ * bits Digital 2.3 section 6.3 gives and, when the poll frame carried CRC_A
+ * and the answer is whole bytes, CRC_A after the data (section 6.4). A
+ * collision is two cards whose answers differ from the bit the case names.
+ * No answer queued, or RF_CONF_ANS_NONE: no card answers.
+ *
+ * An answer that comes only after some milliseconds, or never (HOLD), uses
+ * the emulator's No-response timer that never runs out
+ * (ST25R3916_EMUL_RF_NRT_HANGS): the chip then waits for the answer however
+ * late it starts, as a reader does whose card has begun a long answer, and
+ * the frame ends with that answer, at the driver's own bound, or by an abort.
+ *
+ * The hooks the chip cannot give stay NULL, and the cases that need them are
+ * skipped: listen steps and identities (no listen), lpcd_change (no LPCD),
+ * external_field (the chip layer does no RF collision avoidance),
+ * advance_us, hold and unhold. fail_next makes the next SPI transfer fail
+ * with the error, which covers -EIO; calls counts SPI transfers, every one a
+ * provider operation's.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/drivers/emul.h>
+#include <zephyr/init.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
+#include <zephyr/sys/util.h>
+
+#include "rf_conf.h"
+#include "st25r3916_emul.h"
+#include "st25r3916_reg.h"
+#include "target.h"
+
+#define CHIP_NODE DT_NODELABEL(nfc)
+
+const struct emul *const target_emul = EMUL_DT_GET(CHIP_NODE);
+
+/* Preset of CRC_A, low byte first on air. Digital 2.3 section 6.4 (Req 6.4.1.3). */
+#define CRC_A_PRESET 0x6363U
+
+/* Carrier periods per millisecond (st25r3916_reg.h: DS12484 4.2.6, DS13541 4.2.5). */
+#define FC_PER_MS (ST25R3916_FC_HZ / 1000U)
+
+/* SENS_REQ and ALL_REQ, the 7-bit values REQA and WUPA put on air. Digital 2.3 Tables 7 and 8. */
+#define SENS_REQ 0x26U
+#define ALL_REQ  0x52U
+
+/* Answers the far end holds before frames take them. */
+#define QUEUE_LEN 4
+
+/* Longest answer a case gives, in bytes. */
+#define ANSWER_MAX 64
+
+/*
+ * When a late answer starts: 200000/fc, about 15 ms, far beyond every wait the
+ * suite gives with one (rf_conf_fwt(), 4096/fc). Chosen.
+ */
+#define LATE_FC 200000U
+
+struct queued {
+	enum rf_conf_ans kind;
+	uint8_t data[ANSWER_MAX];
+	size_t bits;
+	uint16_t coll_bit;
+	uint32_t delay_ms;
+};
+
+static struct {
+	struct queued q[QUEUE_LEN];
+	size_t head;
+	size_t count;
+	/* The answer of the frame on air, taken by card 0, read by card 1. */
+	struct queued cur;
+	bool cur_valid;
+	uint32_t rf_base;
+	uint32_t spi_base;
+	uint32_t violations_base;
+	uint8_t sent_tx[ST25R3916_FIFO_SIZE];
+} far;
+
+static uint16_t crc_a(const uint8_t *data, size_t len)
+{
+	return crc16_ccitt(CRC_A_PRESET, data, len);
+}
+
+static uint8_t bit_at(const uint8_t *data, size_t i)
+{
+	return (data[i / 8U] >> (i % 8U)) & 1U;
+}
+
+static void slot_put(struct st25r3916_emul_listen_frame *a, uint8_t v)
+{
+	if (v != 0U) {
+		a->sym[a->slots / 8U] |= (uint8_t)BIT(a->slots % 8U);
+	}
+	a->slots++;
+}
+
+/* The poll frame carried CRC_A: whole bytes whose last two are the CRC_A of the rest. */
+static bool poll_had_crc(const struct st25r3916_emul_poll_frame *f)
+{
+	size_t len = f->bits / 8U;
+
+	if ((f->bits % 8U) != 0U || len < 3U) {
+		return false;
+	}
+	return crc_a(f->data, len - 2U) == sys_get_le16(&f->data[len - 2U]);
+}
+
+/*
+ * Lay out @p bits of @p data as bit periods: data bits least significant
+ * first, the odd parity bit after each byte of the frame (Digital 2.3
+ * section 6.3.3). After an SDD frame that ended @p split bits into a byte,
+ * the first 8 - split bits complete that byte (section 6.3.4); the parity
+ * bit after them is undefined there and sent as 0. A partial last byte has
+ * no parity bit. @p flip_parity inverts the first parity bit; @p drop_last
+ * leaves the last parity bit out.
+ */
+static void encode(struct st25r3916_emul_listen_frame *a, const uint8_t *data, size_t bits,
+		   uint8_t split, bool flip_parity, bool drop_last)
+{
+	size_t chunk = (split != 0U) ? (8U - split) : 8U;
+	size_t i = 0U;
+	bool first = true;
+
+	while (i < bits) {
+		size_t n = MIN(chunk, bits - i);
+		uint8_t ones = 0U;
+		bool last = (i + n) >= bits;
+
+		for (size_t k = 0; k < n; k++) {
+			uint8_t v = bit_at(data, i + k);
+
+			ones += v;
+			slot_put(a, v);
+		}
+		i += n;
+		if (n == chunk && !(last && drop_last)) {
+			uint8_t par = (split != 0U && first) ? 0U : (uint8_t)((ones & 1U) == 0U);
+
+			if (first && flip_parity) {
+				par ^= 1U;
+			}
+			slot_put(a, par);
+		}
+		first = false;
+		chunk = 8U;
+	}
+}
+
+/* FDT_A,LISTEN,MIN after a last bit 1: 9 x 128/fc + 84/fc (Digital 2.3 Tables 22, 23, 109). */
+#define FDT_LISTEN_FC (9U * 128U + 84U)
+
+static bool card_frame(void *ctx, const struct st25r3916_emul_poll_frame *frame,
+		       struct st25r3916_emul_listen_frame *answer)
+{
+	uintptr_t card = (uintptr_t)ctx;
+	struct queued *c = &far.cur;
+	uint8_t buf[ANSWER_MAX + 2];
+	size_t bits;
+	uint8_t split = 0U;
+
+	if (card == 0U) {
+		far.cur_valid = far.count > 0U;
+		if (far.cur_valid) {
+			far.cur = far.q[far.head];
+			far.head = (far.head + 1U) % QUEUE_LEN;
+			far.count--;
+		}
+	}
+	if (!far.cur_valid || c->kind == RF_CONF_ANS_NONE || c->kind == RF_CONF_ANS_HOLD) {
+		return false;
+	}
+	if (card != 0U && c->kind != RF_CONF_ANS_COLLISION) {
+		return false;
+	}
+
+	bits = c->bits;
+	memcpy(buf, c->data, DIV_ROUND_UP(bits, 8U));
+	if ((bits % 8U) == 0U && bits >= 8U &&
+	    (poll_had_crc(frame) || c->kind == RF_CONF_ANS_CRC_BAD)) {
+		uint16_t crc = crc_a(buf, bits / 8U);
+
+		if (c->kind == RF_CONF_ANS_CRC_BAD) {
+			crc ^= 0xFFFFU;
+		}
+		sys_put_le16(crc, &buf[bits / 8U]);
+		bits += 16U;
+	}
+	if (frame->bits >= 16U && (frame->bits % 8U) != 0U) {
+		split = frame->bits % 8U;
+	}
+	if (card != 0U) {
+		/* The second card differs from coll_bit on. */
+		buf[c->coll_bit / 8U] ^= (uint8_t)BIT(c->coll_bit % 8U);
+	}
+
+	answer->delay_fc = FDT_LISTEN_FC;
+	if (c->kind == RF_CONF_ANS_LATE) {
+		answer->delay_fc = LATE_FC;
+	} else if (c->delay_ms > 0U) {
+		answer->delay_fc += c->delay_ms * FC_PER_MS;
+	}
+	encode(answer, buf, bits, split, c->kind == RF_CONF_ANS_PARITY_BAD,
+	       c->kind == RF_CONF_ANS_FRAMING_BAD);
+	return answer->slots > 0U;
+}
+
+static void card_field(void *ctx, bool on)
+{
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(on);
+}
+
+static void peer_reset(void)
+{
+	st25r3916_emul_listeners_clear(target_emul);
+	st25r3916_emul_answer_clear(target_emul);
+	st25r3916_emul_rf_faults(target_emul, 0U);
+	st25r3916_emul_fail(target_emul, 0U, 0U, 0);
+	memset(&far, 0, sizeof(far));
+	for (uintptr_t i = 0U; i < 2U; i++) {
+		const struct st25r3916_emul_listener l = {
+			.field = card_field, .frame = card_frame, .ctx = (void *)i};
+
+		(void)st25r3916_emul_listener_add(target_emul, &l);
+	}
+	far.rf_base = st25r3916_emul_rf_frame_count(target_emul);
+	far.spi_base = st25r3916_emul_frame_count(target_emul);
+	far.violations_base = st25r3916_emul_violations(target_emul);
+}
+
+static void queue_put(void *arg)
+{
+	const struct queued *q = arg;
+
+	if (far.count < QUEUE_LEN) {
+		far.q[(far.head + far.count) % QUEUE_LEN] = *q;
+		far.count++;
+	}
+}
+
+static void peer_answer(const struct rf_conf_answer *in)
+{
+	struct queued q = {
+		.kind = in->kind,
+		.bits = MIN(in->bits, 8U * ANSWER_MAX),
+		.coll_bit = in->coll_bit,
+		.delay_ms = in->delay_ms,
+	};
+	bool waits = in->kind == RF_CONF_ANS_HOLD || in->delay_ms > 0U;
+
+	if (in->data != NULL) {
+		memcpy(q.data, in->data, DIV_ROUND_UP(q.bits, 8U));
+	}
+	st25r3916_emul_rf_faults(target_emul, waits ? ST25R3916_EMUL_RF_NRT_HANGS : 0U);
+	st25r3916_emul_listeners_run(target_emul, queue_put, &q);
+}
+
+static size_t peer_sent_count(void)
+{
+	return st25r3916_emul_rf_frame_count(target_emul) - far.rf_base;
+}
+
+static bool peer_sent(size_t i, struct rf_conf_sent *out)
+{
+	struct st25r3916_emul_rf_frame rec;
+	size_t n = peer_sent_count();
+
+	if (i >= n || st25r3916_emul_rf_frame_get(target_emul, n - 1U - i, &rec) != 0) {
+		return false;
+	}
+	*out = (struct rf_conf_sent){.tx = far.sent_tx};
+	if (rec.cmd == ST25R3916_CMD_TRANSMIT_REQA || rec.cmd == ST25R3916_CMD_TRANSMIT_WUPA) {
+		far.sent_tx[0] = (rec.cmd == ST25R3916_CMD_TRANSMIT_REQA) ? SENS_REQ : ALL_REQ;
+		out->tx_bits = 7U;
+		out->flags = NFCS_RF_SHORT_FRAME;
+		return true;
+	}
+	memcpy(far.sent_tx, rec.bytes, rec.len);
+	out->tx_bits = (rec.len - ((rec.last_bits != 0U) ? 1U : 0U)) * 8U + rec.last_bits;
+	out->flags = (rec.tx_crc ? NFCS_RF_TX_CRC : 0U) | (rec.crc_check ? NFCS_RF_RX_CRC : 0U) |
+		     (rec.antcl ? NFCS_RF_SDD_FRAME : 0U);
+	return true;
+}
+
+static void peer_fail_next(enum rf_conf_op op, int err)
+{
+	ARG_UNUSED(op);
+	st25r3916_emul_fail(target_emul, 0U, 1U, err);
+}
+
+static unsigned int peer_calls(void)
+{
+	return st25r3916_emul_frame_count(target_emul) - far.spi_base;
+}
+
+static unsigned int peer_violations(void)
+{
+	return st25r3916_emul_violations(target_emul) - far.violations_base;
+}
+
+static bool peer_field_on(void)
+{
+	return st25r3916_emul_field_is_on(target_emul);
+}
+
+static const struct rf_conf_peer peer = {
+	.reset = peer_reset,
+	.answer = peer_answer,
+	.sent_count = peer_sent_count,
+	.sent = peer_sent,
+	.fail_next = peer_fail_next,
+	.calls = peer_calls,
+	.violations = peer_violations,
+	.field_on = peer_field_on,
+};
+
+const struct rf_conf_target rf_conf_target = {
+	.name = "st25r3916",
+	.rf = NFCS_RF_DT_GET(CHIP_NODE),
+	.session = NULL,
+	.peer = &peer,
+	/*
+	 * No RF_CONF_CLAIM_ENODEV: only a chip device that is not ready gives
+	 * -ENODEV (device_is_ready()), an initialised device cannot become
+	 * unready, and fail_next can only fail SPI transfers (-EIO). The -ENODEV
+	 * path is covered by test_unready_chip_is_enodev_and_second_chip_works
+	 * on the node whose init never runs.
+	 */
+	.flags = 0U,
+};
+
+void target_far_end_reset(void)
+{
+	peer_reset();
+}
+
+static int target_init(void)
+{
+	/* Where the chip's EoF ends against a card's FDT (st25r3916_emul_set_eof()). */
+	(void)st25r3916_emul_set_eof(target_emul, CONFIG_TEST_EOF_READING,
+				     ST25R3916_EMUL_PAUSE_FC_DEFAULT);
+	peer_reset();
+	return 0;
+}
+
+SYS_INIT(target_init, APPLICATION, 0);

@@ -1,0 +1,34 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The conformance suite of <nfc_stack/rf.h> and the provider's own cases,
+# against the ST25R3916 provider on the emulated chip, with the digital
+# backend built beside it.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+  timeout: 600
+tests:
+  # No device PM: the chip stays in Ready mode between claims.
+  nfc_stack.rf.st25r3916: {}
+  # Device PM without runtime PM: the device ACTIVE from init.
+  nfc_stack.rf.st25r3916.pm_device:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+  # Runtime PM: Power-down until a claim, and again after the release.
+  nfc_stack.rf.st25r3916.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # The emulated chip's EoF ending one bit duration later (reading 2 of
+  # st25r3916_emul_set_eof()): every answer starts 128/fc earlier against the
+  # chip's timers and its mask.
+  nfc_stack.rf.st25r3916.eof_reading_2:
+    extra_configs:
+      - CONFIG_TEST_EOF_READING=2

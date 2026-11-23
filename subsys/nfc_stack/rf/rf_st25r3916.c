@@ -1,0 +1,588 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.3.1 (FIFO), 4.4.2, Tables 48 to 51;
+ *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.3.2 (Short Frame), 6.3.4 (Bit
+ *          Oriented SDD Frame), 6.4 (CRC_A), Tables 7 and 8 (ALL_REQ, SENS_REQ), Tables 22 and 23
+ *          (FDT_A,LISTEN,MIN)
+ */
+
+/*
+ * The radio provider (rf_provider.h) for the ST25R3916 and ST25R3916B: one
+ * radio per enabled chip node, NFC-A poll at 106 kbit/s both ways, over the
+ * chip layer's own calls (<nfc_stack/drivers/st25r3916.h>). This is the only
+ * file of the radio layer that knows the chip.
+ *
+ * What it advertises: the RF tier for poll NFC-A and nothing else, collision
+ * positions after an SDD frame, direct claim. No caller parity, no listen,
+ * no LPCD, no session handle.
+ *
+ * Mapping of struct nfcs_rf_frame onto struct st25r3916_nfca_frame:
+ * - NFCS_RF_SHORT_FRAME: only the 7-bit SENS_REQ (26h) and ALL_REQ (52h) of
+ *   Digital 2.3 Tables 8 and 7, which the chip makes itself (REQA, WUPA);
+ *   any other short frame is -ENOTSUP before anything reaches the chip.
+ * - NFCS_RF_SDD_FRAME: the chip's anticollision frame, the last byte partial
+ *   where tx_bits is not a multiple of 8. The chip puts the answer's bits of
+ *   the split byte at its upper bit positions; they are moved down so that
+ *   the first bit received is bit 0 of rx[0]. A collision is -EBADMSG with
+ *   NFCS_RF_RX_COLLISION, and its position, counted by the chip from the
+ *   first bit sent, becomes an index into rx by taking tx_bits off.
+ * - Standard frames: NFCS_RF_TX_CRC is Transmit with CRC. NFCS_RF_RX_CRC with
+ *   it has the chip check and remove CRC_A, an answer of fewer than 8 bits
+ *   coming back whole (ST25R3916_NFCA_RX_SHORT). NFCS_RF_RX_CRC alone has
+ *   CRC_A checked and removed here: the chip layer takes a CRC check only
+ *   with Transmit with CRC, so the answer is received whole and its last two
+ *   bytes compared with the CRC_A of the rest (Digital 2.3 section 6.4).
+ *   Then rx_cap must hold the two CRC_A bytes as well: a departure from
+ *   rf.h, which says an EoD the radio removes needs no room.
+ * - fwt_fc is the chip layer's no_response_fc, which adds the chip's own
+ *   detection delay and rounds to the timer's step. A wait below
+ *   RF_ST_FWT_FLOOR_FC is raised to it: the receiver is blind for the mask
+ *   receive time, and no listener may answer earlier (FDT_A,LISTEN,MIN), so
+ *   a shorter wait could only ever end in -ETIMEDOUT.
+ * - NFCS_RF_NO_RX: the chip layer always listens, so the frame is sent with
+ *   the shortest wait the chip takes and whatever comes back, or does not,
+ *   is dropped; only -EIO and -ECANCELED are passed on.
+ * - -EBADMSG: the chip layer's damage causes become NFCS_RF_RX_ bits; a
+ *   first collision in a parity bit is a parity error, as the chip layer
+ *   takes it (rf.h would report it as a collision at 8 x (i + 1)).
+ *
+ * Known departures from rf.h, besides the two above: the field goes on with
+ * no initial RF collision avoidance (Activity 2.3 section 3.3), as the chip
+ * layer does none; nfcs_rf_field(true) never returns -EAGAIN.
+ *
+ * Power: claim takes a runtime PM reference, release gives it back; without
+ * runtime PM the chip stays in Ready mode with the field off between claims,
+ * as the digital backend leaves it. chip_reset's one step is a suspend and
+ * resume of the device (Power-down and back to Ready mode, regulators
+ * adjusted again), without device PM only the field switched off.
+ *
+ * Bounds (rf_provider.h asks for them): claim and chip_reset take at most one
+ * resume of the chip layer (its oscillator, Adjust regulators and RC
+ * calibration timeouts, 120 ms together) and two SPI transfers; release,
+ * set_mode and reset a few SPI transfers.
+ *
+ * One user at a time: claim takes the chip in the chip layer
+ * (st25r3916_take()), so it fails with -EBUSY while the digital backend has
+ * started on the same chip, and the backend's start fails while the radio is
+ * claimed. The abort mark of the chip layer is the provider's wake object.
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
+#include <zephyr/sys/util.h>
+
+#include <nfc_stack/drivers/st25r3916.h>
+#include <nfc_stack/rf.h>
+
+#include "rf_provider.h"
+
+LOG_MODULE_REGISTER(nfc_stack_rf_st25r3916, CONFIG_NFC_STACK_RF_ST25R3916_LOG_LEVEL);
+
+/* SENS_REQ and ALL_REQ, 7-bit short frames. Digital 2.3 Tables 8 and 7. */
+#define RF_ST_SENS_REQ   0x26U
+#define RF_ST_ALL_REQ    0x52U
+#define RF_ST_SHORT_BITS 7U
+#define RF_ST_SHORT_MASK 0x7FU
+
+/* CRC_A: two bytes, preset 6363h, low byte first. Digital 2.3 section 6.4 (Req 6.4.1.3). */
+#define RF_ST_CRC_LEN    2U
+#define RF_ST_CRC_PRESET 0x6363U
+
+/*
+ * Largest frame either way: the 512-byte FIFO (DS12484 and DS13541 section
+ * 4.3.1), which holds an answer's CRC_A as well, less those two bytes, so the
+ * value holds with and without the CRC options.
+ */
+#define RF_ST_MAX_FRAME (ST25R3916_FIFO_SIZE - RF_ST_CRC_LEN)
+
+/*
+ * TUNED ON THE BENCH, not from a document: the mask receive time, 768/fc,
+ * 12 steps of ST25R3916_NFCA_MASK_RX_STEP_FC (DS12484 and DS13541 Table 48).
+ * The value the digital backend gives every NFC-A frame; with it answers
+ * were received clean on the bench, 2026-11-17, nrf54lm20dk with an
+ * ST25R3916B, and damaged with a mask ending at 1024/fc. rf.h has no mask,
+ * so one value serves every frame.
+ */
+#define RF_ST_MASK_RX_FC (12U * ST25R3916_NFCA_MASK_RX_STEP_FC)
+
+/*
+ * The shortest wait loaded: FDT_A,LISTEN,MIN after a last bit 1, 9 x 128/fc
+ * + 84/fc (Digital 2.3 Tables 22 and 23, n = 9), the earliest a listener
+ * answers after any frame. Above the mask, so an answer that starts then is
+ * seen.
+ */
+#define RF_ST_FWT_FLOOR_FC (9U * 128U + 84U)
+BUILD_ASSERT(RF_ST_FWT_FLOOR_FC > RF_ST_MASK_RX_FC);
+
+/*
+ * NFCS_RF_NO_RX: the shortest no-response time the chip layer takes (it
+ * refuses 0), so that the call returns soon after the frame.
+ */
+#define RF_ST_NO_RX_WAIT_FC 1U
+
+/*
+ * CHOSEN, not from a document: NFCS_RF_LIMIT_TRANSPORT_MS. The chip layer
+ * gives each wait 10 ms beyond the air time for SPI traffic and scheduling,
+ * plus up to three system ticks (st25r3916_nfca_transceive()); 20 ms covers
+ * that at a 1 kHz tick or faster.
+ */
+#define RF_ST_TRANSPORT_MS 20U
+
+/* Constant configuration of one radio. */
+struct rf_st_config {
+	const struct device *chip;
+};
+
+/* Mutable state of one radio. */
+struct rf_st_data {
+	/* A runtime PM reference is held. */
+	bool pm_held;
+	/* Poll NFC-A is set up: set_mode succeeded since the last claim, reset or failure. */
+	bool mode_set;
+};
+
+static const struct device *chip_of(const struct nfcs_rf *rf)
+{
+	return ((const struct rf_st_config *)rf->config)->chip;
+}
+
+static struct rf_st_data *data_of(const struct nfcs_rf *rf)
+{
+	return rf->data;
+}
+
+static int pm_get(const struct nfcs_rf *rf)
+{
+	struct rf_st_data *data = data_of(rf);
+	int ret;
+
+	if (data->pm_held) {
+		return 0;
+	}
+	ret = pm_device_runtime_get(chip_of(rf));
+	if (ret < 0) {
+		LOG_DBG("runtime PM get: %d", ret);
+		return -EIO;
+	}
+	data->pm_held = true;
+	return 0;
+}
+
+static int pm_put(const struct nfcs_rf *rf)
+{
+	struct rf_st_data *data = data_of(rf);
+	int ret;
+
+	if (!data->pm_held) {
+		return 0;
+	}
+	ret = pm_device_runtime_put(chip_of(rf));
+	/* A failed suspend keeps the reference counted (Zephyr's runtime_suspend()). */
+	if (ret == 0 || ret == -EALREADY) {
+		data->pm_held = false;
+		return 0;
+	}
+	LOG_DBG("runtime PM put: %d", ret);
+	return -EIO;
+}
+
+static int rf_st_claim(const struct nfcs_rf *rf)
+{
+	const struct device *chip = chip_of(rf);
+	int ret;
+
+	if (!device_is_ready(chip)) {
+		LOG_DBG("claim: %s not ready", chip->name);
+		return -ENODEV;
+	}
+	if (st25r3916_take(chip, rf->data) != 0) {
+		LOG_DBG("claim: %s is in use by a stack", chip->name);
+		return -EBUSY;
+	}
+	st25r3916_abort_clear(chip, rf->data);
+	data_of(rf)->mode_set = false;
+
+	ret = pm_get(rf);
+	if (ret == 0) {
+		ret = st25r3916_field_off(chip);
+		if (ret != 0) {
+			LOG_DBG("claim: field off %d", ret);
+			(void)pm_put(rf);
+			ret = -EIO;
+		}
+	}
+	if (ret != 0) {
+		st25r3916_give(chip, rf->data);
+		return ret;
+	}
+	LOG_DBG("claim: %s", chip->name);
+	return 0;
+}
+
+static int rf_st_release(const struct nfcs_rf *rf)
+{
+	const struct device *chip = chip_of(rf);
+	int ret = 0;
+
+	data_of(rf)->mode_set = false;
+	if (st25r3916_field_off(chip) != 0) {
+		LOG_DBG("release: field off failed");
+		ret = -EIO;
+	}
+	if (pm_put(rf) != 0) {
+		ret = -EIO;
+	}
+	st25r3916_give(chip, rf->data);
+	LOG_DBG("release: %s (%d)", chip->name, ret);
+	return ret;
+}
+
+static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum nfcs_tech tech,
+			  enum nfcs_bitrate tx_rate, enum nfcs_bitrate rx_rate)
+{
+	const struct device *chip = chip_of(rf);
+	int ret;
+
+	/* The table admits poll NFC-A at 106 kbit/s both ways only. */
+	ARG_UNUSED(role);
+	ARG_UNUSED(tech);
+	ARG_UNUSED(tx_rate);
+	ARG_UNUSED(rx_rate);
+
+	/*
+	 * The one mode there is. Set again, it leaves the field as it is (the
+	 * chip layer's set-up does not touch the field); with no mode set
+	 * before, the field goes off first (rf_provider.h).
+	 */
+	if (!data_of(rf)->mode_set) {
+		ret = st25r3916_field_off(chip);
+		if (ret != 0) {
+			LOG_DBG("set_mode: field off %d", ret);
+			return -EIO;
+		}
+	}
+	data_of(rf)->mode_set = false;
+	ret = st25r3916_nfca_setup(chip);
+	if (ret != 0) {
+		LOG_DBG("set_mode: setup %d", ret);
+		return -EIO;
+	}
+	data_of(rf)->mode_set = true;
+	st25r3916_abort_clear(chip, rf->data);
+	LOG_DBG("set_mode: poll NFC-A 106 kbit/s");
+	return 0;
+}
+
+static int rf_st_reset(const struct nfcs_rf *rf)
+{
+	const struct device *chip = chip_of(rf);
+	int ret = st25r3916_field_off(chip);
+
+	st25r3916_abort_clear(chip, rf->data);
+	data_of(rf)->mode_set = false;
+	if (ret != 0) {
+		LOG_DBG("reset: field off %d", ret);
+		return -EIO;
+	}
+	return 0;
+}
+
+/* The one reset step: the device suspended and resumed, the chip through Power-down. */
+static int rf_st_chip_reset(const struct nfcs_rf *rf)
+{
+	const struct device *chip = chip_of(rf);
+	int ret;
+
+	data_of(rf)->mode_set = false;
+	ret = st25r3916_field_off(chip);
+	if (ret != 0) {
+		LOG_DBG("chip_reset: field off %d", ret);
+		return -EIO;
+	}
+	if (!IS_ENABLED(CONFIG_PM_DEVICE)) {
+		return 0;
+	}
+	if (pm_device_runtime_is_enabled(chip)) {
+		ret = pm_put(rf);
+		if (ret == 0) {
+			ret = pm_get(rf);
+		}
+	} else {
+		ret = pm_device_action_run(chip, PM_DEVICE_ACTION_SUSPEND);
+		if (ret == 0) {
+			ret = pm_device_action_run(chip, PM_DEVICE_ACTION_RESUME);
+		}
+	}
+	if (ret != 0) {
+		LOG_DBG("chip_reset: suspend and resume %d", ret);
+		return -EIO;
+	}
+	LOG_DBG("chip_reset: %s through Power-down", chip->name);
+	return 0;
+}
+
+static int rf_st_field(const struct nfcs_rf *rf, bool on)
+{
+	const struct device *chip = chip_of(rf);
+	int ret = on ? st25r3916_field_on(chip) : st25r3916_field_off(chip);
+
+	if (ret != 0) {
+		LOG_DBG("field %s: %d", on ? "on" : "off", ret);
+		return -EIO;
+	}
+	LOG_DBG("field %s", on ? "on" : "off");
+	return 0;
+}
+
+/* Move @p len bytes down by @p shift bits, in place: bit shift of rx[0] becomes bit 0. */
+static void shift_down(uint8_t *buf, size_t len, uint8_t shift)
+{
+	for (size_t i = 0; i < len; i++) {
+		uint8_t next = (i + 1U < len) ? buf[i + 1U] : 0U;
+
+		buf[i] = (uint8_t)((buf[i] >> shift) | (next << (8U - shift)));
+	}
+}
+
+static uint32_t status_of(uint8_t damage)
+{
+	uint32_t st = 0U;
+
+	if ((damage & ST25R3916_NFCA_DAMAGE_CRC) != 0U) {
+		st |= NFCS_RF_RX_CRC_ERR;
+	}
+	if ((damage & ST25R3916_NFCA_DAMAGE_PARITY) != 0U) {
+		st |= NFCS_RF_RX_PARITY_ERR;
+	}
+	if ((damage & ST25R3916_NFCA_DAMAGE_FRAMING) != 0U) {
+		st |= NFCS_RF_RX_FRAMING_ERR;
+	}
+	if ((damage & ST25R3916_NFCA_DAMAGE_COLLISION) != 0U) {
+		st |= NFCS_RF_RX_COLLISION;
+	}
+	/* rf.h: a status bit with every -EBADMSG. */
+	return (st != 0U) ? st : NFCS_RF_RX_FRAMING_ERR;
+}
+
+/* Build the chip layer's frame. -ENOTSUP for a short frame the chip cannot send. */
+static int frame_map(const struct nfcs_rf_frame *in, struct st25r3916_nfca_frame *out,
+		     uint8_t *scratch)
+{
+	bool no_rx = (in->flags & NFCS_RF_NO_RX) != 0U;
+
+	*out = (struct st25r3916_nfca_frame){
+		.kind = ST25R3916_NFCA_TX_DATA,
+		.no_response_fc = no_rx ? RF_ST_NO_RX_WAIT_FC : MAX(in->fwt_fc, RF_ST_FWT_FLOOR_FC),
+		.mask_rx_fc = RF_ST_MASK_RX_FC,
+		.rx = no_rx ? scratch : in->rx,
+		.rx_cap = no_rx ? 1U : in->rx_cap,
+	};
+
+	if ((in->flags & NFCS_RF_SHORT_FRAME) != 0U) {
+		uint8_t v = in->tx[0] & RF_ST_SHORT_MASK;
+
+		if (in->tx_bits == RF_ST_SHORT_BITS && v == RF_ST_SENS_REQ) {
+			out->kind = ST25R3916_NFCA_TX_REQA;
+		} else if (in->tx_bits == RF_ST_SHORT_BITS && v == RF_ST_ALL_REQ) {
+			out->kind = ST25R3916_NFCA_TX_WUPA;
+		} else {
+			LOG_DBG("transceive: short frame %02xh of %u bits, only REQA and WUPA", v,
+				(unsigned int)in->tx_bits);
+			return -ENOTSUP;
+		}
+		return 0;
+	}
+
+	out->tx = in->tx;
+	out->tx_len = DIV_ROUND_UP(in->tx_bits, 8U);
+	if ((in->flags & NFCS_RF_SDD_FRAME) != 0U) {
+		out->flags = ST25R3916_NFCA_ANTICOLLISION;
+		out->tx_last_bits = (uint8_t)(in->tx_bits % 8U);
+		return 0;
+	}
+	if ((in->flags & NFCS_RF_TX_CRC) != 0U) {
+		out->flags = ST25R3916_NFCA_TX_CRC;
+		if (!no_rx && (in->flags & NFCS_RF_RX_CRC) != 0U) {
+			out->flags |= ST25R3916_NFCA_RX_CRC | ST25R3916_NFCA_RX_SHORT;
+		}
+	}
+	return 0;
+}
+
+/* Bits of an answer of @p len bytes whose last has @p last_bits valid bits (0: whole). */
+static size_t answer_bits(size_t len, uint8_t last_bits)
+{
+	return (len - 1U) * 8U + ((last_bits != 0U) ? last_bits : 8U);
+}
+
+/* NFCS_RF_RX_CRC without NFCS_RF_TX_CRC: check and remove CRC_A here. */
+static int crc_strip(struct nfcs_rf_frame *frame, size_t *len)
+{
+	uint16_t crc;
+
+	if (frame->rx_bits < 8U) {
+		/* No EoD below 8 bits (rf.h, rx_bits). */
+		return 0;
+	}
+	if ((frame->rx_bits % 8U) != 0U || *len <= RF_ST_CRC_LEN) {
+		LOG_DBG("transceive: %u bits cannot end in CRC_A", (unsigned int)frame->rx_bits);
+		frame->rx_bits = 0U;
+		frame->rx_status = NFCS_RF_RX_CRC_ERR;
+		return -EBADMSG;
+	}
+	crc = crc16_ccitt(RF_ST_CRC_PRESET, frame->rx, *len - RF_ST_CRC_LEN);
+	if (crc != sys_get_le16(&frame->rx[*len - RF_ST_CRC_LEN])) {
+		LOG_DBG("transceive: CRC_A %04xh, received %04xh", crc,
+			sys_get_le16(&frame->rx[*len - RF_ST_CRC_LEN]));
+		frame->rx_bits = 0U;
+		frame->rx_status = NFCS_RF_RX_CRC_ERR;
+		return -EBADMSG;
+	}
+	*len -= RF_ST_CRC_LEN;
+	frame->rx_bits -= 8U * RF_ST_CRC_LEN;
+	return 0;
+}
+
+static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *frame)
+{
+	const struct device *chip = chip_of(rf);
+	bool sdd = (frame->flags & NFCS_RF_SDD_FRAME) != 0U;
+	struct st25r3916_nfca_frame f;
+	uint8_t scratch[1];
+	size_t len;
+	int ret;
+
+	ret = frame_map(frame, &f, scratch);
+	if (ret != 0) {
+		return ret;
+	}
+	if (f.kind == ST25R3916_NFCA_TX_DATA) {
+		LOG_HEXDUMP_DBG(frame->tx, f.tx_len, "tx");
+	}
+
+	ret = st25r3916_nfca_transceive(chip, &f);
+
+	if ((frame->flags & NFCS_RF_NO_RX) != 0U) {
+		if (ret == -EIO || ret == -ECANCELED) {
+			LOG_DBG("transceive: no answer due, %d", ret);
+			return ret;
+		}
+		return 0;
+	}
+
+	switch (ret) {
+	case 0:
+		break;
+	case -ETIMEDOUT:
+		LOG_DBG("transceive: no answer");
+		return ret;
+	case -EBADMSG:
+		frame->rx_status = status_of(f.damage);
+		LOG_DBG("transceive: damaged answer, damage 0x%02x", f.damage);
+		return ret;
+	case -EMSGSIZE:
+	case -ECANCELED:
+	case -EIO:
+		LOG_DBG("transceive: %d", ret);
+		return ret;
+	default:
+		/* Every frame passed the chip layer's checks before; anything else is the chip's.
+		 */
+		LOG_ERR("transceive: chip layer %d", ret);
+		return -EIO;
+	}
+
+	len = f.rx_len;
+	frame->rx_bits = answer_bits(len, f.rx_last_bits);
+	if (sdd && f.tx_last_bits != 0U) {
+		/* The split byte's bits sit at its upper positions; the lower are not the answer's.
+		 */
+		frame->rx_bits -= f.tx_last_bits;
+		shift_down(frame->rx, len, f.tx_last_bits);
+		len = DIV_ROUND_UP(frame->rx_bits, 8U);
+	}
+	if ((frame->flags & (NFCS_RF_RX_CRC | NFCS_RF_TX_CRC)) == NFCS_RF_RX_CRC) {
+		ret = crc_strip(frame, &len);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+	if (len > RF_ST_MAX_FRAME) {
+		LOG_DBG("transceive: answer of %u bytes", (unsigned int)len);
+		frame->rx_bits = 0U;
+		return -EMSGSIZE;
+	}
+	LOG_HEXDUMP_DBG(frame->rx, len, "rx");
+
+	if (sdd && f.collision) {
+		uint32_t at = 8U * f.collision_bytes + f.collision_bits;
+
+		frame->rx_status = NFCS_RF_RX_COLLISION;
+		frame->coll_bit = (at > frame->tx_bits) ? (uint16_t)(at - frame->tx_bits) : 0U;
+		LOG_DBG("transceive: collision at bit %u", frame->coll_bit);
+		return -EBADMSG;
+	}
+	return 0;
+}
+
+/* Any thread or interrupt: no logging, no bus access. */
+static void rf_st_abort(const struct nfcs_rf *rf)
+{
+	const struct device *chip = chip_of(rf);
+
+	if (device_is_ready(chip)) {
+		st25r3916_abort(chip, rf->data);
+	}
+}
+
+static const struct nfcs_rf_api rf_st_api = {
+	.claim = rf_st_claim,
+	.release = rf_st_release,
+	.set_mode = rf_st_set_mode,
+	.reset = rf_st_reset,
+	.chip_reset = rf_st_chip_reset,
+	.field = rf_st_field,
+	.transceive = rf_st_transceive,
+	.abort = rf_st_abort,
+};
+
+static const struct nfcs_rf_caps rf_st_caps = {
+	.tiers = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = NFCS_TIER_RF}},
+	.features = BIT(NFCS_RF_FEAT_DIRECT_CLAIM) | BIT(NFCS_RF_FEAT_COLLISION_POS),
+	.max_frame = {[NFCS_TECH_A] = RF_ST_MAX_FRAME},
+	.transport_ms = RF_ST_TRANSPORT_MS,
+	.fwt_fc_max = ST25R3916_NFCA_NO_RESPONSE_FC_MAX,
+	.bitrates = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106)}},
+};
+
+/* One radio per enabled chip node, named for NFCS_RF_DT_GET(). */
+#define RF_ST_DEFINE_NAMED(_name, _node_id)                                                        \
+	static const struct rf_st_config _name##_config = {.chip = DEVICE_DT_GET(_node_id)};       \
+	static struct rf_st_data _name##_data;                                                     \
+	static struct nfcs_rf_state _name##_state;                                                 \
+	const struct nfcs_rf _name = {                                                             \
+		.api = &rf_st_api,                                                                 \
+		.caps = &rf_st_caps,                                                               \
+		.config = &_name##_config,                                                         \
+		.data = &_name##_data,                                                             \
+		.state = &_name##_state,                                                           \
+		.session = false,                                                                  \
+		.radio = NULL,                                                                     \
+	};
+#define RF_ST_DEFINE_EXPANDED(_name, _node_id) RF_ST_DEFINE_NAMED(_name, _node_id)
+#define RF_ST_DEFINE(_node_id) RF_ST_DEFINE_EXPANDED(NFCS_RF_DT_NAME(_node_id), _node_id)
+
+DT_FOREACH_STATUS_OKAY(st_st25r3916, RF_ST_DEFINE)
+DT_FOREACH_STATUS_OKAY(st_st25r3916b, RF_ST_DEFINE)
