@@ -680,3 +680,62 @@ ZTEST(rf_st25r3916, test_nfc_f_rates_pair)
 	}
 	zassert_ok(nfcs_rf_release(rf));
 }
+
+/*
+ * An abort whose chip-layer mark lands after the abort was cleared: the
+ * dispatch flag is set and cleared by set_mode before the provider's
+ * abort() reaches the chip layer (preemption between the two, or another
+ * core). No abort is pending, so no frame may be cut short by the mark.
+ */
+ZTEST(rf_st25r3916, test_stale_abort_mark_before_the_frame_is_ignored)
+{
+	static const uint8_t uid[4] = {0x04, 0x5A, 0x6B, 0x7C};
+	static const uint8_t sens[1] = {SENS_REQ};
+	static const uint8_t sdd[2] = {SEL_CMD_1, NVB_EMPTY};
+	struct nfcs_rf_frame f;
+
+	card_add(0, uid);
+	poll_a(rf);
+	nfcs_rf_abort(rf);
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_false(nfcs_rf_abort_pending(rf));
+	/* The abort's second half, late: the chip layer's mark for this radio. */
+	st25r3916_abort(chip, rf->data);
+	f = frame_of(NFCS_RF_SHORT_FRAME, sens, 7U);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 16U);
+	/* And the frame after it. */
+	f = frame_of(NFCS_RF_SDD_FRAME, sdd, 16U);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 40U);
+	zassert_mem_equal(rx, uid, 4);
+}
+
+static void stale_mark_fn(struct k_timer *t)
+{
+	ARG_UNUSED(t);
+	st25r3916_abort(chip, rf->data);
+}
+
+K_TIMER_DEFINE(stale_mark_timer, stale_mark_fn, NULL);
+
+/* The same mark landing while a frame waits for its answer: not -ECANCELED. */
+ZTEST(rf_st25r3916, test_stale_abort_mark_during_the_frame_is_not_ecanceled)
+{
+	static const uint8_t tx[2] = {0x30, 0x00};
+	static const uint8_t uid[4] = {0x04, 0x5A, 0x6B, 0x7C};
+	static const uint8_t sens[1] = {SENS_REQ};
+	struct nfcs_rf_frame f;
+
+	poll_a(rf);
+	f = frame_of(NFCS_RF_TX_CRC | NFCS_RF_RX_CRC, tx, 16U);
+	/* 100 ms, no card. */
+	f.fwt_fc = ST25R3916_FC_HZ / 10U;
+	k_timer_start(&stale_mark_timer, K_MSEC(20), K_NO_WAIT);
+	zassert_equal(xfer(&f), -ETIMEDOUT);
+	zassert_false(nfcs_rf_abort_pending(rf));
+	card_add(0, uid);
+	f = frame_of(NFCS_RF_SHORT_FRAME, sens, 7U);
+	zassert_ok(xfer(&f));
+}

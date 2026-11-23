@@ -103,6 +103,10 @@
  * radio only; while a stack is started on it the radio refuses direct claims
  * (nfcs_rf_attach(), rf_provider.h). The abort mark of the chip layer is the
  * provider's wake object, for frames and for the Wake-up mode wait.
+ * Transceive clears the mark before the frame and then reads the abort
+ * flag; a mark that stops a frame while no abort is pending makes the frame
+ * -ETIMEDOUT (chosen: the chip layer has stopped it, there is no time left
+ * to wait, and the answer is lost as on air).
  */
 
 #include <errno.h>
@@ -570,6 +574,22 @@ static int crc_strip(struct nfcs_rf_frame *frame, size_t *len)
 }
 
 /* A frame of NFC-B, NFC-F or NFC-V, through the chip layer's poll frames. */
+/*
+ * -ECANCELED from the chip layer with no abort pending: a mark that such an
+ * abort left landed during the frame. The chip layer has stopped the frame
+ * (Stop all activities), so there is no time left to wait; the answer is
+ * lost, as on air.
+ */
+static int stale_mark(const struct nfcs_rf *rf, int ret)
+{
+	if ((ret == -ECANCELED) && !nfcs_rf_abort_pending(rf)) {
+		st25r3916_abort_clear(chip_of(rf), rf->data);
+		LOG_DBG("transceive: frame stopped by a mark with no abort pending");
+		return -ETIMEDOUT;
+	}
+	return ret;
+}
+
 static int rf_st_transceive_bfv(const struct nfcs_rf *rf, struct nfcs_rf_frame *frame)
 {
 	bool no_rx = (frame->flags & NFCS_RF_NO_RX) != 0U;
@@ -600,7 +620,7 @@ static int rf_st_transceive_bfv(const struct nfcs_rf *rf, struct nfcs_rf_frame *
 		f.flags |= ST25R3916_POLL_RX_CRC;
 	}
 
-	ret = st25r3916_poll_transceive(chip_of(rf), &f);
+	ret = stale_mark(rf, st25r3916_poll_transceive(chip_of(rf), &f));
 	switch (ret) {
 	case 0:
 		frame->rx_bits = f.rx_len * 8U;
@@ -636,6 +656,18 @@ static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *fram
 	size_t len;
 	int ret;
 
+	/*
+	 * A mark that an abort already cleared in the dispatch layer left
+	 * behind (its flag cleared by set_mode, reset or claim before its
+	 * abort() reached the chip layer) is dropped here; the flag is read
+	 * after that, so a real abort in between is not lost (rf_provider.h,
+	 * Abort).
+	 */
+	st25r3916_abort_clear(chip, rf->data);
+	if (nfcs_rf_abort_pending(rf)) {
+		return -ECANCELED;
+	}
+
 	if (data_of(rf)->tech != NFCS_TECH_A) {
 		return rf_st_transceive_bfv(rf, frame);
 	}
@@ -648,7 +680,7 @@ static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *fram
 		LOG_HEXDUMP_DBG(frame->tx, f.tx_len, "tx");
 	}
 
-	ret = st25r3916_nfca_transceive(chip, &f);
+	ret = stale_mark(rf, st25r3916_nfca_transceive(chip, &f));
 
 	if ((frame->flags & NFCS_RF_NO_RX) != 0U) {
 		if (ret == -EIO || ret == -ECANCELED) {

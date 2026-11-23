@@ -74,7 +74,12 @@
  *   spurious (a give left from an abort already cleared, or one aimed at the
  *   other handle of the radio): the wait goes on for the time left. A
  *   provider never clears the flag. It may reset its own wake object inside
- *   claim, release, set_mode and reset, and nowhere else.
+ *   claim, release, set_mode and reset, and at the start of an operation
+ *   that reads nfcs_rf_abort_pending() after the reset and before it blocks
+ *   (so that an abort landing in between is still seen), and nowhere else.
+ *   A provider whose wake object ends the chip's operation itself, so that
+ *   the wait cannot go on, reports a spurious wake as the operation's
+ *   failure on air (transceive: @c -ETIMEDOUT) and states so (chosen).
  * - claim, release, set_mode, reset and chip_reset are never cut short by an
  *   abort: they ignore the flag, run to their end and never return
  *   @c -ECANCELED. Each is bounded by the chip's own timeouts; the provider
