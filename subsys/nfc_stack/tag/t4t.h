@@ -191,7 +191,7 @@
  * and lent to every step, so no more than NFCS_T4T_BUF_LEN +
  * NFCS_T4T_SELECT_APP_LEN = 273 bytes of buffers are live at any time; with
  * struct nfcs_t4t_tag (16 bytes) and struct nfcs_xfer (36 bytes) that is 325
- * bytes on native_sim, before locals, frame overhead and logging. The 260
+ * bytes as measured on native_sim, before locals, frame overhead and logging. The 260
  * bytes stay on the stack rather than in a caller-supplied buffer: rw.c has
  * no buffer of its own to lend without a change to struct nfcs_stack, and a
  * smaller piece would only multiply the exchanges. The pure helpers use no

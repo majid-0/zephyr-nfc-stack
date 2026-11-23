@@ -13,7 +13,7 @@
  * calls take no lock: the stack lets one thread at a time into a chip layer.
  *
  * A register is named by its identifier from st25r3916_reg.h: the address,
- * with ST25R3916_SPACE_B set for a register in space B. Any address from 00h
+ * with ST25R3916_RS_B set for a register in space B. Any address from 00h
  * to 3Fh in either space is an identifier, whether or not the chip has a
  * register there; a value with any other bit set is not.
  *

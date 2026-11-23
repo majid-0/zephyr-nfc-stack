@@ -12,11 +12,17 @@ direction. The owner reads and signs off every file before it is published.
 
 1. **Allowed inputs:** public datasheets, user manuals and standards; this
    repository's own interface headers; this repository's own tests.
-2. **Not copied, and not opened by those who write the code and tests:**
-   vendor source code, including NXP's NCI example library, ST's RFAL and the
-   Flipper Zero firmware. Since 2026-11-16 a separate reader, who writes no
-   code here, may describe in plain words what such code does in a named
-   case. That raises a question; the documents or the bench settle it.
+2. **Code and tests are written from the specifications and data sheets,
+   never from another implementation:** vendor source code, including NXP's
+   NCI example library, ST's RFAL and the Flipper Zero firmware, any other
+   driver or stack for these chips, and the owner's earlier implementations
+   below. Those who write the code and tests do not open them. Since
+   2026-11-16 only a separate, separate reader, who writes no code or tests
+   here, looks at them, and passes on what they do in a named case in plain
+   words, with no code, names, structure or values. That raises a question;
+   the documents or the bench settle it, and anything it suggests is a
+   candidate for the bench, never a source. Nothing is ported from older
+   repositories.
 3. **Tests first,** written from the documents.
 4. **Every constant cites its document and section.** A value with no citable
    source is tuned on the bench and recorded as tuned.
@@ -30,9 +36,9 @@ The owner has two earlier, private implementations for the same chips. One
 follows NXP's NCI example library. The other was taken from the Flipper Zero
 firmware, which is licensed under GPL-3.0, and parts of it follow ST's RFAL.
 They are not published and nothing is imported from them. They serve to
-compare behaviour: on hardware, and since 2026-11-16 by reading what they do
-in a case the documents leave open or where this stack may be wrong, under
-rule 2 like the vendor code they follow. What is found that way is settled
+compare behaviour: on hardware, and since 2026-11-16 through the separate
+reader of rule 2 alone, who describes in plain words what they do in a case
+the documents leave open or where this stack may be wrong. What is found that way is settled
 from the documents, which stay the only source a file names. A value tuned
 on the bench may have been tried first because such code uses it; it is
 recorded as tuned, with the run that confirmed it.
@@ -227,7 +233,7 @@ and the backend's selection again before a resend have run against models only),
 strength, Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM; the chip
 layer's suspend and resume ran, called directly by the check application),
 the ST25R3916 (without B) and the PN7160. What
-`README.md` does not name as run there has run on `native_sim` only.
+`README.md` does not name as run there has run on `qemu_cortex_m3` and `mps2/an385` only.
 
 ## Tools
 

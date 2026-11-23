@@ -117,10 +117,12 @@
  *   auto-increment. Test registers clear at power-up only; Set default keeps them.
  *   FCh followed by anything else is not modelled; FCh alone is only logged. The
  *   prefix is not counted as a direct command.
- * - Power-on test write (DS12484 4.1): it counts when test register 04h is written
- *   10h; it must come after power-up and after each Set default and before en goes
- *   from 0 to 1, else that write of en is a violation (the oscillator starts all the
- *   same). DS13541 4.1 asks for no such write.
+ * - Power-on test write: DS12484 Rev 8 section 4.1 (page 23) asks for test register
+ *   04h to be written 10h after power-up and after each Set default. The model
+ *   counts it when that write arrives. That it must also come before en goes from
+ *   0 to 1 is this model's assumption, not stated in 4.1: a write of en that comes
+ *   first is counted as a violation (the oscillator starts all the same). DS13541
+ *   4.1 asks for no such write.
  * - MISO where the chip leaves it in tristate (4.3.3, Table 10 in DS12484, 11 in
  *   DS13541): reads 00h, whatever miso_pd1 and miso_pd2 say.
  * - Passive target memory read (Table 11 in DS12484, 12 in DS13541): not
@@ -2053,7 +2055,7 @@ static uint8_t bus_reg_read(const struct st25r3916_emul_cfg *cfg, struct st25r39
 	return val;
 }
 
-/* A test register write after Test access. DS12484 section 4.1, 4.4.17; DS13541 4.4.16. */
+/* A test register write after Test access. DS12484 4.1 (page 23), 4.4.17; DS13541 4.4.16. */
 static void bus_test_write(struct st25r3916_emul_data *data, unsigned int addr, uint8_t val)
 {
 	data->test_regs[addr] = val;
@@ -2447,7 +2449,7 @@ static const char *check_config(const struct spi_config *config)
 	return NULL;
 }
 
-static size_t buf_set_len(const struct spi_buf_set *set)
+static size_t frame_byte_count(const struct spi_buf_set *set)
 {
 	size_t len = 0;
 
@@ -2534,7 +2536,7 @@ static void frame_run(const struct st25r3916_emul_cfg *cfg, struct st25r3916_emu
 		      const struct spi_config *config, const struct spi_buf_set *tx_bufs,
 		      const struct spi_buf_set *rx_bufs)
 {
-	size_t len = MAX(buf_set_len(tx_bufs), buf_set_len(rx_bufs));
+	size_t len = MAX(frame_byte_count(tx_bufs), frame_byte_count(rx_bufs));
 	struct emul_frame_state f = {.phase = PHASE_MODE};
 	struct st25r3916_emul_frame *rec;
 	struct emul_cursor tx;
@@ -2594,7 +2596,7 @@ static bool frame_writes(const struct spi_buf_set *tx_bufs, uint8_t reg, uint8_t
 	struct emul_cursor c;
 	uint8_t mode;
 
-	if (buf_set_len(tx_bufs) < 2) {
+	if (frame_byte_count(tx_bufs) < 2) {
 		return false;
 	}
 	cursor_init(&c, tx_bufs);
@@ -2628,7 +2630,7 @@ static bool fault_takes(struct st25r3916_emul_data *data, const struct spi_buf_s
 		data->fail_write.count--;
 		return true;
 	}
-	if (data->fail_cmd.count > 0 && buf_set_len(tx_bufs) == 1) {
+	if (data->fail_cmd.count > 0 && frame_byte_count(tx_bufs) == 1) {
 		struct emul_cursor c;
 
 		cursor_init(&c, tx_bufs);
@@ -2705,10 +2707,10 @@ void st25r3916_emul_reset(const struct emul *target)
 /* Splits a register identifier into space and address; false if it is not one. */
 static bool reg_split(uint16_t reg, uint8_t *space, unsigned int *addr)
 {
-	if ((reg & ~(ST25R3916_SPACE_B | ST25R3916_SPI_ADDR_MASK)) != 0) {
+	if ((reg & ~(ST25R3916_RS_B | ST25R3916_SPI_ADDR_MASK)) != 0) {
 		return false;
 	}
-	*space = (reg & ST25R3916_SPACE_B) != 0 ? 1 : 0;
+	*space = (reg & ST25R3916_RS_B) != 0 ? 1 : 0;
 	*addr = reg & ST25R3916_SPI_ADDR_MASK;
 
 	return true;

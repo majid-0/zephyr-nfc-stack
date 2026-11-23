@@ -85,7 +85,11 @@ static int chip_setup(const struct device *dev)
 		return ret;
 	}
 
-	/* The ST25R3916 wants this test register write after Set default (DS12484 4.1). */
+	/*
+	 * The ST25R3916 needs test register 04h written 10h after every Set
+	 * default, or its overheat protection can trip early (DS12484 Rev 8
+	 * section 4.1, page 23). The ST25R3916B needs no such write.
+	 */
 	if (cfg->ic_type == ST25R3916_IC_TYPE_ST25R3916) {
 		ret = st25r3916_test_write(dev, ST25R3916_TEST_POWER_ON_ADDR,
 					   ST25R3916_TEST_POWER_ON_VALUE);

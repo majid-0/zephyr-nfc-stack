@@ -203,7 +203,7 @@ TEST_BUS(st25r3916_regs, test_bursts_reach_the_last_address)
 			      chip->name, all[ST25R3916_REG_IC_IDENTITY]);
 
 		/* Two registers ending at 3Fh in space B. */
-		zassert_ok(st25r3916_reg_read_burst(chip->dev, ST25R3916_SPACE_B | 0x3E, two,
+		zassert_ok(st25r3916_reg_read_burst(chip->dev, ST25R3916_RS_B | 0x3E, two,
 						    sizeof(two)));
 		TEST_EXPECT_FRAME_HEAD(chip, 0, 4, SPACE_B_PREFIX, RD(0x3E));
 		test_expect_frames(chip, 2);
@@ -312,8 +312,8 @@ TEST_BUS(st25r3916_regs, test_a_missing_register_reads_zero)
 		const struct test_chip *chip = test_chips[i];
 		uint8_t val = 0xEE;
 
-		set_emul_reg(chip, ST25R3916_SPACE_B | 0x00, 0x99);
-		zassert_ok(st25r3916_reg_read(chip->dev, ST25R3916_SPACE_B | 0x00, &val));
+		set_emul_reg(chip, ST25R3916_RS_B | 0x00, 0x99);
+		zassert_ok(st25r3916_reg_read(chip->dev, ST25R3916_RS_B | 0x00, &val));
 		zassert_equal(val, 0x00, "%s: read %02x", chip->name, val);
 	}
 }
@@ -622,9 +622,9 @@ TEST_BUS(st25r3916_cmd, test_trigger_rc_calibration_exists_on_st25r3916b_only)
 
 /* Arguments out of range: -EINVAL and nothing on the bus. */
 
-/* Values that are not register identifiers: bits set outside SPACE_B and the address. */
+/* Values that are not register identifiers: bits set outside ST25R3916_RS_B and the address. */
 static const uint16_t bad_regs[] = {
-	0x0040, 0x0080, 0x00FF, ST25R3916_SPACE_B | 0x40, 0x0200, 0x8000, 0xFFFF,
+	0x0040, 0x0080, 0x00FF, ST25R3916_RS_B | 0x40, 0x0200, 0x8000, 0xFFFF,
 };
 
 TEST_BUS(st25r3916_args, test_register_calls_refuse_a_bad_identifier)
@@ -656,12 +656,12 @@ TEST_BUS(st25r3916_args, test_bursts_refuse_a_bad_length)
 		size_t len;
 	} bad[] = {
 		{0x00, 0},
-		{ST25R3916_SPACE_B | 0x05, 0},
+		{ST25R3916_RS_B | 0x05, 0},
 		{0x3F, 2},
 		{0x30, 17},
 		{0x00, ST25R3916_REG_COUNT + 1},
-		{ST25R3916_SPACE_B | 0x3F, 2},
-		{ST25R3916_SPACE_B | 0x01, ST25R3916_REG_COUNT},
+		{ST25R3916_RS_B | 0x3F, 2},
+		{ST25R3916_RS_B | 0x01, ST25R3916_REG_COUNT},
 	};
 	uint8_t buf[ST25R3916_REG_COUNT + 1] = {0};
 

@@ -18,17 +18,19 @@ Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
    owner holds; the IETF RFC that defines a format those documents name
    without defining it (UTF-8: RFC 3629); Zephyr's own source and
    documentation for API usage; this repository.
-2. **Never copy vendor source code** for these chips or protocols, and never
-   reproduce it from memory. That means NXP's NCI example library, ST's RFAL
-   and its ports, the Flipper Zero firmware, any other driver or stack for
-   these chips, and the owner's two earlier private implementations, which
-   follow such code. Nobody who writes code or tests here opens any of them.
-   They are opened only by someone whose whole task is to describe in plain
-   words what they do in a named case. That description is a second opinion,
-   never a source: it raises a question, and the question is settled from the
-   documents or on the bench. No code, name or structure is taken from them,
-   and a value they use is first tried by a check application on the bench;
-   it enters the stack only after a run confirms it, marked as tuned.
+2. **Code and tests are written from the specifications and data sheets,
+   never from another implementation.** Other implementations are NXP's NCI
+   example library, ST's RFAL and its ports, the Flipper Zero firmware, any
+   other driver or stack for these chips, and the owner's two earlier private
+   implementations, which follow such code. Nobody who writes code or tests
+   here opens any of them, or reproduces them from memory. Only a separate,
+   separate reader, who writes no code or tests here, ever looks at them, and
+   passes on what they do in a named case in plain words: no code, names,
+   structure or values. That description raises a question; the documents or
+   the bench settle it. Anything it suggests, a value included, is a
+   candidate for a check application on the bench, never a source; it enters
+   the stack only after a run confirms it, marked as tuned. Nothing is ported
+   from older repositories.
 3. **Every constant that comes from a chip or a standard cites its document
    and section** in a comment next to it, for example
    `/* DS12484 Rev 8, Table 17 */`. If no document gives the value, do not
@@ -56,7 +58,7 @@ subsys/nfc_stack/backend/     backend interface and the backends
 drivers/nfc/<chip>/           chip layers; one chip never includes another's headers
 dts/bindings/nfc/             devicetree bindings
 tests/support/                fakes and scripts shared by tests
-tests/<area>/                 ztest suites, run on native_sim
+tests/<area>/                 ztest suites, run on qemu_cortex_m3 and mps2/an385
 tests/hw/                     check applications a person runs on a board; they print a log
 samples/                      applications on the public API
 ```
@@ -117,9 +119,9 @@ samples/                      applications on the public API
 ## Commands
 
 `ZEPHYR_BASE` points at a Zephyr 4.5 tree. One script runs every check
-(Twister on `native_sim` with warnings as errors, the header and gate
-scripts, `clang-format`, `checkpatch`) and prints one line per check. The
-single commands it runs are listed at its top.
+(Twister on `qemu_cortex_m3` and `mps2/an385` with warnings as errors, the
+header and gate scripts, `clang-format`, `checkpatch`) and prints one line
+per check. The single commands it runs are listed at its top.
 
 The whole check, on a clean checkout of `HEAD`. A change is not done until
 this passes on the commit that holds it:
@@ -164,7 +166,7 @@ change that fails one is not done.
 
 - The tests for the change were written first.
 - `scripts/verify.sh` passes on a clean checkout of the commit: Twister on
-  `native_sim` with warnings as errors, `checkpatch`, `clang-format`,
+  `qemu_cortex_m3` and `mps2/an385` with warnings as errors, `checkpatch`, `clang-format`,
   `scripts/check_headers.sh` and `scripts/check_gates.sh`.
 - A deliberate fault in the new code makes at least one test fail.
 - Every gate above holds for the change, and the ones a script cannot check

@@ -119,7 +119,7 @@ enum nfcs_tech {
 	NFCS_TECH_B,
 	NFCS_TECH_F,
 	NFCS_TECH_V,
-	/** Number of technologies; not a technology. */
+	/** How many entries come before this one; no target ever reports it. */
 	NFCS_TECH_COUNT,
 };
 

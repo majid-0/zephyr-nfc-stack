@@ -370,8 +370,7 @@ static uint8_t dump_reg(const char *name, uint16_t reg)
 	int ret = st25r3916_reg_read(nfc, reg, &val);
 
 	LOG_INF("  %-40s %s%02Xh = %02x  (rc %d %s)", name,
-		((reg & ST25R3916_SPACE_B) != 0U) ? "B:" : "A:", reg & 0xFFU, val, ret,
-		rc_name(ret));
+		((reg & ST25R3916_RS_B) != 0U) ? "B:" : "A:", reg & 0xFFU, val, ret, rc_name(ret));
 
 	return val;
 }
@@ -808,14 +807,14 @@ static __noinline void dump_sweep_regs(const char *when)
 
 		if (regs[i].b_only && !is_b) {
 			LOG_INF("regdump: %s: %s%02Xh %-38s not on the ST25R3916", when,
-				((regs[i].reg & ST25R3916_SPACE_B) != 0U) ? "B:" : "A:",
+				((regs[i].reg & ST25R3916_RS_B) != 0U) ? "B:" : "A:",
 				regs[i].reg & 0xFFU, regs[i].name);
 			continue;
 		}
 		ret = st25r3916_reg_read(nfc, regs[i].reg, &val);
 		LOG_INF("regdump: %s: %s%02Xh %-38s = %02x (rc %d %s)", when,
-			((regs[i].reg & ST25R3916_SPACE_B) != 0U) ? "B:" : "A:",
-			regs[i].reg & 0xFFU, regs[i].name, val, ret, rc_name(ret));
+			((regs[i].reg & ST25R3916_RS_B) != 0U) ? "B:" : "A:", regs[i].reg & 0xFFU,
+			regs[i].name, val, ret, rc_name(ret));
 	}
 }
 
@@ -2128,7 +2127,7 @@ static uint8_t sweep_op_apply(uint8_t v, const struct sweep_op *op)
 
 static const char *sweep_space(uint16_t reg)
 {
-	return ((reg & ST25R3916_SPACE_B) != 0U) ? "B:" : "A:";
+	return ((reg & ST25R3916_RS_B) != 0U) ? "B:" : "A:";
 }
 
 /* Whether the chip in the build is the ST25R3916B. */

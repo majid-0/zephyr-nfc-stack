@@ -95,8 +95,8 @@ int st25r3916_check_id(const struct device *dev);
  *   leaves it in Power-down mode: Operation control written to 0, before Set
  *   default, because the datasheets disagree on whether Set default clears
  *   it; Set default; on the ST25R3916 the power-on test register write its
- *   datasheet asks for; the MCU_CLK output and its low-frequency clock
- *   switched off; the supply mode and the I/O drive strength from devicetree,
+ *   datasheet asks for (DS12484 section 4.1); the MCU_CLK output and its
+ *   low-frequency clock switched off; the supply mode and the I/O drive strength from devicetree,
  *   with every other bit of the two IO configuration registers at 0; every
  *   interrupt masked and cleared.
  * - PM_DEVICE_ACTION_RESUME: Power-down to Ready mode. Enables the

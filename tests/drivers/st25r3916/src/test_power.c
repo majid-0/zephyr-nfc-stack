@@ -88,7 +88,7 @@ static bool frame_writes(const struct seen_frame *f, uint16_t reg, uint8_t *val)
 		pos = 1;
 	}
 	if ((f->bytes[pos] & GENMASK(7, 6)) != ST25R3916_SPI_REG_WRITE ||
-	    space_b != ((reg & ST25R3916_SPACE_B) != 0)) {
+	    space_b != ((reg & ST25R3916_RS_B) != 0)) {
 		return false;
 	}
 	start = f->bytes[pos] & ST25R3916_SPI_ADDR_MASK;

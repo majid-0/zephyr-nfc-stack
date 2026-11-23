@@ -413,8 +413,9 @@ int st25r3916_emul_test_reg_get(const struct emul *target, uint8_t addr, uint8_t
  *
  * True once test register ST25R3916_TEST_POWER_ON_ADDR has been written
  * ST25R3916_TEST_POWER_ON_VALUE since the last power-up or Set default
- * (DS12484 section 4.1). The ST25R3916 counts a violation when en is set
- * while this is false; the ST25R3916B keeps track but needs no such write.
+ * (DS12484 Rev 8 section 4.1, page 23). The ST25R3916 counts a violation
+ * when en is set while this is false; the ST25R3916B keeps track but needs
+ * no such write.
  *
  * @param target The emulator.
  */

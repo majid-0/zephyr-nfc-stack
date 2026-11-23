@@ -248,7 +248,7 @@
  * nfcs_t2t_tag, one struct nfcs_xfer, S, a 6-byte command (a READ and packet
  * 1 use its first two bytes, packet 2 its first four) and a 1-byte answer on
  * the calling thread's stack, besides what the exchange function uses;
- * struct nfcs_t2t_tag is 64 bytes on native_sim. The caller's buffers are
+ * struct nfcs_t2t_tag measured 64 bytes on native_sim. The caller's buffers are
  * borrowed for the call. Logging at debug level makes the layer's stack
  * frames larger by about 1 KB: measured on one build (Cortex-M33, -Os), the
  * tag-layer frames of the write chain took 296 bytes with the layer's

@@ -98,7 +98,7 @@ static int reg_header(uint16_t reg, size_t len, uint8_t mode, uint8_t hdr[HDR_MA
 	uint16_t addr = reg & ST25R3916_SPI_ADDR_MASK;
 	size_t n = 0;
 
-	if ((reg & ~(ST25R3916_SPACE_B | ST25R3916_SPI_ADDR_MASK)) != 0U) {
+	if ((reg & ~(ST25R3916_RS_B | ST25R3916_SPI_ADDR_MASK)) != 0U) {
 		return -EINVAL;
 	}
 
@@ -107,7 +107,7 @@ static int reg_header(uint16_t reg, size_t len, uint8_t mode, uint8_t hdr[HDR_MA
 	}
 
 	/* A space B access is the space-B command, then the ordinary mode byte. */
-	if ((reg & ST25R3916_SPACE_B) != 0U) {
+	if ((reg & ST25R3916_RS_B) != 0U) {
 		hdr[n++] = ST25R3916_CMD_REGISTER_SPACE_B_ACCESS;
 	}
 	hdr[n++] = mode | (uint8_t)addr;

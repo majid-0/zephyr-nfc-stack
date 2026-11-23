@@ -10,7 +10,7 @@
  * Names follow the datasheets so that each one can be looked up there:
  *
  * - ST25R3916_REG_<TITLE>: the register's title in upper case with the word
- *   "register" dropped. A register in space B has ST25R3916_SPACE_B set in
+ *   "register" dropped. A register in space B has ST25R3916_RS_B set in
  *   its value; the low byte is the address in both spaces.
  * - ST25R3916_BIT_<NAME>: one bit, named as in the register's table.
  * - ST25R3916_FIELD_<NAME>: adjacent bits the datasheet numbers name<n>..name0,
@@ -98,9 +98,11 @@
 #define ST25R3916_RATE_FC_128 0
 
 /*
- * Test register write that the ST25R3916 needs after power-on and after Set
- * default, so that its overheat protection does not trip early. DS12484
- * section 4.1. The ST25R3916B datasheet has no such step.
+ * Test register write the ST25R3916 needs once after power-on and again after
+ * each Set default: Test access (FCh), then address 04h, then value 10h. Without
+ * it the chip's overheat protection can trip below its junction temperature
+ * limit. DS12484 Rev 8 section 4.1 (Power-on sequence), page 23. DS13541
+ * section 4.1 lists no such write for the ST25R3916B.
  */
 #define ST25R3916_TEST_POWER_ON_ADDR  0x04
 #define ST25R3916_TEST_POWER_ON_VALUE 0x10
@@ -143,8 +145,11 @@
 #define ST25R3916_CMD_REGISTER_SPACE_B_ACCESS     0xFB
 #define ST25R3916_CMD_TEST_ACCESS                 0xFC
 
-/* Set in a register identifier to select register space B. */
-#define ST25R3916_SPACE_B BIT(8)
+/*
+ * Set in a register identifier to select register space B, which both
+ * datasheets call Rs-B. DS12484 section 4.5; DS13541 section 4.5.
+ */
+#define ST25R3916_RS_B BIT(8)
 
 /* Register space A. */
 
@@ -564,17 +569,17 @@
 /* Register space B. */
 
 /* EMD suppression configuration register. DS12484 Table 38; DS13541 Table 38. */
-#define ST25R3916_REG_EMD_SUPPRESSION_CONFIGURATION (ST25R3916_SPACE_B | 0x05)
+#define ST25R3916_REG_EMD_SUPPRESSION_CONFIGURATION (ST25R3916_RS_B | 0x05)
 #define ST25R3916_BIT_EMD_EMV                       BIT(7)
 #define ST25R3916_BIT_RX_START_EMV                  BIT(6)
 #define ST25R3916_FIELD_EMD_THLD                    GENMASK(3, 0)
 
 /* Subcarrier start timer register. DS12484 Table 39; DS13541 Table 39. */
-#define ST25R3916_REG_SUBCARRIER_START_TIMER (ST25R3916_SPACE_B | 0x06)
+#define ST25R3916_REG_SUBCARRIER_START_TIMER (ST25R3916_RS_B | 0x06)
 #define ST25R3916_FIELD_SST                  GENMASK(4, 0)
 
 /* P2P receiver configuration register 1. DS12484 Table 44; DS13541 Table 44. */
-#define ST25R3916_REG_P2P_RECEIVER_CONFIGURATION_1 (ST25R3916_SPACE_B | 0x0B)
+#define ST25R3916_REG_P2P_RECEIVER_CONFIGURATION_1 (ST25R3916_RS_B | 0x0B)
 #define ST25R3916_BIT_OOK_FD                       BIT(7)
 #define ST25R3916_FIELD_OOK_RC                     GENMASK(6, 5)
 #define ST25R3916_FIELD_OOK_THD                    GENMASK(4, 3)
@@ -582,20 +587,20 @@
 #define ST25R3916_BIT_ASK_THD                      BIT(0)
 
 /* Correlator configuration register 1. DS12484 Table 46; DS13541 Table 46. */
-#define ST25R3916_REG_CORRELATOR_CONFIGURATION_1 (ST25R3916_SPACE_B | 0x0C)
+#define ST25R3916_REG_CORRELATOR_CONFIGURATION_1 (ST25R3916_RS_B | 0x0C)
 
 /* Correlator configuration register 2. DS12484 Table 47; DS13541 Table 47. */
-#define ST25R3916_REG_CORRELATOR_CONFIGURATION_2 (ST25R3916_SPACE_B | 0x0D)
+#define ST25R3916_REG_CORRELATOR_CONFIGURATION_2 (ST25R3916_RS_B | 0x0D)
 #define ST25R3916_FIELD_CORR_S_9_8               GENMASK(1, 0)
 
 /* Squelch timer register. DS12484 Table 56; DS13541 Table 56. */
-#define ST25R3916_REG_SQUELCH_TIMER (ST25R3916_SPACE_B | 0x0F)
+#define ST25R3916_REG_SQUELCH_TIMER (ST25R3916_RS_B | 0x0F)
 
 /* NFC field on guard timer register. DS12484 Table 57; DS13541 Table 57. */
-#define ST25R3916_REG_NFC_FIELD_ON_GUARD_TIMER (ST25R3916_SPACE_B | 0x15)
+#define ST25R3916_REG_NFC_FIELD_ON_GUARD_TIMER (ST25R3916_RS_B | 0x15)
 
 /* Auxiliary modulation setting register. DS12484 Table 79; DS13541 Table 79. */
-#define ST25R3916_REG_AUXILIARY_MODULATION_SETTING (ST25R3916_SPACE_B | 0x28)
+#define ST25R3916_REG_AUXILIARY_MODULATION_SETTING (ST25R3916_RS_B | 0x28)
 #define ST25R3916_BIT_DIS_REG_AM                   BIT(7)
 #define ST25R3916_BIT_LM_EXT_POL                   BIT(6)
 #define ST25R3916_BIT_LM_EXT                       BIT(5)
@@ -604,13 +609,13 @@
 #define ST25R3916_BIT_RGS_AM                       BIT(2) /* ST25R3916B only */
 
 /* TX driver timing register. DS12484 Table 82; DS13541 Table 82. */
-#define ST25R3916_REG_TX_DRIVER_TIMING (ST25R3916_SPACE_B | 0x29)
+#define ST25R3916_REG_TX_DRIVER_TIMING (ST25R3916_RS_B | 0x29)
 #define ST25R3916_FIELD_D_RAT_T        GENMASK(7, 4)
 #define ST25R3916_BIT_D_TIM_MAN        BIT(3)
 #define ST25R3916_FIELD_D_TIM_M        GENMASK(2, 0)
 
 /* Resistive AM modulation register. DS12484 Table 84; DS13541 Table 84. */
-#define ST25R3916_REG_RESISTIVE_AM_MODULATION (ST25R3916_SPACE_B | 0x2A)
+#define ST25R3916_REG_RESISTIVE_AM_MODULATION (ST25R3916_RS_B | 0x2A)
 #define ST25R3916_BIT_FA3_F                   BIT(7)
 #define ST25R3916_FIELD_MD_RES                GENMASK(6, 0)
 
@@ -618,67 +623,67 @@
  * TX driver timing display register, read-only. DS12484 Table 89; DS13541 Table 89. In the table
  * bits 1 and 0 are printed as d_tim_1 and d_tim_0.
  */
-#define ST25R3916_REG_TX_DRIVER_TIMING_DISPLAY (ST25R3916_SPACE_B | 0x2B)
+#define ST25R3916_REG_TX_DRIVER_TIMING_DISPLAY (ST25R3916_RS_B | 0x2B)
 #define ST25R3916_FIELD_D_RAT_R                GENMASK(7, 4)
 #define ST25R3916_FIELD_D_TIM_R                GENMASK(2, 0)
 
 /* Regulator display register, read-only. DS12484 Table 91; DS13541 Table 91. */
-#define ST25R3916_REG_REGULATOR_DISPLAY (ST25R3916_SPACE_B | 0x2C)
+#define ST25R3916_REG_REGULATOR_DISPLAY (ST25R3916_RS_B | 0x2C)
 #define ST25R3916_FIELD_REG             GENMASK(7, 4)
 #define ST25R3916_BIT_I_LIM             BIT(0)
 
 /* AWS Config 1 register. DS13541 Table 96. ST25R3916B only. */
-#define ST25R3916_REG_AWS_CONFIG_1  (ST25R3916_SPACE_B | 0x2E)
+#define ST25R3916_REG_AWS_CONFIG_1  (ST25R3916_RS_B | 0x2E)
 #define ST25R3916_BIT_VDDRF_CONT    BIT(3)
 #define ST25R3916_BIT_VDDRF_RX_ONLY BIT(1)
 #define ST25R3916_BIT_RGS_TXONOFF   BIT(0)
 
 /* AWS Config 2 register. DS13541 Table 97. ST25R3916B only. */
-#define ST25R3916_REG_AWS_CONFIG_2 (ST25R3916_SPACE_B | 0x2F)
+#define ST25R3916_REG_AWS_CONFIG_2 (ST25R3916_RS_B | 0x2F)
 #define ST25R3916_BIT_AM_SYM       BIT(5)
 #define ST25R3916_BIT_EN_MODSINK   BIT(4)
 #define ST25R3916_FIELD_AM_FILT    GENMASK(3, 0)
 
 /* Overshoot protection configuration register 1. DS12484 Table 99; DS13541 Table 99. */
-#define ST25R3916_REG_OVERSHOOT_PROTECTION_CONFIGURATION_1 (ST25R3916_SPACE_B | 0x30)
+#define ST25R3916_REG_OVERSHOOT_PROTECTION_CONFIGURATION_1 (ST25R3916_RS_B | 0x30)
 #define ST25R3916_FIELD_OV_TX_MODE                         GENMASK(7, 6)
 #define ST25R3916_FIELD_OV_PATTERN_13_8                    GENMASK(5, 0)
 
 /* Overshoot protection configuration register 2. DS12484 Table 100; DS13541 Table 100. */
-#define ST25R3916_REG_OVERSHOOT_PROTECTION_CONFIGURATION_2 (ST25R3916_SPACE_B | 0x31)
+#define ST25R3916_REG_OVERSHOOT_PROTECTION_CONFIGURATION_2 (ST25R3916_RS_B | 0x31)
 
 /* Undershoot protection configuration register 1. DS12484 Table 101; DS13541 Table 101. */
-#define ST25R3916_REG_UNDERSHOOT_PROTECTION_CONFIGURATION_1 (ST25R3916_SPACE_B | 0x32)
+#define ST25R3916_REG_UNDERSHOOT_PROTECTION_CONFIGURATION_1 (ST25R3916_RS_B | 0x32)
 #define ST25R3916_FIELD_UN_TX_MODE                          GENMASK(7, 6)
 #define ST25R3916_FIELD_UN_PATTERN_13_8                     GENMASK(5, 0)
 
 /* Undershoot protection configuration register 2. DS12484 Table 102; DS13541 Table 102. */
-#define ST25R3916_REG_UNDERSHOOT_PROTECTION_CONFIGURATION_2 (ST25R3916_SPACE_B | 0x33)
+#define ST25R3916_REG_UNDERSHOOT_PROTECTION_CONFIGURATION_2 (ST25R3916_RS_B | 0x33)
 
 /* AWS time 1 register. DS13541 Table 107. ST25R3916B only. */
-#define ST25R3916_REG_AWS_TIME_1 (ST25R3916_SPACE_B | 0x34)
+#define ST25R3916_REG_AWS_TIME_1 (ST25R3916_RS_B | 0x34)
 #define ST25R3916_FIELD_TMODSW1  GENMASK(3, 0)
 
 /* AWS time 2 register. DS13541 Table 108. ST25R3916B only. */
-#define ST25R3916_REG_AWS_TIME_2 (ST25R3916_SPACE_B | 0x35)
+#define ST25R3916_REG_AWS_TIME_2 (ST25R3916_RS_B | 0x35)
 #define ST25R3916_FIELD_TAMMOD1  GENMASK(7, 4)
 #define ST25R3916_FIELD_TDRES1   GENMASK(3, 0)
 
 /* AWS time 3 register. DS13541 Table 109. ST25R3916B only. */
-#define ST25R3916_REG_AWS_TIME_3 (ST25R3916_SPACE_B | 0x36)
+#define ST25R3916_REG_AWS_TIME_3 (ST25R3916_RS_B | 0x36)
 #define ST25R3916_FIELD_TENTX1   GENMASK(7, 4)
 #define ST25R3916_FIELD_TMODS2   GENMASK(3, 0)
 
 /* AWS time 4 register. DS13541 Table 110. ST25R3916B only. */
-#define ST25R3916_REG_AWS_TIME_4 (ST25R3916_SPACE_B | 0x37)
+#define ST25R3916_REG_AWS_TIME_4 (ST25R3916_RS_B | 0x37)
 #define ST25R3916_FIELD_TMODSW2  GENMASK(3, 0)
 
 /* AWS time 5 register. DS13541 Table 111. ST25R3916B only. */
-#define ST25R3916_REG_AWS_TIME_5 (ST25R3916_SPACE_B | 0x38)
+#define ST25R3916_REG_AWS_TIME_5 (ST25R3916_RS_B | 0x38)
 #define ST25R3916_FIELD_TDRES2   GENMASK(7, 4)
 
 /* AWS time 6 register, read-only. DS13541 Table 112. ST25R3916B only. */
-#define ST25R3916_REG_AWS_TIME_6  (ST25R3916_SPACE_B | 0x39)
+#define ST25R3916_REG_AWS_TIME_6  (ST25R3916_RS_B | 0x39)
 #define ST25R3916_FIELD_RC_CAL_RO GENMASK(2, 0)
 
 #endif /* NFC_STACK_DRIVERS_NFC_ST25R3916_REG_H_ */
