@@ -80,7 +80,7 @@ enum {
 struct pn7160_emul_cfg {
 	struct gpio_dt_spec irq;
 	struct gpio_dt_spec ven;
-	struct gpio_dt_spec dwl;
+	struct gpio_dt_spec dwl_req;
 	bool on_spi;
 };
 
@@ -184,7 +184,7 @@ static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const u
 		/* Download mode: NCI is not answered. UM11495 section 13.2.1. */
 		return 0;
 	}
-	if (gid == 0x0U && oid == 0x00U && pin_level(&cfg->dwl)) {
+	if (gid == 0x0U && oid == 0x00U && pin_level(&cfg->dwl_req)) {
 		/* CORE_RESET_CMD with DWL_REQ high: download mode. UM11495 section 13.2.1. */
 		data->stats.dwl_high_at_reset++;
 		data->download = true;
@@ -210,7 +210,7 @@ static const struct nfcs_nci_emul_ops chip_ops = {
 };
 
 /* Defaults of the chip, on top of the generic controller's. */
-static void chip_defaults(struct pn7160_emul_data *data)
+static void load_power_on_state(struct pn7160_emul_data *data)
 {
 	/* UM11495 Table 98, defaults. PLL_SETTING and DPLL_SETTING as printed, little endian on the
 	 * wire (NCI 2.0 section 1.11).
@@ -306,7 +306,7 @@ static void pins_changed(const struct device *port, struct gpio_callback *cb, ui
 	data->ven_rise_cyc = now;
 	data->first_traffic_seen = false;
 	frame_reset(data);
-	if (pin_level(&cfg->dwl)) {
+	if (pin_level(&cfg->dwl_req)) {
 		/* DWL_REQ high at a VEN reset: download mode. UM11495 section 13.2.1. */
 		data->stats.dwl_high_at_reset++;
 		data->download = true;
@@ -647,7 +647,7 @@ void pn7160_emul_restart(const struct emul *target)
 	data->stats.first_traffic_us = UINT32_MAX;
 	data->first_traffic_seen = true;
 	data->prop_act_status = 0x00U;
-	chip_defaults(data);
+	load_power_on_state(data);
 	nfcs_nci_emul_rf_restart(&data->nci);
 	nfcs_nci_emul_rf_config(&data->nci, EMUL_DEVICES_LIMIT, EMUL_PERIOD_US, EMUL_PRESENCE_OK,
 				EMUL_PRESENCE_GONE, EMUL_RF_MAX_PAYLOAD, EMUL_RF_CREDITS);
@@ -671,11 +671,11 @@ static int pn7160_emul_init(const struct emul *target, const struct device *pare
 	data->target = target;
 	nfcs_nci_emul_init(&data->nci, &chip_ops, (void *)target);
 	nfcs_nci_emul_rf_init(&data->rf, &data->nci);
-	if (cfg->dwl.port != NULL && cfg->dwl.port == cfg->ven.port) {
-		mask |= BIT(cfg->dwl.pin);
-	} else if (cfg->dwl.port != NULL) {
-		gpio_init_callback(&data->dwl_cb, dwl_changed, BIT(cfg->dwl.pin));
-		(void)gpio_add_callback(cfg->dwl.port, &data->dwl_cb);
+	if (cfg->dwl_req.port != NULL && cfg->dwl_req.port == cfg->ven.port) {
+		mask |= BIT(cfg->dwl_req.pin);
+	} else if (cfg->dwl_req.port != NULL) {
+		gpio_init_callback(&data->dwl_cb, dwl_changed, BIT(cfg->dwl_req.pin));
+		(void)gpio_add_callback(cfg->dwl_req.port, &data->dwl_cb);
 	}
 	gpio_init_callback(&data->pin_cb, pins_changed, mask);
 	(void)gpio_add_callback(cfg->ven.port, &data->pin_cb);
@@ -790,7 +790,7 @@ int pn7160_emul_assert_reset(const struct emul *target, uint8_t cfg_status, uint
 	static const struct pn7160_emul_cfg pn7160_emul_cfg_##inst = {                             \
 		.irq = GPIO_DT_SPEC_INST_GET(inst, irq_gpios),                                     \
 		.ven = GPIO_DT_SPEC_INST_GET(inst, ven_gpios),                                     \
-		.dwl = GPIO_DT_SPEC_INST_GET_OR(inst, dwl_req_gpios, {0}),                         \
+		.dwl_req = GPIO_DT_SPEC_INST_GET_OR(inst, dwl_req_gpios, {0}),                     \
 		.on_spi = DT_INST_ON_BUS(inst, spi),                                               \
 	};                                                                                         \
 	EMUL_DT_INST_DEFINE(                                                                       \
