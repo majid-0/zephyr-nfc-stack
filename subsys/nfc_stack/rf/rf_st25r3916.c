@@ -339,9 +339,8 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 			  enum nfcs_bitrate tx_rate, enum nfcs_bitrate rx_rate)
 {
 	const struct device *chip = chip_of(rf);
-	int ret;
-
 	enum st25r3916_poll_tech poll = ST25R3916_POLL_B;
+	int ret;
 
 	/* The table admits poll only, and the rates of each technology. */
 	ARG_UNUSED(role);

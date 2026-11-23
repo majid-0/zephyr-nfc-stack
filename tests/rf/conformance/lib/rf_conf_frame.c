@@ -792,8 +792,8 @@ ZTEST(rf_conf, test_frame_nfc_v_special_frame_rules)
 
 /*
  * NFC-B: a SENSB_REQ (APf 05h, AFI 00h, PARAM 00h; Digital 2.3 section
- * 7.6.1, Table 26) and a 12-byte SENSB_RES (50h, NFCID0, Application Data,
- * Protocol Info; Table 27), the EoD (CRC_B, section 7.4) the radio's.
+ * 7.6.1, Tables 25 and 26) and a 12-byte SENSB_RES (50h, NFCID0, Application
+ * Data, Protocol Info; Table 28), the EoD (CRC_B, section 7.4) the radio's.
  */
 ZTEST(rf_conf, test_frame_nfc_b_answer_and_damage)
 {

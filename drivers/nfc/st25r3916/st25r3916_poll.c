@@ -109,9 +109,13 @@ LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 #define ST_CRC_V_POLY   0x8408U
 
 /*
- * CRC_F: ISO/IEC 18092 (Digital 2.3 Req 8.4.1.7), the polynomial 1021h
- * shifted from the most significant bit, preset 0000h, over LEN and the
- * payload, CRC_F1 (the most significant byte) first.
+ * CRC_F: as ISO/IEC 18092 defines it (Digital 2.3 Req 8.4.1.7), over LEN
+ * and the payload, CRC_F1 (the most significant byte) first (Req 8.4.1.7).
+ * CHOSEN: ISO/IEC 18092 is not among the documents on hand, so the
+ * polynomial 1021h shifted from the most significant bit and the preset
+ * 0000h are not checked against it; the emulated chip's cards use Zephyr's
+ * crc16_itu_t(), an independent routine of the same reading, and no NFC-F
+ * card exists on the bench.
  */
 #define ST_CRC_F_PRESET 0x0000U
 #define ST_CRC_F_POLY   0x1021U
@@ -232,12 +236,14 @@ static uint8_t poll_mode_value(uint8_t om, bool am)
  * Mode definition and Bit rate definition, then the technology's settings:
  * - NFC-B: ISO14443B, AM (the 10 % ASK of Digital 2.3 section 7.1), fc/128
  *   both ways; ISO14443B settings 1 at its reset value (SoF 10 etu low and
- *   2 etu high, EoF 10 etu, no EGT: Table 29/30, within Digital 2.3 Table
- *   25's ranges), ISO14443B and FeliCa settings at 0 (SoF and EoF expected
- *   from the card, Table 30/31).
+ *   2 etu high, EoF 10 etu, no EGT: Table 29/30; 10 etu of 128/fc is the
+ *   1280/fc lower end of tB,POLL,S,1 and tB,POLL,E, Digital 2.3 Reqs
+ *   7.1.3.1, Table 110), ISO14443B and FeliCa settings at 0 (SoF and EoF
+ *   expected from the card, Table 30/31).
  * - NFC-F: FeliCa, AM (Digital 2.3 section 8.1), fc/64 or fc/32 both ways;
- *   preamble 48 bits (f_p 00b, Table 30/31; Digital 2.3 section 8.3 asks
- *   for at least 48 bits).
+ *   preamble 48 bits (f_p 00b, the chip's shortest, Table 30/31; CHOSEN,
+ *   not checked against a document: Digital 2.3 Req 8.3.1.2 fixes the SoF
+ *   B24Dh, which the chip sends as its Sync bytes).
  * - NFC-V: Sub-carrier stream, OOK (Req 9.1.1.3), the stream mode
  *   definition above; modulation pulse 128/fc (p_len 0000b, DS13541
  *   Table 29 column fc), the correlator (dis_corr 0, Table 37/38, the row

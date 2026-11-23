@@ -5,7 +5,8 @@
  *          to 35 (DS13541 Tables 24, 34 to 36);
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 7.1, 7.4 (CRC_B), 8.1, 8.3, 8.4
  *          (LEN, CRC_F), 9.1 to 9.4, Appendix B.5 (Table 112);
- *          ISO/IEC 14443-3:2018 Annex B (CRC_B); ISO/IEC 15693-3:2019 Annex C (CRC_V)
+ *          ISO/IEC 14443-3:2018 clause 7.2 and Annex B (CRC_B); ISO/IEC 15693-3:2019 clause 4.4
+ *          and Annex C, Table C.1 (CRC_V)
  */
 
 /*
@@ -70,27 +71,28 @@
 
 /*
  * CRC_B and CRC_V: ISO/IEC 13239 with preset FFFFh, complemented, low byte
- * first (Digital 2.3 sections 7.4 and 9.4; ISO/IEC 14443-3:2018 Annex B,
- * ISO/IEC 15693-3:2019 Annex C): Zephyr's crc16_ccitt() is the reflected
- * form of that polynomial. CRC_F: ISO/IEC 18092, preset 0000h, high byte
- * first (Digital 2.3 Req 8.4.1.7): crc16_itu_t().
+ * first (Digital 2.3 sections 7.4 and 9.4; ISO/IEC 14443-3:2018 clause 7.2,
+ * ISO/IEC 15693-3:2019 Annex C, Table C.1: polynomial x^16 + x^12 + x^5 + 1
+ * backward): Zephyr's crc16_ccitt() is that reflected form. CRC_F, high
+ * byte first (Digital 2.3 Req 8.4.1.7): crc16_itu_t() with preset 0000h,
+ * CHOSEN as in st25r3916_poll.c (ISO/IEC 18092 is not on hand).
  */
 #define BFV_CRC_BV_PRESET 0xFFFFU
 #define BFV_CRC_F_PRESET  0x0000U
 
 /*
  * Default answer delays, carrier periods (CHOSEN, test values inside each
- * technology's window): NFC-B 1280/fc, above TR0B,MIN of Digital 2.3
- * Table 25 at 106 kbit/s; NFC-F 4096/fc; NFC-V 4320/fc, FDTV,LISTEN,MIN of
- * the listener (Digital 2.3 Table 112).
+ * technology's window): NFC-B 1280/fc; NFC-F 4096/fc; NFC-V 4320/fc,
+ * FDTV,LISTEN,MIN of the listener (Digital 2.3 Table 112).
  */
 #define BFV_DELAY_B_FC 1280U
 #define BFV_DELAY_F_FC 4096U
 #define BFV_DELAY_V_FC 4320U
 
 /*
- * Air time of an answer: NFC-B 10 etu per byte plus SoF 12 etu and EoF 10
- * etu at 128/fc (Digital 2.3 section 7.1, Table 25 upper ends); NFC-F
+ * Air time of an answer (CHOSEN, for the emulated chip's timers only): NFC-B
+ * 10 etu per byte (start bit, 8 bits, stop bit) plus 22 etu for SoF and EoF
+ * at 128/fc; NFC-F
  * 48 bits preamble, 2 bytes Sync, 8 bits per byte (section 8.3); NFC-V 256/fc
  * per report period.
  */
