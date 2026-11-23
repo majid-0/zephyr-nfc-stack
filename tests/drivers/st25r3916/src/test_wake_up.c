@@ -154,6 +154,14 @@ TEST_BUS(st25r3916_wake_up, test_abort_ends_the_wait)
 		zassert_true(k_uptime_get() - t0 <= LATER_MS + ABORT_BOUND_MS, "%lld ms",
 			     k_uptime_get() - t0);
 		zassert_ok(k_sem_take(&later_done, K_SECONDS(1)));
+		/* Aborted: left in Power-down, quiet, the bring-up owed (st25r3916.h). */
+		zassert_false(st25r3916_emul_wake_up_active(chip->emul), "still in Wake-up mode");
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_OPERATION_CONTROL), 0U);
+		zassert_false(st25r3916_emul_field_is_on(chip->emul));
+		zassert_ok(st25r3916_wake_up_finish(chip->dev));
+		expect_after(chip);
+		/* Nothing owed now: does nothing. */
+		zassert_ok(st25r3916_wake_up_finish(chip->dev));
 		expect_after(chip);
 		/* The mark stays: the next wait is cut at once, until it is cleared. */
 		zassert_equal(st25r3916_wake_up_wait(chip->dev, K_MSEC(50)), -ECANCELED);

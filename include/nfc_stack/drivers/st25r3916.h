@@ -504,9 +504,10 @@ int st25r3916_check_id(const struct device *dev);
  * Operation control with wu alone (Table 21; DS13541 Table 22): the chip leaves Ready mode, its
  * oscillator and field off, and measures on its RC oscillator. It waits for
  * I_wam or I_wph, @p timeout or the holder's abort mark (st25r3916_abort()),
- * whichever comes first, and in every case leaves Wake-up mode through
- * Power-down (Operation control 0) and the bring-up of a resume (reg_s toggled,
- * the oscillator, Adjust regulators, on the ST25R3916B the RC calibration):
+ * whichever comes first, and leaves Wake-up mode through Power-down
+ * (Operation control 0) and, unless the abort mark ended the wait, the
+ * bring-up of a resume (reg_s toggled, the oscillator, Adjust regulators, on
+ * the ST25R3916B the RC calibration):
  * the regulators were off, and the datasheet does not say that the
  * adjustment outlives that (DS12484 sections 4.2.11, 4.4.10). The wake-up registers are
  * written before Wake-up mode is entered and not during it (section 4.2.5).
@@ -522,9 +523,15 @@ int st25r3916_check_id(const struct device *dev);
  * lies on the antenna when the call begins is not seen (DS13541 section
  * 4.2.4, "Auto-averaging and initialization of reference value").
  *
- * Thread only, never from an interrupt. Blocks for up to @p timeout, then for
- * the bring-up of a resume (its oscillator, Adjust regulators and RC
- * calibration timeouts, 120 ms together), and a few SPI transfers.
+ * After -ECANCELED the chip is left in Power-down, quiet, and the bring-up is
+ * owed: st25r3916_wake_up_finish() (or a resume of the device) must run
+ * before the chip is used again (chosen: an abort ends the call within its
+ * bound however long the oscillator takes to start).
+ *
+ * Thread only, never from an interrupt. Blocks for up to @p timeout, then,
+ * unless aborted, for the bring-up of a resume (its oscillator, Adjust
+ * regulators and RC calibration timeouts, 120 ms together), and a few SPI
+ * transfers.
  *
  * @param dev     Chip device, ready.
  * @param timeout How long to wait in Wake-up mode; K_FOREVER allowed.
@@ -537,6 +544,21 @@ int st25r3916_check_id(const struct device *dev);
  *                    in Wake-up mode if the write that leaves it failed.
  */
 int st25r3916_wake_up_wait(const struct device *dev, k_timeout_t timeout);
+
+/**
+ * @brief The bring-up that st25r3916_wake_up_wait() owes after -ECANCELED.
+ *
+ * Brings the chip from Power-down back to Ready mode as a resume does, if a
+ * Wake-up mode wait was aborted since the last bring-up; does nothing
+ * otherwise. The abort mark is not looked at. Thread only; the caller holds
+ * the chip. Blocks for the bring-up (120 ms at most, as above).
+ *
+ * @param dev Chip device, ready.
+ *
+ * @retval 0    Ready mode, or nothing was owed.
+ * @retval -EIO The bring-up failed; the chip is in Power-down.
+ */
+int st25r3916_wake_up_finish(const struct device *dev);
 
 /**
  * CHOSEN, not from a document, to be tuned on the bench: the difference of a

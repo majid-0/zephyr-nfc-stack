@@ -766,3 +766,38 @@ ZTEST(rf_st25r3916, test_transport_bound_holds_when_the_chip_stops_reporting)
 	st25r3916_emul_rf_faults(target_emul, 0U);
 	zassert_ok(nfcs_rf_reset(rf));
 }
+
+/*
+ * rf.h, Abort: a blocked call returns -ECANCELED within 30 ms. An abort of
+ * the Wake-up mode wait must not wait for the oscillator, which may take
+ * long to start (here 60 ms; the chip layer allows it 100 ms). The radio is
+ * brought back to poll by the call that clears the abort.
+ */
+ZTEST(rf_st25r3916, test_abort_during_lpcd_does_not_wait_for_the_oscillator)
+{
+	static const uint8_t uid[4] = {0x04, 0x5A, 0x6B, 0x7C};
+	static const uint8_t sens[1] = {SENS_REQ};
+	struct nfcs_rf_frame f;
+	int64_t start;
+	int64_t took;
+
+	card_add(0, uid);
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	st25r3916_emul_set_osc_delay(target_emul, K_MSEC(60));
+	timer_rf = rf;
+	start = k_uptime_get();
+	k_timer_start(&provider_abort_timer, K_MSEC(20), K_NO_WAIT);
+	zassert_equal(nfcs_rf_lpcd_wait(rf, K_SECONDS(1)), -ECANCELED);
+	took = k_uptime_get() - start;
+	zassert_true(took <= 20 + 30, "returned after %lld ms", took);
+	/* The call that clears the abort brings the chip back; then frames work. */
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	st25r3916_emul_set_osc_delay(target_emul, K_MSEC(1));
+	zassert_ok(nfcs_rf_field(rf, true));
+	f = frame_of(NFCS_RF_SHORT_FRAME, sens, 7U);
+	zassert_ok(xfer(&f));
+	zassert_equal(f.rx_bits, 16U);
+}

@@ -313,6 +313,8 @@ static int bring_up(const struct device *dev)
 		(void)chip_power_down(dev);
 		return ret;
 	}
+	/* Ready mode: no bring-up is owed for a Wake-up mode left by an abort. */
+	((struct st25r3916_data *)dev->data)->resume_due = false;
 
 	return 0;
 }

@@ -78,6 +78,11 @@ struct st25r3916_data {
 	 * holding only.
 	 */
 	atomic_t abort_state;
+	/**
+	 * Wake-up mode was left for an abort: the chip is in Power-down and the
+	 * bring-up of a resume is owed (st25r3916_wake_up_finish()).
+	 */
+	bool resume_due;
 	/** The FIFO image of an NFC-V frame, coded or received (st25r3916_poll.c). */
 	uint8_t poll_img[ST25R3916_FIFO_SIZE];
 	/** An NFC-V answer decoded from poll_img. */

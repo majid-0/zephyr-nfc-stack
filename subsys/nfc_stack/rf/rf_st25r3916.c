@@ -93,7 +93,9 @@
  * Bounds (rf_provider.h asks for them): claim and chip_reset take at most one
  * resume of the chip layer (its oscillator, Adjust regulators and RC
  * calibration timeouts, 120 ms together) and two SPI transfers; release,
- * set_mode and reset a few SPI transfers. lpcd_wait returns after its timeout
+ * set_mode and reset a few SPI transfers, and after an aborted lpcd_wait
+ * the bring-up of a resume as claim (the first of them to run does it).
+ * lpcd_wait returns after its timeout
  * once the oscillator is back, normally within NFCS_RF_LIMIT_TRANSPORT_MS;
  * the chip layer's bound for the oscillator is 100 ms (a KNOWN DEPARTURE from
  * rf.h's bound should the oscillator be that slow).
@@ -305,6 +307,9 @@ static int rf_st_claim(const struct nfcs_rf *rf)
 
 	ret = pm_get(rf);
 	if (ret == 0) {
+		ret = st25r3916_wake_up_finish(chip);
+	}
+	if (ret == 0) {
 		/* The chip answers (its identity, one read), and its field is off. */
 		ret = st25r3916_check_id(chip);
 		if (ret == 0) {
@@ -330,8 +335,8 @@ static int rf_st_release(const struct nfcs_rf *rf)
 	int ret = 0;
 
 	data_of(rf)->mode_set = false;
-	if (field_off(rf) != 0) {
-		LOG_DBG("release: field off failed");
+	if ((st25r3916_wake_up_finish(chip) != 0) || (field_off(rf) != 0)) {
+		LOG_DBG("release: bring-up or field off failed");
 		ret = -EIO;
 	}
 	if (pm_put(rf) != 0) {
@@ -369,6 +374,9 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 	 * set before, or another technology, the field goes off first
 	 * (rf_provider.h).
 	 */
+	if (st25r3916_wake_up_finish(chip) != 0) {
+		return -EIO;
+	}
 	if (!data_of(rf)->mode_set || (data_of(rf)->tech != tech)) {
 		ret = field_off(rf);
 		if (ret != 0) {
@@ -392,7 +400,11 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 static int rf_st_reset(const struct nfcs_rf *rf)
 {
 	const struct device *chip = chip_of(rf);
-	int ret = field_off(rf);
+	int ret = st25r3916_wake_up_finish(chip);
+
+	if (ret == 0) {
+		ret = field_off(rf);
+	}
 
 	st25r3916_abort_clear(chip, rf->data);
 	data_of(rf)->mode_set = false;
@@ -411,9 +423,12 @@ static int rf_st_chip_reset(const struct nfcs_rf *rf)
 
 	data_of(rf)->mode_set = false;
 	data_of(rf)->field_maybe_on = true;
-	ret = field_off(rf);
+	ret = st25r3916_wake_up_finish(chip);
+	if (ret == 0) {
+		ret = field_off(rf);
+	}
 	if (ret != 0) {
-		LOG_DBG("chip_reset: field off %d", ret);
+		LOG_DBG("chip_reset: bring-up or field off %d", ret);
 		return -EIO;
 	}
 	if (!IS_ENABLED(CONFIG_PM_DEVICE)) {
@@ -779,6 +794,15 @@ static int rf_st_lpcd_wait(const struct nfcs_rf *rf, k_timeout_t timeout)
 
 	/* Wake-up mode switched the transmitter off with everything else (Table 21). */
 	data_of(rf)->field_maybe_on = false;
+	if (ret == -ECANCELED) {
+		/*
+		 * The chip is in Power-down, quiet; the call that clears the
+		 * abort (claim, release, set_mode, reset) brings it back
+		 * (st25r3916_wake_up_finish()), so the abort's bound holds
+		 * however long the oscillator takes.
+		 */
+		return ret;
+	}
 	err = st25r3916_nfca_setup(chip);
 	if (err != 0) {
 		LOG_DBG("lpcd_wait: poll mode again: %d", err);

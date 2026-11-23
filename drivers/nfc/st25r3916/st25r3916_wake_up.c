@@ -111,6 +111,17 @@ int st25r3916_wake_up_wait(const struct device *dev, k_timeout_t timeout)
 	 * 4.4.10) outlives that.
 	 */
 	err = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, 0U);
+	if ((err == 0) && (ret == -ECANCELED)) {
+		/*
+		 * Aborted: Power-down is quiet (field and receiver off, section
+		 * 4.2.1), and the bring-up, bounded by the oscillator's start,
+		 * is left to st25r3916_wake_up_finish(), outside the abort's
+		 * bound.
+		 */
+		((struct st25r3916_data *)dev->data)->resume_due = true;
+		LOG_DBG("%s: wake-up: aborted, in Power-down", dev->name);
+		return -ECANCELED;
+	}
 	if (err == 0) {
 		err = st25r3916_pm_action(dev, PM_DEVICE_ACTION_RESUME);
 	}
@@ -133,4 +144,20 @@ int st25r3916_wake_up_wait(const struct device *dev, k_timeout_t timeout)
 		LOG_DBG("%s: wake-up: wait failed (%d)", dev->name, ret);
 		return -EIO;
 	}
+}
+
+int st25r3916_wake_up_finish(const struct device *dev)
+{
+	struct st25r3916_data *data = dev->data;
+	int ret;
+
+	if (!data->resume_due) {
+		return 0;
+	}
+	ret = st25r3916_pm_action(dev, PM_DEVICE_ACTION_RESUME);
+	if (ret != 0) {
+		LOG_ERR("%s: wake-up: no way back to Ready mode (%d)", dev->name, ret);
+		return -EIO;
+	}
+	return 0;
 }
