@@ -427,6 +427,12 @@ static void nfct_isr(const struct device *dev)
 		frames_for_colres(dev);
 	}
 	if (((seen & NFCT_INT_SELECTED) != 0U) && atomic_test_bit(&data->isr, ISR_SELECT)) {
+		/*
+		 * A frame end recorded before the receiver is armed here
+		 * belongs to the selection before: dropped.
+		 */
+		seen &= ~NFCT_INT_RXFRAMEEND;
+		(void)atomic_and(&data->fired, ~(atomic_val_t)NFCT_INT_RXFRAMEEND);
 		selected_regs(dev);
 		atomic_set_bit(&data->isr, ISR_SEL_HW);
 	}
@@ -668,6 +674,9 @@ static void go(const struct device *dev, uint32_t task)
 	(void)atomic_clear_bit(&data->isr, ISR_SEL_HW);
 	atomic_set_bit(&data->isr, ISR_SELECT);
 	wr(dev, task, NFCT_TRIGGER);
+	/* Nor is a frame received before the task: the receiver is closed now. */
+	(void)atomic_and(&data->fired, ~(atomic_val_t)NFCT_INT_RXFRAMEEND);
+	data->todo &= ~NFCT_INT_RXFRAMEEND;
 	data->selected = false;
 	data->rx_armed = false;
 	data->frame_pending = false;

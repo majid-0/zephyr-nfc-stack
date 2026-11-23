@@ -194,3 +194,99 @@ ZTEST(nfct, test_maxlen_back_after_a_short_answer_while_the_handler_is_late)
 	/* A WRITE (Type 2 Tag Operation 1.1 section 5.2), longer than the answer, fits. */
 	t_frame(write4, sizeof(write4));
 }
+
+/*
+ * A reader thread, more urgent than the sender, made ready at STARTED: once
+ * the shortcut has armed the receiver after the answer it sends WUPA, before
+ * the sender can take the listener back to idle.
+ */
+static K_SEM_DEFINE(wupa_go, 0, 1);
+/* The handler is held off from just before WUPA until the test lets it go. */
+static volatile bool wupa_irq_off;
+
+static void wupa_entry(void *p1, void *p2, void *p3)
+{
+	/* WUPA, Digital 2.3 section 6.6.1: 52h, 7 bits. */
+	static const uint8_t wupa = 0x52;
+	uint8_t resp[8];
+	size_t resp_bits;
+
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	for (;;) {
+		(void)k_sem_take(&wupa_go, K_FOREVER);
+		for (unsigned int i = 0U; (i < 100000U) && !nfct_model_rx_ready(); i++) {
+			k_busy_wait(10);
+		}
+		if (wupa_irq_off) {
+			irq_disable(NFCT_IRQN);
+		}
+		(void)nfct_model_reader_send(&wupa, 7U, 0U, resp, sizeof(resp), &resp_bits);
+	}
+}
+
+K_THREAD_DEFINE(wupa_reader, 1024, wupa_entry, NULL, NULL, NULL, HOG_PRIO, 0, 0);
+
+static void wupa_on_started(void)
+{
+	k_sem_give(&wupa_go);
+}
+
+static void idle_sender_entry(void *p1, void *p2, void *p3)
+{
+	static const uint8_t ack = 0x0A;
+
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	sender_ret = nfct_send(t_dev, &ack, 4U, NFCT_SEND_THEN_IDLE);
+}
+
+ZTEST(nfct, test_frame_before_the_way_back_is_not_delivered_after_reselection)
+{
+	t_selected(&t_id4);
+	t_frame(read4, sizeof(read4));
+	nfct_model_tx_started_hook(wupa_on_started);
+	(void)k_thread_create(&sender, sender_stack, K_THREAD_STACK_SIZEOF(sender_stack),
+			      idle_sender_entry, NULL, NULL, NULL, SENDER_PRIO, 0, K_NO_WAIT);
+	zassert_equal(k_thread_join(&sender, K_MSEC(100)), 0);
+	nfct_model_tx_started_hook(NULL);
+	zassert_equal(sender_ret, 0);
+	/*
+	 * Selected again before the owner waits: the frame received before the
+	 * way back is not this selection's.
+	 */
+	zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE);
+	zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), 0);
+	t_expect(NFCT_EVT_SELECTED);
+	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN, "event %d of %u bits", t_evt.type,
+		      (unsigned int)t_evt.rx_bits);
+	t_frame(read4, sizeof(read4));
+}
+
+/*
+ * The same, with the handler held off from just before WUPA until after the
+ * reader has selected the listener again: one handler pass sees the old
+ * frame end and SELECTED together, after the way back has run.
+ */
+ZTEST(nfct, test_frame_end_pending_at_the_way_back_is_dropped_at_selection)
+{
+	t_selected(&t_id4);
+	t_frame(read4, sizeof(read4));
+	wupa_irq_off = true;
+	nfct_model_tx_started_hook(wupa_on_started);
+	(void)k_thread_create(&sender, sender_stack, K_THREAD_STACK_SIZEOF(sender_stack),
+			      idle_sender_entry, NULL, NULL, NULL, SENDER_PRIO, 0, K_NO_WAIT);
+	zassert_equal(k_thread_join(&sender, K_MSEC(100)), 0);
+	nfct_model_tx_started_hook(NULL);
+	wupa_irq_off = false;
+	zassert_equal(sender_ret, 0);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE);
+	zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), 0);
+	irq_enable(NFCT_IRQN);
+	t_expect(NFCT_EVT_SELECTED);
+	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN, "event %d of %u bits", t_evt.type,
+		      (unsigned int)t_evt.rx_bits);
+	t_frame(read4, sizeof(read4));
+}
