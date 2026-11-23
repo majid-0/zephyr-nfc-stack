@@ -199,7 +199,7 @@ Third-party material included: none besides the licence text.
 
 ## What has been checked on hardware
 
-Two bench runs, both on 2026-11-17, on the same board: an nRF54LM20 DK
+Three bench runs, all on 2026-11-17, on the same board: an nRF54LM20 DK
 (`nrf54lm20dk/nrf54lm20b/cpuapp`) with an ST25R3916B (IC type 06h,
 revision 1) on ST's antenna board MB1749-B, with an NTAG213 card and an
 ST25TN01K sticker (both Type 2). `README.md` lists what ran there. The
@@ -214,7 +214,20 @@ reading the NTAG213; and ISO-DEP and the Type 4 tag layer against an NFC-A
 listener emulated by the DK's own nRF54 NFCT peripheral, not a physical
 tag: found as ISO-DEP, a 46-byte message read, 61 bytes written and read
 back equal, the result read by a phone, with no waiting-time extension,
-R-block or retransmission in those exchanges. Facts from the first run are recorded as seen
+R-block or retransmission in those exchanges. The third, at commit
+98b8251, which has the changed collision resolution above but not the
+Type 2 sector selection, the samples in their default build:
+`samples/tag_scan` with both tags side by side and stacked, which reported
+each tag once at each placement (the NTAG213 once twice within 0.75 s,
+as it was put down), every read complete and equal and no
+error counted; its debug build, in which the poll sent an SDD_REQ after a
+collision and SEL_REQ after a collision first reported in the check byte;
+`tests/hw/st25r3916_check` with both tags side by side, step 7b skipped
+for want of a collision; and, against the same emulated listener and
+emulated Type 2 tags, ISO-DEP and both tag layers: a Type 4 message read,
+written and read back equal, a write refused with `-EACCES` and no WRITE
+sent to a Type 2 tag whose capability container grants no write access,
+and a Type 2 message written and read back equal. Facts from the first run are recorded as seen
 on the bench, with its date and board, next to the code they concern: the mask
 receive time of 768 carrier periods, marked as tuned
 (`subsys/nfc_stack/backend/digital/digital_nfca.h`); that the chip's
@@ -224,12 +237,10 @@ and what two stacked tags gave at the chip's reset collision level (the same
 header); and Receiver configuration 1 after Set default (above).
 
 Not verified on hardware: a physical Type 4 tag, ISO-DEP's error recovery
-(waiting-time extensions, R-blocks, retransmission), collision resolution
-(no SDD_REQ after a collision), the poll that goes on after each device,
-does not store a device twice and sends SEL_REQ after a collision in the
-check byte, the
+(waiting-time extensions, R-blocks, retransmission), a device resolved
+twice in one poll, the
 check application's three option groups and its corrected step 7b, a tag above 1 KB (SECTOR SELECT
-and the backend's selection again before a resend have run against models only), a locked or read-only tag, a tag at a distance, two tags of similar
+and the backend's selection again before a resend have run against models only), a physical locked or read-only tag and a tag that refuses a WRITE, a tag at a distance, two tags of similar
 strength, Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM; the chip
 layer's suspend and resume ran, called directly by the check application),
 the ST25R3916 (without B) and the PN7160. What

@@ -5,7 +5,7 @@ backend, for the ST25R3916 and the PN7160.
 
 **Status: an NFC-A reader for Type 2 tags and ISO-DEP (Type 4A) cards on
 the ST25R3916, with NDEF read and write, an NDEF record codec and the
-payloads of Text and URI records, tested on an emulated chip and in two
+payloads of Text and URI records, tested on an emulated chip and in three
 bench runs on an ST25R3916B (below): with Type 2 tags, and with ISO-DEP
 and the Type 4 tag layer against an emulated card, not a physical
 tag.** The
@@ -25,7 +25,7 @@ at 106 kbit/s. NFC-A cards of other kinds are found and left alone.
 The tests run in QEMU on Cortex-M3 boards (`mps2/an385`, `qemu_cortex_m3`),
 the chip layer against an emulated chip written from the same datasheets.
 
-**What has run on hardware.** Two bench runs, both on 2026-11-17, on the
+**What has run on hardware.** Three bench runs, all on 2026-11-17, on the
 same board: an nRF54LM20 DK (`nrf54lm20dk/nrf54lm20b/cpuapp`) with an
 ST25R3916B (IC type 06h, revision 1) on ST's antenna board MB1749-B, VDD 5 V,
 VDD_IO 3.3 V, SPI at 2 MHz. The tags were an NTAG213 card and an ST25TN01K
@@ -69,13 +69,44 @@ default build (ISO-DEP on):
   back equal, and a phone read the result. No waiting-time extension,
   R-block or retransmission occurred in those exchanges.
 
+Seen in the third run, at commit 98b8251, which has the poll that goes on
+after each tag (below) but not the Type 2 sector selection added after it,
+with the samples in their default build:
+
+- With the NTAG213 and the ST25TN01K side by side, `samples/tag_scan`
+  reported each tag once at each of two placements, and neither again
+  while they lay still for about three and four and a half minutes; at the
+  second placement it reported the NTAG213 twice within 0.75 s as the tags
+  were put down. Stacked, it reported each tag once at each of two
+  placements, and neither again while they lay. Every read was complete
+  and equal, no error was counted and the stack did not restart.
+- In its debug build, with the two tags side by side, the poll sent an
+  SDD_REQ after a collision, with the split byte, at the first bit in which
+  the two identifiers differ; the tag whose bit was sent answered the rest
+  of its identifier and was selected. It sent SEL_REQ after a collision
+  first reported in the check byte, and found the second tag in a later
+  round of polls whose first anticollision answer came back clean. The
+  ST25TN01K alone was reported once in about 70 s and forgotten only when
+  it was lifted. The debug output dropped thousands of messages, so it
+  does not show every poll.
+- `tests/hw/st25r3916_check` with the two tags side by side ran to
+  `complete`. Step 7 got the NTAG213's answer with no collision, 10 of 10,
+  so step 7b was skipped; its option groups were off.
+- ISO-DEP and the Type 4 tag layer ran again against the emulated
+  listener: `samples/tag_scan` reported it as an ISO-DEP target, and
+  `samples/ndef_rw` read a 46-byte message, wrote 61 bytes and read them
+  back equal.
+- Against Type 2 tags emulated by the same peripheral, `samples/ndef_rw`
+  read a tag whose capability container grants no write access and
+  refused the write with `-EACCES` without sending a WRITE; it wrote its
+  61-byte message to a writable one and read it back equal.
+
 **What has not run on hardware**: a physical Type 4 tag; ISO-DEP's error
-recovery (waiting-time extensions, R-blocks, retransmission); collision
-resolution (no SDD_REQ after a collision has run), and the poll as it now
-is, which goes on after each tag it finds, does not store a tag twice, and
-sends SEL_REQ after a collision in the check byte; the
+recovery (waiting-time extensions, R-blocks, retransmission); a card
+resolved twice in one poll; the
 check application's three option groups and its corrected step 7b; a tag
-above 1 KB; a locked or read-only tag; a tag at a distance; two tags of
+above 1 KB and the Type 2 sector selection; a physical locked or read-only
+tag, and a tag that refuses a WRITE; a tag at a distance; two tags of
 similar strength; Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM),
 though the chip layer's suspend and resume ran, called directly by the
 check application; the ST25R3916 (without B); the PN7160.
@@ -136,7 +167,7 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `tests/integration/t2t_ndef/` | The public NDEF calls through core, tag layer, backend and chip layer to the emulated chip, with a modelled NFC-A card whose memory is the Type 2 tag model: read, write and read back, two tags, refusals, a tag removed in mid-call, a chip failure and the recovery, a stop from another thread |
 | `tests/integration/t4t_ndef/` | The same for Type 4 tags: the public NDEF calls through core, Type 4 tag layer, ISO-DEP in the digital backend and the chip layer to the emulated chip, with a modelled Type 4A card whose application is the Type 4 tag model (joined by `tests/support/t4t_isodep_app.c`): read and write in one piece and in several, an empty tag, a read-only tag, a message too long for the file, waiting-time extensions during a write, chaining both ways, a card that stops answering in mid-read and the recovery after release, wrong capability containers, a stop from another thread |
 | `tests/hw/st25r3916_check/` | An application for a real board: it brings the chip up, sends REQA, an anticollision frame and a select, and prints every result; its last step repeats a short exchange with one card under every documented receiver setting the datasheets print for it (63 rows by default on either chip; with the board-specific options up to 73 on the ST25R3916B and 68 on the ST25R3916; then 13 mask receive times) and prints one table, to find on the bench which settings the antenna needs. Its README says how to run it. It also runs on `mps2/an385` in QEMU against the emulated chip with one scripted card |
-| `samples/tag_scan/` | An application on the stack's API for a real board: it finds NFC-A tags, prints each identifier, technology, protocol and `max_xfer`, reads blocks 0 to 15 of a Type 2 tag, reports an ISO-DEP target without sending it anything, releases each and counts every error. Its README says how to run it, with a section for Type 4 cards, and what to send back. On `mps2/an385` in QEMU no card answers, so only start-up and empty polls are exercised there, with and without ISO-DEP; on a board it has found and read two Type 2 tags (above), and its ISO-DEP path has not run anywhere |
+| `samples/tag_scan/` | An application on the stack's API for a real board: it finds NFC-A tags, prints each identifier, technology, protocol and `max_xfer`, reads blocks 0 to 15 of a Type 2 tag, reports an ISO-DEP target without sending it anything, releases each and counts every error. Its README says how to run it, with a section for Type 4 cards, and what to send back. On `mps2/an385` in QEMU no card answers, so only start-up and empty polls are exercised there, with and without ISO-DEP; on a board it has found and read two Type 2 tags and an emulated one, and reported an emulated ISO-DEP card (above) |
 | `samples/ndef_rw/` | An application for a real board: it reads the NDEF message of each Type 2 tag and each Type 4 tag and prints it, as bytes and record by record through the NDEF codec, with the fields of each Text and URI record; with a build option it writes a small message of three records (a Text, a URI and an external type record), built with the codec, and reads it back. Its README gives the bench procedure for both kinds of tag. As with `tag_scan`, only start-up and empty polls run on `mps2/an385` in QEMU |
 | `scripts/check_headers.sh` | Checks that every file names its licence and its sources |
 | `scripts/check_gates.sh` | Checks which part of the tree includes which, that nothing uses a heap, that every feature that can be switched off has a scenario without it, and that nothing cites a working document from outside the repository or names a change by its working label in a comment |
@@ -293,8 +324,10 @@ gives for it.
   counted from the first bit of the SDD_REQ sent, whose two bytes are bytes
   0 and 1. In the other rounds it read bytes 5 and 6 (5.3, 5.6, 6.6), each
   a later bit in which the two answers differ. None of these positions
-  could exist if the chip counted from the answer's first bit. Not run on a
-  chip: the next SDD_REQ after a collision (the split byte and its answer).
+  could exist if the chip counted from the answer's first bit. The next
+  SDD_REQ after a collision, with the split byte, ran in the third run
+  (above), with the tags side by side: the tag whose bit was sent answered
+  the rest of its identifier.
 - **A damaged answer from one tag can look like a collision.** Seen on the
   bench (2026-11-17, the board above): a damaged answer from one tag was
   reported by the chip with a collision position that fits the frame (byte
@@ -428,8 +461,9 @@ on hand. What to know before using it:
   and the ST25TN01K never answered on its own in that run. No setting is
   changed for it. In the second run (above) `samples/tag_scan` reported
   the ST25TN01K again and again beside the NTAG213. The poll that goes on
-  after each card is meant to find such a hidden tag; it has not run on
-  hardware.
+  after each card ran in the third run (above): side by side and stacked,
+  each tag was reported once at each placement, except the NTAG213 once
+  twice within 0.75 s as it was put down.
 - **A collision first reported in the check byte (BCC)** of an
   anticollision answer leaves all 32 bits of that cascade level known. No
   further anticollision frame can carry more bits, so the reader sends
@@ -448,7 +482,10 @@ on hand. What to know before using it:
   reports it adds an ALL_REQ and one SEL_REQ per cascade level to wake and
   select it again. Each further card costs two frames per cascade level,
   one SLP_REQ and one more SENS_REQ, 4 to 8 frames and about 2.6
-  to 4.6 ms of spinning, and colliding cards more.
+  to 4.6 ms of spinning, and colliding cards more. Seen on the bench (the
+  third run, above), with 7-byte identifiers: a tag lying still cost 9
+  frames and the poll 26.6 ms, and the poll that reported it 12 frames up
+  to the activation.
 - **Known departures from the specifications**, each stated in the header
   it concerns: the field is switched on without checking for another
   reader's field; the receiver is opened 768 carrier periods after each
@@ -499,9 +536,12 @@ on hand. What to know before using it:
   interrupts (the 32-byte entry frame the core pushes and the handlers,
   which run on the interrupt stack). The figures are the same with runtime
   device PM.
-  This analysis is not measured on a board; on the bench (2026-11-17) the
-  samples left 3048 (`tag_scan`) and 2976 and 2936 (`ndef_rw`, read and
-  write build) of their 4096-byte main stack never used, with logging on.
+  This analysis is not measured on a board; on the bench (2026-11-17, the
+  first run) the samples left 3048 (`tag_scan`) and 2976 and 2936
+  (`ndef_rw`, read and write build) of their 4096-byte main stack never
+  used, with logging on; in the third run, with ISO-DEP on, 3040
+  (`tag_scan`) and 2600 (`ndef_rw` write build, after writing a Type 4
+  tag).
 - **Not on a hardware CRC unit.** With `CONFIG_CRC_HW_HANDLER` and
   `CONFIG_CRC16_CCITT` both set, Zephyr routes the checksum to a driver
   this code has not been tested on; the build stops with a message.
@@ -601,11 +641,15 @@ over as bytes; the NDEF record codec (below) reads and builds its records.
   a tag's memory, the public calls against a scripted backend, and
   `tests/integration/t2t_ndef/` runs the public calls through every layer
   down to the emulated chip, with a modelled card that has that tag memory
-  behind it. On real tags (the bench run of 2026-11-17, above):
+  behind it. On real tags (the first bench run of 2026-11-17, above):
   `samples/ndef_rw` read a 131-byte message from an NTAG213, and wrote a
-  61-byte message to an ST25TN01K and read it back equal. Not on a real
-  tag: one above 1 KB (so SECTOR SELECT, and the selection again before a
-  resend, have run against models only), and a locked or read-only one.
+  61-byte message to an ST25TN01K and read it back equal. On tags
+  emulated by the DK's NFCT peripheral (the third run, above): a write to
+  one whose capability container grants no write access was refused with
+  `-EACCES` and no WRITE was sent, and a writable one was written and
+  read back equal. Not on a real tag: one above 1 KB (so SECTOR SELECT,
+  and the selection again before a resend, have run against models only),
+  and a locked or read-only one.
 - Not there: making a tag read-only and formatting a blank tag.
 
 ## NDEF on Type 4 tags
@@ -618,8 +662,8 @@ of a card with a test application behind it, and
 `tests/integration/t4t_ndef/` runs the public calls through both and the
 chip layer down to the emulated chip, with a modelled Type 4A card whose
 application is that tag model. None of it on a physical tag; on a board
-only against a card emulated by the DK's NFCT peripheral (the second bench
-run, above).
+only against a card emulated by the DK's NFCT peripheral (the second and
+third bench runs, above).
 
 - **Mapping version 2.x only**, as NFC Forum Type 4 Tag Operation 3.0
   specifies it. A tag of mapping version 3.x is refused with `-ENOTSUP`,
