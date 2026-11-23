@@ -30,6 +30,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
+#include <nfc_stack/compat.h>
 #include <nfc_stack/drivers/st25r3916.h>
 
 #include "st25r3916_bus.h"

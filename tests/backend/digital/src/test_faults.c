@@ -18,6 +18,8 @@
 #include <zephyr/drivers/spi.h>
 #include <zephyr/pm/device_runtime.h>
 
+#include <nfc_stack/compat.h>
+
 #include "common.h"
 #include "st25r3916_reg.h"
 

@@ -1075,6 +1075,12 @@ west twister -T /path/to/zephyr-nfc-stack/tests -T /path/to/zephyr-nfc-stack/sam
   -p qemu_cortex_m3 -p mps2/an385
 ```
 
+The module also builds on Zephyr 4.4 as shipped in nRF Connect SDK v3.4;
+`include/nfc_stack/compat.h` maps the few names that differ, and
+`CONTRIBUTING.md` says how to use it. A workspace module that binds the
+same devicetree compatibles as this one must be left out of the build
+(`-DZEPHYR_MODULES=` with the list without it).
+
 `scripts/verify.sh` runs the same, with warnings as errors, and the other
 checks; `CONTRIBUTING.md` says how to use it.
 
@@ -1106,6 +1112,12 @@ west twister -T /path/to/zephyr-nfc-stack/tests/nci \
   -T /path/to/zephyr-nfc-stack/tests/nci_backend \
   -T /path/to/zephyr-nfc-stack/tests/integration/pn7160_ndef -p mps2/an385
 ```
+
+## Known limits
+
+The emulated ST25R3916 holds its lock while it calls a listener's
+callbacks, which trips the spinlock validation Zephyr 4.4 enables by
+default in two suites, so those suites run on Zephyr 4.5 only.
 
 ## How this code is written
 

@@ -21,6 +21,8 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
+#include <nfc_stack/compat.h>
+
 #include "nfca_card.h"
 #include "nfca_card_emul.h"
 #include "test_common.h"

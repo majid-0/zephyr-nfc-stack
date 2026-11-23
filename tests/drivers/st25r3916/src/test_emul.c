@@ -17,6 +17,8 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
+#include <nfc_stack/compat.h>
+
 #include "test_common.h"
 
 /* 8-bit words, MSB first, CPOL 0, CPHA 1. DS12484 section 4.3.3; DS13541 section 4.3.3. */

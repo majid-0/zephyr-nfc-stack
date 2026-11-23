@@ -36,6 +36,9 @@
 #include "pn7160_bus.h"
 #include "pn7160_priv.h"
 
+/* After pn7160_bus.h, which includes the SPI header when SPI is built. */
+#include <nfc_stack/compat.h>
+
 LOG_MODULE_REGISTER(pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
 
 #define DT_DRV_COMPAT nxp_pn7160

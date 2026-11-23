@@ -30,6 +30,8 @@
 #include <zephyr/drivers/spi_emul.h>
 #endif
 
+#include <nfc_stack/compat.h>
+
 #include "nci_emul.h"
 #include "nci_emul_rf.h"
 #include "pn7160_emul.h"

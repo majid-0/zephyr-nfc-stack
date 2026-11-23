@@ -94,6 +94,14 @@ samples/                      applications on the public API
 - **Power.** A chip layer implements Zephyr device PM with real suspend and
   resume, and keeps the chip in its lowest-power state when no field is on
   and no listener is armed.
+- **Zephyr versions.** The module builds on upstream Zephyr 4.5 and on
+  Zephyr 4.4 as shipped in nRF Connect SDK v3.4. Write against the 4.5 names.
+  Where 4.4 has the same thing under an older name, the mapping goes in
+  `include/nfc_stack/compat.h`, keyed on the symbol itself (`#ifndef` the
+  new name), never on a version number, and only as a rename: same value,
+  same behaviour. A file that uses a mapped name includes
+  `<nfc_stack/compat.h>` after the Zephyr header that defines it. The header
+  is internal: applications do not include it.
 - **No speculative code.** Do not add options, fields, events or parameters
   for features that are not implemented in the same change.
 

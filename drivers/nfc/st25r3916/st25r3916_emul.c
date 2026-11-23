@@ -368,6 +368,8 @@
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #endif
 
+#include <nfc_stack/compat.h>
+
 #include "st25r3916_emul.h"
 #include "st25r3916_emul_regs.h"
 #include "st25r3916_reg.h"

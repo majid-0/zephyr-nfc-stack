@@ -20,6 +20,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
+#include <nfc_stack/compat.h>
+
 #include "chip_test.h"
 
 static const struct i2c_dt_spec i2c = I2C_DT_SPEC_GET(DT_NODELABEL(pn7160_i2c_raw));
