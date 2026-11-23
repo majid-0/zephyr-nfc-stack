@@ -64,7 +64,7 @@ static uint8_t t2_mem[64];
 static uint8_t t4_file[128];
 static struct nfcs_card_model_t4t t4;
 
-static void t2t_setup(void)
+static void image_load(void)
 {
 	(void)memset(t2_mem, 0, sizeof(t2_mem));
 	(void)memcpy(t2_mem, t2_id.nfcid1, 3);
@@ -82,7 +82,7 @@ static void t2t_setup(void)
 	zassert_ok(nfcs_card_model_init_t2t(&card, &t2_id, t2_mem, sizeof(t2_mem), false));
 }
 
-static void t4t_setup(bool read_only)
+static void file_load(bool read_only)
 {
 	(void)memset(t4_file, 0, sizeof(t4_file));
 	t4_file[1] = sizeof(msg_hi); /* NLEN */
@@ -133,7 +133,7 @@ ZTEST(card_model_ndef, test_t2t_read_on_each_reader)
 	ARRAY_FOR_EACH_PTR(readers, r) {
 		struct nfcs_card_model_stats st;
 
-		t2t_setup();
+		image_load();
 		(void)find(r, &t2_id, NFCS_PROTO_T2T);
 		read_expect(r, msg_hi, sizeof(msg_hi));
 		end(r);
@@ -148,7 +148,7 @@ ZTEST(card_model_ndef, test_t2t_write_on_each_reader)
 	ARRAY_FOR_EACH_PTR(readers, r) {
 		int ret;
 
-		t2t_setup();
+		image_load();
 		(void)find(r, &t2_id, NFCS_PROTO_T2T);
 		ret = nfcs_rw_write_ndef(r->stack, msg_new, sizeof(msg_new));
 		zassert_ok(ret, "%s: nfcs_rw_write_ndef: %d", r->name, ret);
@@ -165,7 +165,7 @@ ZTEST(card_model_ndef, test_t4t_read_on_each_reader)
 	ARRAY_FOR_EACH_PTR(readers, r) {
 		struct nfcs_card_model_stats st;
 
-		t4t_setup(false);
+		file_load(false);
 		(void)find(r, &t4_id, NFCS_PROTO_ISO_DEP);
 		read_expect(r, msg_hi, sizeof(msg_hi));
 		end(r);
@@ -179,7 +179,7 @@ ZTEST(card_model_ndef, test_t4t_write_on_each_reader)
 	ARRAY_FOR_EACH_PTR(readers, r) {
 		int ret;
 
-		t4t_setup(false);
+		file_load(false);
 		(void)find(r, &t4_id, NFCS_PROTO_ISO_DEP);
 		ret = nfcs_rw_write_ndef(r->stack, msg_new, sizeof(msg_new));
 		zassert_ok(ret, "%s: nfcs_rw_write_ndef: %d", r->name, ret);
@@ -195,7 +195,7 @@ ZTEST(card_model_ndef, test_t4t_write_on_each_reader)
 ZTEST(card_model_ndef, test_t4t_read_only_refuses_write)
 {
 	ARRAY_FOR_EACH_PTR(readers, r) {
-		t4t_setup(true);
+		file_load(true);
 		(void)find(r, &t4_id, NFCS_PROTO_ISO_DEP);
 		zassert_not_ok(nfcs_rw_write_ndef(r->stack, msg_new, sizeof(msg_new)), "%s",
 			       r->name);
@@ -226,7 +226,7 @@ ZTEST(card_model_ndef, test_silent_card_fails_the_read)
 		size_t len = 0U;
 		int ret;
 
-		t4t_setup(false);
+		file_load(false);
 		(void)find(r, &t4_id, NFCS_PROTO_ISO_DEP);
 		/* The NDEF Tag Application Select goes through; then nothing answers. */
 		nfcs_card_model_fault(&card, NFCS_CARD_MODEL_FAULT_SILENT, 1U, 0U);

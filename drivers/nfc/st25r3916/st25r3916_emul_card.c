@@ -10,6 +10,9 @@
 #include <errno.h>
 #include <string.h>
 
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/emul.h>
+#include <zephyr/init.h>
 #include <zephyr/sys/util.h>
 
 #include "st25r3916_emul.h"
@@ -154,3 +157,25 @@ int st25r3916_emul_antenna_register(struct st25r3916_emul_antenna *c, const stru
 	c->ant.ctx = c;
 	return nfcs_card_model_antenna_register(&c->ant);
 }
+
+/* One antenna per enabled chip node of either compatible, registered at boot. */
+#define CARD_DEFINE(node) static struct st25r3916_emul_antenna card_##node;
+#define CARD_REGISTER(node)                                                                        \
+	ret = st25r3916_emul_antenna_register(&card_##node, EMUL_DT_GET(node));                    \
+	if (ret != 0) {                                                                            \
+		return ret;                                                                        \
+	}
+
+DT_FOREACH_STATUS_OKAY(st_st25r3916, CARD_DEFINE)
+DT_FOREACH_STATUS_OKAY(st_st25r3916b, CARD_DEFINE)
+
+static int cards_init(void)
+{
+	int ret = 0;
+
+	DT_FOREACH_STATUS_OKAY(st_st25r3916, CARD_REGISTER)
+	DT_FOREACH_STATUS_OKAY(st_st25r3916b, CARD_REGISTER)
+	return ret;
+}
+
+SYS_INIT(cards_init, APPLICATION, 0);

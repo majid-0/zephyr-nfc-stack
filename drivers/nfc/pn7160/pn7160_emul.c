@@ -35,9 +35,6 @@
 #include "nci_emul.h"
 #include "nci_emul_rf.h"
 #include "pn7160_emul.h"
-#ifdef CONFIG_NFC_STACK_TEST_CARD_MODEL
-#include "nci_emul_card.h"
-#endif
 
 /* tWL(VEN), shortest VEN low that resets the chip, us. Data sheet Table 36. */
 #define EMUL_VEN_LOW_MIN_US 10U
@@ -109,10 +106,6 @@ struct pn7160_emul_data {
 	struct nfcs_nci_emul_rf rf;
 	struct gpio_callback pin_cb;
 	struct gpio_callback dwl_cb;
-#ifdef CONFIG_NFC_STACK_TEST_CARD_MODEL
-	/* The antenna a card model is placed on (nci_emul_card.h). */
-	struct nfcs_nci_emul_card card;
-#endif
 
 	/* From here on, cleared by a restart. */
 	bool ven;
@@ -878,9 +871,6 @@ static int pn7160_emul_init(const struct emul *target, const struct device *pare
 	gpio_init_callback(&data->pin_cb, pins_changed, mask);
 	(void)gpio_add_callback(cfg->ven.port, &data->pin_cb);
 	pn7160_emul_restart(target);
-#ifdef CONFIG_NFC_STACK_TEST_CARD_MODEL
-	(void)nfcs_nci_emul_card_register(&data->card, target->dev, &data->nci);
-#endif
 
 	return 0;
 }

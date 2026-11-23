@@ -35,7 +35,9 @@ struct st25r3916_emul_antenna {
 	uint8_t tx[CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX + 2U];
 };
 
-/** Register the antenna of @p emul; once, from the emulator's init. */
+/** Register the antenna of @p emul; once, at boot (st25r3916_emul_card.c does it for every
+ *  enabled chip node).
+ */
 int st25r3916_emul_antenna_register(struct st25r3916_emul_antenna *c, const struct emul *emul);
 
 #endif /* NFC_STACK_DRIVERS_NFC_ST25R3916_EMUL_CARD_H_ */

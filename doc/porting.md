@@ -355,8 +355,8 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
   (`drivers/nfc/st25r3916/st25r3916_emul_card.c`). A controller emulator on
   the NCI core gets it from `subsys/nfc_stack/nci/nci_emul_card.c`, which
   makes the card a target of the generic emulated controller: the chip part
-  only calls `nfcs_nci_emul_card_register()` from its emulator's init
-  (`drivers/nfc/pn7160/pn7160_emul.c`). Run `tests/integration/card_model`
+  only calls `nfcs_nci_emul_card_register()` at boot
+  (`drivers/nfc/pn7160/pn7160_emul_card.c`). Run `tests/integration/card_model`
   with a node of the new chip added.
 - **Two Zephyr versions.** The module builds on Zephyr 4.5 and on Zephyr
   4.4 as shipped in nRF Connect SDK v3.4. Write against the 4.5 names.

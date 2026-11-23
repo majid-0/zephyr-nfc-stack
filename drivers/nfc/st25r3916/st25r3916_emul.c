@@ -384,9 +384,6 @@
 
 #include "st25r3916_emul.h"
 #include "st25r3916_emul_bfv.h"
-#ifdef CONFIG_NFC_STACK_TEST_CARD_MODEL
-#include "st25r3916_emul_card.h"
-#endif
 #include "st25r3916_emul_regs.h"
 #include "st25r3916_reg.h"
 
@@ -568,10 +565,6 @@ enum emul_reg_s_toggle {
 struct st25r3916_emul_data {
 	/* These are set up once and survive st25r3916_emul_reset(). */
 	const struct emul *target;
-#ifdef CONFIG_NFC_STACK_TEST_CARD_MODEL
-	/* The antenna a card model is placed on (st25r3916_emul_card.h). */
-	struct st25r3916_emul_card card;
-#endif
 	/* Where the chip's EoF ends (st25r3916_emul_set_eof()): reading 1 or 2. */
 	uint8_t eof_reading;
 	/* The poller's pause length, in carrier periods. */
@@ -3474,9 +3467,6 @@ static int st25r3916_emul_init(const struct emul *target, const struct device *p
 	k_timer_init(&data->rf_timer, rf_timer_expired, NULL);
 	k_timer_init(&data->nrt_timer, nrt_timer_expired, NULL);
 	st25r3916_emul_reset(target);
-#ifdef CONFIG_NFC_STACK_TEST_CARD_MODEL
-	(void)st25r3916_emul_antenna_register(&data->card, target);
-#endif
 
 	return 0;
 }
