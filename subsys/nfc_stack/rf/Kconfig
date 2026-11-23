@@ -40,6 +40,16 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # NFC_STACK_RF_ST25R3916
 
+config NFC_STACK_RF_SKELFE
+	bool
+	default y
+	depends on NFC_STACK_SKELFE
+	help
+	  Radio provider of skelfe, the skeleton of a front end
+	  (doc/porting.md): one radio per enabled vnd,skelfe node, poll NFC-A
+	  at 106 kbit/s at the RF tier. On whenever the radio interface and
+	  the chip layer are both on.
+
 module = NFC_STACK_RF
 module-str = nfc_stack_rf
 source "subsys/logging/Kconfig.template.log_config"

@@ -7,5 +7,7 @@ menu "Chip layers"
 rsource "st25r3916/Kconfig"
 rsource "nfct/Kconfig"
 rsource "pn7160/Kconfig"
+rsource "skelfe/Kconfig"
+rsource "skelnci/Kconfig"
 
 endmenu

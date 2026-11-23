@@ -7,8 +7,9 @@ Sources: none
 # Adding an NFC chip
 
 This guide is for adding a new NFC chip. It describes the code as it is now
-and says where something is missing. Skeleton files for a new chip will come
-later.
+and says where something is missing. A port starts from one of the two
+skeleton chips in the tree (section 2), which are built and run with every
+other suite, so they keep working as the code changes.
 
 ## 1. Choosing the path
 
@@ -50,7 +51,58 @@ runs one stack on an ST25R3916B, a PN7160 and an NFCT in one image.
 
 - Only the test fake (`rf_fake.c`) has a session handle.
 
-## 2. What a chip offers: tiers and features
+## 2. Starting from a skeleton
+
+Two invented chips stand in for a real one. Each has a register map or
+a facts file in place of a data sheet, an emulated chip written from that
+file, and the suites a real chip must pass, green. Their compatibles use
+the `vnd` prefix, which Zephyr keeps for examples and tests, and no board
+has such a node, so they are built only by their own tests.
+
+| | Front end: `skelfe` | NCI controller: `skelnci` |
+|---|---|---|
+| The chip's "data sheet" | `drivers/nfc/skelfe/skelfe_reg.h` | `drivers/nfc/skelnci/skelnci.h` |
+| Chip layer or chip part | `drivers/nfc/skelfe/skelfe.c`, interface `include/nfc_stack/drivers/skelfe.h` | `drivers/nfc/skelnci/skelnci.c` |
+| Emulated chip | `drivers/nfc/skelfe/skelfe_emul.c` (SPI, registers, FIFO, IRQ line, a queue of answers) | `drivers/nfc/skelnci/skelnci_emul.c` (I2C, IRQ and EN pins, one own command, in front of `nci_emul.h`) |
+| Radio provider or backend | `subsys/nfc_stack/rf/rf_skelfe.c` | the `vnd_skelnci` line in `subsys/nfc_stack/backend/nci_dt.c` |
+| Binding | `dts/bindings/nfc/vnd,skelfe.yaml` | `dts/bindings/nfc/vnd,skelnci.yaml` |
+| Kconfig, CMake | `drivers/nfc/skelfe/`, `NFC_STACK_RF_SKELFE` in `subsys/nfc_stack/rf/Kconfig` | `drivers/nfc/skelnci/` |
+| Registered in | the `vnd_skelfe` lines of `include/nfc_stack/rf.h` | `nci_dt.c` |
+| Suites | `tests/rf/skelfe`: suite `rf_conf`, 63 cases run, 57 skip, without PM, with PM, with runtime PM | `tests/drivers/skelnci`: suites `nci_core` (63 cases) and `conformance` (18 cases), all run, without PM and with PM |
+
+Every `skelfe` skip is something the chip cannot do (listen, low-power card
+detection, a session handle, NFC-B, NFC-F and NFC-V, caller parity), or a
+fault the emulator can only give as `-EIO` on the bus
+(`RF_CONF_FAIL_EXACT`, `RF_CONF_CLAIM_ENODEV`; as for the ST25R3916).
+
+To start a port:
+
+1. Pick the chip's name for files and symbols: lower case letters and
+   digits, no underscore (the layering gate pairs `rf/rf_<chip>.c` with
+   `<nfc_stack/drivers/<chip>.h>` by that name), and not a part of another
+   chip's name, or of a word in `subsys/nfc_stack/nci/`: the gate searches
+   for each name under `drivers/nfc/` as a plain string.
+2. Copy the skeleton's files to the places of section 4 or 5 with the
+   chip's name, and rename `skelfe` or `skelnci` and `SKELFE` or
+   `SKELNCI` everywhere in them, the `vnd_skelfe` or `vnd_skelnci`
+   compatible included.
+3. Add the same lines the skeleton adds to the shared files: `rsource`
+   in `drivers/nfc/Kconfig`, `add_subdirectory_ifdef` in
+   `drivers/nfc/CMakeLists.txt`, and, for a front end, the hidden
+   `NFC_STACK_RF_<CHIP>` in `subsys/nfc_stack/rf/Kconfig`, the source line
+   in `subsys/nfc_stack/CMakeLists.txt` and the `NFCS_RF_DT_EXTERN` lines in
+   `rf.h`; for an NCI controller, the line in `nci_dt.c`. Search the tree
+   for `skelfe` or `skelnci` to find each one.
+4. Add the chip's `NFC_STACK_<CHIP>` and `NFC_STACK_<CHIP>_EMUL` to
+   `kconfig_exempt` in `scripts/check_gates.sh`, with the reasons given
+   there for the other chips, or give each a scenario that builds with it
+   off.
+5. Build the copied suite before changing anything else: it must pass as
+   the skeleton's does. Then replace the data-sheet file with the chip's
+   own and rewrite, from the data sheet, everything a `PORT` comment names,
+   in the chip layer or part and in the emulator, keeping the suite green.
+
+## 3. What a chip offers: tiers and features
 
 A chip advertises what it can do, as tiers and features, and nothing more:
 
@@ -99,7 +151,7 @@ fails on a card-family word (mifare, desfire, crypto1, ntag, as whole
 words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
 `tests/` outside `tests/drivers/`.
 
-## 3. Front-end path
+## 4. Front-end path
 
 1. **Chip layer.** Create `drivers/nfc/<chip>/` with a `Kconfig` that
    defines `NFC_STACK_<CHIP>`, a `CMakeLists.txt`, and the driver. Hook them
@@ -185,14 +237,15 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
 
    A case skips what the capabilities exclude (`RF_CONF_NEED`) or a NULL
    hook cannot script (`RF_CONF_NEED_PEER`); each skip must be something
-   the chip cannot do. Examples: `tests/rf/st25r3916/src/target.c`,
+   the chip cannot do. Examples: `tests/rf/skelfe/src/target.c` (the
+   skeleton), `tests/rf/st25r3916/src/target.c`,
    `tests/rf/nfct/src/nfct_target.c`.
 8. **Green suites.** `tests/drivers/<chip>` (the chip layer, without device
    PM, with it, and with runtime PM), `tests/rf/<chip>`,
    `tests/rf/conformance` (the fake, unchanged), and the whole of
    `scripts/verify.sh`.
 
-## 4. NCI path
+## 5. NCI path
 
 1. **Chip interface.** In `drivers/nfc/<chip>/<chip>.c`, fill a
    `struct nfcs_nci_chip_api` (`subsys/nfc_stack/nci/nci.h`):
@@ -239,7 +292,14 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
    - End-to-end NDEF: `tests/integration/pn7160_ndef`, also PN7160-only;
      a new chip needs its own of the same shape.
 
-## 5. Common to both paths
+   `tests/drivers/skelnci` runs the first two in one application, on three
+   nodes: the core suite on two, the backend cases on the third through the
+   backend `nci_dt.c` defines for it. Its `src/fixture.c` fills both
+   `nci_targets[]` and the `struct conf_desc`, and declares the core suite
+   (`ZTEST_SUITE(nci_core, ...)`), which the shared cases leave to the
+   application.
+
+## 6. Common to both paths
 
 - **Activation data.** A backend fills `nfca` and `iso_dep` of its target
   with `NFCS_BE_EVT_ACTIVATED` (`backend.h`); the application reads them
@@ -252,7 +312,7 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
   number, and include `<nfc_stack/compat.h>` after the Zephyr header that
   defines it (`st25r3916.c`, `pn7160.c`). `CONTRIBUTING.md` has the rule.
 
-## 6. Rules for every port
+## 7. Rules for every port
 
 - Write from the data sheet, the user manual and the NFC Forum and ISO/IEC
   specifications only. Never open another implementation of these chips or
@@ -273,7 +333,7 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
   checked on every change, by rules of the project run outside this
   repository.
 
-## 7. Bench
+## 8. Bench
 
 A first hardware run should log the device ready and its identity read;
 claim, mode and field (or listen start) returning 0; for a reader, an
@@ -287,7 +347,7 @@ against real Type 2 tags and against cards emulated by the DK's own NFCT
 peripheral. The stack's NFCT radio and the PN7160 part have not run on
 hardware yet, and there is no check application for the PN7160.
 
-## 8. Checklist
+## 9. Checklist
 
 - [ ] `drivers/nfc/<chip>/` (driver, `NFC_STACK_<CHIP>`, CMake) hooked into
       `drivers/nfc/`; `dts/bindings/nfc/<vendor>,<chip>.yaml`

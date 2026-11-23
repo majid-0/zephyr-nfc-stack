@@ -1,0 +1,22 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none (an invented chip; its data sheet is drivers/nfc/skelfe/skelfe_reg.h)
+
+description: |
+  SKELETON: skelfe, an invented NFC front end on SPI, the starting point of a
+  port of a register-level front end (doc/porting.md, "Front-end path"). The SPI
+  mode is fixed by the chip: mode 0, most significant bit first. A port
+  copies this file to dts/bindings/nfc/<vendor>,<chip>.yaml and cites the
+  data sheet section of every property.
+
+compatible: "vnd,skelfe"
+
+include: spi-device.yaml
+
+properties:
+  irq-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The chip's IRQ output, high while an interrupt is pending. The pin must
+      support an edge interrupt. The flags are normally GPIO_ACTIVE_HIGH.

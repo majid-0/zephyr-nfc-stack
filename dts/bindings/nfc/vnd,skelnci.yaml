@@ -1,0 +1,30 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none (an invented chip; its data sheet is drivers/nfc/skelnci/skelnci.h)
+
+description: |
+  SKELETON: skelnci, an invented NCI 2.0 controller on I2C, the starting
+  point of a port of an NCI controller (doc/porting.md, "NCI path"). An I2C
+  target at 0x30 to 0x37. A port copies this file to
+  dts/bindings/nfc/<vendor>,<chip>.yaml and cites the data sheet section of
+  every property.
+
+compatible: "vnd,skelnci"
+
+include: i2c-device.yaml
+
+properties:
+  irq-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The chip's IRQ output, active while a packet waits for the host. The
+      pin must support an edge interrupt. Normally GPIO_ACTIVE_HIGH.
+
+  en-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The GPIO wired to the chip's EN input. Low powers the chip down and
+      resets it; the driver resets it with a low pulse and holds it low
+      while the device is suspended. Normally GPIO_ACTIVE_HIGH.

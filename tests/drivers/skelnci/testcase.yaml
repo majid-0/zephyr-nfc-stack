@@ -1,0 +1,21 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# SKELETON: the NCI core suite and the backend conformance cases on the
+# emulated skelnci. Built and run so that the skeleton never stops building
+# or passing.
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  # No device PM.
+  nfc_stack.drivers.skelnci: {}
+  # Device PM: suspend puts EN low.
+  nfc_stack.drivers.skelnci.pm_device:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y

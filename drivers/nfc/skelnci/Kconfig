@@ -1,0 +1,43 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# SKELETON: an invented NCI controller on the NCI core (doc/porting.md,
+# "NCI path"). A port copies this file to drivers/nfc/<chip>/Kconfig and
+# renames SKELNCI.
+
+config NFC_STACK_SKELNCI
+	bool "skelnci chip part (skeleton of an NCI controller)"
+	default y
+	depends on DT_HAS_VND_SKELNCI_ENABLED
+	select I2C
+	select GPIO
+	select NFC_STACK_NCI
+	help
+	  Chip part of skelnci, an invented NCI controller on I2C that exists
+	  only as the starting point of a port (doc/porting.md). Built when a
+	  vnd,skelnci node is enabled, which only the skeleton's tests do.
+
+if NFC_STACK_SKELNCI
+
+config NFC_STACK_SKELNCI_INIT_PRIORITY
+	int "Init priority"
+	default 80
+	help
+	  Device init priority, in the POST_KERNEL level. It must come after
+	  the I2C controller and the GPIO controllers of the IRQ and EN pins.
+
+config NFC_STACK_SKELNCI_EMUL
+	bool "skelnci emulator"
+	default y
+	depends on EMUL
+	select NFC_STACK_NCI_EMUL
+	help
+	  Emulated skelnci on the I2C emulator bus, for tests: the chip's bus,
+	  pins and own command in front of the generic emulated NCI controller.
+
+module = NFC_STACK_SKELNCI
+module-str = skelnci
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_SKELNCI

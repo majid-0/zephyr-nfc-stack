@@ -1,0 +1,51 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * Three emulated skelnci chips on an emulated I2C bus, their IRQ and EN pins
+ * on the emulated GPIO controller: two for the core suite, one for the
+ * backend conformance cases.
+ */
+
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+#include "../../../support/emul_buses.dtsi"
+
+/ {
+	nfc-test-buses {
+		emul_i2c: i2c@400 {
+			compatible = "zephyr,i2c-emul-controller";
+			reg = <0x400 4>;
+			clock-frequency = <I2C_BITRATE_FAST>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+		};
+	};
+};
+
+&emul_i2c {
+	nci_a: skelnci@30 {
+		compatible = "vnd,skelnci";
+		reg = <0x30>;
+		irq-gpios = <&emul_gpio 0 GPIO_ACTIVE_HIGH>;
+		en-gpios = <&emul_gpio 1 GPIO_ACTIVE_HIGH>;
+	};
+
+	nci_b: skelnci@31 {
+		compatible = "vnd,skelnci";
+		reg = <0x31>;
+		irq-gpios = <&emul_gpio 2 GPIO_ACTIVE_HIGH>;
+		en-gpios = <&emul_gpio 3 GPIO_ACTIVE_HIGH>;
+	};
+
+	nfc: skelnci@32 {
+		compatible = "vnd,skelnci";
+		reg = <0x32>;
+		irq-gpios = <&emul_gpio 4 GPIO_ACTIVE_HIGH>;
+		en-gpios = <&emul_gpio 5 GPIO_ACTIVE_HIGH>;
+	};
+};

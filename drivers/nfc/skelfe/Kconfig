@@ -1,0 +1,39 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# SKELETON: an invented register-level front end (doc/porting.md, "Front-end path").
+# A port copies this file to drivers/nfc/<chip>/Kconfig and renames SKELFE.
+
+config NFC_STACK_SKELFE
+	bool "skelfe chip layer (skeleton of a front end)"
+	default y
+	depends on DT_HAS_VND_SKELFE_ENABLED
+	select SPI
+	select GPIO
+	help
+	  Chip layer of skelfe, an invented NFC front end on SPI that exists
+	  only as the starting point of a port (doc/porting.md). Built when a
+	  vnd,skelfe node is enabled, which only the skeleton's tests do.
+
+if NFC_STACK_SKELFE
+
+config NFC_STACK_SKELFE_INIT_PRIORITY
+	int "Init priority"
+	default 80
+	help
+	  Device init priority, in the POST_KERNEL level. It must come after
+	  the SPI controller and the GPIO controller of the IRQ pin.
+
+config NFC_STACK_SKELFE_EMUL
+	bool "skelfe emulator"
+	default y
+	depends on EMUL
+	help
+	  Emulated skelfe on the SPI emulator bus, for tests.
+
+module = NFC_STACK_SKELFE
+module-str = skelfe
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_SKELFE

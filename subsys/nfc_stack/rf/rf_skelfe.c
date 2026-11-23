@@ -1,0 +1,208 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none (an invented chip; its data sheet is drivers/nfc/skelfe/skelfe_reg.h)
+ */
+
+/*
+ * SKELETON: the radio provider of a register-level front end
+ * (doc/porting.md, "Front-end path", steps 4 and 5). It puts the chip layer of
+ * <nfc_stack/drivers/skelfe.h> behind <nfc_stack/rf.h>: two constant tables
+ * and one struct nfcs_rf per devicetree node. The dispatch layer (rf.c) has
+ * checked every argument, the state and the capabilities before an
+ * operation here runs (rf_provider.h); an operation only does what needs
+ * the chip.
+ *
+ * To start a port: copy this file to rf_<chip>.c (a name without an
+ * underscore: the layering gate matches rf_<chip>.c to
+ * <nfc_stack/drivers/<chip>.h>), rename skelfe, and change the capability
+ * table to what the chip carries. A NULL operation must match a zero
+ * capability (rf_provider.h); the conformance suite checks it.
+ *
+ * What it advertises: poll NFC-A at 106 kbit/s at NFCS_TIER_RF (short
+ * frames of any value, bit oriented SDD frames, CRC_A per frame),
+ * NFCS_RF_FEAT_DIRECT_CLAIM and NFCS_RF_FEAT_COLLISION_POS. No caller parity,
+ * no LPCD, no listen, no session handle.
+ *
+ * Bounds (rf_provider.h asks the provider to state them): claim runs at most
+ * SKELFE_OSC_START_US plus six SPI transfers; release, set_mode, reset and
+ * chip_reset at most five SPI transfers each. None of them waits for an
+ * interrupt, so none is cut short by an abort. field(true) waits at most
+ * SKELFE_FIELD_ON_MS plus a tick; transceive the frame waiting time plus
+ * SKELFE_TRANSPORT_MS.
+ *
+ * Abort: abort() gives the chip layer's semaphore and touches nothing else.
+ * Every wait in the chip layer asks nfcs_rf_abort_pending() for this handle
+ * after every wake, so a wake left from an abort already cleared is
+ * spurious and the wait goes on; no abort mark is kept here.
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
+
+#include <nfc_stack/drivers/skelfe.h>
+#include <nfc_stack/rf.h>
+
+#include "rf_provider.h"
+
+LOG_MODULE_DECLARE(skelfe, CONFIG_NFC_STACK_SKELFE_LOG_LEVEL);
+
+struct rf_skelfe_config {
+	const struct device *dev;
+};
+
+/* PORT: what the provider remembers between calls (rf->data). Nothing, here. */
+struct rf_skelfe_data {
+	uint8_t reserved;
+};
+
+static const struct device *dev_of(const struct nfcs_rf *rf)
+{
+	return ((const struct rf_skelfe_config *)rf->config)->dev;
+}
+
+static bool rf_skelfe_aborted(const void *ctx)
+{
+	return nfcs_rf_abort_pending(ctx);
+}
+
+static int rf_skelfe_claim(const struct nfcs_rf *rf)
+{
+	return skelfe_open(dev_of(rf), rf_skelfe_aborted, rf);
+}
+
+static int rf_skelfe_release(const struct nfcs_rf *rf)
+{
+	return skelfe_close(dev_of(rf));
+}
+
+static int rf_skelfe_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum nfcs_tech tech,
+			      enum nfcs_bitrate tx_rate, enum nfcs_bitrate rx_rate)
+{
+	/*
+	 * The table admits poll NFC-A at 106 kbit/s only, so the mode written
+	 * is always the same and the field stays as it is. PORT: with more
+	 * than one mode, a change of role or technology switches the field off
+	 * first (rf_provider.h); a change of bit rates alone keeps it. The mode
+	 * is written every time, so that a chip that lost it gets it back.
+	 */
+	ARG_UNUSED(role);
+	ARG_UNUSED(tech);
+	ARG_UNUSED(tx_rate);
+	ARG_UNUSED(rx_rate);
+	return skelfe_mode_poll_a(dev_of(rf));
+}
+
+static int rf_skelfe_reset(const struct nfcs_rf *rf)
+{
+	return skelfe_reset(dev_of(rf));
+}
+
+static int rf_skelfe_field(const struct nfcs_rf *rf, bool on)
+{
+	return skelfe_field(dev_of(rf), on);
+}
+
+static int rf_skelfe_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *frame)
+{
+	struct skelfe_frame f = {
+		.tx = frame->tx,
+		.tx_bits = frame->tx_bits,
+		.fwt_fc = frame->fwt_fc,
+		.rx = frame->rx,
+		.rx_cap = frame->rx_cap,
+	};
+	int ret;
+
+	/* The dispatch layer has refused every option the table does not carry. */
+	if ((frame->flags & NFCS_RF_TX_CRC) != 0U) {
+		f.flags |= SKELFE_TX_CRC;
+	}
+	if ((frame->flags & NFCS_RF_RX_CRC) != 0U) {
+		f.flags |= SKELFE_RX_CRC;
+	}
+	if ((frame->flags & NFCS_RF_SHORT_FRAME) != 0U) {
+		f.flags |= SKELFE_SHORT;
+	}
+	if ((frame->flags & NFCS_RF_SDD_FRAME) != 0U) {
+		f.flags |= SKELFE_SDD;
+	}
+	if ((frame->flags & NFCS_RF_NO_RX) != 0U) {
+		f.flags = (uint8_t)(f.flags & ~SKELFE_RX_CRC) | SKELFE_NO_RX;
+	}
+
+	ret = skelfe_transceive(dev_of(rf), &f);
+	if ((ret == 0) || (ret == -EBADMSG)) {
+		frame->rx_bits = f.rx_bits;
+	}
+	if (ret == -EBADMSG) {
+		/* PORT: map the chip's damage bits to NFCS_RF_RX_*. */
+		frame->rx_status =
+			(((f.rx_status & SKELFE_RX_PARITY) != 0U) ? NFCS_RF_RX_PARITY_ERR : 0U) |
+			(((f.rx_status & SKELFE_RX_CRC_ERR) != 0U) ? NFCS_RF_RX_CRC_ERR : 0U) |
+			(((f.rx_status & SKELFE_RX_FRAMING) != 0U) ? NFCS_RF_RX_FRAMING_ERR : 0U) |
+			(((f.rx_status & SKELFE_RX_COLL) != 0U) ? NFCS_RF_RX_COLLISION : 0U);
+		if ((f.rx_status & SKELFE_RX_COLL) != 0U) {
+			frame->coll_bit = f.coll_pos;
+		}
+		if (frame->rx_status == 0U) {
+			/* Damaged, but the chip did not say how. */
+			frame->rx_status = NFCS_RF_RX_FRAMING_ERR;
+		}
+	}
+	if (ret != 0) {
+		LOG_DBG("transceive: %d", ret);
+	}
+	return ret;
+}
+
+static void rf_skelfe_abort(const struct nfcs_rf *rf)
+{
+	skelfe_wake(dev_of(rf));
+}
+
+static const struct nfcs_rf_api rf_skelfe_api = {
+	.claim = rf_skelfe_claim,
+	.release = rf_skelfe_release,
+	.set_mode = rf_skelfe_set_mode,
+	.reset = rf_skelfe_reset,
+	/* One reset step: the chip has no deeper reset than SKELFE_CMD_RESET. PORT: the chip's. */
+	.chip_reset = rf_skelfe_reset,
+	.field = rf_skelfe_field,
+	.transceive = rf_skelfe_transceive,
+	.abort = rf_skelfe_abort,
+};
+
+static const struct nfcs_rf_caps rf_skelfe_caps = {
+	.tiers = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = NFCS_TIER_RF}},
+	.features = BIT(NFCS_RF_FEAT_DIRECT_CLAIM) | BIT(NFCS_RF_FEAT_COLLISION_POS),
+	.max_frame = {[NFCS_TECH_A] = SKELFE_MAX_FRAME},
+	.transport_ms = SKELFE_TRANSPORT_MS,
+	.fwt_fc_max = SKELFE_FWT_FC_MAX,
+	.bitrates = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106)}},
+};
+
+/* One radio per node, named NFCS_RF_DT_NAME(node) as rf.h declares it. */
+#define RF_SKELFE_DEFINE(node_id)                                                                  \
+	static const struct rf_skelfe_config UTIL_CAT(rf_skelfe_config_, DT_DEP_ORD(node_id)) = {  \
+		.dev = DEVICE_DT_GET(node_id),                                                     \
+	};                                                                                         \
+	static struct rf_skelfe_data UTIL_CAT(rf_skelfe_data_, DT_DEP_ORD(node_id));               \
+	static struct nfcs_rf_state UTIL_CAT(rf_skelfe_state_, DT_DEP_ORD(node_id));               \
+	const struct nfcs_rf NFCS_RF_DT_NAME(node_id) = {                                          \
+		.api = &rf_skelfe_api,                                                             \
+		.caps = &rf_skelfe_caps,                                                           \
+		.config = &UTIL_CAT(rf_skelfe_config_, DT_DEP_ORD(node_id)),                       \
+		.data = &UTIL_CAT(rf_skelfe_data_, DT_DEP_ORD(node_id)),                           \
+		.state = &UTIL_CAT(rf_skelfe_state_, DT_DEP_ORD(node_id)),                         \
+		.session = false,                                                                  \
+		.radio = NULL,                                                                     \
+	};
+
+DT_FOREACH_STATUS_OKAY(vnd_skelfe, RF_SKELFE_DEFINE)

@@ -1,0 +1,28 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# SKELETON: the conformance suite of <nfc_stack/rf.h> against the skelfe
+# provider on the emulated chip. Built and run so that the skeleton never
+# stops building or passing.
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  # No device PM.
+  nfc_stack.rf.skelfe: {}
+  # Device PM without runtime PM: the device is active from init.
+  nfc_stack.rf.skelfe.pm_device:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+  # Runtime PM: suspended until a claim, and again after the release.
+  nfc_stack.rf.skelfe.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"

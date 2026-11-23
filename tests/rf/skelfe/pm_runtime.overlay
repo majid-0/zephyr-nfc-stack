@@ -1,0 +1,10 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* Runtime PM enabled at init: the chip stays suspended until the first claim. */
+&nfc {
+	zephyr,pm-device-runtime-auto;
+};

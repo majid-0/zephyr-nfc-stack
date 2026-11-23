@@ -381,7 +381,11 @@ fi
 #   NFC_STACK_PN7160          follows the devicetree; suites without a chip node build without it
 #   NFC_STACK_PN7160_EMUL     off only on a real board, as NFC_STACK_ST25R3916_EMUL
 #   NFC_STACK_NCI             selected by an NCI chip part; builds without a chip node have none
-kconfig_exempt=' NFC_STACK NFC_STACK_ST25R3916 NFC_STACK_ST25R3916_EMUL NFC_STACK_NFCT_MODEL NFC_STACK_PN7160 NFC_STACK_PN7160_EMUL NFC_STACK_NCI '
+#   NFC_STACK_SKELFE, NFC_STACK_SKELNCI
+#                             the skeleton chips (doc/porting.md); follow the devicetree, as above
+#   NFC_STACK_SKELFE_EMUL, NFC_STACK_SKELNCI_EMUL
+#                             their emulators; off only on a real board, as above
+kconfig_exempt=' NFC_STACK NFC_STACK_ST25R3916 NFC_STACK_ST25R3916_EMUL NFC_STACK_NFCT_MODEL NFC_STACK_PN7160 NFC_STACK_PN7160_EMUL NFC_STACK_NCI NFC_STACK_SKELFE NFC_STACK_SKELFE_EMUL NFC_STACK_SKELNCI NFC_STACK_SKELNCI_EMUL '
 # Options: every "config" or "menuconfig" of type bool or tristate that has a
 # prompt, on the type line or on a "prompt" line, in any Kconfig file outside
 # tests/ and samples/.
