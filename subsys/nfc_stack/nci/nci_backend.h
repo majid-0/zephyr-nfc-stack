@@ -178,6 +178,10 @@ struct nfcs_nci_backend_cand {
 	uint8_t nfcid1[NFCS_NCI_BACKEND_NFCID1_MAX];
 	/** Bytes of @c nfcid1: 4, 7 or 10. */
 	uint8_t nfcid1_len;
+	/** SENS_RES Response, byte 1 first. NCI 2.0 Table 68. */
+	uint8_t sens_res[2];
+	/** SEL_RES Response; 0 when the controller gave none. NCI 2.0 Table 68. */
+	uint8_t sel_res;
 	/** Reported in the last DISCOVERED and not yet selected or put to sleep. */
 	bool open;
 };

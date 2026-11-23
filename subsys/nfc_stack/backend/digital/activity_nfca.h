@@ -89,6 +89,13 @@ struct nfcs_act_nfca_device {
 	/** SEL_RES of its last cascade level (GRE_SEL_RES[]). */
 	uint8_t sel_res;
 	/**
+	 * SENS_RES of the request that preceded its resolution, byte 1 first
+	 * (Digital 2.3 section 6.6.3, Table 9); 00h 00h when that request got
+	 * no valid SENS_RES (several devices with different values), a value
+	 * no Listener sends (Req 6.6.3.9).
+	 */
+	uint8_t sens_res[NFCS_DIG_NFCA_SENS_RES_LEN];
+	/**
 	 * It was sent SLP_REQ and has not been selected since
 	 * (INT_NFCIDX_SLEEP[]).
 	 */

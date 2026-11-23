@@ -59,6 +59,7 @@ if(CONFIG_NFC_STACK_DIGITAL_ISODEP)
     src/test_isodep_stack.c
     src/test_isodep_session.c
     src/test_isodep_counters.c
+    src/test_activation_data.c
   )
 else()
   target_sources(app PRIVATE src/test_isodep_off.c)

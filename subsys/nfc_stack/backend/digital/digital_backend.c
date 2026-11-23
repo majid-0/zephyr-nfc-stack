@@ -207,14 +207,21 @@ static int chip_error(const struct nfcs_digital_config *cfg, struct nfcs_digital
 #define IS_ISODEP(dev)                                                                             \
 	(IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP) && nfcs_dig_isodep_sel_res((dev)->sel_res))
 
-static void fill_activated(struct nfcs_backend_event *evt, const struct nfcs_act_nfca_device *dev)
+static void fill_activated(struct nfcs_backend_event *evt, const struct nfcs_act_nfca_device *dev,
+			   const struct nfcs_dig_isodep *isodep)
 {
 	evt->type = NFCS_BE_EVT_ACTIVATED;
 	memset(&evt->target, 0, sizeof(evt->target));
+	memset(&evt->iso_dep, 0, sizeof(evt->iso_dep));
 	evt->target.tech = NFCS_TECH_A;
+	/* SENS_RES from collision resolution, SEL_RES from the activation. */
+	memcpy(evt->nfca.sens_res, dev->sens_res, sizeof(evt->nfca.sens_res));
+	evt->nfca.sel_res = dev->sel_res;
 	if (IS_ISODEP(dev)) {
 		evt->target.protocol = NFCS_PROTO_ISO_DEP;
 		evt->target.max_xfer = NFCS_DIG_ISODEP_MAX_XFER;
+		memcpy(evt->iso_dep.ats, isodep->ats, isodep->ats_len);
+		evt->iso_dep.ats_len = isodep->ats_len;
 	} else {
 		evt->target.protocol = NFCS_PROTO_T2T;
 		evt->target.max_xfer = NFCS_DIGITAL_MAX_XFER;
@@ -270,7 +277,7 @@ static int activate(const struct nfcs_digital_config *cfg, struct nfcs_digital_d
 	data->count = 1U;
 	data->index = 0U;
 	set_state(data, NFCS_DIGITAL_ACTIVE, why);
-	fill_activated(evt, &data->devs[0]);
+	fill_activated(evt, &data->devs[0], &data->isodep);
 
 	return 0;
 }

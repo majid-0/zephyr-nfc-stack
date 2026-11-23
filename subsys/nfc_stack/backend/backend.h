@@ -74,6 +74,16 @@ struct nfcs_backend_event {
 	uint8_t count;
 	/** Out: the activated target; @ref NFCS_BE_EVT_ACTIVATED only. */
 	struct nfcs_target target;
+	/**
+	 * Out: its NFC-A activation data, as stack.h defines it;
+	 * @ref NFCS_BE_EVT_ACTIVATED of a target found with NFC-A only.
+	 */
+	struct nfcs_nfca_params nfca;
+	/**
+	 * Out: its RATS Response, as stack.h defines it;
+	 * @ref NFCS_BE_EVT_ACTIVATED of a target activated with ISO-DEP only.
+	 */
+	struct nfcs_iso_dep_params iso_dep;
 	/** Out: command length; @ref NFCS_BE_EVT_LISTEN_DATA only. */
 	size_t rx_len;
 };

@@ -96,9 +96,21 @@ LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVE
 #define DISC_TECH_LEN 3U
 #define DISC_TECH     4U
 
-/* NFC-A Poll Mode parameters: SENS_RES (2), NFCID1 Length, NFCID1. NCI 2.0 Table 68. */
+/*
+ * NFC-A Poll Mode parameters: SENS_RES (2), NFCID1 Length, NFCID1, SEL_RES
+ * Response Length, SEL_RES Response (0 or 1). NCI 2.0 Table 68.
+ */
+#define TECH_A_SENS_RES   0U
 #define TECH_A_NFCID1_LEN 2U
 #define TECH_A_NFCID1     3U
+
+/*
+ * Activation Parameters of the ISO-DEP RF Interface, NFC-A Poll Mode: RATS
+ * Response Length (n), then the RATS Response from its byte 2 (T0) on.
+ * NCI 2.0 section 8.3.2.2, Table 95.
+ */
+#define ACT_PARAM_RATS_LEN 0U
+#define ACT_PARAM_RATS     1U
 
 /* RF_DEACTIVATE_NTF: Deactivation Type, Deactivation Reason. NCI 2.0 Table 79. */
 #define DEACT_NTF_LEN 2U
@@ -453,6 +465,12 @@ static int parse_tech_a(const uint8_t *t, size_t tl, struct nfcs_nci_backend_can
 	}
 	memcpy(c->nfcid1, &t[TECH_A_NFCID1], n);
 	c->nfcid1_len = n;
+	memcpy(c->sens_res, &t[TECH_A_SENS_RES], sizeof(c->sens_res));
+	/* SEL_RES Response Length 1 and its octet; 0 for a Type 1 Tag (Table 68). */
+	c->sel_res = 0U;
+	if ((tl >= (size_t)TECH_A_NFCID1 + n + 2U) && (t[TECH_A_NFCID1 + n] == 1U)) {
+		c->sel_res = t[TECH_A_NFCID1 + n + 1U];
+	}
 
 	return 0;
 }
@@ -481,12 +499,40 @@ static int parse_discover(const struct nfcs_nci_msg *m, struct nfcs_nci_backend_
 	return p[DISC_TECH + tl];
 }
 
-/* RF_INTF_ACTIVATED_NTF (NCI 2.0 Table 78): its interface, or -EIO. */
+/*
+ * The RATS Response of the Activation Parameters (Table 95) at @p a, @p al
+ * bytes, into @p out: from T0 on, cut to NFCS_ISO_DEP_ATS_MAX (stack.h).
+ * -EIO when the parameters are shorter than they say.
+ */
+static int parse_rats(const uint8_t *a, size_t al, struct nfcs_iso_dep_params *out)
+{
+	size_t n;
+
+	if (al < ACT_PARAM_RATS) {
+		LOG_DBG("ISO-DEP activation parameters: none");
+		return -EIO;
+	}
+	n = a[ACT_PARAM_RATS_LEN];
+	if (al < (ACT_PARAM_RATS + n)) {
+		LOG_DBG("ISO-DEP activation parameters: RATS Response of %zu in %zu", n, al);
+		return -EIO;
+	}
+	out->ats_len = (uint8_t)MIN(n, (size_t)NFCS_ISO_DEP_ATS_MAX);
+	memcpy(out->ats, &a[ACT_PARAM_RATS], out->ats_len);
+
+	return 0;
+}
+
+/*
+ * RF_INTF_ACTIVATED_NTF (NCI 2.0 Table 78): its interface, or -EIO. On the
+ * ISO-DEP RF Interface in NFC-A Poll Mode, the RATS Response goes to @p ats.
+ */
 static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend_cand *c,
-			   uint8_t *max_payload)
+			   uint8_t *max_payload, struct nfcs_iso_dep_params *ats)
 {
 	const uint8_t *p = m->payload;
 	size_t tl;
+	size_t al;
 
 	if (m->len < (ACT_TECH + ACT_TAIL_LEN)) {
 		LOG_DBG("RF_INTF_ACTIVATED_NTF of %zu bytes", m->len);
@@ -508,6 +554,19 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 	if (p[ACT_MODE] != MODE_A_POLL) {
 		/* Not NFC-A poll: not a target of this backend. */
 		c->protocol = 0U;
+	}
+	memset(ats, 0, sizeof(*ats));
+	if ((c->protocol == PROTO_ISO_DEP) && (p[ACT_INTF] == NFCS_NCI_RF_INTF_ISO_DEP)) {
+		/* Data Exchange Mode and two Bit Rates, then the Activation Parameters Length. */
+		al = p[ACT_TECH + tl + ACT_TAIL_LEN - 1U];
+		if (m->len < (ACT_TECH + tl + ACT_TAIL_LEN + al)) {
+			LOG_DBG("RF_INTF_ACTIVATED_NTF of %zu bytes, activation parameters %zu",
+				m->len, al);
+			return -EIO;
+		}
+		if (parse_rats(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, ats) < 0) {
+			return -EIO;
+		}
 	}
 
 	return p[ACT_INTF];
@@ -562,11 +621,12 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	struct nfcs_nci_backend_cand c;
+	struct nfcs_iso_dep_params ats;
 	uint8_t max_payload = 0U;
 	int intf;
 	int ret;
 
-	intf = parse_activated(m, &c, &max_payload);
+	intf = parse_activated(m, &c, &max_payload, &ats);
 	if (intf < 0) {
 		return intf;
 	}
@@ -590,6 +650,9 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	d->target.id_len = c.nfcid1_len;
 	evt->type = NFCS_BE_EVT_ACTIVATED;
 	evt->target = d->target;
+	memcpy(evt->nfca.sens_res, c.sens_res, sizeof(evt->nfca.sens_res));
+	evt->nfca.sel_res = c.sel_res;
+	evt->iso_dep = d->isodep ? ats : (struct nfcs_iso_dep_params){0};
 	LOG_DBG("activated: protocol 0x%02x, NFCID1 of %u bytes, max_xfer %u", c.protocol,
 		c.nfcid1_len, d->target.max_xfer);
 

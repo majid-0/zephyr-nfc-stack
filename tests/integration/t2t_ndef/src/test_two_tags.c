@@ -2,7 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum Type 2 Tag Operation 1.1 (T2TOP, 2011-05-31) Appendices B.1 and B.2;
- *          include/nfc_stack/stack.h (NFCS_RELEASE_SLEEP, nfcs_process()) and rw.h
+ *          include/nfc_stack/stack.h (NFCS_RELEASE_SLEEP, nfcs_process(), nfcs_target_nfca())
+ *          and rw.h
  */
 
 /* Two tags on the antenna, each found, read and put to sleep in turn. */
@@ -35,6 +36,7 @@ ZTEST(it_two_tags, test_two_tags_each_its_message)
 	it_start();
 	for (int round = 0; round < 2; round++) {
 		const struct nfcs_target *t = it_find(NULL, 0);
+		const struct nfcs_nfca_params *a;
 		size_t i;
 
 		if (t->id_len == sizeof(it_id0) && memcmp(t->id, it_id0, sizeof(it_id0)) == 0) {
@@ -48,6 +50,18 @@ ZTEST(it_two_tags, test_two_tags_each_its_message)
 			seen1 = true;
 			i = 1;
 		}
+
+		/*
+		 * Its own SEL_RES; its own SENS_RES, or 00h 00h when both tags
+		 * answered the request before its resolution (stack.h).
+		 */
+		a = nfcs_target_nfca(t);
+		zassert_not_null(a);
+		zassert_equal(a->sel_res, it_cards[i].cfg.sel_res, "SEL_RES %02x", a->sel_res);
+		zassert_true((memcmp(a->sens_res, it_cards[i].cfg.sens_res, 2) == 0) ||
+				     ((a->sens_res[0] == 0U) && (a->sens_res[1] == 0U)),
+			     "SENS_RES %02x %02x of tag %zu", a->sens_res[0], a->sens_res[1], i);
+		zassert_is_null(nfcs_target_iso_dep(t));
 
 		it_air_begin();
 		if (i == 0) {

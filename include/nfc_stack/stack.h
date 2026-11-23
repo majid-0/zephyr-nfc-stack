@@ -8,7 +8,10 @@
  *          (mapping major version 2), Table 4 (MLc), Tables 17 and 25 (offset 7FFFh);
  *          NFC Forum NDEF 1.0 (2006-07-24), only as include/nfc_stack/ndef.h states it;
  *          NFC Forum Text RTD 1.0 and URI RTD 1.0 (2006-07-24), only as
- *          include/nfc_stack/ndef_wkt.h states them
+ *          include/nfc_stack/ndef_wkt.h states them; for the activation data, NFC Forum
+ *          Digital Protocol 2.3 (2021-08-03) sections 6.6.3 (SENS_RES, Table 9), 6.8.2
+ *          (SEL_RES) and 14.6.2 (the RATS Response, Table 58, Reqs 14.6.2.4 to 14.6.2.6)
+ *          and NFC Forum NCI 2.0 sections 7.1 (Table 68) and 8.3.2 (Table 95)
  */
 
 /**
@@ -195,6 +198,60 @@ struct nfcs_target {
 	uint8_t id_len;
 };
 
+/**
+ * @brief NFC-A activation data of a target: what it answered to SENS_REQ
+ * and SEL_REQ.
+ *
+ * With the protocol of the target, enough to tell a card family from
+ * another. Read with nfcs_target_nfca().
+ */
+struct nfcs_nfca_params {
+	/**
+	 * SENS_RES, byte 1 (anticollision information) first, as on air.
+	 * NFC Forum Digital Protocol 2.3 section 6.6.3, Table 9; on an NCI
+	 * controller the SENS_RES Response of RF_INTF_ACTIVATED_NTF (NCI 2.0
+	 * section 7.1, Table 68). On a backend that polls on the host it is
+	 * the SENS_RES of the request that preceded the target's collision
+	 * resolution; when other targets answered that request with other
+	 * values, so that no valid SENS_RES was received, both bytes are 00h,
+	 * which no Listener sends (Digital 2.3 Req 6.6.3.9).
+	 */
+	uint8_t sens_res[2];
+	/**
+	 * SEL_RES of the last cascade level. Digital 2.3 section 6.8.2; on an
+	 * NCI controller the SEL_RES Response of Table 68.
+	 */
+	uint8_t sel_res;
+};
+
+/**
+ * Most bytes of a RATS Response from its format byte T0 on: a TL of at most
+ * 20 (NFC Forum Digital Protocol 2.3 Req 14.6.2.6) less the TL byte.
+ */
+#define NFCS_ISO_DEP_ATS_MAX 19
+
+/**
+ * @brief ISO-DEP activation data of a target: its RATS Response (ATS).
+ *
+ * Read with nfcs_target_iso_dep().
+ */
+struct nfcs_iso_dep_params {
+	/**
+	 * The RATS Response from byte 2 on: T0, the interface bytes TA(1),
+	 * TB(1) and TC(1) that T0 announces, then the historical bytes. The
+	 * length byte TL is not included. Digital 2.3 section 14.6.2,
+	 * Table 58; on an NCI controller the RATS Response of
+	 * RF_INTF_ACTIVATED_NTF, which starts at the same byte (NCI 2.0
+	 * section 8.3.2, Table 95). A Reader/Writer may accept a longer RATS
+	 * Response than a Listener may send (Req 14.6.2.5); of one longer than
+	 * @ref NFCS_ISO_DEP_ATS_MAX bytes from T0 on, the first
+	 * @ref NFCS_ISO_DEP_ATS_MAX are kept.
+	 */
+	uint8_t ats[NFCS_ISO_DEP_ATS_MAX];
+	/** Number of bytes at @c ats: TL - 1, at most @ref NFCS_ISO_DEP_ATS_MAX. */
+	uint8_t ats_len;
+};
+
 /** Event kinds returned by nfcs_process(). */
 enum nfcs_event_type {
 	/** A target was activated; @c target is valid. */
@@ -275,6 +332,8 @@ struct nfcs_stack {
 	atomic_t in_backend;
 	uint8_t state;
 	struct nfcs_target target;
+	struct nfcs_nfca_params nfca;
+	struct nfcs_iso_dep_params iso_dep;
 #if defined(CONFIG_NFC_STACK_CE)
 	struct nfcs_stack_ce ce;
 #endif
@@ -472,6 +531,45 @@ int nfcs_stop(struct nfcs_stack *stack);
  * @retval -EIO        The chip did not behave.
  */
 int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout);
+
+/**
+ * @brief The NFC-A activation data of an activated target.
+ *
+ * Read only; the data is the stack's, filled in by its backend when it
+ * activated the target. @p t must be the very pointer @c target of the
+ * @ref NFCS_EVT_TARGET_FOUND event, not a copy of the structure: the data
+ * is found from that address. Call it from the thread that runs the stack.
+ *
+ * @code{.c}
+ * const struct nfcs_nfca_params *a = nfcs_target_nfca(event.target);
+ *
+ * if ((a != NULL) && (a->sel_res == 0x00)) {
+ *         // a Type 2 tag platform device
+ * }
+ * @endcode
+ *
+ * @param t The target of the event.
+ *
+ * @return The data, valid as long as the target is (struct nfcs_target):
+ *         until it is released or the stack is stopped. NULL when @p t is
+ *         NULL, the target was not found with NFC-A, or it is no longer
+ *         active.
+ */
+const struct nfcs_nfca_params *nfcs_target_nfca(const struct nfcs_target *t);
+
+/**
+ * @brief The ISO-DEP activation data of an activated target.
+ *
+ * As nfcs_target_nfca(), for the RATS Response of a target activated with
+ * @ref NFCS_PROTO_ISO_DEP.
+ *
+ * @param t The target of the event.
+ *
+ * @return The data, valid as long as the target is. NULL when @p t is NULL,
+ *         ISO-DEP is not running on the target (its protocol is not
+ *         @ref NFCS_PROTO_ISO_DEP), or it is no longer active.
+ */
+const struct nfcs_iso_dep_params *nfcs_target_iso_dep(const struct nfcs_target *t);
 
 #ifdef __cplusplus
 }

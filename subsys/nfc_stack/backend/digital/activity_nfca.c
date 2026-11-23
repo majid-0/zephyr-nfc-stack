@@ -190,12 +190,14 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
 	uint8_t n = 0U;
 	uint8_t rounds = 0U;
 	bool repeat = false;
+	bool sens_ok;
 	int ret;
 
 	*complete = false;
 
 	/* Symbol 0: ALL_REQ. Activity 2.3 Req 9.3.4.1. */
 	ret = nfcs_dig_nfca_sens_req(chip, cancel, true, sens_res);
+	sens_ok = ret == 0;
 	if (is_fatal(ret)) {
 		return ret;
 	}
@@ -225,6 +227,11 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
 				"progress dropped",
 				ret, n);
 			break;
+		}
+
+		/* The SENS_RES the device answered with, when one was received valid. */
+		if (sens_ok) {
+			memcpy(dev->sens_res, sens_res, sizeof(dev->sens_res));
 		}
 
 		/* Every resolution counts against the limit, stored or not (header, step 2). */
@@ -275,6 +282,7 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
 
 		/* Symbol 21. */
 		ret = nfcs_dig_nfca_sens_req(chip, cancel, false, sens_res);
+		sens_ok = ret == 0;
 		if (is_fatal(ret)) {
 			return ret;
 		}

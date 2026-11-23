@@ -204,6 +204,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
+#include <nfc_stack/stack.h>
 #include <nfc_stack/xfer.h>
 
 #include "digital_nfca.h"
@@ -534,6 +535,13 @@ struct nfcs_dig_isodep {
 	uint16_t fsc;
 	/** The reader's current block number, 0 or 1 (Digital 2.3 Req 16.2.4.1). */
 	uint8_t bn;
+	/**
+	 * The ATS from T0 on, TL left out (Digital 2.3 Table 58), at most its
+	 * first NFCS_ISO_DEP_ATS_MAX bytes (stack.h).
+	 */
+	uint8_t ats[NFCS_ISO_DEP_ATS_MAX];
+	/** Bytes at @c ats. */
+	uint8_t ats_len;
 	/**
 	 * The session is dead: an exchange failed after a frame of it went out
 	 * (nfcs_dig_isodep_exchange(), Session). Set by the exchange, cleared

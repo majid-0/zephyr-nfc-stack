@@ -344,6 +344,8 @@ int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t
 		switch (be_evt.type) {
 		case NFCS_BE_EVT_ACTIVATED:
 			stack->target = be_evt.target;
+			stack->nfca = be_evt.nfca;
+			stack->iso_dep = be_evt.iso_dep;
 			stack->state = NFCS_STATE_POLL_ACTIVE;
 			event->type = NFCS_EVT_TARGET_FOUND;
 			event->target = &stack->target;
@@ -359,4 +361,44 @@ int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t
 			return -EIO;
 		}
 	}
+}
+
+/* The stack whose target @p t is, when that target is active on it; else NULL. */
+static const struct nfcs_stack *stack_of_target(const struct nfcs_target *t)
+{
+	const struct nfcs_stack *stack;
+
+	if (t == NULL) {
+		return NULL;
+	}
+	/* The target of an event is the stack's own (nfcs_process()); stack.h says so. */
+	stack = CONTAINER_OF(t, struct nfcs_stack, target);
+	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
+	    (stack->state != NFCS_STATE_POLL_ACTIVE)) {
+		return NULL;
+	}
+
+	return stack;
+}
+
+const struct nfcs_nfca_params *nfcs_target_nfca(const struct nfcs_target *t)
+{
+	const struct nfcs_stack *stack = stack_of_target(t);
+
+	if ((stack == NULL) || (t->tech != NFCS_TECH_A)) {
+		return NULL;
+	}
+
+	return &stack->nfca;
+}
+
+const struct nfcs_iso_dep_params *nfcs_target_iso_dep(const struct nfcs_target *t)
+{
+	const struct nfcs_stack *stack = stack_of_target(t);
+
+	if ((stack == NULL) || (t->protocol != NFCS_PROTO_ISO_DEP)) {
+		return NULL;
+	}
+
+	return &stack->iso_dep;
 }

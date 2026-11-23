@@ -151,6 +151,14 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 }
 ```
 
+To tell a card family from another, `nfcs_target_nfca(event.target)` gives
+an NFC-A target's SENS_RES (two bytes, as on air) and SEL_RES, and
+`nfcs_target_iso_dep(event.target)` the RATS Response of an ISO-DEP target
+from its format byte T0 on (NULL when ISO-DEP is not running). Both are read
+only and live as long as the target; both backends fill them at
+activation, the digital backend from its collision resolution and RATS, the
+NCI backend from RF_INTF_ACTIVATED_NTF (NCI 2.0 Tables 68 and 95).
+
 Card emulation (`include/nfc_stack/ce.h`, NFC-A only): a Type 2 tag the
 stack answers from a memory image, a Type 4 tag (Type 4A: RATS, ISO-DEP and
 the NDEF Tag Application with one NDEF file, mapping 2.0, short length

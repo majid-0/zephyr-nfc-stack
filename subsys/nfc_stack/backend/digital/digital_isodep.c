@@ -538,6 +538,9 @@ int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, 
 	s->fsc = ats.fsc;
 	s->bn = 0U;
 	s->dead = false;
+	/* TL is ats[0] and counts itself (Req 14.6.2.4); the rest from T0 on, cut to fit. */
+	s->ats_len = (uint8_t)MIN(rx_len - 1U, (size_t)NFCS_ISO_DEP_ATS_MAX);
+	memcpy(s->ats, &buf[NFCS_DIG_ISODEP_BLOCK_MAX + 1U], s->ats_len);
 
 	LOG_DBG("RATS: activated, FWT %u fc, FSC %u, block number 0", s->fwt_fc, s->fsc);
 
