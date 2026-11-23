@@ -114,4 +114,10 @@ static void after(void *fixture)
 	zassert_equal(nfct_model_state(), NFCT_MODEL_DISABLED);
 }
 
+#if CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US == 0
+/* Every case of this suite expects activation at the field event. */
 ZTEST_SUITE(nfct, NULL, NULL, before, after, NULL);
+#else
+/* With the activation delay: only the cases of test_activation.c are built. */
+ZTEST_SUITE(nfct_delay, NULL, NULL, before, after, NULL);
+#endif

@@ -146,7 +146,8 @@ ZTEST(nfct, test_listen_start_without_field_goes_to_sense)
 	/* Activated so that a present field shows (8.13.2); none: FIELDLOST, sense mode. */
 	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE);
 	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
-	zassert_false(nfct_model_clock_on(), "oscillator kept without a field");
+	zassert_equal(nfct_model_clock_on(), !IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD),
+		      "oscillator held as configured");
 	/* The handler cleared the event whose interrupt is on; READY's is off (8.1.10). */
 	zassert_equal(nfct_model_reg(NFCT_EVENTS_FIELDLOST), 0U);
 	zassert_equal(nfct_model_reg(NFCT_INTEN) & NFCT_INT_READY, 0U);

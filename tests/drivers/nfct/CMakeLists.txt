@@ -12,14 +12,17 @@ project(nfc_stack_nfct_test)
 
 if(CONFIG_NFC_STACK_NFCT)
   target_include_directories(app PRIVATE ${NFC_STACK_ROOT}/drivers/nfc/nfct)
-  target_sources(app PRIVATE
-    src/common.c
-    src/test_open.c
-    src/test_listen.c
-    src/test_frames.c
-    src/test_power.c
-    src/test_timing.c
-  )
+  target_sources(app PRIVATE src/common.c src/test_activation.c)
+  # With an activation delay only the cases of test_activation.c apply.
+  if(CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US EQUAL 0)
+    target_sources(app PRIVATE
+      src/test_open.c
+      src/test_listen.c
+      src/test_frames.c
+      src/test_power.c
+      src/test_timing.c
+    )
+  endif()
 else()
   target_sources(app PRIVATE src/test_off.c)
 endif()

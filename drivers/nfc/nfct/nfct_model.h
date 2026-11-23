@@ -188,6 +188,21 @@ unsigned int nfct_model_frames_lost(void);
  */
 void nfct_model_tx_started_hook(void (*hook)(void));
 
+/**
+ * @brief Test option: ignore a TASKS_ACTIVATE that comes less than @p us after the field came on.
+ *
+ * An ignored one changes nothing and is counted by
+ * nfct_model_activations_ignored(). 0 (the reset value) ignores none.
+ * The behaviour stands for the activation delay of
+ * CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US, a bench candidate.
+ *
+ * @param us Microseconds.
+ */
+void nfct_model_activate_delay(uint32_t us);
+
+/** @return TASKS_ACTIVATE triggers ignored under nfct_model_activate_delay(). */
+unsigned int nfct_model_activations_ignored(void);
+
 /** Arm @p fault for once. */
 void nfct_model_fault(enum nfct_model_fault fault);
 

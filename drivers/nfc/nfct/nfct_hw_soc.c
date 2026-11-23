@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.1 (HFXO before activation) and
  *          8.13.14 (register offsets);
- *          Zephyr 4.5 include/zephyr/drivers/clock_control/nrf_clock_control.h (clock requests)
+ *          Zephyr 4.5 include/zephyr/drivers/clock_control/nrf_clock_control.h (clock requests);
+ *          nrfx MDK nrf_erratas.h (nrf54l_errata_60())
  */
 
 /*
@@ -25,6 +26,7 @@
 
 #include <hal/nrf_clock.h>
 #include <hal/nrf_nfct.h>
+#include <mdk/nrf_erratas.h>
 
 #include "nfct_hw.h"
 
@@ -88,6 +90,13 @@ uint32_t nfct_hw_read(const struct nfct_hw *hw, uint32_t off)
 void nfct_hw_write(const struct nfct_hw *hw, uint32_t off, uint32_t val)
 {
 	sys_write32(val, hw->base + off);
+}
+
+uint32_t nfct_hw_activate_delay_us(const struct nfct_hw *hw)
+{
+	ARG_UNUSED(hw);
+	/* Bench candidate: see NFC_STACK_NFCT_ACTIVATE_DELAY_US. */
+	return nrf54l_errata_60() ? (uint32_t)CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US : 0U;
 }
 
 #if defined(CONFIG_CLOCK_CONTROL_NRF)

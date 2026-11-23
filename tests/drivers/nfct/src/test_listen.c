@@ -27,7 +27,8 @@ ZTEST(nfct, test_field_on_and_off_in_sense)
 	nfct_model_field(false);
 	t_expect(NFCT_EVT_FIELD_OFF);
 	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE);
-	zassert_false(nfct_model_clock_on());
+	/* Held from listen start to listen stop unless requested per field (8.13.1). */
+	zassert_equal(nfct_model_clock_on(), !IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD));
 	/* And again. */
 	nfct_model_field(true);
 	t_expect(NFCT_EVT_FIELD_ON);
@@ -36,6 +37,10 @@ ZTEST(nfct, test_field_on_and_off_in_sense)
 
 ZTEST(nfct, test_field_on_clock_failure_is_eio)
 {
+	if (!IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)) {
+		/* Held from listen start: no request at the field. */
+		ztest_test_skip();
+	}
 	t_listen(&t_id4);
 	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
 	nfct_model_fault(NFCT_MODEL_FAULT_CLOCK_FAIL);
@@ -124,7 +129,7 @@ ZTEST(nfct, test_field_lost_while_selected)
 	t_expect(NFCT_EVT_DESELECTED);
 	t_expect(NFCT_EVT_FIELD_OFF);
 	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
-	zassert_false(nfct_model_clock_on());
+	zassert_equal(nfct_model_clock_on(), !IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD));
 	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE);
 	zassert_equal(nfct_model_reg(NFCT_AUTOCOLRESCONFIG), NFCT_AUTOCOLRESCONFIG_BIT1);
 	/* A new field, a new selection. */

@@ -2,7 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.1.7 and 8.1.10.1 (events, interrupt
- *          clearing), 8.13.1, 8.13.2, 8.13.3, 8.13.4 to 8.13.8, 8.13.12 and 8.13.14 (NFCT);
+ *          clearing), 8.13.1, 8.13.2, 8.13.3, 8.13.4 to 8.13.8, 8.13.12 and 8.13.14 (NFCT),
+ *          8.13.14.55 (FIELDPRESENT);
  *          NFC Forum Digital Protocol 2.3, sections 6.9.1 (Table 21, SLP_REQ), 6.10.1 (Table 22,
  *          FDTA,LISTEN) and Appendix B.2 (Table 109, nA,MIN)
  */
@@ -61,10 +62,25 @@
  * Field. Listening starts with TASKS_ACTIVATE, because the sense mode does not
  * report a field that is present when it starts (section 8.13.2). The
  * FIELDLOST_SENSE shortcut puts the peripheral in its sense mode whenever the
- * field goes; a FIELDDETECTED there makes the owner thread start the crystal
- * oscillator, which must run before activation (section 8.13.1), and trigger
- * TASKS_ACTIVATE. A FIELDDETECTED that comes again after activation (section
- * 8.13.2) is ignored.
+ * field goes; a FIELDDETECTED there makes the owner thread trigger
+ * TASKS_ACTIVATE. The crystal oscillator must run before activation (section
+ * 8.13.1): it is requested when listening starts and held until it stops, so
+ * that activation never waits for its start-up; with
+ * CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD it is requested at each FIELDDETECTED
+ * and released at each FIELDLOST instead. A FIELDDETECTED that comes again
+ * after activation (section 8.13.2) is ignored.
+ *
+ * Activation delay (bench candidate, CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US,
+ * from a behaviour report of a working setup; applied where
+ * nfct_hw_activate_delay_us() says so). The handler notes the cycle count of
+ * a FIELDDETECTED in the sense mode and starts a k_timer; when it expires it
+ * gives the semaphore, and the owner thread triggers TASKS_ACTIVATE once the
+ * delay has passed. The same delay after TASKS_ACTIVATE the owner reads
+ * FIELDPRESENT (valid in the activated state, section 8.13.14.55); a field
+ * that is not present then, or a FIELDLOST that came in between, is handled
+ * as a field loss after TASKS_SENSE. Field events between detection and the
+ * re-check are not acted on. The k_timer never ends early; it ends up to one
+ * system tick late, plus the owner thread's wake-up.
  *
  * Frames. One buffer serves both directions: PACKETPTR points at it all the
  * time. A frame to send is copied there, MAXLEN set to its size (section
@@ -121,11 +137,16 @@ LOG_MODULE_REGISTER(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
 #define DISABLE_POLL_US 10U
 
 /* data->isr: the handler's work at SELECTED, at the STARTED of a transmission, and done. */
-#define ISR_SELECT 0
-#define ISR_TX     1
-#define ISR_SEL_HW 2
+#define ISR_SELECT    0
+#define ISR_TX        1
+#define ISR_SEL_HW    2
+/* The handler notes the time of the next FIELDDETECTED and starts the delay timer. */
+#define ISR_FIELD_ARM 3
+/* It did: data->field_cyc holds that time. */
+#define ISR_FIELD_CYC 4
 
 #define KEEP_AUTOCOLRES IS_ENABLED(CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON)
+#define CLOCK_PER_FIELD IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)
 
 /*
  * Bench trace (CONFIG_NFC_STACK_NFCT_TRACE): info lines from the owner thread
@@ -164,6 +185,12 @@ struct nfct_data {
 	atomic_t inten;
 	/* ISR_* bits: what the handler may write, and what it did. */
 	atomic_t isr;
+	/* k_cycle_get_32() at the FIELDDETECTED noted by the handler (ISR_FIELD_CYC). */
+	atomic_t field_cyc;
+	/* Gives the semaphore when the activation delay or the re-check is due. */
+	struct k_timer delay_timer;
+	/* Microseconds of the activation delay while listening, 0 for none; read by the handler. */
+	uint32_t delay_us;
 	nfct_cancel_fn cancel;
 	const void *cancel_ctx;
 	/* Owner thread only from here on. */
@@ -181,6 +208,15 @@ struct nfct_data {
 	bool clock;
 	/* The frame delay timeout of the frame that waits was reported. */
 	bool timeout_seen;
+	/* A field was detected and TASKS_ACTIVATE waits for the delay. */
+	bool act_due;
+	/* TASKS_ACTIVATE was triggered after the delay; the field re-check waits. */
+	bool check_due;
+	/* A FIELDLOST came between detection and the re-check. */
+	bool lost_in_window;
+	/* k_cycle_get_32() at the field detection, then at TASKS_ACTIVATE. */
+	uint32_t t_field;
+	uint32_t t_act;
 #if defined(CONFIG_NFC_STACK_NFCT_TRACE)
 	/* Bitmaps the handler saw: written by the handler at head, read by the owner at tail. */
 	atomic_t tr_head;
@@ -263,6 +299,12 @@ static void nfct_isr(const struct device *dev)
 	}
 	if ((seen & NFCT_INT_RXFRAMEEND) != 0U) {
 		(void)atomic_set(&data->rx_end, (atomic_val_t)k_cycle_get_32());
+	}
+	if (((seen & NFCT_INT_FIELDDETECTED) != 0U) &&
+	    atomic_test_and_clear_bit(&data->isr, ISR_FIELD_ARM)) {
+		(void)atomic_set(&data->field_cyc, (atomic_val_t)k_cycle_get_32());
+		atomic_set_bit(&data->isr, ISR_FIELD_CYC);
+		k_timer_start(&data->delay_timer, K_USEC(data->delay_us), K_NO_WAIT);
 	}
 	if (((seen & NFCT_INT_STARTED) != 0U) && atomic_test_and_clear_bit(&data->isr, ISR_TX)) {
 		/* For the receive the TXFRAMEEND_ENABLERXDATA shortcut starts (8.13.4). */
@@ -372,6 +414,7 @@ static int quiet(const struct device *dev)
 
 	ints(dev, 0U);
 	(void)atomic_clear(&data->isr);
+	k_timer_stop(&data->delay_timer);
 	wr(dev, NFCT_SHORTS, 0U);
 	wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);
 	for (unsigned int i = 0U; i < DISABLE_POLLS; i++) {
@@ -398,6 +441,10 @@ static int quiet(const struct device *dev)
 	data->frame_pending = false;
 	data->field_off_due = false;
 	data->timeout_seen = false;
+	data->act_due = false;
+	data->check_due = false;
+	data->lost_in_window = false;
+	data->delay_us = 0U;
 	if (ret != 0) {
 		LOG_DBG("NFCTAGSTATE %u after TASKS_DISABLE", state);
 	}
@@ -518,13 +565,27 @@ static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
 	data->selected = false;
 	data->rx_armed = false;
 	data->frame_pending = false;
+	data->act_due = false;
+	data->check_due = false;
+	data->lost_in_window = false;
 	data->todo &= ~(NFCT_INT_SELECTED | NFCT_INT_RXFRAMEEND | NFCT_INT_ERROR |
 			NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
 	(void)atomic_clear_bit(&data->isr, ISR_SEL_HW);
+	if (data->delay_us != 0U) {
+		/* The next FIELDDETECTED comes in the sense mode: the handler times it. */
+		k_timer_stop(&data->delay_timer);
+		(void)atomic_clear_bit(&data->isr, ISR_FIELD_CYC);
+		atomic_set_bit(&data->isr, ISR_FIELD_ARM);
+	}
 	/* In the sense mode now: not activated, so the setting may be made (8.13.14.71). */
 	autocolres(dev, true);
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
-	clock_off(dev);
+	if (CLOCK_PER_FIELD) {
+		/* Allowed off in the sense mode (8.13.1). */
+		clock_off(dev);
+	} else {
+		TRACE("trace: crystal held over the field loss");
+	}
 	LOG_DBG("field lost%s", was_selected ? " while selected" : "");
 	if (was_selected) {
 		data->field_off_due = true;
@@ -551,16 +612,35 @@ static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
 		/* Shows up again after TASKS_ACTIVATE (section 8.13.2). */
 		return 1;
 	}
-	if (!data->activated) {
+	if (!data->activated && !data->clock) {
 		ret = clock_on(dev);
 		if (ret != 0) {
 			return ret;
 		}
+	}
+	if (!data->activated && (data->delay_us != 0U)) {
+		/* Bench candidate: TASKS_ACTIVATE once the delay has passed (act_step()). */
+		if (atomic_test_and_clear_bit(&data->isr, ISR_FIELD_CYC)) {
+			data->t_field = (uint32_t)atomic_get(&data->field_cyc);
+		} else {
+			/* Seen before the handler was told to time it: from now. */
+			data->t_field = k_cycle_get_32();
+			k_timer_start(&data->delay_timer, K_USEC(data->delay_us), K_NO_WAIT);
+		}
+		(void)atomic_clear_bit(&data->isr, ISR_FIELD_ARM);
+		data->act_due = true;
+		data->lost_in_window = false;
+		TRACE("trace: delay armed, TASKS_ACTIVATE %u us after field detection",
+		      (unsigned int)data->delay_us);
+	} else if (!data->activated) {
 		autocolres(dev, true);
 		wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
 		data->activated = true;
-		TRACE("trace: TASKS_ACTIVATE at field, NFCTAGSTATE %u",
+		TRACE("trace: TASKS_ACTIVATE at field, crystal %d, NFCTAGSTATE %u",
+		      (int)data->clock,
 		      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK));
+	} else {
+		/* Activated already. */
 	}
 	data->field = true;
 	LOG_DBG("field detected");
@@ -644,6 +724,65 @@ static int on_frame(const struct device *dev, struct nfct_evt *evt, uint8_t *rx,
 	return 0;
 }
 
+static uint32_t us_since(uint32_t cyc)
+{
+	return k_cyc_to_us_floor32(k_cycle_get_32() - cyc);
+}
+
+/*
+ * The activation delay and the field re-check (bench candidate, see the top
+ * of the file). Returns 1 when there is nothing to report, as handle().
+ */
+static int act_step(const struct device *dev, struct nfct_evt *evt)
+{
+	struct nfct_data *data = dev->data;
+	uint32_t present;
+	uint32_t since;
+	bool kept;
+
+	/* Field events in the window are not acted on; a loss counts at the re-check. */
+	if ((data->todo & NFCT_INT_FIELDLOST) != 0U) {
+		data->lost_in_window = true;
+	}
+	data->todo &= ~(NFCT_INT_FIELDLOST | NFCT_INT_FIELDDETECTED);
+	if (data->act_due) {
+		since = us_since(data->t_field);
+		if (since < data->delay_us) {
+			return 1;
+		}
+		data->act_due = false;
+		autocolres(dev, true);
+		wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
+		data->t_act = k_cycle_get_32();
+		data->activated = true;
+		data->check_due = true;
+		k_timer_start(&data->delay_timer, K_USEC(data->delay_us), K_NO_WAIT);
+		TRACE("trace: TASKS_ACTIVATE issued %u us after field detection, crystal %d, "
+		      "NFCTAGSTATE %u",
+		      (unsigned int)since, (int)data->clock,
+		      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK));
+		return 1;
+	}
+	since = us_since(data->t_act);
+	if (since < data->delay_us) {
+		return 1;
+	}
+	data->check_due = false;
+	present = rd(dev, NFCT_FIELDPRESENT);
+	kept = ((present & NFCT_FIELDPRESENT_FIELDPRESENT) != 0U) && !data->lost_in_window;
+	TRACE("trace: field re-check %u us after TASKS_ACTIVATE: FIELDPRESENT 0x%x NFCTAGSTATE %u, "
+	      "FIELDLOST in window %d: %s",
+	      (unsigned int)since, (unsigned int)present,
+	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK),
+	      (int)data->lost_in_window, kept ? "kept" : "lost");
+	if (kept) {
+		return 1;
+	}
+	/* Gone: to the sense mode (no FIELDLOST comes there, 8.13.2), then a field loss. */
+	wr(dev, NFCT_TASKS_SENSE, NFCT_TRIGGER);
+	return on_field_lost(dev, evt);
+}
+
 /* Handle what was recorded, in order. 1: nothing to report. */
 static int handle(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, size_t rx_cap)
 {
@@ -654,6 +793,12 @@ static int handle(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, s
 		data->field_off_due = false;
 		evt->type = NFCT_EVT_FIELD_OFF;
 		return 0;
+	}
+	if (data->act_due || data->check_due) {
+		ret = act_step(dev, evt);
+		if (ret != 1) {
+			return ret;
+		}
 	}
 	if ((data->todo & NFCT_INT_FIELDLOST) != 0U) {
 		data->todo &= ~NFCT_INT_FIELDLOST;
@@ -882,6 +1027,11 @@ int nfct_listen_start(const struct device *dev, const struct nfct_id *id)
 		(void)quiet(dev);
 		return ret;
 	}
+	TRACE("trace: crystal held from listen start%s",
+	      CLOCK_PER_FIELD ? " to the first field loss (per field)" : " to listen stop");
+	data->delay_us = nfct_hw_activate_delay_us(hw_of(dev));
+	TRACE("trace: activation delay %u us (Kconfig %u)", (unsigned int)data->delay_us,
+	      (unsigned int)CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US);
 	atomic_set_bit(&data->isr, ISR_SELECT);
 	ints(dev, NFCT_INT_USED);
 	wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
@@ -1170,12 +1320,23 @@ static int nfct_pm_action(const struct device *dev, enum pm_device_action action
 	}
 }
 
+/* The activation delay or the re-check is due: wake the owner thread. */
+static void delay_expired(struct k_timer *timer)
+{
+	const struct device *dev = k_timer_user_data_get(timer);
+	struct nfct_data *data = dev->data;
+
+	k_sem_give(&data->wake);
+}
+
 static int nfct_init(const struct device *dev)
 {
 	const struct nfct_config *config = dev->config;
 	struct nfct_data *data = dev->data;
 
 	k_sem_init(&data->wake, 0, 1);
+	k_timer_init(&data->delay_timer, delay_expired, NULL);
+	k_timer_user_data_set(&data->delay_timer, (void *)dev);
 	ints(dev, 0U);
 	wr(dev, NFCT_SHORTS, 0U);
 	wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);

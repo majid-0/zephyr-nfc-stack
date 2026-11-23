@@ -1,6 +1,7 @@
 # Copyright (c) 2026 zephyr-nfc-stack contributors
 # SPDX-License-Identifier: Apache-2.0
-# Sources: Nordic nRF54LM20A/B Datasheet v1.0, section 8.13 (NFCT)
+# Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13 (NFCT) and 8.13.14.55 (FIELDPRESENT);
+#          nrfx MDK nrf54l_erratas.h (nrf54l_errata_60(), the parts it lists)
 
 config NFC_STACK_NFCT_MODEL
 	bool "Model of the NFCT peripheral, for tests"
@@ -55,6 +56,37 @@ config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	  resolution and ends the selection (section 8.13.8). An open point
 	  for the bench: choose it if the way back through TASKS_ACTIVATE
 	  turns out too slow for the reader's next ALL_REQ or SENS_REQ.
+
+config NFC_STACK_NFCT_CLOCK_PER_FIELD
+	bool "Request the crystal oscillator per field, not per listening"
+	help
+	  Off (the default): the crystal oscillator is requested once when
+	  listening starts and held until listening stops, so that the
+	  activation after a field detection never waits for its start-up
+	  time (the HFXO must run before the peripheral is activated,
+	  nRF54LM20 datasheet section 8.13.1). On: it is requested at each
+	  field detection and released at each field loss (section 8.13.1
+	  allows it off in the sense mode), which saves current between
+	  fields but puts the start-up time, about 1.65 ms plus tuning on
+	  the nRF54LM20 DK, before every activation.
+
+config NFC_STACK_NFCT_ACTIVATE_DELAY_US
+	int "Least time from field detection to TASKS_ACTIVATE, in microseconds"
+	range 0 10000
+	default 1000 if SOC_SERIES_NRF54L
+	default 0
+	help
+	  Bench candidate. The driver triggers TASKS_ACTIVATE no earlier
+	  than this after FIELDDETECTED, checks FIELDPRESENT (section
+	  8.13.14.55) the same time again after TASKS_ACTIVATE and handles a
+	  field that has gone as a field loss; field events in between are
+	  ignored. On a Nordic SoC it applies only where the MDK's
+	  nrf54l_errata_60() says the part is affected (it lists the
+	  nRF54LM20A and nRF54LM20B); elsewhere and at 0 the driver
+	  activates at once. The value 1000 comes from a behaviour report of
+	  a working setup and awaits the erratum document and a bench run.
+	  Timed with a k_timer, which never ends early and rounds up to the
+	  next system tick, plus the owner thread's wake-up latency.
 
 config NFC_STACK_NFCT_TRACE
 	bool "Bench trace of the NFCT bring-up and events"

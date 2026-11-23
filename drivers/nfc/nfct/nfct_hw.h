@@ -272,6 +272,18 @@ int nfct_hw_clock_on(const struct nfct_hw *hw, k_timeout_t timeout);
  */
 void nfct_hw_clock_off(const struct nfct_hw *hw);
 
+/**
+ * @brief Least time from field detection to activation, and from activation to the field re-check.
+ *
+ * CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US where the part needs it, 0
+ * otherwise. Any context; does not block.
+ *
+ * @param hw The peripheral.
+ *
+ * @return Microseconds; 0 for none.
+ */
+uint32_t nfct_hw_activate_delay_us(const struct nfct_hw *hw);
+
 #ifdef __cplusplus
 }
 #endif

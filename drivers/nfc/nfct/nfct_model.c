@@ -103,6 +103,11 @@ static struct {
 	const char *reason;
 	unsigned int accesses;
 	uint32_t faults;
+	/* nfct_model_activate_delay(): least microseconds from field on to ACTIVATE, 0 for none. */
+	uint32_t act_delay_us;
+	/* k_cycle_get_32() when the field came on. */
+	uint32_t field_on_cyc;
+	unsigned int act_ignored;
 } m;
 
 static void tx_done(struct k_timer *timer);
@@ -216,7 +221,15 @@ static void task_activate(void)
 		return;
 	}
 	if (m.clock_refs == 0U) {
+		/* Model choice: refused, the peripheral stays where it is. */
 		violation("ACTIVATE without the crystal oscillator (8.13.1)");
+		return;
+	}
+	if ((m.act_delay_us != 0U) && m.field &&
+	    (k_cyc_to_us_floor32(k_cycle_get_32() - m.field_on_cyc) < m.act_delay_us)) {
+		/* The test option of nfct_model_activate_delay(): too early, ignored. */
+		m.act_ignored++;
+		return;
 	}
 	m.state = NFCT_MODEL_IDLE;
 	m.level = 0U;
@@ -564,6 +577,13 @@ int nfct_hw_clock_on(const struct nfct_hw *hw, k_timeout_t timeout)
 	return ret;
 }
 
+uint32_t nfct_hw_activate_delay_us(const struct nfct_hw *hw)
+{
+	ARG_UNUSED(hw);
+	/* No erratum query off a Nordic SoC: the configured value as it stands. */
+	return (uint32_t)CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US;
+}
+
 void nfct_hw_clock_off(const struct nfct_hw *hw)
 {
 	k_spinlock_key_t key = k_spin_lock(&m.lock);
@@ -877,6 +897,7 @@ void nfct_model_field(bool on)
 
 	if (on && !m.field) {
 		m.field = true;
+		m.field_on_cyc = k_cycle_get_32();
 		if (m.state == NFCT_MODEL_SENSE) {
 			raise(NFCT_EVENTS_FIELDDETECTED);
 			if ((*reg(NFCT_SHORTS) & NFCT_SHORTS_FIELDDETECTED_ACTIVATE) != 0U) {
@@ -976,6 +997,19 @@ void nfct_model_tx_started_hook(void (*hook)(void))
 
 	m.tx_started_hook = hook;
 	k_spin_unlock(&m.lock, key);
+}
+
+void nfct_model_activate_delay(uint32_t us)
+{
+	k_spinlock_key_t key = k_spin_lock(&m.lock);
+
+	m.act_delay_us = us;
+	k_spin_unlock(&m.lock, key);
+}
+
+unsigned int nfct_model_activations_ignored(void)
+{
+	return m.act_ignored;
 }
 
 void nfct_model_fault(enum nfct_model_fault fault)

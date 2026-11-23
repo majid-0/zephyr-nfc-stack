@@ -16,6 +16,7 @@ tests:
     extra_configs:
       - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n
       - CONFIG_NFC_STACK_NFCT_TRACE=n
+      - CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD=n
   # Device PM: suspend refused while open, allowed when closed.
   nfc_stack.drivers.nfct.pm_device:
     extra_configs:
@@ -34,6 +35,15 @@ tests:
   # The bench trace on: every case again with the trace lines and the handler's ring.
   nfc_stack.drivers.nfct.trace:
     extra_configs:
+      - CONFIG_NFC_STACK_NFCT_TRACE=y
+  # The crystal oscillator requested per field instead of per listening.
+  nfc_stack.drivers.nfct.clock_per_field:
+    extra_configs:
+      - CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD=y
+  # The activation delay (a bench candidate) with the trace on: the nfct_delay suite.
+  nfc_stack.drivers.nfct.activate_delay:
+    extra_configs:
+      - CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US=1000
       - CONFIG_NFC_STACK_NFCT_TRACE=y
   # Build only: an NFCT node in the devicetree and the chip layer switched off.
   nfc_stack.drivers.nfct.off:
