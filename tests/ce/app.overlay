@@ -30,6 +30,16 @@
 		status = "okay";
 	};
 
+	ce_slow: ce-slow {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
+	ce_small: ce-small {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
 	ce_bare: ce-bare {
 		compatible = "vnd,device";
 		status = "okay";

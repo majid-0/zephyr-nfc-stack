@@ -4,7 +4,9 @@
  * Sources: NFC Forum Activity 2.3 sections 6.6 and 6.7 (ACTIVE_A, SLEEP_A);
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.8.2 (Req 6.8.2.3), 6.9
  *          (SLP_REQ, Table 21) and 12.6 (Req 12.6.1.2 and its NOTE);
- *          NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) Appendix D
+ *          NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) Appendix D;
+ *          NFC Forum Activity 2.3 section 6.10 (CARD_EMULATOR_4A); NFC Forum Digital Protocol 2.3
+ *          Table 20 (SEL_RES of a Type 4A tag)
  */
 
 /*
@@ -25,6 +27,10 @@
  * event says where an activation came from: the engine takes it as from
  * sleep when the card went to sleep and no field-off or deactivation
  * without sleep was reported since.
+ *
+ * A Type 4 tag takes every frame after activation to ce/ce_isodep.c, SLP_REQ
+ * included: before RATS it applies the rules above, after it those of
+ * CARD_EMULATOR_4A (Activity 2.3 section 6.10), where SLP_REQ is OTHER.
  */
 
 #include <errno.h>
@@ -42,6 +48,9 @@
 
 #include "ce_t2t.h"
 #include "stack_priv.h"
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+#include "ce_isodep.h"
+#endif
 
 LOG_MODULE_REGISTER(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
@@ -54,9 +63,13 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= 16, "a Type 2 READ Response is 16 
 
 /* SEL_RES b7 and b6 are 00b for a Type 2 tag. Digital 2.3 Req 6.8.2.3 (Table 20). */
 #define SEL_RES_PROTOCOL GENMASK(6, 5)
+/* SEL_RES b7 and b6 are 01b for a Type 4A tag. Digital 2.3 Table 20. */
+#define SEL_RES_T4AT     BIT(5)
 
 /* The engine moved the card out of the activated state: report it. */
-#define LEFT 1
+#define LEFT    1
+/* A Type 4 tag's NDEF file was written and the answer sent: report it. */
+#define WRITTEN 2
 
 static int check_profile(const struct nfcs_ce_profile *p)
 {
@@ -69,6 +82,14 @@ static int check_profile(const struct nfcs_ce_profile *p)
 		return ((p->listen_a->sel_res & SEL_RES_PROTOCOL) != 0U) ? -EINVAL : 0;
 	case NFCS_CE_FRAME:
 		return (p->fn == NULL) ? -EINVAL : 0;
+	case NFCS_CE_T4T:
+		if (!IS_ENABLED(CONFIG_NFC_STACK_CE_T4T) || (p->t4t == NULL)) {
+			return -ENOTSUP;
+		}
+		return (((p->listen_a->sel_res & SEL_RES_PROTOCOL) != SEL_RES_T4AT) ||
+			(p->msg_len == NULL) || (p->mem == NULL))
+			       ? -EINVAL
+			       : 0;
 	default:
 		return -EINVAL;
 	}
@@ -92,6 +113,20 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 		LOG_DBG("start: radio cannot emulate kind %d (tiers 0x%x)", (int)p->kind, tiers);
 		return -ENOTSUP;
 	}
+
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+	if (p->kind == NFCS_CE_T4T) {
+		ret = nfcs_ce_isodep_start(
+			p,
+			MIN(sizeof(stack->ce.rx),
+			    nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A)),
+			nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A));
+		if (ret != 0) {
+			LOG_DBG("start: Type 4 tag %d", ret);
+			return ret;
+		}
+	}
+#endif
 
 	ret = nfcs_rf_claim(rf);
 	if (ret != 0) {
@@ -183,10 +218,11 @@ static uint32_t elapsed_us(uint32_t since)
  * An answer that can no longer start within the radio's reply time is not
  * sent. LEFT when the card left the activated state.
  */
-static int answer(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next, uint32_t t0)
+static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next,
+		     uint32_t t0, uint32_t fdt_us)
 {
 	const struct nfcs_rf *rf = stack->rf;
-	const uint32_t reply_us = nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A);
+	uint32_t reply_us = nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A);
 	struct nfcs_rf_frame frame = {
 		.flags = (bits < 8U) ? NFCS_RF_SHORT_FRAME : NFCS_RF_TX_CRC,
 		.tx = stack->ce.tx,
@@ -194,6 +230,10 @@ static int answer(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_nex
 	};
 	int ret;
 
+	if ((fdt_us != 0U) && ((reply_us == 0U) || (fdt_us < reply_us))) {
+		/* The protocol's own latest start is the earlier one. */
+		reply_us = fdt_us;
+	}
 	if ((reply_us != 0U) && (elapsed_us(t0) > reply_us)) {
 		LOG_DBG("past the reply time of %u us, not sent", reply_us);
 		return skip(stack, next);
@@ -222,6 +262,45 @@ static int answer(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_nex
 	left(stack, next == NFCS_RF_LISTEN_GO_SLEEP);
 	return LEFT;
 }
+
+/* answer_by() with the radio's reply time only. */
+static int answer(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next, uint32_t t0)
+{
+	return answer_by(stack, bits, next, t0, 0U);
+}
+
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+static int t4t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
+{
+	struct nfcs_ce_isodep_out out = {0};
+	int ret;
+
+	switch (nfcs_ce_isodep_frame(stack->ce.profile, stack->ce.rx, rx_bits, stack->ce.tx,
+				     &out)) {
+	case NFCS_CE_ISODEP_SEND:
+		ret = answer_by(stack, out.len * 8U, NFCS_RF_LISTEN_KEEP, t0, out.fdt_us);
+		break;
+	case NFCS_CE_ISODEP_SEND_SLEEP:
+		ret = answer_by(stack, out.len * 8U, NFCS_RF_LISTEN_GO_SLEEP, t0, out.fdt_us);
+		break;
+	case NFCS_CE_ISODEP_SLEEP:
+		ret = skip(stack, NFCS_RF_LISTEN_GO_SLEEP);
+		break;
+	case NFCS_CE_ISODEP_OTHER:
+		ret = skip(stack, leave_to(stack));
+		break;
+	case NFCS_CE_ISODEP_IGNORE:
+	default:
+		ret = skip(stack, NFCS_RF_LISTEN_KEEP);
+		break;
+	}
+	if ((ret == 0) && out.written) {
+		LOG_DBG("t4t: NDEF file written");
+		return WRITTEN;
+	}
+	return ret;
+}
+#endif
 
 static int t2t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 {
@@ -285,6 +364,12 @@ static int on_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 	const uint8_t *rx = stack->ce.rx;
 	int ret;
 
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+	if (stack->ce.profile->kind == NFCS_CE_T4T) {
+		LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
+		return t4t_frame(stack, rx_bits, t0);
+	}
+#endif
 	if ((rx_bits == SLP_REQ_BITS) && (rx[0] == SLP_REQ_0) && (rx[1] == SLP_REQ_1)) {
 		/* Activity 2.3 Req 6.6.1.1; Digital 2.3 Req 6.9.2.2: no answer. */
 		LOG_DBG("SLP_REQ");
@@ -336,6 +421,11 @@ int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_ti
 		case NFCS_RF_LISTEN_ACTIVATED:
 			stack->ce.from_sleep = stack->ce.asleep;
 			stack->ce.asleep = false;
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+			if (stack->ce.profile->kind == NFCS_CE_T4T) {
+				nfcs_ce_isodep_activated(stack->ce.profile);
+			}
+#endif
 			event->type = NFCS_EVT_CE_ACTIVATED;
 			LOG_DBG("activated%s", stack->ce.from_sleep ? " from sleep" : "");
 			return 0;
@@ -347,6 +437,10 @@ int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_ti
 			ret = on_frame(stack, evt.rx_bits, t0);
 			if (ret == LEFT) {
 				event->type = NFCS_EVT_CE_DEACTIVATED;
+				return 0;
+			}
+			if (ret == WRITTEN) {
+				event->type = NFCS_EVT_CE_NDEF_WRITTEN;
 				return 0;
 			}
 			if (ret != 0) {

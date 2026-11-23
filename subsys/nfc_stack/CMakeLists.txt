@@ -17,6 +17,7 @@ zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RF rf/rf.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RF_ST25R3916 rf/rf_st25r3916.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_NFCT rf/rf_nfct.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_CE core/listen.c ce/ce_t2t.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_CE_T4T ce/ce_isodep.c ce/ce_t4t.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL
   backend/digital/activity_nfca.c
   backend/digital/digital_backend.c

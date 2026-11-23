@@ -212,6 +212,11 @@ enum nfcs_event_type {
 	 * the sleep state, or the field went away (ce.h).
 	 */
 	NFCS_EVT_CE_DEACTIVATED,
+	/**
+	 * Card emulation, Type 4 tag: a reader wrote NLEN of the NDEF file and
+	 * left it above 0; the message buffer holds the new message (ce.h).
+	 */
+	NFCS_EVT_CE_NDEF_WRITTEN,
 };
 
 /** One event. */
@@ -446,7 +451,8 @@ int nfcs_stop(struct nfcs_stack *stack);
  *
  * Card emulation (ce.h): the call waits for the reader, answers every frame
  * inside the call, and returns for @ref NFCS_EVT_FIELD,
- * @ref NFCS_EVT_CE_ACTIVATED and @ref NFCS_EVT_CE_DEACTIVATED only. It
+ * @ref NFCS_EVT_CE_ACTIVATED, @ref NFCS_EVT_CE_DEACTIVATED and
+ * @ref NFCS_EVT_CE_NDEF_WRITTEN only. It
  * returns after @p timeout by at most the radio's
  * @ref NFCS_RF_LIMIT_TRANSPORT_MS and the answer to a frame under way.
  *

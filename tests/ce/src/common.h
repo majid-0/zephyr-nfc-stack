@@ -36,6 +36,12 @@ extern struct nfcs_stack ce_frame_stack;
 extern struct nfcs_stack ce_nosdd_stack;
 /** On node ce_both: a backend and a radio. */
 extern struct nfcs_stack ce_both_stack;
+/** On node ce_slow: as ce_frame, but the radio states no reply time. */
+extern struct nfcs_stack ce_slow_stack;
+/** Largest frame of the radio of node ce_small: too small for a Type 4 tag. */
+#define CE_SMALL_FRAME 29U
+/** On node ce_small: as ce_frame, but frames of CE_SMALL_FRAME bytes. */
+extern struct nfcs_stack ce_small_stack;
 /** On node ce_bare: neither. */
 extern struct nfcs_stack ce_bare_stack;
 

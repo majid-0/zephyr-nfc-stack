@@ -35,22 +35,29 @@ static const struct nfcs_rf_api listen_api = {
 	.abort = fake_rf_abort,
 };
 
-#define LISTEN_CAPS(_tier, _features)                                                              \
+#define LISTEN_CAPS_OF(_tier, _features, _max_frame, _reply_us)                                    \
 	{                                                                                          \
 		.tiers = {[NFCS_RF_ROLE_LISTEN] = {(_tier)}},                                      \
 		.features = (_features),                                                           \
-		.max_frame = {FAKE_RF_FRAME_MAX},                                                  \
+		.max_frame = {(_max_frame)},                                                       \
 		.nfcid1_max = 10U,                                                                 \
-		.reply_us = {CE_REPLY_US},                                                         \
+		.reply_us = {(_reply_us)},                                                         \
 		.transport_ms = 5U,                                                                \
 		.bitrates = {[NFCS_RF_ROLE_LISTEN] = {RATES_106}},                                 \
 	}
+
+#define LISTEN_CAPS(_tier, _features)                                                              \
+	LISTEN_CAPS_OF(_tier, _features, FAKE_RF_FRAME_MAX, CE_REPLY_US)
 
 static const struct nfcs_rf_caps caps_full =
 	LISTEN_CAPS(NFCS_TIER_RF | NFCS_TIER_FRAME, LISTEN_FEATURES);
 static const struct nfcs_rf_caps caps_frame = LISTEN_CAPS(NFCS_TIER_FRAME, LISTEN_FEATURES);
 static const struct nfcs_rf_caps caps_nosdd =
 	LISTEN_CAPS(NFCS_TIER_RF, LISTEN_FEATURES & ~BIT(NFCS_RF_FEAT_LISTEN_AUTO_SDD));
+static const struct nfcs_rf_caps caps_slow =
+	LISTEN_CAPS_OF(NFCS_TIER_FRAME, LISTEN_FEATURES, FAKE_RF_FRAME_MAX, 0U);
+static const struct nfcs_rf_caps caps_small =
+	LISTEN_CAPS_OF(NFCS_TIER_FRAME, LISTEN_FEATURES, CE_SMALL_FRAME, CE_REPLY_US);
 
 /* The radio a provider would define for node @p _label (rf.h, NFCS_RF_DT_NAME()). */
 #define CE_RADIO_DEFINE(_label, _caps)                                                             \
@@ -66,6 +73,8 @@ CE_RADIO_DEFINE(ce_radio, caps_full);
 CE_RADIO_DEFINE(ce_frame, caps_frame);
 CE_RADIO_DEFINE(ce_nosdd, caps_nosdd);
 CE_RADIO_DEFINE(ce_both, caps_full);
+CE_RADIO_DEFINE(ce_slow, caps_slow);
+CE_RADIO_DEFINE(ce_small, caps_small);
 
 /* The backend a backend would define for node ce_both (stack.h, NFCS_BACKEND_DT_NAME()). */
 static struct fake_backend both_backend_data;
@@ -80,6 +89,8 @@ NFCS_STACK_DT_DEFINE(ce_frame_stack, DT_NODELABEL(ce_frame));
 NFCS_STACK_DT_DEFINE(ce_nosdd_stack, DT_NODELABEL(ce_nosdd));
 NFCS_STACK_DT_DEFINE(ce_both_stack, DT_NODELABEL(ce_both));
 NFCS_STACK_DT_DEFINE(ce_bare_stack, DT_NODELABEL(ce_bare));
+NFCS_STACK_DT_DEFINE(ce_slow_stack, DT_NODELABEL(ce_slow));
+NFCS_STACK_DT_DEFINE(ce_small_stack, DT_NODELABEL(ce_small));
 
 /* SENS_RES 44h 00h: double-size NFCID1 (Table 10); SEL_RES 00h: Type 2 tag (Req 6.8.2.3). */
 const struct nfcs_listen_a ce_id_t2t = {
@@ -97,6 +108,8 @@ void ce_before(void *fixture)
 	(void)nfcs_stop(&ce_frame_stack);
 	(void)nfcs_stop(&ce_nosdd_stack);
 	(void)nfcs_stop(&ce_both_stack);
+	(void)nfcs_stop(&ce_slow_stack);
+	(void)nfcs_stop(&ce_small_stack);
 	fake_rf_reset_all(&ce_fake);
 	fake_backend_reset(ce_both_fake);
 }

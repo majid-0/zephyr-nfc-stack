@@ -35,6 +35,17 @@ if(CONFIG_NFC_STACK_CE)
     src/test_frame.c
     src/test_stop.c
   )
+  if(CONFIG_NFC_STACK_CE_T4T)
+    target_sources(app PRIVATE
+      src/t4t_poller.c
+      src/test_t4t_isodep.c
+      src/test_t4t_app.c
+      src/test_t4t_reader.c
+      src/test_t4t_stop.c
+    )
+  else()
+    target_sources(app PRIVATE src/test_no_t4t.c)
+  endif()
 else()
   target_sources(app PRIVATE src/test_no_ce.c)
 endif()

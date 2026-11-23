@@ -84,8 +84,8 @@ config NFC_STACK_CE
 	help
 	  NFC-A card emulation over a radio of include/nfc_stack/rf.h that
 	  answers collision resolution itself (include/nfc_stack/ce.h): a
-	  Type 2 tag answered from a memory image, or a frame handler of the
-	  application. Runs in the thread that calls nfcs_process(); allocates
+	  Type 2 tag answered from a memory image, a Type 4 tag
+	  (NFC_STACK_CE_T4T), or a frame handler of the application. Runs in the thread that calls nfcs_process(); allocates
 	  nothing at run time. Needs the frame-level radio interface. Without
 	  it nfcs_start() returns -ENOTSUP for a profile to emulate.
 
@@ -94,13 +94,41 @@ if NFC_STACK_CE
 config NFC_STACK_CE_FRAME_MAX
 	int "Largest emulated frame, in bytes"
 	default 64
+	range 30 256 if NFC_STACK_CE_T4T
 	range 16 256
 	help
 	  Size of each of the two frame buffers a stack keeps for card
 	  emulation: the frame received, without CRC_A, and the answer a frame
 	  handler writes. A longer frame is dropped by the radio unanswered. At
-	  least 16, the READ Response of a Type 2 tag. The default is chosen,
-	  not taken from a document.
+	  least 16, the READ Response of a Type 2 tag; at least 30 with Type 4
+	  tags, the smallest frame size a Type 4A listener may announce, 32
+	  bytes with CRC_A (NFC Forum Digital 2.3 Table 114). A Type 4 tag
+	  announces the largest frame size of Digital 2.3 Table 60 that fits.
+	  The default is chosen, not taken from a document.
+
+config NFC_STACK_CE_T4T
+	bool "Type 4 tag emulation"
+	default y
+	help
+	  A Type 4 tag (Type 4A: NFC-A, ISO-DEP) holding one NDEF file,
+	  NFCS_CE_T4T_DEFINE() of include/nfc_stack/ce.h: the stack answers
+	  RATS, the ISO-DEP blocks and the NDEF Tag Application's SELECT,
+	  ReadBinary and UpdateBinary itself from a message buffer of the
+	  application. Without it nfcs_start() returns -ENOTSUP for such a
+	  profile.
+
+config NFC_STACK_CE_T4T_APDU_MAX
+	int "Largest command or response of an emulated Type 4 tag, in bytes"
+	default 260
+	range 17 260
+	depends on NFC_STACK_CE_T4T
+	help
+	  Size of the buffer each Type 4 profile keeps for one command APDU,
+	  then its response APDU. It sets MLe (this value minus 2) and MLc
+	  (this value minus 5) of the tag's Capability Container, each at
+	  most 255. 260 holds an UpdateBinary of 255 bytes; 17 is the least
+	  for an MLe of 15, the smallest NFC Forum Type 4 Tag Operation 3.0
+	  Table 4 allows. A longer command is refused with 6700h.
 
 module = NFC_STACK_CE
 module-str = nfc_stack_ce

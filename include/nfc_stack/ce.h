@@ -7,7 +7,14 @@
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.8.2 (Req 6.8.2.3, SEL_RES of a
  *          Type 2 tag), 6.9 (SLP_REQ), 12.3, 12.4 and 12.6 (Req 12.6.1.2 and its NOTE);
  *          NFC Forum Digital Protocol 1.0 (2010-11-17) Tables 53 and 55 (NACK and ACK values);
- *          NFC Forum Activity 2.3 sections 6.6 and 6.7 (ACTIVE_A, SLEEP_A)
+ *          NFC Forum Activity 2.3 sections 6.6, 6.7 and 6.10 (ACTIVE_A, SLEEP_A,
+ *          CARD_EMULATOR_4A);
+ *          NFC Forum Digital Protocol 2.3 sections 14.6, 14.8 and 16 and Appendix B.7, B.9
+ *          (Tables 114, 116: RATS, ATS, ISO-DEP and its listen-side values);
+ *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2, 5.1, 5.1.2.1, 5.2 and
+ *          5.5 (Tables 4, 8, 10 to 25, 28); ISO/IEC 14443-4:2018 sections 5.4, 5.5, 5.7.2,
+ *          7.2.2 and 7.6 (PPS, PCB checks, CID, block rules); ISO/IEC 7816-4:2020 sections 5.6
+ *          and 11.3.2 (Tables 6 and 7, status bytes)
  */
 
 /**
@@ -19,11 +26,16 @@
  * nfcs_start() in @c listen of struct nfcs_discovery_cfg instead of
  * @c poll_techs, and is borrowed from nfcs_start() until nfcs_stop().
  *
- * Two kinds exist:
+ * Three kinds exist:
  * - NFCS_CE_T2T_DEFINE(): a Type 2 tag. The stack answers READ, WRITE and
  *   SECTOR SELECT itself from a memory image the application owns, with the
  *   lock rules below. No application code runs between a command and its
  *   answer.
+ * - NFCS_CE_T4T_DEFINE(): a Type 4 tag (Type 4A: NFC-A, ISO-DEP) holding one
+ *   NDEF file. The stack answers RATS and every ISO-DEP block, and the
+ *   commands of the NDEF Tag Application, itself from a message buffer the
+ *   application owns. No application code runs between a command and its
+ *   answer. Needs CONFIG_NFC_STACK_CE_T4T.
  * - NFCS_CE_FRAME_A_DEFINE(): the application's handler gets the payload of
  *   each frame after activation and returns what to do.
  *
@@ -32,14 +44,19 @@
  * @ref NFCS_BITRATE_106 and can be claimed (@ref NFCS_RF_FEAT_DIRECT_CLAIM):
  * a stack defined with NFCS_STACK_DT_DEFINE() on a node whose only provider
  * is such a radio. A Type 2 tag also needs @ref NFCS_TIER_RF in listen NFC-A,
- * since its ACK and NACK are 4-bit frames. nfcs_start() returns
- * @c -ENOTSUP otherwise, and on a stack that runs on a backend.
+ * since its ACK and NACK are 4-bit frames. A Type 4 tag needs frames of at
+ * least 30 bytes, CRC_A not counted, from both the radio
+ * (@ref NFCS_RF_LIMIT_MAX_FRAME) and CONFIG_NFC_STACK_CE_FRAME_MAX: the
+ * smallest frame size a listener may announce is 32 bytes with CRC_A
+ * (Digital 2.3 Table 114, FSC_T4AT,MIN). nfcs_start() returns @c -ENOTSUP
+ * otherwise, and on a stack that runs on a backend.
  *
  * Run context. Emulation runs in the thread that calls nfcs_start() and
  * then nfcs_process(), the pump. nfcs_process() waits for the reader,
  * answers every frame inside the call, and returns only for an event:
- * @ref NFCS_EVT_FIELD, @ref NFCS_EVT_CE_ACTIVATED or
- * @ref NFCS_EVT_CE_DEACTIVATED. A frame that arrives while the pump is not
+ * @ref NFCS_EVT_FIELD, @ref NFCS_EVT_CE_ACTIVATED,
+ * @ref NFCS_EVT_CE_DEACTIVATED or, for a Type 4 tag,
+ * @ref NFCS_EVT_CE_NDEF_WRITTEN. A frame that arrives while the pump is not
  * inside nfcs_process() waits in the radio, and the time until the pump calls
  * again counts against the radio's reply time
  * (@ref NFCS_RF_LIMIT_REPLY_US): call nfcs_process() again at once. An
@@ -99,6 +116,102 @@
  * - The image is written by the pump inside nfcs_process(). Read it from the
  *   pump between calls, or after nfcs_stop().
  *
+ * Type 4 tag, activation and ISO-DEP (Digital 2.3 sections 14 and 16; Activity
+ * 2.3 sections 6.6 and 6.10). The rules of "Listen states" above apply until
+ * the reader sends RATS. SEL_RES b7 and b6 must be 01b (Digital 2.3 Table 20).
+ * - RATS (E0h PARAM) is answered with the ATS 05h T0 TA(1) TB(1) TC(1), no
+ *   historical bytes, and the card enters CARD_EMULATOR_4A. A RATS with DID
+ *   15 is OTHER (Req 14.6.1.13). FSDI Dh to Fh is taken as Ch (Req 14.6.1.9).
+ * - FSCI: the largest frame size of Table 60 whose bytes without CRC_A fit
+ *   both the radio's @ref NFCS_RF_LIMIT_MAX_FRAME and
+ *   CONFIG_NFC_STACK_CE_FRAME_MAX (32 bytes with the smallest buffer).
+ * - FWI: the smallest of 0 to 8 (FWI_T4AT,MAX of a listener, Table 114) whose
+ *   frame waiting time, (4096 / fc) x 2^FWI (section 14.8.1), is not shorter
+ *   than the radio's @ref NFCS_RF_LIMIT_REPLY_US, so that every answer the
+ *   radio still sends starts within it; 8 when the radio states no reply
+ *   time, or one longer than FWI 8 allows (chosen). An answer the stack
+ *   cannot start within the frame waiting time is not sent.
+ * - TA(1) is 00h: 106 kbit/s both ways only. SFGI is 0: the radio holds a
+ *   frame that arrives before the pump asks for it. TC(1) is 02h: DID
+ *   supported, NAD not (Table 63).
+ * - S(WTX) is never sent: every answer is built inside nfcs_process() from
+ *   the buffer, with no application code, in far less than the frame
+ *   waiting time. The reader's own S(WTX) responses, unasked, are ignored.
+ * - Blocks follow Digital 2.3 section 16.2 and ISO/IEC 14443-4 section 7.6:
+ *   chaining both ways (R(ACK) to each chained block of the reader; the
+ *   card's chained blocks never empty and never longer than the reader's
+ *   FSD or the radio), block numbering from 1, R(ACK) and R(NAK) handled as
+ *   ISO/IEC 14443-4 rules 11 to 13 say (the last block sent again, R(ACK)
+ *   to an R(NAK) of the other number, the card's chain continued), an empty
+ *   I-block answered with an empty I-block. An I-block whose block number
+ *   is the card's own is ignored (ISO/IEC 14443-4 section 7.6.4.2 NOTE 1,
+ *   chosen). A block that breaks the PCB coding of ISO/IEC 14443-4 section
+ *   7.2.2.1, carries a NAD, or is any other OTHER is ignored and the card
+ *   stays in CARD_EMULATOR_4A (Activity Req 6.10.1.4); so is SLP_REQ there.
+ * - DID: the DID of RATS is the card's (Req 16.1.2.12): with DID 0 a block
+ *   without the DID field is answered without one and a block with DID 0
+ *   with it; with another DID only blocks that carry it are answered. A DID
+ *   byte with the power level bits or b6 and b5 set is ignored (Req
+ *   16.1.2.14; ISO/IEC 14443-4 section 7.2.2.2).
+ * - PPS (ISO/IEC 14443-4 sections 5.4, 5.5, 5.7.2): only as the first frame
+ *   after the ATS. One with the card's CID, PPS0 01h or 11h and, when
+ *   present, PPS1 00h (divisor 1 both ways, the only one TA(1) offers) is
+ *   answered with its PPSS; any other is ignored (section 5.7.2.2 b, chosen
+ *   for a divisor the ATS does not offer). Either way PPS is then over.
+ * - S(DESELECT) is answered and the card goes to the sleep state
+ *   (@ref NFCS_RF_THEN_SLEEP; Activity Req 6.10.1.2);
+ *   @ref NFCS_EVT_CE_DEACTIVATED follows. A field that goes away ends the
+ *   session too; the next activation starts from RATS.
+ * - A block whose answer was not sent in time still counts as sent: the
+ *   reader's R(NAK) then gets it again. An ATS not sent in time: a RATS that
+ *   is the first frame after it is answered again (chosen; RATS is otherwise
+ *   OTHER there). An S(DESELECT) answer not sent in time: the reader's next
+ *   S(DESELECT) is answered.
+ *
+ * Type 4 tag, the NDEF Tag Application (Type 4 Tag Operation 3.0, "T4TOP",
+ * mapping version 2.0, short length fields only). The stack holds a
+ * Capability Container file, E103h, built from the profile, and one NDEF
+ * file, E104h (chosen), whose bytes 0 and 1 are NLEN, the value at
+ * @p _msg_len of NFCS_CE_T4T_DEFINE(), and whose bytes from 2 are the
+ * message buffer. The CC is 15 bytes: CCLEN 000Fh, mapping version 20h,
+ * MLe = min(CONFIG_NFC_STACK_CE_T4T_APDU_MAX - 2, 255), MLc =
+ * min(CONFIG_NFC_STACK_CE_T4T_APDU_MAX - 5, 255) (both chosen at most 255, so
+ * that readers use short fields, T4TOP Tables 17 and 25), and the NDEF File
+ * Control TLV with the maximum NDEF file size @p _cap + 2, read access 00h
+ * and write access 00h, or FFh when read only. Commands, with CLA 00h:
+ * - SELECT by name (P1 04h, P2 00h or 0Ch, chosen), Lc 07h, the name
+ *   D2760000850101h, with or without Le: 9000h, and no file is selected.
+ *   Another name: 6A82h (T4TOP Table 12).
+ * - SELECT by file identifier (P1 00h, P2 0Ch or 00h: T4TOP Tables 21 and 22
+ *   disagree, both are taken), Lc 02h, with or without Le (chosen): E103h or
+ *   E104h with the application selected, 9000h; anything else 6A82h (Tables
+ *   15 and 23). A failed SELECT leaves the selection as it was (chosen).
+ * - ReadBinary (B0h, offset P1-P2, Le; Le 00h asks for 256): the bytes from
+ *   the offset, at most Le, MLe and what the file holds, then 9000h (T4TOP
+ *   section 4.2.2 NOTE; ISO/IEC 7816-4 section 11.3.3).
+ * - UpdateBinary (D6h, offset P1-P2, Lc 01h to FFh, data, no Le) of the NDEF
+ *   file: 9000h. Bytes it writes at offsets 0 and 1 change NLEN; an NLEN
+ *   above @p _cap is refused (T4TOP section 5.5.1 item 7). An UpdateBinary
+ *   that writes NLEN and leaves it above 0 reports
+ *   @ref NFCS_EVT_CE_NDEF_WRITTEN once its answer is sent: the last step of
+ *   the update procedure (T4TOP section 5.5.7).
+ * Refusals, status words of ISO/IEC 7816-4 section 5.6 Tables 6 and 7 where
+ * T4TOP names none (chosen), each changing nothing: CLA not 00h 6E00h; INS
+ * not A4h, B0h or D6h 6D00h; a command whose length does not match its
+ * fields, an extended length field, a ReadBinary without Le or with data, an
+ * UpdateBinary with Le, or a command longer than
+ * CONFIG_NFC_STACK_CE_T4T_APDU_MAX 6700h; other P1-P2 of SELECT 6A86h;
+ * ReadBinary or UpdateBinary with no file selected 6986h; an offset with
+ * P1 b8 set or at or past the end of the file 6B00h (section 11.3.2);
+ * UpdateBinary of the CC file, or of a read-only NDEF file, 6982h (section
+ * 11.3.2: access conditions); data past the end of the file 6A84h; an NLEN
+ * above @p _cap 6A80h.
+ * The buffer and the length are written by the pump inside nfcs_process().
+ * Read them from the pump between calls, or after nfcs_stop(); during the
+ * update procedure NLEN is 0 for a while. A profile of this kind holds the
+ * state of its session (NFCS_CE_T4T_DEFINE() defines it beside the profile):
+ * give it to one running stack at a time.
+ *
  * Usage, a Type 2 tag on the radio of node @c nfc_card:
  *
  * @code{.c}
@@ -136,6 +249,26 @@
  *         // -ECANCELED: another thread called nfcs_stop(&card)
  * }
  * @endcode
+ *
+ * Usage, a Type 4 tag holding a message the reader may replace:
+ *
+ * @code{.c}
+ * static const struct nfcs_listen_a id4 = {
+ *         .sens_res = {0x44, 0x00},
+ *         .sel_res = 0x20,                // Type 4A (Digital 2.3 Table 20)
+ *         .nfcid1_len = 7,
+ *         .nfcid1 = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66},
+ * };
+ * static uint8_t msg[256];
+ * static size_t msg_len;                  // 0: no message yet
+ *
+ * NFCS_CE_T4T_DEFINE(tag4, &id4, msg, sizeof(msg), &msg_len, false);
+ *
+ * // As above, with .listen = &tag4; then, in the pump loop:
+ * //         if ((ret == 0) && (evt.type == NFCS_EVT_CE_NDEF_WRITTEN)) {
+ * //                 // msg holds a new message of msg_len bytes
+ * //         }
+ * @endcode
  */
 
 #ifndef NFC_STACK_CE_H_
@@ -160,6 +293,8 @@ enum nfcs_ce_kind {
 	NFCS_CE_T2T,
 	/** Each frame payload after activation goes to an application handler (NFC-A). */
 	NFCS_CE_FRAME,
+	/** A Type 4A tag with one NDEF file; the stack answers every command. */
+	NFCS_CE_T4T,
 };
 
 /** What a frame handler tells the stack to do. */
@@ -202,8 +337,60 @@ enum nfcs_ce_action {
 typedef enum nfcs_ce_action (*nfcs_ce_frame_fn)(void *user, const uint8_t *cmd, size_t cmd_len,
 						uint8_t *rsp, size_t rsp_cap, size_t *rsp_bits);
 
+/** @cond INTERNAL_HIDDEN */
+
+/* Smallest and largest Type 2 image: 16 blocks (T2TOP 2.1), one sector (T2TOP 2). */
+#define NFCS_CE_T2T_MEM_MIN 64U
+#define NFCS_CE_T2T_MEM_MAX 1024U
+
+/*
+ * Smallest and largest Type 4 message buffer: the maximum NDEF file size of
+ * the NDEF File Control TLV is at least 0005h (T4TOP section 5.1.2.1), the
+ * file holds NLEN, 2 bytes, before the message (T4TOP Table 8), and offsets
+ * of ReadBinary and UpdateBinary reach 0000h to 7FFFh (T4TOP Tables 17, 25),
+ * so a file of up to 8000h bytes.
+ */
+#define NFCS_CE_T4T_MSG_MIN 3U
+#define NFCS_CE_T4T_MSG_MAX 0x7FFEU
+/* Bytes of the CC file: CCLEN 000Fh (T4TOP Table 4). */
+#define NFCS_CE_T4T_CC_LEN  15U
+
+struct nfcs_ce_t4t_data;
+
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+/* The session of a Type 4 profile, written by the pump only (ce/ce_isodep.c, ce/ce_t4t.c). */
+struct nfcs_ce_t4t_data {
+	/* ISO-DEP, fixed at nfcs_start(): FSCI, FWI and the largest block to send. */
+	uint8_t fsci;
+	uint8_t fwi;
+	size_t frame_max;
+	/* ISO-DEP, per activation. */
+	uint8_t state;
+	uint8_t bn;
+	uint8_t did;
+	bool pps_open;
+	bool rx_chain;
+	bool tx_chain;
+	bool overflow;
+	uint16_t fsd;
+	/* Bytes of the last block sent, in the stack's tx buffer; 0 for none. */
+	size_t last_len;
+	/* Command being received, then the response being sent. */
+	size_t apdu_len;
+	size_t rsp_off;
+	uint8_t apdu[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	/* The NDEF Tag Application. */
+	bool app_selected;
+	uint8_t file;
+	uint8_t cc[NFCS_CE_T4T_CC_LEN];
+};
+#endif
+
+/** @endcond */
+
 /**
- * @brief A card to emulate. Define with NFCS_CE_T2T_DEFINE() or NFCS_CE_FRAME_A_DEFINE().
+ * @brief A card to emulate. Define with NFCS_CE_T2T_DEFINE(), NFCS_CE_T4T_DEFINE() or
+ *        NFCS_CE_FRAME_A_DEFINE().
  *
  * The fields are private to the stack.
  */
@@ -213,19 +400,13 @@ struct nfcs_ce_profile {
 	const struct nfcs_listen_a *listen_a;
 	uint8_t *mem;
 	size_t mem_len;
+	size_t *msg_len;
 	bool read_only;
 	nfcs_ce_frame_fn fn;
 	void *user;
+	struct nfcs_ce_t4t_data *t4t;
 	/** @endcond */
 };
-
-/** @cond INTERNAL_HIDDEN */
-
-/* Smallest and largest Type 2 image: 16 blocks (T2TOP 2.1), one sector (T2TOP 2). */
-#define NFCS_CE_T2T_MEM_MIN 64U
-#define NFCS_CE_T2T_MEM_MAX 1024U
-
-/** @endcond */
 
 /**
  * @brief Define a Type 2 tag profile.
@@ -253,6 +434,55 @@ struct nfcs_ce_profile {
 		.mem = (_mem),                                                                     \
 		.mem_len = (_mem_len),                                                             \
 		.read_only = (_read_only),                                                         \
+	}
+
+/** @cond INTERNAL_HIDDEN */
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+#define NFCS_CE_T4T_DATA_DEFINE(_name) static struct nfcs_ce_t4t_data _name##_t4t_data
+#define NFCS_CE_T4T_DATA(_name)        (&_name##_t4t_data)
+#else
+#define NFCS_CE_T4T_DATA_DEFINE(_name) struct nfcs_ce_t4t_data
+#define NFCS_CE_T4T_DATA(_name)        NULL
+#endif
+/** @endcond */
+
+/**
+ * @brief Define a Type 4 tag profile (Type 4A) holding one NDEF file.
+ *
+ * Defines `const struct nfcs_ce_profile _name`, not static, and the state of
+ * its session beside it; use it once, at file scope. The buffer size is
+ * checked at build time. In a build without CONFIG_NFC_STACK_CE_T4T the
+ * profile is defined all the same and nfcs_start() returns @c -ENOTSUP for
+ * it.
+ *
+ * @param _name      Name of the profile.
+ * @param _listen_a  Pointer to the NFC-A identity, a `const struct
+ *                   nfcs_listen_a` (rf.h) that outlives the profile. Its
+ *                   SEL_RES b7 and b6 must be 01b (Digital 2.3 Table 20);
+ *                   nfcs_start() returns @c -EINVAL otherwise.
+ * @param _msg       The NDEF message: a `uint8_t` array, the NDEF file from
+ *                   its byte 2, that the stack reads and writes; it outlives
+ *                   the profile.
+ * @param _cap       Its size in bytes, 3 to 32766 (offsets stop at 7FFFh):
+ *                   the largest message.
+ * @param _msg_len   Pointer to a `size_t` that holds the message length
+ *                   (NLEN): read at nfcs_start(), which returns @c -EINVAL
+ *                   when it is above @p _cap, and written by the stack when a
+ *                   reader writes NLEN.
+ * @param _read_only true: every UpdateBinary is refused, and the CC says so.
+ */
+#define NFCS_CE_T4T_DEFINE(_name, _listen_a, _msg, _cap, _msg_len, _read_only)                     \
+	BUILD_ASSERT(((_cap) >= NFCS_CE_T4T_MSG_MIN) && ((_cap) <= NFCS_CE_T4T_MSG_MAX),           \
+		     "NFCS_CE_T4T_DEFINE: the message buffer is 3 to 32766 bytes");                \
+	NFCS_CE_T4T_DATA_DEFINE(_name);                                                            \
+	const struct nfcs_ce_profile _name = {                                                     \
+		.kind = NFCS_CE_T4T,                                                               \
+		.listen_a = (_listen_a),                                                           \
+		.mem = (_msg),                                                                     \
+		.mem_len = (_cap),                                                                 \
+		.msg_len = (_msg_len),                                                             \
+		.read_only = (_read_only),                                                         \
+		.t4t = NFCS_CE_T4T_DATA(_name),                                                    \
 	}
 
 /**

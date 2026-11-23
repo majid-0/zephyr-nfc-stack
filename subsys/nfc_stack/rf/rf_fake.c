@@ -613,6 +613,10 @@ int fake_rf_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_frame *fr
 	uint32_t reply_us = rf->caps->reply_us[f->listen_tech];
 	int err = fake_enter(rf, FAKE_RF_OP_LISTEN_SEND);
 
+	if (err == -ETIMEDOUT) {
+		/* As a reply time passed: the frame no longer waits (rf.h). */
+		f->frame_pending = false;
+	}
 	if (err != 0) {
 		return err;
 	}

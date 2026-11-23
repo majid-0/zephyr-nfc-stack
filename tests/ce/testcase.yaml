@@ -18,6 +18,17 @@ tests:
   nfc_stack.ce:
     extra_configs:
       - CONFIG_NFC_STACK_CE_FRAME_MAX=32
+  # Larger frames, so that a Type 4 tag announces FSC 48, and the smallest
+  # Type 4 command buffer: MLe 15, MLc 12.
+  nfc_stack.ce.t4t_small_apdu:
+    extra_configs:
+      - CONFIG_NFC_STACK_CE_FRAME_MAX=48
+      - CONFIG_NFC_STACK_CE_T4T_APDU_MAX=17
+  # Without Type 4 tag emulation: such a profile is -ENOTSUP.
+  nfc_stack.ce.no_t4t:
+    extra_configs:
+      - CONFIG_NFC_STACK_CE_FRAME_MAX=32
+      - CONFIG_NFC_STACK_CE_T4T=n
   # Without card emulation: a profile to emulate is -ENOTSUP, the stack still builds on a radio.
   nfc_stack.ce.no_ce:
     extra_configs:
