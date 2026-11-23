@@ -39,16 +39,15 @@ runs one stack on an ST25R3916B, a PN7160 and an NFCT in one image.
   layer built). A new poll front end adds its compatibles to
   `subsys/nfc_stack/backend/digital_dt.c`, as it adds them to the extern
   list of `rf.h`, and gets `rw.h`, the tag layers and NDEF above its radio.
-- **Discovery asks NFC-A at 106 kbit/s only.** The ST25R3916 radio also
-  carries NFC-B (106 kbit/s), NFC-F (212 and 424 kbit/s) and NFC-V frames
-  at the RF tier, and the host-run backend has their poll activities, but
-  discovery does not ask those technologies yet.
+- **Technologies.** Discovery on the ST25R3916 asks NFC-A, then NFC-B
+  (106 kbit/s), NFC-F (212 and 424 kbit/s) and NFC-V, in the polling order
+  of Activity 2.3. The PN7160 and the NFCT stay NFC-A at 106 kbit/s.
 - **Roles of the existing radios:**
 
 | Radio | Interface | Role | Tier |
 |---|---|---|---|
 | ST25R3916, ST25R3916B (`rf_st25r3916.c`) | `rf.h` | Poll NFC-A, NFC-B, NFC-F, NFC-V | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_COLLISION_POS`, `NFCS_RF_FEAT_POLL_CALLER_PARITY`, `NFCS_RF_FEAT_LPCD` |
-| ST25R3916, ST25R3916B (digital backend over that radio) | backend | Poll NFC-A: Type 2, ISO-DEP | - |
+| ST25R3916, ST25R3916B (digital backend over that radio) | backend | Poll NFC-A: Type 2, ISO-DEP; NFC-B: Type 4B; NFC-F: Type 3; NFC-V: Type 5 | - |
 | NFCT (`rf_nfct.c`) | `rf.h` | Listen NFC-A | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_LISTEN_AUTO_SDD`, `NFCS_RF_FEAT_FIELD_INFO`, `NFCS_RF_FEAT_LISTEN_AUTO_SLEEP`, `NFCS_RF_FEAT_LISTEN_CALLER_PARITY` |
 | PN7160 (NCI backend) | backend | Poll NFC-A: Type 2, ISO-DEP; with `CONFIG_NFC_STACK_PN7160_TAGCMD`, a target on its vendor RF interface (`NFCS_PROTO_VENDOR`) | - |
 
