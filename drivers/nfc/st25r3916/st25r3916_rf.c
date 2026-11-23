@@ -2,7 +2,9 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.2.7 (B 4.2.6), 4.2.13, 4.3.1, 4.4, 4.5,
- *          Tables 38 and 72; NFC Forum Digital Protocol 2.3 section 3.1 (bit duration)
+ *          Tables 38 and 72; DS12484 Table 27 and DS13541 Table 28 (no_tx_par, no_rx_par),
+ *          Tables 67, 68 and 71; NFC Forum Digital Protocol 2.3 sections 3.1 (bit duration),
+ *          6.3.2 and 6.3.3 (Short and Standard Frame)
  */
 
 /*
@@ -17,6 +19,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
@@ -34,7 +37,21 @@ LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 /* Every flag a frame may carry. */
 #define NFCA_FLAGS_ALL                                                                             \
 	(ST25R3916_NFCA_TX_CRC | ST25R3916_NFCA_RX_CRC | ST25R3916_NFCA_ANTICOLLISION |            \
-	 ST25R3916_NFCA_RX_SHORT)
+	 ST25R3916_NFCA_RX_SHORT | ST25R3916_NFCA_CALLER_PARITY)
+
+/*
+ * Caller parity: a byte and its parity bit are 9 bits of the stream the FIFO
+ * holds with no_tx_par and no_rx_par (DS12484 Table 27; DS13541 Table 28;
+ * NFC Forum Digital 2.3 section 6.3.3). The FIFO holds 4096 bits (4.3.1).
+ */
+#define PAR_BYTE_BITS   9U
+#define PAR_STREAM_BITS (ST25R3916_FIFO_SIZE * 8U)
+
+BUILD_ASSERT((ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES * PAR_BYTE_BITS) <= PAR_STREAM_BITS);
+BUILD_ASSERT((ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES + 1U) * PAR_BYTE_BITS > PAR_STREAM_BITS);
+
+/* Stream bytes moved over the bus at a time: no FIFO-sized buffer on the stack. */
+#define PAR_CHUNK 32U
 
 /* CRC bytes at the end of an answer checked with ST25R3916_NFCA_RX_CRC (the public header). */
 #define NFCA_CRC_LEN 2U
@@ -243,6 +260,25 @@ static uint64_t nrt_fc(const struct nrt_setting *nrt)
 	       (nrt->long_step ? ST25R3916_NRT_STEP_LONG_FC : ST25R3916_NRT_STEP_FC);
 }
 
+/* Whole bytes at frame->tx: a partial last byte is not one. */
+static size_t whole_bytes_of(const struct st25r3916_nfca_frame *frame)
+{
+	if (frame->tx_len == 0U) {
+		return 0U;
+	}
+
+	return frame->tx_len - ((frame->tx_last_bits != 0U) ? 1U : 0U);
+}
+
+/*
+ * Bits of the caller-parity stream of @p frame: 9 per whole byte, the bits of
+ * a partial last byte alone (the public header, ST25R3916_NFCA_CALLER_PARITY).
+ */
+static size_t stream_bits_of(const struct st25r3916_nfca_frame *frame)
+{
+	return (whole_bytes_of(frame) * PAR_BYTE_BITS) + frame->tx_last_bits;
+}
+
 /*
  * Check the whole frame before anything goes to the chip: the -EINVAL and
  * the transmit side of the -EMSGSIZE cases of st25r3916_nfca_transceive().
@@ -258,8 +294,16 @@ static uint64_t nrt_fc(const struct nrt_setting *nrt)
 static int frame_check(const struct st25r3916_nfca_frame *frame, struct nrt_setting *nrt)
 {
 	bool anticoll = (frame->flags & ST25R3916_NFCA_ANTICOLLISION) != 0U;
+	bool parity = (frame->flags & ST25R3916_NFCA_CALLER_PARITY) != 0U;
 
 	if ((frame->flags & ~NFCA_FLAGS_ALL) != 0U) {
+		return -EINVAL;
+	}
+
+	/* Caller parity stands alone and needs both parity arrays (the public header). */
+	if (parity && ((frame->flags != ST25R3916_NFCA_CALLER_PARITY) ||
+		       (frame->kind != ST25R3916_NFCA_TX_DATA) || (frame->rx_par == NULL) ||
+		       ((frame->tx_par == NULL) && (whole_bytes_of(frame) != 0U)))) {
 		return -EINVAL;
 	}
 
@@ -283,7 +327,7 @@ static int frame_check(const struct st25r3916_nfca_frame *frame, struct nrt_sett
 		return -EINVAL;
 	}
 
-	if ((frame->tx_last_bits != 0U) && !anticoll) {
+	if ((frame->tx_last_bits != 0U) && !anticoll && !parity) {
 		return -EINVAL;
 	}
 
@@ -318,6 +362,10 @@ static int frame_check(const struct st25r3916_nfca_frame *frame, struct nrt_sett
 
 	/* No water-level handling: the frame must fit the FIFO (4.3.1). */
 	if (frame->tx_len > ST25R3916_FIFO_SIZE) {
+		return -EMSGSIZE;
+	}
+	if (parity && ((frame->tx_len > ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES) ||
+		       (stream_bits_of(frame) > PAR_STREAM_BITS))) {
 		return -EMSGSIZE;
 	}
 
@@ -370,6 +418,16 @@ static int frame_bits_program(const struct device *dev, const struct st25r3916_n
 
 	if ((frame->flags & ST25R3916_NFCA_ANTICOLLISION) != 0U) {
 		iso_a |= ST25R3916_BIT_ANTCL;
+	}
+
+	/*
+	 * Caller parity: no parity bit made on transmit, the received stream put
+	 * in the FIFO parity bits and all, nothing checked (DS12484 Table 27;
+	 * DS13541 Table 28). no_crc_rx is set below as well, since no CRC is
+	 * checked either.
+	 */
+	if ((frame->flags & ST25R3916_NFCA_CALLER_PARITY) != 0U) {
+		iso_a |= ST25R3916_BIT_NO_TX_PAR | ST25R3916_BIT_NO_RX_PAR;
 	}
 
 	if ((frame->flags & ST25R3916_NFCA_RX_CRC) == 0U) {
@@ -436,6 +494,87 @@ static int tx_length_write(const struct device *dev, size_t bytes, uint8_t last_
 }
 
 /*
+ * A bit stream built PAR_CHUNK bytes at a time, bit 0 of byte 0 first, each
+ * full chunk loaded into the FIFO (section 4.3.1; FIFO loads add to what the
+ * FIFO holds).
+ */
+struct stream_out {
+	const struct device *dev;
+	uint8_t buf[PAR_CHUNK];
+	size_t bits;
+};
+
+static int stream_put(struct stream_out *s, uint8_t bit)
+{
+	size_t at = s->bits % (PAR_CHUNK * 8U);
+
+	if (at == 0U) {
+		memset(s->buf, 0, sizeof(s->buf));
+	}
+	if (bit != 0U) {
+		s->buf[at / 8U] |= (uint8_t)BIT(at % 8U);
+	}
+	s->bits++;
+	if ((s->bits % (PAR_CHUNK * 8U)) == 0U) {
+		return st25r3916_fifo_load(s->dev, s->buf, sizeof(s->buf));
+	}
+
+	return 0;
+}
+
+static int stream_flush(struct stream_out *s)
+{
+	size_t left = s->bits % (PAR_CHUNK * 8U);
+
+	if (left == 0U) {
+		return 0;
+	}
+
+	return st25r3916_fifo_load(s->dev, s->buf, DIV_ROUND_UP(left, 8U));
+}
+
+/*
+ * Caller parity, after Clear FIFO: the stream's length in whole FIFO bytes
+ * and the bits after them (nbtx, which applies to a frame sent without parity
+ * bit generation, DS12484 and DS13541 Table 71), the stream itself, then
+ * Transmit without CRC, the command no_tx_par names (DS12484 Table 27; DS13541
+ * Table 28; section 4.4.4). The stream is each whole byte least significant
+ * bit first followed by its parity bit from tx_par, then a partial last byte's
+ * bits alone (NFC Forum Digital 2.3 sections 6.3.3 and 6.3.2).
+ */
+static int stream_send(const struct device *dev, const struct st25r3916_nfca_frame *frame)
+{
+	size_t whole = whole_bytes_of(frame);
+	size_t bits = stream_bits_of(frame);
+	struct stream_out s = {.dev = dev};
+	int ret;
+
+	ret = tx_length_write(dev, bits / 8U, (uint8_t)(bits % 8U));
+	if (ret < 0) {
+		return ret;
+	}
+
+	for (size_t i = 0; (ret == 0) && (i < frame->tx_len); i++) {
+		uint8_t n = (i < whole) ? 8U : frame->tx_last_bits;
+
+		for (uint8_t b = 0; (ret == 0) && (b < n); b++) {
+			ret = stream_put(&s, (frame->tx[i] >> b) & 1U);
+		}
+		if ((ret == 0) && (i < whole)) {
+			ret = stream_put(&s, (frame->tx_par[i / 8U] >> (i % 8U)) & 1U);
+		}
+	}
+	if (ret == 0) {
+		ret = stream_flush(&s);
+	}
+	if (ret < 0) {
+		return ret;
+	}
+
+	return st25r3916_cmd(dev, ST25R3916_CMD_TRANSMIT_WITHOUT_CRC);
+}
+
+/*
  * The rest of the sequence up to the transmit command (sections 4.2.13 and
  * 4.4.4). A data frame: Clear FIFO, its length, the FIFO, then Transmit with
  * or without CRC. A partial last byte goes out without CRC, which the frame
@@ -458,6 +597,10 @@ static int frame_send(const struct device *dev, const struct st25r3916_nfca_fram
 	ret = st25r3916_cmd(dev, ST25R3916_CMD_CLEAR_FIFO);
 	if (ret < 0) {
 		return ret;
+	}
+
+	if ((frame->flags & ST25R3916_NFCA_CALLER_PARITY) != 0U) {
+		return stream_send(dev, frame);
 	}
 
 	bytes = frame->tx_len - ((frame->tx_last_bits != 0U) ? 1U : 0U);
@@ -485,6 +628,11 @@ static int tx_wait(const struct device *dev, const struct st25r3916_nfca_frame *
 {
 	size_t bytes = (frame->kind == ST25R3916_NFCA_TX_DATA) ? frame->tx_len : 1U;
 	uint32_t seen;
+
+	if ((frame->flags & ST25R3916_NFCA_CALLER_PARITY) != 0U) {
+		/* The FIFO bytes of the stream, the bits of the parity bits included. */
+		bytes = DIV_ROUND_UP(stream_bits_of(frame), 8U);
+	}
 	int ret;
 
 	ret = st25r3916_irq_wait_abortable(
@@ -639,6 +787,116 @@ static int rx_wait(const struct device *dev, const struct st25r3916_nfca_frame *
  *
  * Every cause found goes into @p damage (ST25R3916_NFCA_DAMAGE_ bits).
  */
+/* Bits of the received stream: whole FIFO bytes and the fifo_lb bits of a partial last one. */
+static size_t rx_stream_bits(uint8_t fifo_st2, size_t count)
+{
+	uint8_t lb = FIELD_GET(ST25R3916_FIELD_FIFO_LB, fifo_st2);
+
+	if (count == 0U) {
+		return 0U;
+	}
+
+	return (lb != 0U) ? (((count - 1U) * 8U) + lb) : (count * 8U);
+}
+
+/*
+ * answer_check() with caller parity. The chip checks neither parity nor CRC
+ * in this mode (DS12484 Table 27; DS13541 Table 28), so I_par, I_crc and np_lb
+ * are not read. I_err1 means the data are corrupted (Table 64); I_col is a bit
+ * collision, whose position the Collision display register does not give
+ * outside anticollision frames (Table 68). No bytes at all, or a stream that
+ * ends in 8 bits without the parity bit after them, break the frame (the
+ * public header, ST25R3916_NFCA_CALLER_PARITY).
+ */
+static int parity_answer_check(const struct device *dev, uint32_t reports, uint8_t fifo_st2,
+			       size_t count, uint8_t *damage)
+{
+	uint8_t bad = 0U;
+
+	if ((reports & ST25R3916_IRQ_ERR1) != 0U) {
+		LOG_DBG("%s: hard framing error", dev->name);
+		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+	}
+	if ((reports & ST25R3916_IRQ_COL) != 0U) {
+		LOG_DBG("%s: collision in a caller-parity frame", dev->name);
+		bad |= ST25R3916_NFCA_DAMAGE_COLLISION;
+	}
+	if (count == 0U) {
+		LOG_DBG("%s: empty answer", dev->name);
+		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+	} else if ((rx_stream_bits(fifo_st2, count) % PAR_BYTE_BITS) == 8U) {
+		LOG_DBG("%s: last byte without its parity bit", dev->name);
+		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+	}
+
+	*damage = bad;
+
+	return (bad != 0U) ? -EBADMSG : 0;
+}
+
+/*
+ * Caller parity: the stream of @p count FIFO bytes taken apart into bytes at
+ * rx and their parity bits at rx_par, PAR_CHUNK FIFO bytes at a time: every 9
+ * bits a byte, least significant bit first, and its parity bit; the bits left
+ * over, fewer than 8 after parity_answer_check(), a partial last byte (NFC
+ * Forum Digital 2.3 sections 6.3.3 and 6.3.2).
+ */
+static int parity_answer_take(const struct device *dev, struct st25r3916_nfca_frame *frame,
+			      uint8_t fifo_st2, size_t count)
+{
+	size_t bits = rx_stream_bits(fifo_st2, count);
+	size_t whole = bits / PAR_BYTE_BITS;
+	uint8_t last = (uint8_t)(bits % PAR_BYTE_BITS);
+	size_t len = whole + ((last != 0U) ? 1U : 0U);
+	uint8_t buf[PAR_CHUNK];
+	size_t byte = 0U;
+	uint8_t pos = 0U;
+	int ret;
+
+	if ((len > frame->rx_cap) || (len > ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES)) {
+		LOG_DBG("%s: answer of %u bytes, room for %u", dev->name, (unsigned int)len,
+			(unsigned int)frame->rx_cap);
+		return -EMSGSIZE;
+	}
+
+	for (size_t done = 0U; done < count; done += PAR_CHUNK) {
+		size_t n = MIN(PAR_CHUNK, count - done);
+
+		ret = st25r3916_fifo_read(dev, buf, n);
+		if (ret < 0) {
+			return ret;
+		}
+		for (size_t j = 0U; j < (n * 8U); j++) {
+			size_t at = (done * 8U) + j;
+			uint8_t bit = (buf[j / 8U] >> (j % 8U)) & 1U;
+
+			if (at >= bits) {
+				break;
+			}
+			if (pos == 0U) {
+				frame->rx[byte] = 0U;
+			}
+			if (pos < 8U) {
+				frame->rx[byte] |= (uint8_t)(bit << pos);
+				pos++;
+				continue;
+			}
+			/* The parity bit after byte @c byte. */
+			WRITE_BIT(frame->rx_par[byte / 8U], byte % 8U, bit != 0U);
+			byte++;
+			pos = 0U;
+		}
+	}
+
+	frame->rx_len = len;
+	frame->rx_last_bits = last;
+	frame->collision = false;
+	frame->collision_bytes = 0U;
+	frame->collision_bits = 0U;
+
+	return 0;
+}
+
 static int answer_check(const struct device *dev, const struct st25r3916_nfca_frame *frame,
 			uint32_t reports, uint8_t fifo_st2, size_t count, uint8_t *damage)
 {
@@ -646,6 +904,10 @@ static int answer_check(const struct device *dev, const struct st25r3916_nfca_fr
 	bool collided = anticoll && ((reports & ST25R3916_IRQ_COL) != 0U);
 	bool rx_crc = (frame->flags & ST25R3916_NFCA_RX_CRC) != 0U;
 	uint8_t bad = 0U;
+
+	if ((frame->flags & ST25R3916_NFCA_CALLER_PARITY) != 0U) {
+		return parity_answer_check(dev, reports, fifo_st2, count, damage);
+	}
 
 	/*
 	 * ST25R3916_NFCA_RX_SHORT: an answer of fewer than 8 bits, one partial
@@ -757,6 +1019,10 @@ static int answer_read(const struct device *dev, struct st25r3916_nfca_frame *fr
 		return ret;
 	}
 
+	if ((frame->flags & ST25R3916_NFCA_CALLER_PARITY) != 0U) {
+		return parity_answer_take(dev, frame, st[1], count);
+	}
+
 	/*
 	 * A first collision in a parity bit has no bit position to report
 	 * (DS12484 and DS13541 Table 68), and two cards that sent the same
@@ -807,11 +1073,35 @@ static int frame_cancel(const struct device *dev)
 	return -ECANCELED;
 }
 
+/*
+ * After a caller-parity frame, whatever it returned: Stop all activities ends
+ * what may still run, so that the register may be written (section 4.4.2,
+ * 4.2.13), then the ISO14443A settings back to the standard frame of every
+ * other frame, parity made and checked (DS12484 Table 27; DS13541 Table 28).
+ * A bus error here turns a success into -EIO; every other return stands.
+ */
+static int parity_restore(const struct device *dev, int ret)
+{
+	int err = st25r3916_cmd(dev, ST25R3916_CMD_STOP_ALL_ACTIVITIES);
+
+	if (err == 0) {
+		err = st25r3916_reg_write(dev, ST25R3916_REG_ISO14443A_AND_NFC_106KB_S_SETTINGS,
+					  0U);
+	}
+	if ((err < 0) && (ret == 0)) {
+		LOG_DBG("%s: ISO14443A settings not restored", dev->name);
+		return err;
+	}
+
+	return ret;
+}
+
+static int frame_run(const struct device *dev, struct st25r3916_nfca_frame *frame,
+		     const struct nrt_setting *nrt);
+
 int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_frame *frame)
 {
 	struct nrt_setting nrt;
-	uint32_t reports;
-	uint8_t damage = ST25R3916_NFCA_DAMAGE_FRAMING;
 	int ret;
 
 	ret = frame_check(frame, &nrt);
@@ -819,7 +1109,23 @@ int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_fr
 		return ret;
 	}
 
-	ret = frame_prepare(dev, frame, &nrt);
+	ret = frame_run(dev, frame, &nrt);
+	if ((frame->flags & ST25R3916_NFCA_CALLER_PARITY) != 0U) {
+		ret = parity_restore(dev, ret);
+	}
+
+	return ret;
+}
+
+/* The frame after its checks: everything st25r3916_nfca_transceive() sends and waits for. */
+static int frame_run(const struct device *dev, struct st25r3916_nfca_frame *frame,
+		     const struct nrt_setting *nrt)
+{
+	uint32_t reports;
+	uint8_t damage = ST25R3916_NFCA_DAMAGE_FRAMING;
+	int ret;
+
+	ret = frame_prepare(dev, frame, nrt);
 	if (ret < 0) {
 		return ret;
 	}
@@ -842,7 +1148,7 @@ int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_fr
 	}
 
 	/* An answer without an end (-EBADMSG here) is a framing fault. */
-	ret = rx_wait(dev, frame, &nrt, &reports);
+	ret = rx_wait(dev, frame, nrt, &reports);
 	if (ret == 0) {
 		ret = answer_read(dev, frame, reports, &damage);
 	}

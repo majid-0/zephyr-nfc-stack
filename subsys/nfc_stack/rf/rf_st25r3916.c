@@ -4,8 +4,9 @@
  * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.3.1 (FIFO), 4.4.2, Tables 48 to 51;
  *          DS12484 section 4.2.5, DS13541 section 4.2.4 (Wake-up mode), DS12484 Table 68;
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.3.2 (Short Frame), 6.3.4 (Bit
- *          Oriented SDD Frame), 6.4 (CRC_A), Tables 7 and 8 (ALL_REQ, SENS_REQ), Tables 22 and 23
- *          (FDT_A,LISTEN,MIN)
+ *          Oriented SDD Frame), 6.3.3 (Standard Frame), 6.4 (CRC_A), Tables 7 and 8 (ALL_REQ,
+ *          SENS_REQ), Tables 22 and 23 (FDT_A,LISTEN,MIN); DS12484 Table 27 and DS13541 Table 28
+ *          (no_tx_par, no_rx_par, reader modes only)
  */
 
 /*
@@ -15,10 +16,12 @@
  * file of the radio layer that knows the chip.
  *
  * What it advertises: the RF tier for poll NFC-A and nothing else, collision
- * positions after an SDD frame, direct claim, low-power card detection
- * (the chip's Wake-up mode, st25r3916_wake_up_wait(): amplitude and phase
- * measurement every 100 ms against an auto-averaged reference). No caller
- * parity, no listen, no session handle.
+ * positions after an SDD frame, caller parity in poll, direct claim,
+ * low-power card detection (the chip's Wake-up mode, st25r3916_wake_up_wait():
+ * amplitude and phase measurement every 100 ms against an auto-averaged
+ * reference). No listen (and so no caller parity in listen, which the chip
+ * has in reader modes only: DS12484 section 4.5.6 Table 27, DS13541 section
+ * 4.5.6 Table 28, footnote 1), no session handle.
  *
  * Mapping of struct nfcs_rf_frame onto struct st25r3916_nfca_frame:
  * - NFCS_RF_SHORT_FRAME: only the 7-bit SENS_REQ (26h) and ALL_REQ (52h) of
@@ -38,6 +41,16 @@
  *   bytes compared with the CRC_A of the rest (Digital 2.3 section 6.4).
  *   Then rx_cap must hold the two CRC_A bytes as well: a departure from
  *   rf.h, which says an EoD the radio removes needs no room.
+ * - NFCS_RF_CALLER_PARITY: the chip layer's ST25R3916_NFCA_CALLER_PARITY,
+ *   tx_par and rx_par passed as they are (both lay the parity bit of byte i
+ *   at bit i % 8 of byte i / 8). rf.h's other rules for it (NFC-A, 106 kbit/s
+ *   both ways, no CRC flag, whole bytes) are the dispatch layer's checks. The
+ *   answer comes back with its bit count, a 4-bit answer as 4 bits with no
+ *   parity bit; a collision is -EBADMSG with NFCS_RF_RX_COLLISION and no
+ *   position. A departure from rf.h: such a frame carries at most
+ *   ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES, 455 bytes, either way (the FIFO
+ *   holds 9 bits per byte), below NFCS_RF_LIMIT_MAX_FRAME; a longer one to
+ *   send is -EMSGSIZE and is not sent, also with NFCS_RF_NO_RX.
  * - fwt_fc is the chip layer's no_response_fc, which adds the chip's own
  *   detection delay (ST25R3916_NFCA_RX_START_DETECT_FC, 512/fc) and rounds up
  *   to the timer's step: 64/fc up to 65535 steps, else 4096/fc (DS12484 and
@@ -55,7 +68,7 @@
  *   first collision in a parity bit is a parity error, as the chip layer
  *   takes it (rf.h would report it as a collision at 8 x (i + 1)).
  *
- * Known departures from rf.h, besides the two above: the field goes on with
+ * Known departures from rf.h, besides the three above: the field goes on with
  * no initial RF collision avoidance (Activity 2.3 section 3.3), as the chip
  * layer does none; nfcs_rf_field(true) never returns -EAGAIN.
  *
@@ -443,7 +456,7 @@ static uint32_t status_of(uint8_t damage)
 
 /* Build the chip layer's frame. -ENOTSUP for a short frame the chip cannot send. */
 static int frame_map(const struct nfcs_rf_frame *in, struct st25r3916_nfca_frame *out,
-		     uint8_t *scratch)
+		     uint8_t *scratch, uint8_t *scratch_par)
 {
 	bool no_rx = (in->flags & NFCS_RF_NO_RX) != 0U;
 
@@ -472,6 +485,17 @@ static int frame_map(const struct nfcs_rf_frame *in, struct st25r3916_nfca_frame
 
 	out->tx = in->tx;
 	out->tx_len = DIV_ROUND_UP(in->tx_bits, 8U);
+	if ((in->flags & NFCS_RF_CALLER_PARITY) != 0U) {
+		if (out->tx_len > ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES) {
+			LOG_DBG("transceive: caller parity frame of %u bytes",
+				(unsigned int)out->tx_len);
+			return -EMSGSIZE;
+		}
+		out->flags = ST25R3916_NFCA_CALLER_PARITY;
+		out->tx_par = in->tx_par;
+		out->rx_par = no_rx ? scratch_par : in->rx_par;
+		return 0;
+	}
 	if ((in->flags & NFCS_RF_SDD_FRAME) != 0U) {
 		out->flags = ST25R3916_NFCA_ANTICOLLISION;
 		out->tx_last_bits = (uint8_t)(in->tx_bits % 8U);
@@ -526,10 +550,11 @@ static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *fram
 	bool sdd = (frame->flags & NFCS_RF_SDD_FRAME) != 0U;
 	struct st25r3916_nfca_frame f;
 	uint8_t scratch[1];
+	uint8_t scratch_par[1];
 	size_t len;
 	int ret;
 
-	ret = frame_map(frame, &f, scratch);
+	ret = frame_map(frame, &f, scratch, scratch_par);
 	if (ret != 0) {
 		return ret;
 	}
@@ -684,7 +709,7 @@ static const struct nfcs_rf_api rf_st_api = {
 static const struct nfcs_rf_caps rf_st_caps = {
 	.tiers = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = NFCS_TIER_RF}},
 	.features = BIT(NFCS_RF_FEAT_DIRECT_CLAIM) | BIT(NFCS_RF_FEAT_COLLISION_POS) |
-		    BIT(NFCS_RF_FEAT_LPCD),
+		    BIT(NFCS_RF_FEAT_POLL_CALLER_PARITY) | BIT(NFCS_RF_FEAT_LPCD),
 	.max_frame = {[NFCS_TECH_A] = RF_ST_MAX_FRAME},
 	.transport_ms = RF_ST_TRANSPORT_MS,
 	.fwt_fc_max = ST25R3916_NFCA_NO_RESPONSE_FC_MAX,

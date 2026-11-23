@@ -159,7 +159,15 @@
  * - Transmission time: 128/fc per bit; 9 bits per whole byte (8 with no_tx_par),
  *   nbtx bits, 18 bits of CRC with Transmit with CRC, 7 bits for REQA and WUPA;
  *   start and end of frame are not counted. Answer time likewise, 9 bits per
- *   whole byte plus fifo_lb bits. The datasheets give no frame times.
+ *   whole byte (8 with no_rx_par) plus fifo_lb bits. The datasheets give no
+ *   frame times.
+ * - no_tx_par and no_rx_par (DS12484 Table 27, DS13541 Table 28): with
+ *   no_tx_par the FIFO is the stream on air, ntx bytes and nbtx bits, bit 0
+ *   of the first byte first (Table 71), and a listener gets it as it is, with
+ *   parity false; with no_rx_par the stream of bit periods received is the
+ *   FIFO, parity bits included, and no parity, CRC or np_lb is reported.
+ *   no_rx_par with emd_emv set is a violation (Table 38). Both bits in a
+ *   target mode are not modelled (the tables' footnote: reader modes only).
  * - From the transmit command to I_txe, a register write other than Operation
  *   control, or a direct command other than Stop all activities, Clear FIFO and
  *   Set default, is a violation (4.4.2-4.4.4 and 4.2.13 name only those and the
@@ -530,6 +538,8 @@ enum emul_tx_prep {
 
 struct emul_answer {
 	uint32_t delay_fc;
+	/* Taken with no_rx_par: the FIFO bytes are the stream on air, 8 bit periods each. */
+	bool raw;
 	/* Time on air in carrier periods; 0 to compute it from the length. */
 	uint32_t air_fc;
 	uint16_t len;
@@ -1262,6 +1272,44 @@ static const struct air_inject air_no_inject = {.at = UINT_MAX};
  * np_lb, and which errors and collision it reports. DS12484 2.2.13, 4.2.13,
  * Tables 62, 64, 67, 68; DS13541 the same.
  */
+/*
+ * air_decode() with no_rx_par: the bit periods go into the FIFO as they came,
+ * parity bits included, bit 0 of the first byte first; no parity or CRC is
+ * judged (DS12484 Table 27; DS13541 Table 28). A collided bit period goes in
+ * as 1 and raises I_col without the Collision display (Table 68: not set
+ * outside anticollision frames; whether I_col comes with no_rx_par is not
+ * stated, assumed as in any frame).
+ */
+static void air_decode_raw(struct st25r3916_emul_data *data, size_t total)
+{
+	struct emul_answer *a = &data->answer;
+	const uint8_t *s = data->air_slots;
+	size_t pos = 0;
+	bool col = false;
+
+	memset(a->data, 0, sizeof(a->data));
+	a->flags = 0;
+	a->collision_display = 0;
+	while (pos < total && s[pos] != AIR_NONE && pos / 8U < sizeof(a->data)) {
+		uint8_t v = s[pos];
+
+		if (v == AIR_X) {
+			col = true;
+			v = AIR_1;
+		}
+		if (v == AIR_1) {
+			a->data[pos / 8U] |= BIT(pos % 8U);
+		}
+		pos++;
+	}
+	a->len = DIV_ROUND_UP(pos, 8U);
+	a->last_bits = pos % 8U;
+	a->air_fc = total * EMUL_BIT_FC;
+	if (col) {
+		a->flags |= ST25R3916_EMUL_ANSWER_COLLISION | EMUL_ANSWER_NO_DISPLAY;
+	}
+}
+
 static void air_decode(struct st25r3916_emul_data *data, const struct st25r3916_emul_rf_frame *rec,
 		       size_t total, const struct air_inject *inj)
 {
@@ -1277,6 +1325,11 @@ static void air_decode(struct st25r3916_emul_data *data, const struct st25r3916_
 	size_t pos = 0;
 	bool col = false;
 	bool col_in_byte = false;
+
+	if (rec->no_rx_par) {
+		air_decode_raw(data, total);
+		return;
+	}
 
 	memset(a->data, 0, sizeof(a->data));
 	a->flags = 0;
@@ -1518,7 +1571,8 @@ static uint64_t answer_fc(const struct emul_answer *a)
 		return a->air_fc;
 	}
 
-	return (whole * EMUL_BYTE_BITS + a->last_bits) * EMUL_BIT_FC;
+	return (whole * (a->raw ? EMUL_BYTE_BITS_NO_PAR : EMUL_BYTE_BITS) + a->last_bits) *
+	       EMUL_BIT_FC;
 }
 
 /*
@@ -1841,6 +1895,12 @@ static void rf_transmit(struct st25r3916_emul_data *data, struct emul_frame_stat
 	if (bad == NULL && fifo_cmd) {
 		bad = rf_check_fifo_frame(data, cmd, ntx, nbtx);
 	}
+	if (bad == NULL && (iso & ST25R3916_BIT_NO_RX_PAR) != 0 &&
+	    (data->regs[1][ST25R3916_REG_EMD_SUPPRESSION_CONFIGURATION & ST25R3916_SPI_ADDR_MASK] &
+	     ST25R3916_BIT_EMD_EMV) != 0) {
+		/* DS12484 and DS13541 Table 38: no_rx_par must be 0 with emd_emv. */
+		bad = "no_rx_par with EMD suppression on";
+	}
 	if (bad == NULL && !fifo_cmd && (iso & ST25R3916_BIT_ANTCL) != 0 && nbtx != 0) {
 		bad = "Transmit REQA or WUPA with antcl set and nbtx not 0";
 	}
@@ -1895,6 +1955,7 @@ static void rf_transmit(struct st25r3916_emul_data *data, struct emul_frame_stat
 	data->answer_valid = data->answer_count > 0;
 	if (data->answer_valid) {
 		data->answer = data->answers[data->answer_head];
+		data->answer.raw = rec->no_rx_par;
 		data->answer_head = (data->answer_head + 1) % ST25R3916_EMUL_ANSWER_QUEUE_DEPTH;
 		data->answer_count--;
 	} else if (data->field && data->listener_count > 0) {

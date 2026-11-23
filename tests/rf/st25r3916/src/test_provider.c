@@ -182,9 +182,11 @@ ZTEST(rf_st25r3916, test_capabilities)
 	}
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_DIRECT_CLAIM));
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_COLLISION_POS));
+	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_POLL_CALLER_PARITY));
 	/* Low-power card detection: the chip's Wake-up mode (DS12484 section 4.2.5). */
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_LPCD));
-	for (int f = NFCS_RF_FEAT_POLL_CALLER_PARITY; f <= NFCS_RF_FEAT_LISTEN_AUTO_SLEEP; f++) {
+	/* Caller parity in listen: reader modes only (DS12484 and DS13541 4.5.6, fn 1). */
+	for (int f = NFCS_RF_FEAT_LISTEN_CALLER_PARITY; f <= NFCS_RF_FEAT_LISTEN_AUTO_SLEEP; f++) {
 		if (f != NFCS_RF_FEAT_LPCD) {
 			zassert_false(nfcs_rf_has(rf, f), "feature %d", f);
 		}
@@ -197,6 +199,49 @@ ZTEST(rf_st25r3916, test_capabilities)
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, NFCS_TECH_A), 0U);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_NFCID1_MAX, NFCS_TECH_A), 0U);
 	zassert_true(nfcs_rf_limit(rf, NFCS_RF_LIMIT_TRANSPORT_MS, NFCS_TECH_A) > 0U);
+}
+
+/*
+ * Caller parity at the chip's limit: 455 bytes go, as a 4095-bit stream of
+ * 511 FIFO bytes and 7 bits (9 bits a byte, Digital 2.3 section 6.3.3, in the
+ * 512-byte FIFO, DS12484 and DS13541 section 4.3.1); 456 are -EMSGSIZE and
+ * are not sent, also with NFCS_RF_NO_RX, although NFCS_RF_LIMIT_MAX_FRAME is
+ * higher (a departure the provider documents).
+ */
+ZTEST(rf_st25r3916, test_caller_parity_frame_limit)
+{
+	static uint8_t tx[456];
+	static uint8_t par[DIV_ROUND_UP(456, 8)];
+	static uint8_t rx_par[DIV_ROUND_UP(sizeof(rx), 8)];
+	struct nfcs_rf_frame f;
+	struct st25r3916_emul_rf_frame r;
+	uint32_t sent;
+
+	poll_a(rf);
+	f = (struct nfcs_rf_frame){.flags = NFCS_RF_CALLER_PARITY | NFCS_RF_NO_RX,
+				   .tx = tx,
+				   .tx_bits = 8U * 455U,
+				   .tx_par = par};
+	zassert_ok(xfer(&f));
+	r = last_rec();
+	zassert_true(r.no_tx_par && r.no_rx_par);
+	zassert_equal(r.cmd, ST25R3916_CMD_TRANSMIT_WITHOUT_CRC);
+	zassert_equal(r.ntx, 511U);
+	zassert_equal(r.last_bits, 7U);
+
+	sent = st25r3916_emul_rf_frame_count(target_emul);
+	f.tx_bits = 8U * 456U;
+	zassert_equal(xfer(&f), -EMSGSIZE);
+	f = (struct nfcs_rf_frame){.flags = NFCS_RF_CALLER_PARITY,
+				   .tx = tx,
+				   .tx_bits = 8U * 456U,
+				   .tx_par = par,
+				   .fwt_fc = FWT_FC,
+				   .rx = rx,
+				   .rx_cap = sizeof(rx),
+				   .rx_par = rx_par};
+	zassert_equal(xfer(&f), -EMSGSIZE);
+	zassert_equal(st25r3916_emul_rf_frame_count(target_emul), sent);
 }
 
 ZTEST(rf_st25r3916, test_unready_chip_is_enodev_and_second_chip_works)

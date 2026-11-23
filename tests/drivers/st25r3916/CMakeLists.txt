@@ -29,6 +29,7 @@ target_sources(app PRIVATE
   src/test_power.c
   src/test_rf.c
   src/test_rf_emul.c
+  src/test_rf_parity.c
   src/test_rf_share.c
   src/test_wake_up.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c

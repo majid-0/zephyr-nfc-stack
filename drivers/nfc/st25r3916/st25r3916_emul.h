@@ -479,7 +479,9 @@ struct st25r3916_emul_answer {
 	uint32_t delay_fc;
 	/**
 	 * The bytes as the chip puts them in the FIFO, CRC bytes included if
-	 * the card sends a CRC and the chip keeps it. Copied by
+	 * the card sends a CRC and the chip keeps it. For a frame sent with
+	 * no_rx_par, the stream received, parity bits included, 8 bit periods
+	 * on air per byte. Copied by
 	 * st25r3916_emul_answer_push(). Bytes past the FIFO are dropped and set
 	 * fifo_ovr.
 	 */
@@ -675,9 +677,17 @@ struct st25r3916_emul_poll_frame {
 	 * appended (Transmit with CRC) included, low byte first.
 	 */
 	const uint8_t *data;
-	/** Number of data bits; fewer than 8 is a short frame. */
+	/**
+	 * Number of data bits; fewer than 8 is a short frame. Without @c parity
+	 * these are the bits of the FIFO stream as they went on air, parity
+	 * bits the host put in the stream included.
+	 */
 	uint16_t bits;
-	/** Each whole byte was followed by its parity bit (no_tx_par clear). */
+	/**
+	 * Each whole byte was followed by its parity bit (no_tx_par clear).
+	 * False: the chip sent the FIFO as a bit stream and added nothing
+	 * (DS12484 Table 27; DS13541 Table 28).
+	 */
 	bool parity;
 };
 

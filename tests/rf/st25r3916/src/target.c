@@ -16,6 +16,11 @@
  * bits Digital 2.3 section 6.3 gives and, when the poll frame carried CRC_A
  * and the answer is whole bytes, CRC_A after the data (section 6.4). A
  * collision is two cards whose answers differ from the bit the case names.
+ * A frame the chip sent with no parity bits of its own (no_tx_par, the
+ * provider's NFCS_RF_CALLER_PARITY) is answered with no CRC_A and with the
+ * parity bits the case gives, or the odd ones (one inverted for
+ * RF_CONF_ANS_PARITY_BAD) when it gives none; the far end reads such a frame
+ * back as bytes and parity bits by taking its stream apart, 9 bits a byte.
  * No answer queued, or RF_CONF_ANS_NONE: no card answers.
  *
  * An answer that comes only after some milliseconds, or never (HOLD), uses
@@ -78,6 +83,9 @@ struct queued {
 	enum rf_conf_ans kind;
 	uint8_t data[ANSWER_MAX];
 	size_t bits;
+	/* Parity bits the case gave, laid out as in struct nfcs_rf_frame. */
+	uint8_t par[ANSWER_MAX / 8];
+	bool has_par;
 	uint16_t coll_bit;
 	uint32_t delay_ms;
 };
@@ -93,6 +101,7 @@ static struct {
 	uint32_t spi_base;
 	uint32_t violations_base;
 	uint8_t sent_tx[ST25R3916_FIFO_SIZE];
+	uint8_t sent_par[ST25R3916_FIFO_SIZE / 8];
 } far;
 
 static uint16_t crc_a(const uint8_t *data, size_t len)
@@ -165,6 +174,38 @@ static void encode(struct st25r3916_emul_listen_frame *a, const uint8_t *data, s
 	}
 }
 
+/*
+ * Caller parity: each whole byte of @p data, least significant bit first,
+ * then its parity bit from @p par, or the odd one (Digital 2.3 section 6.3.3)
+ * with the first inverted by @p flip_parity where @p par is NULL; a partial
+ * last byte without one.
+ */
+static void encode_par(struct st25r3916_emul_listen_frame *a, const uint8_t *data, size_t bits,
+		       const uint8_t *par, bool flip_parity)
+{
+	for (size_t i = 0U; i < bits; i += 8U) {
+		size_t n = MIN(8U, bits - i);
+		uint8_t ones = 0U;
+		uint8_t p;
+
+		for (size_t k = 0; k < n; k++) {
+			uint8_t v = bit_at(data, i + k);
+
+			ones += v;
+			slot_put(a, v);
+		}
+		if (n < 8U) {
+			break;
+		}
+		if (par != NULL) {
+			p = bit_at(par, i / 8U);
+		} else {
+			p = (uint8_t)((ones & 1U) == 0U) ^ ((flip_parity && i == 0U) ? 1U : 0U);
+		}
+		slot_put(a, p);
+	}
+}
+
 /* FDT_A,LISTEN,MIN after a last bit 1: 9 x 128/fc + 84/fc (Digital 2.3 Tables 22, 23, 109). */
 #define FDT_LISTEN_FC (9U * 128U + 84U)
 
@@ -194,6 +235,21 @@ static bool card_frame(void *ctx, const struct st25r3916_emul_poll_frame *frame,
 
 	bits = c->bits;
 	memcpy(buf, c->data, DIV_ROUND_UP(bits, 8U));
+	if (!frame->parity) {
+		/* A caller-parity frame: its bits are a stream with parity bits in it. */
+		if (card != 0U) {
+			buf[c->coll_bit / 8U] ^= (uint8_t)BIT(c->coll_bit % 8U);
+		}
+		answer->delay_fc = FDT_LISTEN_FC;
+		if (c->kind == RF_CONF_ANS_LATE) {
+			answer->delay_fc = LATE_FC;
+		} else if (c->delay_ms > 0U) {
+			answer->delay_fc += c->delay_ms * FC_PER_MS;
+		}
+		encode_par(answer, buf, bits, c->has_par ? c->par : NULL,
+			   c->kind == RF_CONF_ANS_PARITY_BAD);
+		return answer->slots > 0U;
+	}
 	if ((bits % 8U) == 0U && bits >= 8U &&
 	    (poll_had_crc(frame) || c->kind == RF_CONF_ANS_CRC_BAD)) {
 		uint16_t crc = crc_a(buf, bits / 8U);
@@ -270,6 +326,10 @@ static void peer_answer(const struct rf_conf_answer *in)
 	if (in->data != NULL) {
 		memcpy(q.data, in->data, DIV_ROUND_UP(q.bits, 8U));
 	}
+	if (in->par != NULL) {
+		memcpy(q.par, in->par, DIV_ROUND_UP(q.bits / 8U, 8U));
+		q.has_par = true;
+	}
 	st25r3916_emul_rf_faults(target_emul, waits ? ST25R3916_EMUL_RF_NRT_HANGS : 0U);
 	st25r3916_emul_listeners_run(target_emul, queue_put, &q);
 }
@@ -292,6 +352,35 @@ static bool peer_sent(size_t i, struct rf_conf_sent *out)
 		far.sent_tx[0] = (rec.cmd == ST25R3916_CMD_TRANSMIT_REQA) ? SENS_REQ : ALL_REQ;
 		out->tx_bits = 7U;
 		out->flags = NFCS_RF_SHORT_FRAME;
+		return true;
+	}
+	if (rec.no_tx_par) {
+		/* The stream the chip sent: 9 bits a byte and its parity bit (Digital 2.3 6.3.3).
+		 */
+		size_t bits = (rec.len - ((rec.last_bits != 0U) ? 1U : 0U)) * 8U + rec.last_bits;
+		size_t at = 0U;
+		size_t n = 0U;
+
+		memset(far.sent_tx, 0, sizeof(far.sent_tx));
+		memset(far.sent_par, 0, sizeof(far.sent_par));
+		while (at < bits) {
+			size_t take = MIN(8U, bits - at);
+
+			for (size_t k = 0; k < take; k++) {
+				far.sent_tx[n / 8U] |=
+					(uint8_t)(bit_at(rec.bytes, at + k) << (n % 8U));
+				n++;
+			}
+			at += take;
+			if (take == 8U && at < bits) {
+				far.sent_par[(n / 8U - 1U) / 8U] |=
+					(uint8_t)(bit_at(rec.bytes, at) << ((n / 8U - 1U) % 8U));
+				at++;
+			}
+		}
+		out->tx_bits = n;
+		out->tx_par = far.sent_par;
+		out->flags = NFCS_RF_CALLER_PARITY;
 		return true;
 	}
 	memcpy(far.sent_tx, rec.bytes, rec.len);

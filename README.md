@@ -212,7 +212,7 @@ Type 2 image are not read (`ce.h`).
 | `subsys/nfc_stack/nci/` | The chip-independent NCI 2.0 core (`nci.h`, internal): packets, segmentation and reassembly, a command and its response, notifications, data messages on the Static RF Connection with credits, CORE_RESET and CORE_INIT, abort. It names no chip; a chip part supplies the transport, the hard reset, its own initialisation steps and its time bounds. `nci_emul.*` is an emulated NCI 2.0 controller for tests, which a chip part extends with its own personality |
 | `subsys/nfc_stack/nci/nci_backend.*`, `subsys/nfc_stack/backend/nci_dt.c` | The backend for an NCI controller (`CONFIG_NFC_STACK_NCI_BACKEND`): NFC-A poll, a Type 2 tag on the Frame RF Interface and an ISO-DEP card on the ISO-DEP RF Interface, release with sleep or drop, the ISO-DEP presence check, abort and stop, over the NCI core. It names no chip; what differs between controllers comes from the chip part's description. `nci_dt.c` defines one for every enabled `nxp,pn7160` node, named as the digital backend names its own, for `NFCS_STACK_DEFINE()` |
 | `drivers/nfc/pn7160/` | The PN7160 and PN7161 chip part under the NCI core: I2C and SPI transports (a packet the chip refuses is reported to the core, which sends it again with the chip's count and delay), the IRQ, VEN and DWL_REQ pins, the proprietary activation, the clock and supply configuration (read and compared, written only when it differs), the chip's own notifications in the log, device power management, and the PN7160's emulated controller on Zephyr's emulated I2C and SPI buses and GPIO pins (`pn7160_emul.*`). `include/nfc_stack/drivers/pn7160.h` gives the model and firmware the chip reported |
-| `drivers/nfc/st25r3916/` | ST25R3916 and ST25R3916B chip layer: register map, SPI frames, identity check, interrupt service, bring-up and power management, field and NFC-A frames as a reader, and an emulated chip for tests |
+| `drivers/nfc/st25r3916/` | ST25R3916 and ST25R3916B chip layer: register map, SPI frames, identity check, interrupt service, bring-up and power management, field and NFC-A frames as a reader, caller-parity frames included, and an emulated chip for tests |
 | `tests/support/` | A scripted chip backend, a scripted exchange function, a model of an NFC-A card written from the listener's side of the specifications, and a log backend that keeps the last messages so that a test can check what a component logged (`log_capture.*`); `emul_buses.dtsi` adds Zephyr's emulated SPI and GPIO controllers to `mps2/an385` for the emulated chip |
 | `tests/core/` | Unit tests of the core; they run in QEMU |
 | `tests/ndef/` | Tests of the NDEF record codec, written from NDEF 1.0 and RTD 1.0 with their own record writer, in QEMU |
@@ -1015,10 +1015,11 @@ the fake radio in a build with no chip layer).
 The ST25R3916 radio:
 
 - **Poll NFC-A at 106 kbit/s, at the RF tier**, and low-power card
-  detection; no listen, no caller parity, no session handle.
-  It reports collision positions after an anticollision frame and allows a
-  direct claim. Frames of up to 512 bytes either way (the FIFO), an answer
-  checked with `NFCS_RF_RX_CRC` up to 510 (its CRC_A takes the FIFO too); waits up to 65535 x 4096/fc, the chip's longest.
+  detection; no listen, no session handle.
+  It reports collision positions after an anticollision frame, carries
+  caller parity in poll and allows a direct claim. Frames of up to 512 bytes
+  either way (the FIFO), an answer checked with `NFCS_RF_RX_CRC` up to 510
+  (its CRC_A takes the FIFO too); waits up to 65535 x 4096/fc, the chip's longest.
 - **Short frames**: only SENS_REQ and ALL_REQ (26h, 52h, 7 bits), which the
   chip makes itself; any other short frame is `-ENOTSUP` and nothing is sent.
 - **Waits**: a wait shorter than FDT_A,LISTEN,MIN (1236/fc) is raised to it,
@@ -1027,9 +1028,23 @@ The ST25R3916 radio:
 - **CRC**: with `NFCS_RF_RX_CRC` and `NFCS_RF_TX_CRC` the chip checks CRC_A,
   and a 4-bit answer comes back whole. With `NFCS_RF_RX_CRC` alone CRC_A is
   checked by the provider, and `rx_cap` must then hold its two bytes too.
+- **Caller parity** (`NFCS_RF_FEAT_POLL_CALLER_PARITY`): the chip sends the
+  FIFO as a bit stream without making parity bits and puts the received
+  stream in the FIFO, parity bits included, checking nothing (no_tx_par and
+  no_rx_par, DS12484 Table 27, DS13541 Table 28). The chip layer
+  (`ST25R3916_NFCA_CALLER_PARITY`) builds that stream, 9 bits a byte, from
+  the bytes and the caller's parity bits, and takes the answer apart the
+  same way: a 4-bit answer comes back as 4 bits, wrong parity bits come
+  back as they were sent, a collision is `-EBADMSG` with no position. At
+  most 455 bytes either way (9 bits a byte in the 4096-bit FIFO). The chip
+  has this in reader modes only (footnote 1 of DS12484 section 4.5.6 Table
+  27 and DS13541 section 4.5.6 Table 28), so no card emulation on it could
+  carry the parity bits as data.
 - **Departures from `rf.h`**: the field goes on without initial RF collision
   avoidance (`nfcs_rf_field()` never returns `-EAGAIN`); a first collision in
-  a parity bit is reported as a parity error, not a collision.
+  a parity bit is reported as a parity error, not a collision; a
+  caller-parity frame longer than 455 bytes is `-EMSGSIZE`, below the
+  advertised 512-byte frame limit.
 - **Low-power card detection** (`nfcs_rf_lpcd_wait()`,
   `NFCS_RF_FEAT_LPCD`): the chip's Wake-up mode (DS12484 section 4.2.5,
   `st25r3916_wake_up_wait()`), amplitude and phase measurement every 100 ms

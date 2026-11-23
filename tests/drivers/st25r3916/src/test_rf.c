@@ -216,9 +216,10 @@ static void expect_nothing_sent(const struct test_chip *chip, uint32_t base, con
 
 /*
  * What every frame has, from the contract's list in the chip header: parity
- * generated and checked ("Parity is never switched off"), not in EMV mode,
- * the receiver on (st25r3916_field_on()), and a Stop all activities before
- * it (DS12484 and DS13541 section 4.2.13).
+ * generated and checked (off only with ST25R3916_NFCA_CALLER_PARITY, whose
+ * cases are in test_rf_parity.c), not in EMV mode, the receiver on
+ * (st25r3916_field_on()), and a Stop all activities before it (DS12484 and
+ * DS13541 section 4.2.13).
  */
 static void expect_common(const struct test_chip *chip, const struct st25r3916_emul_rf_frame *r)
 {

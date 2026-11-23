@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.2.1, 4.2.5 (B 4.2.4), 4.2.7 (B 4.2.6),
  *          4.2.13, 4.4, 4.5,
- *          Tables 38 and 72, DS13541 Tables 21 and 79; NFC Forum Digital Protocol 2.3 section 3.1;
- *          NFC Forum Activity 2.3 Req 7.1.1.4
+ *          Tables 38 and 72, DS13541 Tables 21 and 79; DS12484 Table 27 and DS13541 Table 28
+ *          (no_tx_par, no_rx_par and their footnote 1), Tables 67 and 71; NFC Forum Digital
+ *          Protocol 2.3 sections 3.1, 6.3.2 and 6.3.3; NFC Forum Activity 2.3 Req 7.1.1.4
  */
 
 /*
@@ -30,6 +31,14 @@
  * with an ST25R3916B (revision 1) on ST's MB1749-B antenna board: with these
  * values both of two Type 2 tags, each flat on the antenna, were received
  * without error.
+ *
+ * What the chip cannot do, by its datasheets:
+ * - Frames with the caller's own parity bits (no_tx_par, no_rx_par) only as a
+ *   reader: footnote 1 of the ISO14443A and NFC 106kb/s settings register,
+ *   DS12484 section 4.5.6 Table 27 and DS13541 section 4.5.6 Table 28, says
+ *   both bits are supported in reader modes only, not in card emulation
+ *   modes; no_rx_par only at 106 kbit/s (same tables). A card emulator on
+ *   this chip cannot send or receive the parity bits as data.
  *
  * Known departures; the first two still wait for a bench run:
  * - The field is switched on without first checking for another device's
@@ -135,6 +144,14 @@
  */
 #define ST25R3916_NFCA_RX_START_DETECT_FC (4U * 128U)
 
+/**
+ * Largest frame, in data bytes, either way with ST25R3916_NFCA_CALLER_PARITY:
+ * each byte takes 9 bits of the FIFO (8 data bits and its parity bit), and the
+ * FIFO holds 512 bytes, 4096 bits (DS12484 and DS13541 section 4.3.1), so 455
+ * bytes, 4095 bits.
+ */
+#define ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES ((ST25R3916_FIFO_SIZE * 8) / 9)
+
 /** What a frame sends. */
 enum st25r3916_nfca_tx {
 	/** The bytes in the frame, with a parity bit after each byte. */
@@ -179,6 +196,41 @@ enum st25r3916_nfca_tx {
 #define ST25R3916_NFCA_RX_SHORT BIT(3)
 
 /**
+ * Caller parity, NFC-A at 106 kbit/s, reader only (DS12484 Table 27, DS13541
+ * Table 28, footnote 1). The chip neither makes nor checks a parity bit or a
+ * CRC: with no_tx_par it sends the FIFO as a bit stream, and with no_rx_par it
+ * puts the received bit stream, parity bits included, in the FIFO (same
+ * tables). This layer builds that stream from @p tx and @p tx_par and takes the
+ * answer's stream apart into @p rx and @p rx_par; nothing is judged.
+ *
+ * The stream, as NFC Forum Digital 2.3 section 6.3.3 puts a Standard Frame on
+ * air: each whole byte as its 8 data bits, least significant first, then its
+ * parity bit, the bit after byte i being bit (i % 8) of @p tx_par[i / 8]; a
+ * partial last byte (@p tx_last_bits) as its bits alone, without a parity bit,
+ * so that a frame of fewer than 8 bits (tx_len 1, tx_last_bits 1 to 7) is a
+ * Short Frame of section 6.3.2. The stream goes into the FIFO bit 0 of byte 0
+ * first, as the chip sends it (Number of transmitted bytes register 2, DS12484
+ * and DS13541 Table 71: "Bit transmission starts from LSB"; nbtx applies to a
+ * frame sent without parity bit generation), with Transmit without CRC.
+ *
+ * The answer is taken apart the same way: every 9 bits are a byte and its
+ * parity bit, at @p rx and @p rx_par; fewer than 8 bits left over are a partial
+ * last byte, in @p rx_last_bits (a 4-bit answer comes back as rx_len 1,
+ * rx_last_bits 4). Eight bits left over are a byte whose parity bit never came:
+ * -EBADMSG with ST25R3916_NFCA_DAMAGE_FRAMING (chosen). The chip's parity and
+ * CRC reports and np_lb mean nothing in this mode and are not read; a bit
+ * collision (I_col) is ST25R3916_NFCA_DAMAGE_COLLISION, with no position, as
+ * the Collision display register covers only anticollision frames (DS12484
+ * and DS13541 Table 68). Whether the chip raises I_col with no_rx_par set the
+ * datasheets do not say (assumed: as in any other frame).
+ *
+ * Not with any other flag. At most ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES each
+ * way, a partial last byte counted. The ISO14443A settings register is set
+ * back to the standard frame of every other frame when the call returns.
+ */
+#define ST25R3916_NFCA_CALLER_PARITY BIT(4)
+
+/**
  * @name Why an answer was damaged
  * Bits of st25r3916_nfca_frame.damage, written when st25r3916_nfca_transceive()
  * returns -EBADMSG. Every cause the chip reported is set, not only the first.
@@ -213,9 +265,16 @@ struct st25r3916_nfca_frame {
 	size_t tx_len;
 	/**
 	 * Valid bits in the last byte sent, 1 to 7, in its low bits; 0 if the
-	 * last byte is whole. Only with ST25R3916_NFCA_ANTICOLLISION.
+	 * last byte is whole. Only with ST25R3916_NFCA_ANTICOLLISION or
+	 * ST25R3916_NFCA_CALLER_PARITY.
 	 */
 	uint8_t tx_last_bits;
+	/**
+	 * ST25R3916_NFCA_CALLER_PARITY only: the parity bit sent after each
+	 * whole byte at @p tx, bit (i % 8) of byte (i / 8) for byte i. May be
+	 * NULL when @p tx has no whole byte; not read without the flag.
+	 */
+	const uint8_t *tx_par;
 	/**
 	 * How long to wait for the answer to start, in carrier periods
 	 * (1/13.56 MHz): from the end of the transmission to the first edge of
@@ -236,6 +295,13 @@ struct st25r3916_nfca_frame {
 	uint8_t *rx;
 	/** Bytes available at @p rx. CRC bytes taken off the answer need no room. */
 	size_t rx_cap;
+	/**
+	 * ST25R3916_NFCA_CALLER_PARITY only: where the parity bit received
+	 * after each whole byte of the answer goes, laid out as @p tx_par; room
+	 * for (@p rx_cap + 7) / 8 bytes. Bits for bytes the answer does not
+	 * have are left as they were. Not read without the flag.
+	 */
+	uint8_t *rx_par;
 
 	/** Out: bytes of the answer at @p rx, counting a partial last byte. */
 	size_t rx_len;
@@ -343,13 +409,16 @@ int st25r3916_field_off(const struct device *dev);
  *         ST25R3916_NFCA_ANTICOLLISION, or that flag with a CRC flag;
  *         ST25R3916_NFCA_RX_CRC without ST25R3916_NFCA_TX_CRC;
  *         ST25R3916_NFCA_RX_SHORT without ST25R3916_NFCA_RX_CRC;
+ *         ST25R3916_NFCA_CALLER_PARITY with another flag, without @p rx_par,
+ *         or without @p tx_par for a frame with a whole byte;
  *         @p tx_last_bits above 7; @p no_response_fc of 0 or above
  *         ST25R3916_NFCA_NO_RESPONSE_FC_MAX; @p mask_rx_fc below
  *         ST25R3916_NFCA_MASK_RX_FC_MIN or above ST25R3916_NFCA_MASK_RX_FC_MAX;
  *         no room for an answer. Nothing was sent to the chip.
  * @retval -EMSGSIZE if the bytes to send do not fit the chip's FIFO (nothing
  *         was sent to the chip), or the answer does not fit the chip's FIFO
- *         or @p rx_cap.
+ *         or @p rx_cap. With ST25R3916_NFCA_CALLER_PARITY the limit each way
+ *         is ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES.
  * @retval -ETIMEDOUT if no answer started within @p no_response_fc (the
  *         chip's timer ran out before it detected a start). Within
  *         ST25R3916_NFCA_RX_START_DETECT_FC of
@@ -377,7 +446,8 @@ int st25r3916_field_off(const struct device *dev);
  * What the call does with the chip, so that the frame on air is defined:
  *
  * - The chip adds a parity bit to every whole byte it sends and checks and
- *   removes the parity bits of the answer. Parity is never switched off.
+ *   removes the parity bits of the answer, except with
+ *   ST25R3916_NFCA_CALLER_PARITY (see there), after which it does so again.
  * - Without ST25R3916_NFCA_RX_CRC the chip is told not to check a CRC, and
  *   the answer is returned as received. A partial last byte is then allowed
  *   in any frame and reported in @p rx_last_bits. With the flag, a partial
