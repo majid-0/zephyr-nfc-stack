@@ -45,6 +45,15 @@
  * Such an identity is -ENOTSUP, except SEL_RES bits 0, 3 and 4 with the
  * driver's CONFIG_NFC_STACK_NFCT_SELRES_RFU (a departure). No poll, no LPCD.
  *
+ * Abort, a departure from rf_provider.h: after -ECANCELED the listener stays
+ * selected with its receiver armed, as before the call, instead of closing
+ * it. The peripheral has no task that closes the receiver in ACTIVE_A
+ * (section 8.13.14, the task list); GOIDLE, GOSLEEP, SENSE and DISABLE all
+ * leave the selection, which the radio's record still holds. A frame that
+ * arrives meanwhile is kept and delivered by the next listen_wait once the
+ * abort is cleared; listen_send then judges its reply time. The frame of a
+ * cancelled listen_send still waits (rf.h), its transmission stopped.
+ *
  * Bounds: claim, release, set_mode, reset and chip_reset each disable the
  * peripheral and wait at most 1 ms for NFCTAGSTATE to read Disabled.
  * chip_reset has one step, the same as reset: the peripheral has no reset of

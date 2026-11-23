@@ -110,6 +110,32 @@ ZTEST(rf_nfct, test_listen_send_eio_keeps_the_frame)
 	zassert_equal(nfct_model_sent_count(), 1U);
 }
 
+static void send_abort_later(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+	nfcs_rf_abort(rf);
+}
+
+K_TIMER_DEFINE(send_abort_timer, send_abort_later, NULL);
+
+ZTEST(rf_nfct, test_listen_send_cancelled_keeps_the_frame)
+{
+	struct nfcs_rf_frame a = answer_frame();
+
+	with_frame();
+	/* The answer never ends; an abort comes during it. */
+	nfct_model_fault(NFCT_MODEL_FAULT_NO_TXEND);
+	k_timer_start(&send_abort_timer, K_MSEC(5), K_NO_WAIT);
+	zassert_equal(nfcs_rf_listen_send(rf, &a), -ECANCELED);
+	/* set_mode of the same mode clears the abort and keeps the record: the frame waits. */
+	zassert_equal(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A, NFCS_BITRATE_106,
+				       NFCS_BITRATE_106),
+		      0);
+	zassert_equal(nfcs_rf_listen_skip(rf, NFCS_RF_LISTEN_KEEP), 0);
+	reader_frame();
+	zassert_equal(nfcs_rf_listen_send(rf, &a), 0);
+}
+
 static void before(void *fixture)
 {
 	ARG_UNUSED(fixture);

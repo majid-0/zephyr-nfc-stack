@@ -1523,17 +1523,13 @@ static int send_buf(const struct device *dev, size_t bits, uint32_t cfg, size_t 
 	if (ret == 0) {
 		ret = wait_tx(dev, NFCT_INT_TXFRAMEEND, tx_end_by(air_bits));
 	}
-	if (ret == -ECANCELED) {
-		wr(dev, NFCT_TASKS_STOPTX, NFCT_TRIGGER);
-		return ret;
-	}
 	if (ret == -ETIMEDOUT) {
 		if ((data->todo & NFCT_INT_FIELDLOST) == 0U) {
 			arm_rx(dev);
 		}
 		return ret;
 	}
-	if (ret == -EIO) {
+	if ((ret == -EIO) || (ret == -ECANCELED)) {
 		/*
 		 * The frame still waits (rf.h, nfcs_rf_listen_send()): the
 		 * transmission is stopped and MAXLEN set back, so that a skip

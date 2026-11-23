@@ -247,6 +247,12 @@ ZTEST(nfct, test_send_cancelled_stops_the_transmission)
 	zassert_equal(nfct_send(t_dev, answer, 8U, 0U), -ECANCELED);
 	zassert_equal(nfct_model_reg(NFCT_NFCTAGSTATE), NFCT_NFCTAGSTATE_IDLE,
 		      "STOPTX not triggered");
+	zassert_equal(nfct_model_reg(NFCT_MAXLEN), NFCT_MAXLEN_MAX);
+	/* The frame still waits once the cancel is gone (rf_nfct.c, Abort). */
+	t_cancel = false;
+	zassert_equal(nfct_skip(t_dev, NFCT_NEXT_KEEP), 0);
+	zassert_true(nfct_model_rx_ready(), "receiver not armed again");
+	t_frame(read4, sizeof(read4));
 }
 
 static void field_off_later(struct k_timer *timer)

@@ -1144,17 +1144,19 @@ int nfcs_rf_listen_wait(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt
  * @retval -ETIMEDOUT  The reply time (@ref NFCS_RF_LIMIT_REPLY_US) had passed:
  *                     nothing was sent, the frame no longer waits, and the
  *                     session goes on.
- * @retval -ECANCELED  An abort is pending.
+ * @retval -ECANCELED  An abort is pending; the frame still waits, as after
+ *                     @c -EIO.
  * @retval -EIO        The chip did not behave; the frame still waits, so
  *                     nfcs_rf_listen_skip(), nfcs_rf_listen_wait() (which
  *                     leaves it) and another nfcs_rf_listen_send() are
  *                     allowed (chosen, below).
  *
- * Chosen: after @c -EIO the frame still waits, in the radio's record and in
- * the provider. Why: "After -EIO" above keeps the record of every call but
- * the listed ones as before the call, and recovery (nfcs_rf_chip_reset() or
- * nfcs_reset()) runs in the owner thread, which must be able to leave the
- * frame or stop. Cost if wrong: a caller that answers again after @c -EIO
+ * Chosen: after @c -EIO and @c -ECANCELED the frame still waits, in the
+ * radio's record and in the provider. Why: "After -EIO" above keeps the
+ * record of every call but the listed ones as before the call, recovery
+ * (nfcs_rf_chip_reset() or nfcs_reset()) runs in the owner thread, which must
+ * be able to leave the frame or stop, and nfcs_rf_set_mode() of the same mode
+ * clears an abort and keeps the record. Cost if wrong: a caller that answers again after @c -EIO
  * may send late; the reply time check turns that into @c -ETIMEDOUT, one
  * wasted attempt.
  */
