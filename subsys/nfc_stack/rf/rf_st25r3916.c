@@ -190,10 +190,13 @@ BUILD_ASSERT(RF_ST_FWT_FLOOR_FC > RF_ST_MASK_RX_FC);
 /*
  * CHOSEN, not from a document: NFCS_RF_LIMIT_TRANSPORT_MS. The chip layer
  * gives each wait 10 ms beyond the air time for SPI traffic and scheduling,
- * plus up to three system ticks (st25r3916_nfca_transceive()); 20 ms covers
- * that at a 1 kHz tick or faster.
+ * plus up to three system ticks (st25r3916_nfca_transceive(): the bound
+ * rounded up to a tick, one tick added, and the deadline counted from the
+ * last tick). 17 ms and three ticks: 20 ms at a 1 kHz tick or faster, as
+ * before, and the ticks' share at a slower one.
  */
-#define RF_ST_TRANSPORT_MS 20U
+#define RF_ST_TICK_MS      DIV_ROUND_UP(MSEC_PER_SEC, CONFIG_SYS_CLOCK_TICKS_PER_SEC)
+#define RF_ST_TRANSPORT_MS (17U + (3U * RF_ST_TICK_MS))
 
 /* Constant configuration of one radio. */
 struct rf_st_config {

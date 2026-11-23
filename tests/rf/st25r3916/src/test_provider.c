@@ -739,3 +739,30 @@ ZTEST(rf_st25r3916, test_stale_abort_mark_during_the_frame_is_not_ecanceled)
 	f = frame_of(NFCS_RF_SHORT_FRAME, sens, 7U);
 	zassert_ok(xfer(&f));
 }
+
+/*
+ * rf.h, nfcs_rf_transceive(): the call returns within fwt_fc, the air time
+ * and NFCS_RF_LIMIT_TRANSPORT_MS, also when the chip stops reporting. The
+ * end of the transmission never comes: the chip layer's wait runs out (its
+ * margin and the system ticks it adds) and the frame is -EIO.
+ */
+ZTEST(rf_st25r3916, test_transport_bound_holds_when_the_chip_stops_reporting)
+{
+	static const uint8_t sens[1] = {SENS_REQ};
+	uint32_t limit = nfcs_rf_limit(rf, NFCS_RF_LIMIT_TRANSPORT_MS, NFCS_TECH_A);
+	struct nfcs_rf_frame f;
+	int64_t start;
+	int64_t took;
+
+	poll_a(rf);
+	st25r3916_emul_rf_faults(target_emul, ST25R3916_EMUL_RF_NO_TXE);
+	f = frame_of(NFCS_RF_SHORT_FRAME, sens, 7U);
+	start = k_uptime_get();
+	zassert_equal(xfer(&f), -EIO);
+	took = k_uptime_get() - start;
+	/* FWT_FC and the air time of a short frame are below 1 ms; one more for k_uptime_get(). */
+	zassert_true(took <= (int64_t)limit + 2, "returned after %lld ms, bound %u ms", took,
+		     limit);
+	st25r3916_emul_rf_faults(target_emul, 0U);
+	zassert_ok(nfcs_rf_reset(rf));
+}

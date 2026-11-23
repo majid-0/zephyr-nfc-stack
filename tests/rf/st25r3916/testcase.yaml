@@ -32,3 +32,7 @@ tests:
   nfc_stack.rf.st25r3916.eof_reading_2:
     extra_configs:
       - CONFIG_TEST_EOF_READING=2
+  # At a 10 ms tick: the advertised transport bound holds at any tick rate.
+  nfc_stack.rf.st25r3916.tick_100hz:
+    extra_configs:
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
