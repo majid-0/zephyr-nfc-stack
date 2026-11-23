@@ -15,6 +15,7 @@ tests:
   nfc_stack.drivers.nfct:
     extra_configs:
       - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n
+      - CONFIG_NFC_STACK_NFCT_TRACE=n
   # Device PM: suspend refused while open, allowed when closed.
   nfc_stack.drivers.nfct.pm_device:
     extra_configs:
@@ -30,6 +31,10 @@ tests:
   nfc_stack.drivers.nfct.autocolres_always_on:
     extra_configs:
       - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=y
+  # The bench trace on: every case again with the trace lines and the handler's ring.
+  nfc_stack.drivers.nfct.trace:
+    extra_configs:
+      - CONFIG_NFC_STACK_NFCT_TRACE=y
   # Build only: an NFCT node in the devicetree and the chip layer switched off.
   nfc_stack.drivers.nfct.off:
     build_only: true

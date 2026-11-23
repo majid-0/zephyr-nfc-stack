@@ -2,7 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.1.6, 8.1.7, 8.1.10 (tasks, events,
- *          interrupts) and 8.13.14 (NFCT registers)
+ *          interrupts), 8.13.3 (pin configuration), 8.13.12 (digital modulation signal) and
+ *          8.13.14 (NFCT registers)
  */
 
 /**
@@ -199,6 +200,8 @@ extern "C" {
 /** CASCADE, controlled by the peripheral; shall be written 0. */
 #define NFCT_SELRES_CASCADE            BIT(2)
 #define NFCT_SELRES_PROTOCOL_MASK      GENMASK(6, 5)
+#define NFCT_MODULATIONCTRL            0x52CU
+#define NFCT_MODULATIONPSEL            0x538U
 #define NFCT_PADCONFIG                 0x6D4U
 #define NFCT_PADCONFIG_ENABLE          BIT(0)
 /** @} */

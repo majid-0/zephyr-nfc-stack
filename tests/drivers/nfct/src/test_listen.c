@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.1, 8.13.2, 8.13.8, 8.13.14.71;
+ * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.1, 8.13.2, 8.13.3, 8.13.8,
+ *          8.13.14.71, 8.13.14.74;
  *          NFC Forum Digital Protocol 2.3, sections 6.6.1 (SENS_REQ), 6.6.2 (ALL_REQ), 6.7 and 6.8
  * (SDD_REQ, SEL_REQ, Tables 18 to 20), 6.9.1 (Table 21, SLP_REQ)
  */
@@ -257,4 +258,19 @@ ZTEST(nfct, test_check_id_from_an_interrupt)
 {
 	irq_offload(check_id_offload, NULL);
 	zassert_equal(check_in_isr, 0);
+}
+
+/* nfct_dump() reads registers only: state, events and the pad setting stay (8.13.3, 8.13.14.74). */
+ZTEST(nfct, test_dump_changes_nothing)
+{
+	t_listen(&t_id4);
+	nfct_model_field(true);
+	t_expect(NFCT_EVT_FIELD_ON);
+	nfct_dump(t_dev);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE);
+	zassert_equal(nfct_model_reg(NFCT_PADCONFIG) & NFCT_PADCONFIG_ENABLE,
+		      NFCT_PADCONFIG_ENABLE);
+	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
+	nfct_model_field(false);
+	t_expect(NFCT_EVT_FIELD_OFF);
 }

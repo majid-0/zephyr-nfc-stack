@@ -2,7 +2,7 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.1.7 and 8.1.10.1 (events, interrupt
- *          clearing), 8.13.1, 8.13.2, 8.13.4 to 8.13.8 and 8.13.14 (NFCT);
+ *          clearing), 8.13.1, 8.13.2, 8.13.3, 8.13.4 to 8.13.8, 8.13.12 and 8.13.14 (NFCT);
  *          NFC Forum Digital Protocol 2.3, sections 6.9.1 (Table 21, SLP_REQ), 6.10.1 (Table 22,
  *          FDTA,LISTEN) and Appendix B.2 (Table 109, nA,MIN)
  */
@@ -127,6 +127,21 @@ LOG_MODULE_REGISTER(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
 
 #define KEEP_AUTOCOLRES IS_ENABLED(CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON)
 
+/*
+ * Bench trace (CONFIG_NFC_STACK_NFCT_TRACE): info lines from the owner thread
+ * only. The handler records each event bitmap it saw in a ring that the owner
+ * thread prints, so that no logging runs in the handler.
+ */
+#define TRACE(...)                                                                                 \
+	do {                                                                                       \
+		if (IS_ENABLED(CONFIG_NFC_STACK_NFCT_TRACE)) {                                     \
+			LOG_INF(__VA_ARGS__);                                                      \
+		}                                                                                  \
+	} while (false)
+
+/* Entries of the handler's bitmap ring (a power of two, chosen). */
+#define TRACE_RING 16U
+
 /* The interrupts the driver uses; AUTOCOLRESSTARTED only with collision resolution kept on. */
 #define NFCT_INT_USED                                                                              \
 	(NFCT_INT_FIELDDETECTED | NFCT_INT_FIELDLOST | NFCT_INT_SELECTED | NFCT_INT_RXFRAMEEND |   \
@@ -166,6 +181,12 @@ struct nfct_data {
 	bool clock;
 	/* The frame delay timeout of the frame that waits was reported. */
 	bool timeout_seen;
+#if defined(CONFIG_NFC_STACK_NFCT_TRACE)
+	/* Bitmaps the handler saw: written by the handler at head, read by the owner at tail. */
+	atomic_t tr_head;
+	uint32_t tr_tail;
+	uint32_t tr_seen[TRACE_RING];
+#endif
 	uint8_t buf[NFCT_MAXLEN_MAX] __aligned(4);
 };
 
@@ -199,6 +220,12 @@ static inline const struct nfct_hw *hw_of(const struct device *dev)
 static inline uint32_t rd(const struct device *dev, uint32_t off)
 {
 	return nfct_hw_read(hw_of(dev), off);
+}
+
+/* A register read as unsigned int, for the trace formats. */
+static inline unsigned int rdu(const struct device *dev, uint32_t off)
+{
+	return (unsigned int)rd(dev, off);
 }
 
 static inline void wr(const struct device *dev, uint32_t off, uint32_t val)
@@ -250,12 +277,37 @@ static void nfct_isr(const struct device *dev)
 		atomic_set_bit(&data->isr, ISR_SEL_HW);
 	}
 	(void)atomic_or(&data->fired, (atomic_val_t)seen);
+#if defined(CONFIG_NFC_STACK_NFCT_TRACE)
+	data->tr_seen[(uint32_t)atomic_inc(&data->tr_head) & (TRACE_RING - 1U)] = seen;
+#endif
 	k_sem_give(&data->wake);
 }
+
+#if defined(CONFIG_NFC_STACK_NFCT_TRACE)
+/* Print the bitmaps the handler recorded since the last call. */
+static void trace_ring(struct nfct_data *data)
+{
+	uint32_t head = (uint32_t)atomic_get(&data->tr_head);
+
+	if ((head - data->tr_tail) > TRACE_RING) {
+		LOG_INF("trace: %u handler entries lost",
+			(unsigned int)(head - data->tr_tail - TRACE_RING));
+		data->tr_tail = head - TRACE_RING;
+	}
+	while (data->tr_tail != head) {
+		LOG_INF("trace: irq events 0x%05x",
+			(unsigned int)data->tr_seen[data->tr_tail & (TRACE_RING - 1U)]);
+		data->tr_tail++;
+	}
+}
+#endif
 
 /* Move what the handler recorded into the owner's list. */
 static void pull(struct nfct_data *data)
 {
+#if defined(CONFIG_NFC_STACK_NFCT_TRACE)
+	trace_ring(data);
+#endif
 	data->todo |= (uint32_t)atomic_clear(&data->fired);
 }
 
@@ -291,9 +343,13 @@ static void clock_off(const struct device *dev)
 static int clock_on(const struct device *dev)
 {
 	struct nfct_data *data = dev->data;
+	uint32_t t0 = k_cycle_get_32();
 	int ret;
 
+	TRACE("trace: crystal request");
 	ret = nfct_hw_clock_on(hw_of(dev), K_MSEC(NFCT_TRANSPORT_MS));
+	TRACE("trace: crystal result %d after %u us", ret,
+	      (unsigned int)k_cyc_to_us_floor32(k_cycle_get_32() - t0));
 	if (ret != 0) {
 		LOG_DBG("crystal oscillator did not start: %d", ret);
 		return -EIO;
@@ -401,6 +457,7 @@ static void go(const struct device *dev, uint32_t task)
 		 * present). NFCTAGSTATE reads Disabled for "disabled or sense".
 		 */
 		wr(dev, NFCT_TASKS_SENSE, NFCT_TRIGGER);
+		TRACE("trace: TASKS_SENSE (way back)");
 		if (!tag_state_is(dev, NFCT_NFCTAGSTATE_DISABLED)) {
 			LOG_DBG("NFCTAGSTATE not Disabled after TASKS_SENSE");
 		}
@@ -410,6 +467,8 @@ static void go(const struct device *dev, uint32_t task)
 		if (!tag_state_is(dev, NFCT_NFCTAGSTATE_IDLE)) {
 			LOG_DBG("NFCTAGSTATE not Idle after TASKS_ACTIVATE");
 		}
+		TRACE("trace: TASKS_ACTIVATE (way back), NFCTAGSTATE %u",
+		      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK));
 	}
 	/* A SELECTED from before the task is not this listener's: it is dropped. */
 	(void)atomic_and(&data->fired, ~(atomic_val_t)NFCT_INT_SELECTED);
@@ -421,6 +480,10 @@ static void go(const struct device *dev, uint32_t task)
 	data->rx_armed = false;
 	data->frame_pending = false;
 	LOG_DBG("listener to %s", (task == NFCT_TASKS_GOSLEEP) ? "sleep" : "idle");
+	TRACE("trace: way back to %s, NFCTAGSTATE %u SLEEPSTATE %u",
+	      (task == NFCT_TASKS_GOSLEEP) ? "sleep" : "idle",
+	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK),
+	      rdu(dev, NFCT_SLEEPSTATE));
 }
 
 static void handle_error(const struct device *dev)
@@ -444,6 +507,10 @@ static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
 	struct nfct_data *data = dev->data;
 	bool was_field = data->field;
 	bool was_selected = data->selected;
+
+	TRACE("trace: FIELDLOST, FIELDPRESENT 0x%x NFCTAGSTATE %u, selected %d; sense by shortcut",
+	      rdu(dev, NFCT_FIELDPRESENT),
+	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK), (int)was_selected);
 
 	/* The FIELDLOST_SENSE shortcut has put the peripheral in its sense mode. */
 	data->activated = false;
@@ -476,6 +543,10 @@ static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
 	struct nfct_data *data = dev->data;
 	int ret;
 
+	TRACE("trace: FIELDDETECTED, FIELDPRESENT 0x%x NFCTAGSTATE %u, activated %d field %d",
+	      rdu(dev, NFCT_FIELDPRESENT),
+	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK),
+	      (int)data->activated, (int)data->field);
 	if (data->field) {
 		/* Shows up again after TASKS_ACTIVATE (section 8.13.2). */
 		return 1;
@@ -488,6 +559,8 @@ static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
 		autocolres(dev, true);
 		wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
 		data->activated = true;
+		TRACE("trace: TASKS_ACTIVATE at field, NFCTAGSTATE %u",
+		      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK));
 	}
 	data->field = true;
 	LOG_DBG("field detected");
@@ -508,6 +581,9 @@ static void on_selected(const struct device *dev, struct nfct_evt *evt)
 	 */
 	data->timeout_seen = false;
 	LOG_DBG("selected");
+	TRACE("trace: selected, NFCTAGSTATE %u FIELDPRESENT 0x%x",
+	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK),
+	      rdu(dev, NFCT_FIELDPRESENT));
 	evt->type = NFCT_EVT_SELECTED;
 }
 
@@ -542,12 +618,15 @@ static int on_frame(const struct device *dev, struct nfct_evt *evt, uint8_t *rx,
 	    (bits != 0U) || (bytes <= CRC_A_LEN)) {
 		LOG_DBG("frame dropped: status 0x%x, %u bytes and %u bits", status,
 			(unsigned int)bytes, (unsigned int)bits);
+		TRACE("trace: frame dropped, FRAMESTATUS 0x%x, %u bytes %u bits",
+		      (unsigned int)status, (unsigned int)bytes, (unsigned int)bits);
 		arm_rx(dev);
 		return 1;
 	}
 	len = bytes - CRC_A_LEN;
 	LOG_HEXDUMP_DBG(data->buf, len, "rx");
 	if ((len == 2U) && (data->buf[0] == SLP_REQ_0) && (data->buf[1] == SLP_REQ_1)) {
+		TRACE("trace: SLP_REQ received");
 		go(dev, NFCT_TASKS_GOSLEEP);
 		evt->type = NFCT_EVT_SLEEP;
 		return 0;
@@ -808,6 +887,13 @@ int nfct_listen_start(const struct device *dev, const struct nfct_id *id)
 	wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
 	data->activated = true;
 	data->listening = true;
+	TRACE("trace: listen start, SENSRES 0x%04x SELRES 0x%02x, NFCID1 of %u bytes, "
+	      "FRAMEDELAYMIN %u MAX %u, INTEN 0x%05x, PADCONFIG 0x%x",
+	      rdu(dev, NFCT_SENSRES), rdu(dev, NFCT_SELRES), id->nfcid1_len,
+	      rdu(dev, NFCT_FRAMEDELAYMIN), rdu(dev, NFCT_FRAMEDELAYMAX), rdu(dev, NFCT_INTEN),
+	      rdu(dev, NFCT_PADCONFIG));
+	TRACE("trace: TASKS_ACTIVATE at listen start, no TASKS_SENSE; NFCTAGSTATE %u",
+	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK));
 	LOG_DBG("listening: SENS_RES %02x %02x, SEL_RES %02x, NFCID1 of %u bytes", id->sens_res[0],
 		id->sens_res[1], id->sel_res, id->nfcid1_len);
 	return 0;
@@ -1017,6 +1103,7 @@ int nfct_skip(const struct device *dev, enum nfct_next next)
 		return -EBUSY;
 	}
 	data->frame_pending = false;
+	TRACE("trace: skip, next %d", (int)next);
 	switch (next) {
 	case NFCT_NEXT_IDLE:
 		go(dev, NFCT_TASKS_GOIDLE);
@@ -1029,6 +1116,28 @@ int nfct_skip(const struct device *dev, enum nfct_next next)
 		break;
 	}
 	return 0;
+}
+
+void nfct_dump(const struct device *dev)
+{
+	const struct nfct_data *data = dev->data;
+
+	/* Section 8.13.14: state, status, configuration and pad registers. */
+	LOG_INF("dump: NFCTAGSTATE %u SLEEPSTATE 0x%x FIELDPRESENT 0x%x ERRORSTATUS 0x%x "
+		"FRAMESTATUS 0x%x",
+		rdu(dev, NFCT_NFCTAGSTATE), rdu(dev, NFCT_SLEEPSTATE), rdu(dev, NFCT_FIELDPRESENT),
+		rdu(dev, NFCT_ERRORSTATUS), rdu(dev, NFCT_FRAMESTATUS_RX));
+	LOG_INF("dump: INTEN 0x%05x SHORTS 0x%x AUTOCOLRESCONFIG 0x%x SENSRES 0x%04x SELRES 0x%02x",
+		rdu(dev, NFCT_INTEN), rdu(dev, NFCT_SHORTS), rdu(dev, NFCT_AUTOCOLRESCONFIG),
+		rdu(dev, NFCT_SENSRES), rdu(dev, NFCT_SELRES));
+	LOG_INF("dump: FRAMEDELAYMODE %u MIN %u MAX %u, PADCONFIG 0x%x MODULATIONCTRL 0x%x "
+		"MODULATIONPSEL 0x%08x",
+		rdu(dev, NFCT_FRAMEDELAYMODE), rdu(dev, NFCT_FRAMEDELAYMIN),
+		rdu(dev, NFCT_FRAMEDELAYMAX), rdu(dev, NFCT_PADCONFIG),
+		rdu(dev, NFCT_MODULATIONCTRL), rdu(dev, NFCT_MODULATIONPSEL));
+	LOG_INF("dump: open %d listening %d activated %d field %d selected %d clock %d",
+		(int)data->open, (int)data->listening, (int)data->activated, (int)data->field,
+		(int)data->selected, (int)data->clock);
 }
 
 void nfct_wake(const struct device *dev)

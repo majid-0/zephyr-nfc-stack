@@ -354,6 +354,19 @@ int nfct_skip(const struct device *dev, enum nfct_next next);
  */
 void nfct_wake(const struct device *dev);
 
+/**
+ * @brief Print the peripheral's state for the bench.
+ *
+ * At info level: NFCTAGSTATE, SLEEPSTATE, FIELDPRESENT, ERRORSTATUS,
+ * FRAMESTATUS, INTEN, SHORTS, AUTOCOLRESCONFIG, SENSRES, SELRES, the frame
+ * delay registers, PADCONFIG (NFC pads as antenna or as GPIO), MODULATIONCTRL
+ * and MODULATIONPSEL, and the driver's own state flags. No identity or frame
+ * bytes. Owner thread; reads registers only.
+ *
+ * @param dev The NFCT device.
+ */
+void nfct_dump(const struct device *dev);
+
 #ifdef __cplusplus
 }
 #endif
