@@ -24,7 +24,9 @@ static const struct nfcs_card_model_a fr_id = {
 static uint32_t calls;
 static uint32_t events[4];
 
-/* 0x01: 4-bit 0xA; 0x02: 32 bytes; 0x03: silent; 0x04: idle; 0x05: sleep; 0x06: 9 bits. */
+/* 0x01: 4-bit 0xA; 0x02: 32 bytes; 0x03: silent; 0x04: idle; 0x05: sleep; 0x06: 9 bits;
+ * 0x07: 4-bit 0x0, then idle.
+ */
 static enum nfcs_card_model_action fr(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
 				      size_t rsp_cap, size_t *rsp_bits)
 {
@@ -50,6 +52,10 @@ static enum nfcs_card_model_action fr(void *user, const uint8_t *cmd, size_t cmd
 	case 0x06U:
 		*rsp_bits = 9U;
 		return NFCS_CARD_MODEL_SEND;
+	case 0x07U:
+		rsp[0] = 0x00U;
+		*rsp_bits = 4U;
+		return NFCS_CARD_MODEL_SEND_GO_IDLE;
 	default:
 		return NFCS_CARD_MODEL_SILENT;
 	}
@@ -138,6 +144,22 @@ ZTEST(card_model_frame, test_go_idle_and_go_sleep)
 	air_short(&card, AIR_SENS_REQ, &rx);
 	zassert_false(rx.answered, "SLEEP does not");
 	zassert_equal(events[NFCS_CARD_MODEL_EV_DEACTIVATED], 2U);
+}
+
+ZTEST(card_model_frame, test_send_then_idle)
+{
+	struct air_rx rx;
+
+	setup();
+	cmd1(0x07U, &rx);
+	zassert_true(rx.answered);
+	zassert_equal(rx.bits, 4U);
+	cmd1(0x01U, &rx);
+	zassert_false(rx.answered, "IDLE after the answer");
+	zassert_equal(events[NFCS_CARD_MODEL_EV_DEACTIVATED], 1U);
+	zassert_equal(air_select(&card, &fr_id, false), 0x00);
+	cmd1(0x01U, &rx);
+	zassert_true(rx.answered);
 }
 
 ZTEST(card_model_frame, test_short_frame_after_selection_ignored)

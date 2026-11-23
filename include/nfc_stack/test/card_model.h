@@ -154,6 +154,12 @@ enum nfcs_card_model_action {
 	NFCS_CARD_MODEL_GO_IDLE,
 	/** Send nothing; go to SLEEP. Frame function only. */
 	NFCS_CARD_MODEL_GO_SLEEP,
+	/**
+	 * Send the answer written, then go to IDLE (SLEEP when woken from it), as
+	 * a Type 2 tag does after a NACK (Digital 2.3 Req 12.6.1.2, NOTE). Frame
+	 * function only.
+	 */
+	NFCS_CARD_MODEL_SEND_GO_IDLE,
 };
 
 /** What happened to a card, for its event function. */

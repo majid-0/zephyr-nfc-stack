@@ -283,11 +283,14 @@ static enum nfcs_card_model_reply payload(struct nfcs_card_model *card, const ui
 		size_t n = 0U;
 		enum nfcs_card_model_action a = card->frame_fn(card->user, cmd, len, rsp, room, &n);
 
-		if (a == NFCS_CARD_MODEL_SEND) {
+		if ((a == NFCS_CARD_MODEL_SEND) || (a == NFCS_CARD_MODEL_SEND_GO_IDLE)) {
 			if (((n >= 1U) && (n <= 7U)) ||
 			    ((n >= 8U) && ((n % 8U) == 0U) && ((n / 8U) <= room))) {
 				*bits = n;
 				r = NFCS_CARD_MODEL_REPLY_SEND;
+			}
+			if (a == NFCS_CARD_MODEL_SEND_GO_IDLE) {
+				leave(card, false);
 			}
 		} else if (a == NFCS_CARD_MODEL_GO_IDLE) {
 			leave(card, false);
