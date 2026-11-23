@@ -1,0 +1,164 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.3.1, 4.5 (Tables 58 to 65)
+ */
+
+/*
+ * Interrupt service of the ST25R3916 and ST25R3916B.
+ *
+ * The chip has four interrupt status registers and four mask registers. Its
+ * IRQ pin is high while a status bit that is not masked is set, and a status
+ * register clears when it is read. This service reads all four in one frame,
+ * collects what it read, and lets the caller wait for chosen interrupts.
+ *
+ * An interrupt is named by one bit of a 32-bit interrupt word: the Main
+ * interrupt register in bits 7:0, Timer and NFC in 15:8, Error and wake-up in
+ * 23:16 and Passive target in 31:24, each register's bit n at bit n of its
+ * byte. The mask registers use the same layout.
+ *
+ * Private to the chip layer. The GPIO callback only gives a semaphore; every
+ * SPI frame is sent from the calling thread. No call here may come from an
+ * interrupt, and only one thread may be inside the chip layer at a time; that
+ * includes a thread that suspends or resumes the device.
+ */
+
+#ifndef NFC_STACK_DRIVERS_NFC_ST25R3916_IRQ_H_
+#define NFC_STACK_DRIVERS_NFC_ST25R3916_IRQ_H_
+
+#include <stdint.h>
+
+#include <zephyr/device.h>
+#include <zephyr/kernel.h>
+
+#include "st25r3916_reg.h"
+
+/** Place a bit of one interrupt register in the interrupt word. */
+#define ST25R3916_IRQ_MAIN(bit)      ((uint32_t)(bit))
+#define ST25R3916_IRQ_TIMER_NFC(bit) ((uint32_t)(bit) << 8)
+#define ST25R3916_IRQ_ERROR_WUP(bit) ((uint32_t)(bit) << 16)
+#define ST25R3916_IRQ_PT(bit)        ((uint32_t)(bit) << 24)
+
+/** The oscillator is stable. */
+#define ST25R3916_IRQ_OSC  ST25R3916_IRQ_MAIN(ST25R3916_BIT_I_OSC)
+/** A direct command that takes time has finished. */
+#define ST25R3916_IRQ_DCT  ST25R3916_IRQ_TIMER_NFC(ST25R3916_BIT_I_DCT)
+/** The transmission has ended. */
+#define ST25R3916_IRQ_TXE  ST25R3916_IRQ_MAIN(ST25R3916_BIT_I_TXE)
+/** A reception has started. */
+#define ST25R3916_IRQ_RXS  ST25R3916_IRQ_MAIN(ST25R3916_BIT_I_RXS)
+/** The reception has ended. */
+#define ST25R3916_IRQ_RXE  ST25R3916_IRQ_MAIN(ST25R3916_BIT_I_RXE)
+/** A bit collision was seen in the answer. */
+#define ST25R3916_IRQ_COL  ST25R3916_IRQ_MAIN(ST25R3916_BIT_I_COL)
+/** The No-response timer ran out. */
+#define ST25R3916_IRQ_NRE  ST25R3916_IRQ_TIMER_NFC(ST25R3916_BIT_I_NRE)
+/** The answer's CRC is wrong. */
+#define ST25R3916_IRQ_CRC  ST25R3916_IRQ_ERROR_WUP(ST25R3916_BIT_I_CRC)
+/** The answer has a parity error. */
+#define ST25R3916_IRQ_PAR  ST25R3916_IRQ_ERROR_WUP(ST25R3916_BIT_I_PAR)
+/** Framing error that did not damage the data. */
+#define ST25R3916_IRQ_ERR2 ST25R3916_IRQ_ERROR_WUP(ST25R3916_BIT_I_ERR2)
+/** Framing error that damaged the data. */
+#define ST25R3916_IRQ_ERR1 ST25R3916_IRQ_ERROR_WUP(ST25R3916_BIT_I_ERR1)
+
+/**
+ * @brief Set up the semaphore and the GPIO interrupt on the IRQ pin.
+ *
+ * Called once from device init, after the pin is configured as an input.
+ * Sends nothing to the chip.
+ *
+ * @param dev Chip device.
+ *
+ * @retval 0 on success.
+ * @retval -EIO if the GPIO driver refuses the callback or the interrupt.
+ */
+int st25r3916_irq_init(const struct device *dev);
+
+/**
+ * @brief Choose which interrupts raise the IRQ pin.
+ *
+ * Writes the four mask registers in one frame: an interrupt in @p irqs is
+ * unmasked, every other one is masked. Reserved mask bits are written 0.
+ * Status bits already set are kept; unmasking one of them raises the pin.
+ *
+ * @param dev  Chip device.
+ * @param irqs Interrupt word of the interrupts to enable; 0 masks them all.
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_irq_set_enabled(const struct device *dev, uint32_t irqs);
+
+/**
+ * @brief Forget every interrupt that has happened so far.
+ *
+ * Reads the four status registers, which clears them in the chip, and drops
+ * what this service had collected. A wait that follows sees only interrupts
+ * that happen after this call.
+ *
+ * @param dev Chip device.
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_irq_clear(const struct device *dev);
+
+/**
+ * @brief Wait until the chip has reported at least one of some interrupts.
+ *
+ * Returns at once if one of @p irqs was collected earlier. Otherwise waits
+ * for the IRQ pin, reads the status registers, and repeats until one of
+ * @p irqs shows up or the time is over. The pin is level-driven, so after
+ * each read the service reads again while the pin is still high.
+ *
+ * The interrupts returned in @p seen are consumed. Other interrupts read
+ * along the way stay collected for a later wait. The status registers also
+ * report masked interrupts, so @p irqs may name an interrupt that is not
+ * enabled; it is then seen only when an enabled one makes the service read.
+ *
+ * @param dev     Chip device.
+ * @param irqs    Interrupt word of the interrupts to wait for; not 0.
+ * @param timeout How long to wait. K_NO_WAIT reads once if the pin is high.
+ * @param seen    Where the interrupts of @p irqs that happened go; not 0 on
+ *                success, untouched otherwise.
+ *
+ * @retval 0 if at least one of @p irqs happened.
+ * @retval -EINVAL if @p irqs is 0.
+ * @retval -EAGAIN if the time is over and none happened. Nothing is consumed.
+ * @retval -EIO on a bus error, if the pin cannot be read, or if the pin
+ *         stays high although the status registers were read
+ *         ST25R3916_IRQ_MAX_READS times in a row.
+ */
+int st25r3916_irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout,
+		       uint32_t *seen);
+
+/**
+ * @brief Read the status registers once, whatever the IRQ pin shows.
+ *
+ * For a caller that has to know what the chip reported, masked interrupts
+ * included, after a wait ran out: the status registers report masked
+ * interrupts too (section 4.3.1). What is read joins what was collected, the
+ * interrupts of @p irqs are consumed and returned, and the others stay
+ * collected for a later wait.
+ *
+ * Thread only, never from an interrupt. It blocks for one SPI transfer and
+ * does not wait for the chip.
+ *
+ * @param dev  Chip device.
+ * @param irqs Interrupt word of the interrupts to take.
+ * @param seen Where the interrupts of @p irqs collected so far go; 0 if none.
+ *             Untouched on a bus error.
+ *
+ * @retval 0 on success, also when none of @p irqs was set.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_irq_poll(const struct device *dev, uint32_t irqs, uint32_t *seen);
+
+/**
+ * Reads in a row with the pin still high after which the pin counts as stuck.
+ * A chosen bound, not a chip value.
+ */
+#define ST25R3916_IRQ_MAX_READS 8
+
+#endif /* NFC_STACK_DRIVERS_NFC_ST25R3916_IRQ_H_ */

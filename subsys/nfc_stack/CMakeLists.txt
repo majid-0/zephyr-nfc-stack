@@ -1,0 +1,22 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+
+zephyr_library()
+zephyr_library_include_directories(backend core tag)
+zephyr_library_sources(
+  core/stack.c
+  core/xfer_check.c
+)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RW core/rw.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_TAG_T2T tag/t2t.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_TAG_T4T tag/t4t.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_NDEF ndef/ndef.c ndef/wkt.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL
+  backend/digital/activity_nfca.c
+  backend/digital/digital_backend.c
+  backend/digital/digital_nfca.c
+  backend/digital/digital_t2t.c
+)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL_ISODEP backend/digital/digital_isodep.c)

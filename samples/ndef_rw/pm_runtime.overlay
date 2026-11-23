@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* Runtime device PM on the chip: Power-down between polls. */
+
+&nfc {
+	zephyr,pm-device-runtime-auto;
+};

@@ -1,0 +1,139 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.1, 4.2, 4.4, IC identity register
+ */
+
+/* Device structures and calls shared by the files of the chip layer. */
+
+#ifndef NFC_STACK_DRIVERS_NFC_ST25R3916_PRIV_H_
+#define NFC_STACK_DRIVERS_NFC_ST25R3916_PRIV_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/spi.h>
+#include <zephyr/kernel.h>
+#include <zephyr/pm/device.h>
+
+/*
+ * How long to wait for the oscillator after setting en. The datasheets give
+ * no start-up time (DS12484 section 4.2.6; DS13541 section 4.2.5), so this
+ * value is chosen, not specified. Measured on the bench, 2026-11-17,
+ * nrf54lm20dk/nrf54lm20b/cpuapp with an ST25R3916B (eight resumes over four
+ * runs): 517 to 582 us. The timeout stays.
+ */
+#define ST25R3916_OSC_START_TIMEOUT K_MSEC(100)
+
+/*
+ * How long to wait for Adjust regulators. The command takes 5 ms at most
+ * (DS12484 and DS13541 section 4.4.10); the wait is twice that so that a
+ * coarse system tick cannot cut it short. Measured on the bench, 2026-11-17,
+ * on the same board and chip as above: 1707 to 2010 us.
+ */
+#define ST25R3916_ADJUST_REGULATORS_TIMEOUT K_MSEC(10)
+
+/*
+ * How long to wait for Trigger RC calibration on the ST25R3916B. DS13541
+ * section 4.4.15 gives no duration, so this value is chosen, not specified.
+ * Measured on the bench, 2026-11-17, on the same board and chip as above:
+ * 625 to 797 us. The timeout stays.
+ */
+#define ST25R3916_RC_CALIBRATION_TIMEOUT K_MSEC(10)
+
+/** Constant, per-instance configuration, from devicetree. */
+struct st25r3916_config {
+	/** SPI bus and chip select. */
+	struct spi_dt_spec bus;
+	/** The chip's IRQ output. */
+	struct gpio_dt_spec irq;
+	/** IC type code the node's compatible stands for: a ST25R3916_IC_TYPE_ value. */
+	uint8_t ic_type;
+	/** The chip's supply is 2.4 V to 3.6 V (3.3 V supply mode), not above. */
+	bool supply_3v3;
+	/** Use the stronger drive on the chip's digital outputs. */
+	bool strong_io_drive;
+};
+
+/** Mutable, per-instance state. */
+struct st25r3916_data {
+	/** The device this state belongs to, for the GPIO callback. */
+	const struct device *dev;
+	/** Callback on the IRQ pin. */
+	struct gpio_callback irq_cb;
+	/** Given by the callback when the IRQ pin goes active. */
+	struct k_sem irq_sem;
+	/** Interrupts read from the chip and not yet consumed by a wait. */
+	uint32_t irq_collected;
+};
+
+/**
+ * @brief Check that the chip on the bus is the one devicetree describes.
+ *
+ * Reads the IC identity register and compares its type code with the one of
+ * the node's compatible. The revision code is not checked. Called first by
+ * the power-on action; works in every operation mode of the chip.
+ *
+ * @param dev Chip device.
+ *
+ * @retval 0 if the type code matches.
+ * @retval -ENODEV if the chip reports another type code.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_check_id(const struct device *dev);
+
+/**
+ * @brief Device power management of the chip.
+ *
+ * The device's states map onto the chip's operation modes:
+ *
+ * - PM_DEVICE_ACTION_TURN_ON: the chip has just been powered, or the MCU was
+ *   reset while the chip kept running. Checks that it is the chip devicetree
+ *   describes and stops if it is not. Then puts it in a known state and
+ *   leaves it in Power-down mode: Operation control written to 0, before Set
+ *   default, because the datasheets disagree on whether Set default clears
+ *   it; Set default; on the ST25R3916 the power-on test register write its
+ *   datasheet asks for; the MCU_CLK output and its low-frequency clock
+ *   switched off; the supply mode and the I/O drive strength from devicetree,
+ *   with every other bit of the two IO configuration registers at 0; every
+ *   interrupt masked and cleared.
+ * - PM_DEVICE_ACTION_RESUME: Power-down to Ready mode. Enables the
+ *   oscillator-stable and command-finished interrupts only and forgets older
+ *   ones; writes reg_s to 1 and back to 0 in two frames, while the regulators
+ *   are still off; sets en and waits for the oscillator; runs Adjust
+ *   regulators; on the ST25R3916B runs Trigger RC calibration. Each wait is
+ *   for the chip's interrupt and has a timeout, and nothing is sent to the
+ *   chip while a command runs. If a step fails the chip is put back in
+ *   Power-down mode with every interrupt masked; after a command that did
+ *   not report in time this is sent although the chip may still be busy,
+ *   because a chip in that state is not trusted.
+ * - PM_DEVICE_ACTION_SUSPEND: Ready to Power-down mode. Masks every interrupt
+ *   and clears them, then writes Operation control to 0. The mode changes
+ *   with the last frame, so a suspend that fails earlier leaves the chip in
+ *   Ready mode.
+ *
+ * Adjust regulators switches the chip's transmitter and receiver on while it
+ * runs, so every resume drives the antenna for up to 5 ms. Apart from that
+ * the field is on only between st25r3916_field_on() and
+ * st25r3916_field_off() (the public header); a suspend switches it off as well.
+ *
+ * Suspend and resume need a thread that may sleep. Called from the idle
+ * thread or an interrupt, as system-managed device PM does, they return
+ * -ENOTSUP and change nothing: use runtime PM, or run the actions from a
+ * thread.
+ *
+ * @param dev    Chip device.
+ * @param action The action.
+ *
+ * @retval 0 on success.
+ * @retval -ENOTSUP for any other action, and for SUSPEND or RESUME from a
+ *         context that may not sleep.
+ * @retval -ENODEV if TURN_ON finds another chip than devicetree describes.
+ * @retval -EIO on a bus error, or if the oscillator or a command did not
+ *         report in time.
+ */
+int st25r3916_pm_action(const struct device *dev, enum pm_device_action action);
+
+#endif /* NFC_STACK_DRIVERS_NFC_ST25R3916_PRIV_H_ */

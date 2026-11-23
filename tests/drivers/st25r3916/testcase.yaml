@@ -1,0 +1,38 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+common:
+  tags: nfc_stack
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+tests:
+  # No device PM: init brings both boot-time chips to Ready mode.
+  nfc_stack.drivers.st25r3916: {}
+  # Device PM: init also resumes them, and the device is ACTIVE.
+  nfc_stack.drivers.st25r3916.pm_device:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+  # Runtime PM with zephyr,pm-device-runtime-auto: they stay SUSPENDED in Power-down.
+  nfc_stack.drivers.st25r3916.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # No device PM, at a 10 ms tick: the driver's 10 ms timeouts are one tick long.
+  nfc_stack.drivers.st25r3916.tick_100hz:
+    extra_configs:
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # Build only, without the digital backend: the chip layer and the core build alone.
+  nfc_stack.drivers.st25r3916.no_digital:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL=n
+  # Build only, without the reader/writer calls and so without the tag layers.
+  nfc_stack.drivers.st25r3916.no_rw:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_RW=n

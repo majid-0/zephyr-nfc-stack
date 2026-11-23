@@ -1,0 +1,171 @@
+# Working in this repository
+
+**Start here.** This file is the one place that says how code in this
+repository must be written. Everyone who changes the repository reads it
+first, and a task description adds only the task: what to
+do, and which files it may read and change. If a task description and this
+file disagree, this file wins; change it here, not there.
+
+`zephyr-nfc-stack` is a layered NFC stack for Zephyr: reader/writer and card
+emulation over a chip backend, for the ST25R3916(B) and the PN7160. It is one
+Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
+`PROVENANCE.md` for how the code is written.
+
+## Rules that are not negotiable
+
+1. **Write from public documents only.** Allowed inputs: chip datasheets, user
+   manuals and application notes; the ISO/IEC, JIS and NFC Forum documents the
+   owner holds; the IETF RFC that defines a format those documents name
+   without defining it (UTF-8: RFC 3629); Zephyr's own source and
+   documentation for API usage; this repository.
+2. **Never copy vendor source code** for these chips or protocols, and never
+   reproduce it from memory. That means NXP's NCI example library, ST's RFAL
+   and its ports, the Flipper Zero firmware, any other driver or stack for
+   these chips, and the owner's two earlier private implementations, which
+   follow such code. Nobody who writes code or tests here opens any of them.
+   They are opened only by someone whose whole task is to describe in plain
+   words what they do in a named case. That description is a second opinion,
+   never a source: it raises a question, and the question is settled from the
+   documents or on the bench. No code, name or structure is taken from them,
+   and a value they use is first tried by a check application on the bench;
+   it enters the stack only after a run confirms it, marked as tuned.
+3. **Every constant that comes from a chip or a standard cites its document
+   and section** in a comment next to it, for example
+   `/* DS12484 Rev 8, Table 17 */`. If no document gives the value, do not
+   invent it: stop and say so. A value tuned on the bench is marked as tuned.
+4. **Every file starts with three lines**: a copyright line, an SPDX licence
+   identifier, and a `Sources:` line naming the documents it was written from
+   (`Sources: none` for files with no chip or protocol content).
+   `scripts/check_headers.sh` checks this.
+5. **Tests come first** and are written from the documents, not from the
+   implementation.
+6. **Do not copy sentences from datasheets or standards** into code or
+   comments. Names, addresses, bit positions and values are facts; prose is
+   not ours to copy.
+7. **Nothing but code, tests and user documentation goes into this
+   repository.** No datasheets, no standards, no vendor material, no plans,
+   no drafts of upstream posts.
+
+## Layout and names
+
+```
+include/nfc_stack/            public API (stack.h, rw.h, xfer.h)
+include/nfc_stack/drivers/    chip-specific public headers
+subsys/nfc_stack/core/        discovery pump, stop protocol, reader/writer path
+subsys/nfc_stack/backend/     backend interface and the backends
+drivers/nfc/<chip>/           chip layers; one chip never includes another's headers
+dts/bindings/nfc/             devicetree bindings
+tests/support/                fakes and scripts shared by tests
+tests/<area>/                 ztest suites, run on native_sim
+tests/hw/                     check applications a person runs on a board; they print a log
+samples/                      applications on the public API
+```
+
+| Thing | Name |
+|---|---|
+| Kconfig | `NFC_STACK_…`; a chip driver is `NFC_STACK_<CHIP>` |
+| Public C API | `nfcs_…` |
+| Chip layers | `st25r3916_…`, `pn7160_…` |
+| Headers | `<nfc_stack/…>` |
+| Devicetree compatibles | `st,st25r3916`, `st,st25r3916b`, `nxp,pn7160` |
+
+## How the stack is built
+
+- **Run context.** The stack has no thread. It runs in the thread that calls
+  `nfcs_process()`. Only `nfcs_stop()` may come from another thread. Nothing
+  may be called from an interrupt except a backend's `abort`.
+- **One thread inside a backend at a time.** The core guarantees it, so a
+  chip layer does not take locks to protect itself from the stack.
+- **Memory.** Static allocation only: no heap, no `k_malloc`. Instances come
+  from devicetree or from a `…_DEFINE()` macro. Constant data is `const` and
+  split from mutable state (`config` and `data`, as in the device model).
+  Buffers belong to the caller and are borrowed for the call.
+- **Errors.** `0` or a negative `errno`, with one meaning per code. The table
+  is at the top of `include/nfc_stack/stack.h`. In short: `-EBADMSG` is damage
+  on air (retry), `-EIO` is the chip misbehaving (restart the stack),
+  `-ETIMEDOUT` is no answer, `-EAGAIN` is a wait with nothing to report,
+  `-ECANCELED` is a stop.
+- **Blocking calls take a `k_timeout_t`.**
+- **Logging.** One log module per component, registered once with
+  `LOG_MODULE_REGISTER` and declared elsewhere with `LOG_MODULE_DECLARE`. No
+  logging on a path that can run in an interrupt.
+- **Power.** A chip layer implements Zephyr device PM with real suspend and
+  resume, and keeps the chip in its lowest-power state when no field is on
+  and no listener is armed.
+- **No speculative code.** Do not add options, fields, events or parameters
+  for features that are not implemented in the same change.
+
+## Style
+
+- Zephyr coding style: tabs, 100 columns, braces on every block.
+- Format with Zephyr's `.clang-format`; check with Zephyr's `checkpatch.pl`
+  run from the Zephyr tree so it picks up Zephyr's options. Neither file is
+  copied into this repository.
+- Devicetree access in a chip layer through the `DT_INST_…` and
+  `…_DT_SPEC_INST_GET` macros. Code that is not a device driver and only
+  names nodes (a backend defining one instance per chip node) uses the
+  node-based macros, such as `DT_FOREACH_STATUS_OKAY`.
+- Byte-order helpers from `<zephyr/sys/byteorder.h>`, bit helpers from
+  `<zephyr/sys/util.h>`.
+- Document every public function with what it does, each parameter, and
+  every return code it can produce.
+- Plain English in comments and documents. Say what the code does and why.
+
+## Commands
+
+`ZEPHYR_BASE` points at a Zephyr 4.5 tree. One script runs every check
+(Twister on `native_sim` with warnings as errors, the header and gate
+scripts, `clang-format`, `checkpatch`) and prints one line per check. The
+single commands it runs are listed at its top.
+
+The whole check, on a clean checkout of `HEAD`. A change is not done until
+this passes on the commit that holds it:
+
+```bash
+scripts/verify.sh
+```
+
+While working: only the suites under the directories you name, built
+incrementally, in your own tree. Add `--coverage` to list the lines of the
+stack that no test ran:
+
+```bash
+scripts/verify.sh --scope tests/tag/t4t --scope tests/core
+```
+
+To format:
+
+```bash
+clang-format -i --style=file:$ZEPHYR_BASE/.clang-format $(git ls-files '*.c' '*.h')
+```
+
+## Gates
+
+Each concern below is a check with a named checker, not an intention. A
+change that fails one is not done.
+
+| Concern | Gate | Checked by |
+|---|---|---|
+| Layering | A chip layer includes no other chip's header and nothing of the stack above it. Code above the backend interface includes no chip header. A tag layer includes no backend's own files. A public header includes no private one | `scripts/check_gates.sh` |
+| Memory | No heap call anywhere. `config` is `const` and separate from `data`. Buffers are borrowed for the call | `scripts/check_gates.sh`; review |
+| Complexity | No option, field, event or parameter without a user in the same change. Code that no test needs is deleted or gets a test | `scripts/verify.sh --coverage` (lines no test ran); deliberate-fault run; review |
+| Readability | Every function in a header documents what it does, each parameter and every return code it can produce | Review; `checkpatch`; `clang-format` |
+| Debuggability | One log module per component. A debug line with the cause at every error return and every state change. Frames are dumped at debug level where they are built and parsed. No logging where an interrupt can run | Review |
+| Run context | Every function in a header says whether it may be called from a thread only, from an interrupt, and whether it blocks. A call allowed from an interrupt has a test that makes it from one. A blocking call takes a `k_timeout_t` or documents its bound | Review; Twister |
+| Power | A chip layer's suspend and resume are tested without device PM, with it, and with runtime PM. The field is off and the chip in its lowest-power state whenever nothing is armed, and a test checks the chip's state after stop | Twister |
+| Kconfig | One symbol per component, with its dependencies stated. A feature that can be switched off has a Twister scenario that builds without it | `scripts/check_gates.sh` (the scenario exists); Twister (it builds) |
+| Zephyr usage | Zephyr's API is used as its source and documentation in `$ZEPHYR_BASE` say, not from memory. The Zephyr skills, where installed, are checklists; the Zephyr tree is the authority | Review |
+| Sources | Rules 1 to 7 above. A comment states the fact and the public document's section; it does not cite a review, a ruling or any other working document that is not in this repository | `scripts/check_headers.sh`; `scripts/check_gates.sh` (citations of working documents); review |
+
+## Done means
+
+- The tests for the change were written first.
+- `scripts/verify.sh` passes on a clean checkout of the commit: Twister on
+  `native_sim` with warnings as errors, `checkpatch`, `clang-format`,
+  `scripts/check_headers.sh` and `scripts/check_gates.sh`.
+- A deliberate fault in the new code makes at least one test fail.
+- Every gate above holds for the change, and the ones a script cannot check
+  were looked at by a reviewer who did not write the change.
+- `README.md` and `PROVENANCE.md` describe the repository as it now is.
+- What was not verified is stated: nothing in this repository has run on
+  hardware until a commit says it has, on which board, on which date.

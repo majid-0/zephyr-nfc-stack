@@ -1,0 +1,32 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# NDEF read and write from the public API down to the emulated chip, with
+# Type 2 tags (an NFC-A card model whose memory is a tag model) in its field.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  timeout: 600
+tests:
+  # No device PM: the chip stays in Ready mode, the field off between polls.
+  nfc_stack.integration.t2t_ndef: {}
+  # Runtime PM, zephyr,pm-device-runtime-auto: Power-down between polls and after stop.
+  nfc_stack.integration.t2t_ndef.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # No device PM, at a 10 ms tick: every wait for the chip is a tick or more.
+  nfc_stack.integration.t2t_ndef.tick_100hz:
+    extra_configs:
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # The emulated chip's EoF ending one bit duration later (reading 2 of
+  # st25r3916_emul_set_eof()).
+  nfc_stack.integration.t2t_ndef.eof_reading_2:
+    extra_configs:
+      - CONFIG_TEST_EOF_READING=2

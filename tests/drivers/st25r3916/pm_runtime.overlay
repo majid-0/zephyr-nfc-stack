@@ -1,0 +1,19 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * For the runtime PM scenario: the two chips initialised at boot have device
+ * runtime PM enabled at init, so they stay suspended until a reference is
+ * taken. The deferred nodes keep resuming at init.
+ */
+
+&st25r3916b {
+	zephyr,pm-device-runtime-auto;
+};
+
+&st25r3916 {
+	zephyr,pm-device-runtime-auto;
+};

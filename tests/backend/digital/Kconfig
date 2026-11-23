@@ -1,0 +1,14 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+config TEST_EOF_READING
+	int "Where the emulated chip's EoF ends, for st25r3916_emul_set_eof()"
+	range 1 2
+	default 1
+	help
+	  1: the EoF ends with its logic 0 bit; 2: one bit duration later. The
+	  emulator's timers start there and a card's answer delay counts from
+	  the end of the poller's last pause; see st25r3916_emul_set_eof().
+
+source "Kconfig.zephyr"

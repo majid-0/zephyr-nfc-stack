@@ -1,0 +1,13 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The Type 2 tag layer against a model of a tag's memory.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+tests:
+  nfc_stack.tag.t2t: {}

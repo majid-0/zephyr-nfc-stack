@@ -1,0 +1,575 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) sections 2 (sector of 1024 bytes),
+ *          2.1.2 and 2.2.2 (lock bits), 2.3 (NDEF Message TLV, Terminator TLV), 5.1, 5.2,
+ *          5.4 (READ, WRITE, ACK and NACK), 5.3 (SECTOR SELECT, sector 0 after power-up),
+ *          6.1 (CC2, CC3), 6.3, 6.4.1 to 6.4.3; NFC Forum Digital Protocol 2.3 (2021-08-03)
+ *          Reqs 12.3.1.1 and 12.4.1.1 (4-bit ACK), section 12.6
+ *          (retry and recovery), section 14.8.1 and Table 114 (FWT), Req 16.2.5.2;
+ *          NFC Forum Digital Protocol 1.0 (2010-11-17) Table 55 (ACK value), Reqs 9.8.3.3, 9.9.1.3
+ *          and Appendix A.5 Table 118 (Type 2 waits);
+ *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2.1 (length fields,
+ *          RQ_T4T_CSE_003), 5.1.1 and Table 5 (mapping version), 5.1.2.1 (access conditions,
+ *          maximum NDEF file size), 5.1.2.3, 5.2 (NLEN), 5.3, 5.4.3 (READ-ONLY), 5.5.1 to 5.5.7,
+ *          Tables 17 and 25 (offset 7FFFh), Tables 18 and 26 (offset data object);
+ *          ST DS13541 Rev 11 Table 38 (the chip's 512/fc start-detection delay) only as
+ *          include/nfc_stack/drivers/st25r3916.h states it (ST25R3916_NFCA_RX_START_DETECT_FC)
+ */
+
+/**
+ * @file
+ * @brief Reader/writer calls on the active target.
+ *
+ * Valid between @ref NFCS_EVT_TARGET_FOUND and nfcs_rw_release(). Call from the
+ * thread that calls nfcs_process(). Error codes are listed in stack.h.
+ *
+ * A target that has left the field shows as @c -ETIMEDOUT or @c -ENOTCONN from
+ * these calls. It stays the active target until it is released.
+ *
+ * NDEF calls. nfcs_rw_read_ndef() and nfcs_rw_write_ndef() check, in this
+ * order: their arguments (@c -EINVAL), then that a target is active
+ * (@c -ENOTCONN), then that the target's protocol has a tag layer in this
+ * build (@c -ENOTSUP), then, for an ISO-DEP target, that its @c max_xfer is
+ * at least 260 bytes, the longest command of the Type 4 layer (@c -ENOTSUP).
+ * Only then is anything sent.
+ *
+ * What the Type 4 tag layer reads and writes. Tags of mapping version 2.x,
+ * as NFC Forum Type 4 Tag Operation 3.0 specifies them (section 5.1.1). Its
+ * limits under that document:
+ * - Mapping version 3.x is not implemented: no Extended NDEF File Control
+ *   TLV (section 5.1.2.3), no Extended NDEF file and its 4-byte length
+ *   ENLEN (section 5.3), no command with an offset data object (Tables 18,
+ *   26). A tag of mapping 3.x is refused with @c -ENOTSUP, as Table 5 case 3
+ *   prescribes for a reader that implements mapping 2.x only.
+ * - Only short length fields are sent, a known departure from
+ *   RQ_T4T_CSE_003 (section 4.2.1), which asks for extended ones as well.
+ * - Chosen: a message is read and written in pieces of at most 255 bytes
+ *   (fewer when the tag's MLe or MLc is smaller), and since a ReadBinary or
+ *   UpdateBinary offset ends at 7FFFh (Tables 17, 25) the longest message is
+ *   32895 bytes; a longer one is @c -ENOTSUP.
+ * - A tag whose NDEF file read access is not 00h holds no NDEF data for this
+ *   layer (@c -ENOENT, for a write too), as the detection procedure says
+ *   (section 5.5.1 item 6); the second NOTE of section 5.1.2.1, which would
+ *   have such a tag written when its write access is 00h, is not followed.
+ * - A tag whose read access is 00h and whose write access is not 00h (FFh,
+ *   RFU or proprietary alike) is read and never written (@c -EACCES); with a
+ *   message on it, that is the READ-ONLY state (section 5.4.3).
+ *
+ * What the Type 2 tag layer reads and writes. Tags of mapping version 1.x
+ * (Type 2 Tag Operation 1.1 section 6.1), static and dynamic, in every sector
+ * their data can lie in: a capability container states at most 2040 data
+ * bytes and each of at most 4 lock or reserved areas adds at most 256, so
+ * every NDEF byte lies in the first 3080 bytes, sectors 0 to 3 (chosen as
+ * the smallest limit that covers what the capability container can state;
+ * the specification sets none). Bytes beyond the first 1024 are reached with
+ * SECTOR SELECT (section 5.3); a tag whose data lie in its first 1024 bytes
+ * is never sent one. The transition to READ-ONLY is not implemented.
+ *
+ * Sectors, on a Type 2 tag. An NDEF call takes the tag to be in sector 0
+ * when it starts, and before it returns it selects sector 0 again, unless it
+ * returns @c -EIO, @c -ECANCELED or @c -ENOTCONN; when that last selection
+ * fails, the call returns its code instead of its own result. An
+ * application that selects another sector with nfcs_rw_exchange() selects
+ * sector 0 again before its next NDEF call. After a Type 2 NDEF call that
+ * returned @c -EBADMSG or @c -EPROTO, release the target before the next
+ * NDEF call: the tag may have been left listening in another sector, where
+ * the next call would read a capability container that is not one. A
+ * failed return to sector 0 can end so: a damaged answer is @c -EBADMSG,
+ * and a first SECTOR SELECT packet answered on every try with a whole byte,
+ * or with more than one byte, is @c -EPROTO with no new activation, the tag
+ * still active in its sector. After an error of a
+ * SECTOR SELECT packet the layer does not take the tag to be in any sector
+ * and selects again before the next block it needs, sector 0 included.
+ * KNOWN LIMIT: the layer takes a newly activated tag to be in sector 0.
+ * Type 2 Tag Operation 1.1 (RQ_T2T_CSE_017) gives sector 0 only after
+ * power-up and after a protocol infringement, which it does not define; a
+ * tag that kept its sector through SLP_REQ and a new activation would be
+ * read in the wrong sector after a call that failed to return to sector 0.
+ * Not verified on hardware.
+ *
+ * How long an NDEF call takes, on a Type 2 tag. With B the last block of
+ * the tag's data area (4 to 769) a read makes at most 69 exchanges and a
+ * write at most 339 (84 READs and 255 WRITEs) when B is below 256, and
+ * otherwise a read at most 225 (201 READs and 24 SECTOR SELECT packets) and
+ * a write at most 1051 (216 READs, 769 WRITEs and 66 SECTOR SELECT
+ * packets). Each is given a timeout of 100 ms, the wait for each answer,
+ * except SECTOR SELECT packet 2, given 21 ms, during which its silence is
+ * awaited: a chosen departure from Digital Protocol 1.0 Req 9.8.3.3, which
+ * counts silence for PAT_T2T,SL,MAX (1.00 ms, its Table 118) as success, so
+ * an answer between 1 ms and the end of that wait is taken as a refusal.
+ * Zephyr rounds a timeout up to whole system ticks: 100 ms is whole ticks
+ * at 100 Hz, 1 kHz and 10 kHz, while 21 ms becomes 30 ms at 100 Hz, so the
+ * wait after packet 2 is at least 21 ms, and the digital backend may add
+ * up to one tick to it (below). How long one
+ * exchange lasts in all is bounded by the backend. With the digital backend
+ * (its headers digital_backend.h and digital_t2t.h, with fc = 13.56 MHz):
+ * - The wait for an answer is also capped by the protocol, at
+ *   FDT_T2T,x,MAX + Delta T_POLL less a 1 ms margin: 325440 fc = 24.0 ms for
+ *   a READ, 393240 fc (393280 fc after the chip's rounding) = 29.0 ms for a
+ *   WRITE, 271200 fc = 20.0 ms for SECTOR SELECT packet 1. 100 ms is
+ *   longer, so these waits are never cut short.
+ * - One exchange: the command; if its answer is damaged, the command once
+ *   more (Digital Protocol 2.3 Req 12.6.1.1); if it is refused or not
+ *   answered, the tag is activated again, one ALL_REQ and one SEL_REQ per
+ *   cascade level, at most 3 (Req 12.6.1.2), and the command, with its
+ *   possible repeat, is sent once more. If a SECTOR SELECT packet 1 has gone
+ *   out since the tag was last activated, the backend first selects again
+ *   (packet 1, packet 2) the sector the last acknowledged packet 2 named,
+ *   and when no packet 2 has been acknowledged since the last packet 1, or
+ *   that selection fails, it sends nothing more and returns the first error
+ *   (see nfcs_rw_exchange()). A SECTOR SELECT that fails is not sent again
+ *   by the backend; the tag layer tries a selection at most three times. A tag
+ *   that does not answer is sent ALL_REQ after the first wait; if nothing
+ *   answers that, the exchange ends with @c -ETIMEDOUT about 0.7 ms later;
+ *   if the tag answers the activation and then stays silent, it ends after
+ *   a second wait.
+ * - Worst case, from the bound digital_backend.h states for one exchange:
+ *   four frames of the command, four of the activation and one of each
+ *   SECTOR SELECT packet. A frame of the command, with the timeout of 100 ms
+ *   and n command bytes, takes at most 100 ms + 0.5 ms + (n + 2) x 2048 fc +
+ *   Td + 64 fc + 1048576 fc + 20 ms + 7 system ticks + SPI transfers, with
+ *   Td the chip's start-detection delay, which the chip layer adds to every
+ *   wait it loads into the chip's timer, 512 fc on the ST25R3916: 198.48 ms
+ *   for a READ or a packet 1 (n = 2) and 199.08 ms for a WRITE (n = 6),
+ *   rounded up. A packet 2 (n = 4) takes at most 118.78 ms when the backend
+ *   sends it with its wait of 271200 fc (20 ms, whole ticks at 100 Hz, 1 kHz
+ *   and 10 kHz), 119.78 ms when the tag layer sends it with its 21 ms, and
+ *   128.78 ms at a 100 Hz tick, where that timeout is 30 ms. At a tick rate
+ *   at which 100 ms or 20 ms is not whole ticks, add up to one tick per
+ *   frame for that rounding. A frame of the activation, at most a SEL_REQ of 7
+ *   bytes with a no-response time of 1492 fc, takes at most 0.5 ms + 9 x
+ *   2048 fc + 1492 fc + Td + 64 fc + 1048576 fc + 20 ms + 6 ticks + SPI
+ *   transfers: 99.35 ms. So when B is below 256 one exchange takes at most
+ *   4 x 198.48 + 4 x 99.35 = 1191.4 ms for a READ and 4 x 199.08 + 4 x
+ *   99.35 = 1193.8 ms for a WRITE, plus 4 x 7 + 4 x 6 = 52 system ticks
+ *   and the SPI transfers of 8 frames, and a call at most 69 x 1191.4 ms =
+ *   82.2 s plus 69 x 52 = 3588 ticks for a read and 84 x 1191.4 ms + 255 x
+ *   1193.8 ms = 404.5 s plus 339 x 52 = 17628 ticks for a write. Otherwise a
+ *   READ takes at most 1191.4 + 198.48 +
+ *   118.78 = 1508.6 ms and a WRITE 1511.0 ms, plus 66 ticks and the SPI
+ *   transfers of 10 frames; a packet 1 at most 198.48 + 4 x 99.35 =
+ *   595.9 ms and a packet 2 at most 128.78 + 4 x 99.35 = 526.2 ms (517.2 ms
+ *   at 1 kHz or 10 kHz), plus 31 ticks and the SPI transfers of 5 frames; a
+ *   call at most 201 x 1508.6 ms + 12 x (595.9 + 526.2) ms = 316.7 s plus
+ *   201 x 66 + 24 x 31 = 14010 ticks for a read and 216 x 1508.6 ms + 769 x
+ *   1511.0 ms + 33 x (595.9 + 526.2) ms = 1524.8 s plus 985 x 66 + 66 x 31 =
+ *   67056 ticks for a write; at 1 kHz or 10 kHz 9 ms less per packet 2 of
+ *   the tag layer, 316.6 s and 1524.5 s plus the same ticks. Every call total
+ *   adds the SPI transfers of its frames. Worked out at a 100 Hz tick (10 ms):
+ *   82.2 + 35.9 = 118.1 s and 404.5 + 176.3 = 580.8 s (about 9.7 min) below
+ *   block 256, 316.7 + 140.1 = 456.8 s (about 7.6 min) and 1524.8 + 670.6 =
+ *   2195.4 s (about 36.6 min) otherwise. At a 1 kHz tick (1 ms): 82.2 + 3.6 =
+ *   85.8 s and 404.5 + 17.6 = 422.1 s (about 7.0 min), 316.6 + 14.0 =
+ *   330.6 s (about 5.5 min) and 1524.5 + 67.1 = 1591.6 s (about 26.5 min).
+ *   These are software bounds of the chip layer (the
+ *   longest answer the chip's FIFO holds and fixed margins), not times on
+ *   air.
+ * - Ordinary case, a tag that answers in time: each exchange is a 0.5 ms
+ *   busy wait, the command, at most FDT_T2T,READ,MAX = 5 ms or
+ *   FDT_T2T,WRITE,MAX = 10 ms until the answer, and the answer, plus the SPI
+ *   transfers; a damaged answer costs one more 0.5 ms and frame. The write
+ *   of T2TOP Appendix C.4 (1 READ, 3 WRITEs) thus waits at most 4 x 0.5 ms +
+ *   5 ms + 3 x 10 ms = 37 ms, plus the time the frames are on air and the
+ *   SPI transfers. A change of sector costs 0.5 ms + at most
+ *   FDT_T2T,SL,MAX = 1 ms for the ACK of packet 1, and 0.5 ms + at least
+ *   21 ms of silence after packet 2: at least about 23 ms, up to one tick
+ *   more; at a 100 Hz tick, where the 21 ms become 30 ms and the backend
+ *   may add up to 10 ms, about 32 to 42 ms.
+ *
+ * How long an NDEF call takes, on a Type 4 tag. With n the message length,
+ * a read makes at most 5 + ceil(n / MIN(MLe, 255)) exchanges, 2190 at most,
+ * and a write at most 7 + ceil(n / MIN(MLc, 255)), 16390 at most (MLe and
+ * MLc from the tag's capability container). Each is given a timeout of
+ * 5000 ms, the budget for its whole answer including any extra time the tag
+ * asks for, checked between blocks; a wait for a block already begun runs
+ * to its end. How long one exchange lasts in all is bounded by the backend.
+ * With the digital backend (its header digital_isodep.h, with fc =
+ * 13.56 MHz):
+ * - 5000 ms is longer than the longest frame waiting time the protocol
+ *   allows (FWI 14, FWT = 4096 x 2^14 fc = 4.95 s; Digital Protocol 2.3
+ *   section 14.8.1, Req 14.6.2.23, Table 114), so a tag that answers within its own waiting
+ *   time is never cut. A waiting-time extension the tag asks for before the
+ *   5000 ms are up is answered and waited for in full. After that, the first
+ *   extension the tag asks for after each block the reader sends is still
+ *   answered and waited for in full, as Digital Protocol 2.3 Req 16.2.5.2
+ *   requires; a further one, asked for right after the reader's answer to an
+ *   extension, is not answered, the exchange returns @c -ETIMEDOUT and the
+ *   ISO-DEP session is over (digital_isodep.h).
+ * - Worst case, from the bound digital_isodep.h states with the timeout of
+ *   5000 ms, blocks of at most n = 254 bytes and the longest wait W =
+ *   67366840 fc for the block sent last before the 5000 ms end and for the
+ *   one extension answered after them, and Td the chip's start-detection
+ *   delay (512 fc on the ST25R3916, as for Type 2 above): 5000 ms + 1
+ *   system tick + (0.5 ms + (n + 2) x 2048 fc + W + Td + 4096 fc +
+ *   1048576 fc + 20 ms + 6 ticks) + (0.5 ms + (2 + 2) x 2048 fc + W + Td +
+ *   4096 fc + 1048576 fc + 20 ms + 6 ticks) + SPI transfers = 5000 ms +
+ *   5104.9 ms + 5066.9 ms, so one
+ *   exchange can run about 10.2 s past its 5000 ms, about 15.2 s in all plus
+ *   13 ticks and the SPI transfers of two frames. For a call that is about
+ *   2190 x 15.2 s = 9.2 h for a read and 16390 x 15.2 s = 69 h for a write,
+ *   plus 13 ticks and those SPI transfers per exchange. These are software
+ *   bounds (the longest waits the protocol allows and the chip layer's fixed
+ *   margins), not times on air.
+ * - Only nfcs_stop() from another thread ends a call early: the frame
+ *   already handed to the chip runs to its end, the exchange under way ends
+ *   before its next block, and no further exchange is sent (@c -ECANCELED
+ *   below).
+ *
+ * A failed NDEF call on a Type 4 tag. When the call returns @c -ETIMEDOUT,
+ * @c -EBADMSG or @c -EPROTO, an exchange of it may have failed on air, and
+ * after such a failure the ISO-DEP session with the tag is over: the call
+ * sends nothing more, and every later exchange, and so every later NDEF call
+ * on that target, fails with @c -EPROTO without sending anything. Release the
+ * target with nfcs_rw_release() before another call can succeed; it is
+ * found again by a later nfcs_process() while it stays in the field (with
+ * @ref NFCS_RELEASE_DROP; with @ref NFCS_RELEASE_SLEEP once it has left the
+ * field and come back). What the failed call left on the tag is said for
+ * each code below. An @c -EPROTO that the tag layer raises itself (a refused
+ * command, an answer of the wrong length) leaves the session usable, but the
+ * caller cannot tell it from the other and releases the target either way.
+ */
+
+#ifndef NFC_STACK_RW_H_
+#define NFC_STACK_RW_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <nfc_stack/stack.h>
+#include <nfc_stack/xfer.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief Exchange one command with the active target.
+ *
+ * A Type 2 tag through the digital backend. A READ or WRITE that is refused
+ * or not answered is followed by an activation of the tag and is then sent
+ * once more, and the result of that is returned (Digital Protocol 2.3 Req
+ * 12.6.1.2). The backend takes the tag to be in sector 0 after that
+ * activation; it does not know it. When no SECTOR SELECT has been sent since
+ * the tag was last activated, that is where the command was meant to go.
+ * When a SECTOR SELECT packet 1 has been sent since then, the backend first
+ * selects again, with both packets, the sector that the
+ * last packet 2 named whose silence acknowledged it; when a packet 1 has
+ * been sent since that packet 2 without being followed by an acknowledged
+ * packet 2, or the selection fails, nothing is sent again and the first
+ * error is returned. A SECTOR SELECT packet 1 or 2 is never sent again
+ * after its own error; the caller repeats the selection from packet 1.
+ * Packet 2 is taken as packet 2 only right after a packet 1 that got its
+ * ACK; its silence is its acknowledgement and comes back as @c -ETIMEDOUT
+ * at the end of @c xfer->timeout, and any answer to it as @c -EPROTO after
+ * an activation. After an activation that followed an error of a SECTOR
+ * SELECT packet the tag's sector is not known: the documents give sector 0
+ * only after power-up or after a protocol infringement they do not define
+ * (Type 2 Tag Operation 1.1 RQ_T2T_CSE_017), and its Appendix D keeps a tag
+ * that refused packet 2 in its old sector. Select a sector again before the
+ * next READ or WRITE. Before an NDEF call, select sector 0 again ("Sectors,
+ * on a Type 2 tag" above).
+ *
+ * Thread only: the pump thread, never an interrupt. Blocks for one exchange
+ * of the backend, within the bound its header states (digital backend:
+ * digital_backend.h, exchange(), Bound); on a Type 2 tag one call can hold
+ * the command sent up to four times, an activation and a two-packet
+ * selection of a sector ("How long an NDEF call takes, on a Type 2 tag"
+ * above gives the times).
+ *
+ * @param stack The stack.
+ * @param xfer  The exchange; see struct nfcs_xfer.
+ *
+ * @retval 0           The answer is in @p xfer.
+ * @retval -EINVAL     An argument is wrong.
+ * @retval -ENOTCONN   There is no active target.
+ * @retval -ETIMEDOUT  The target did not answer in time.
+ * @retval -EBADMSG    The answer was damaged on air.
+ * @retval -EPROTO     The answer breaks the protocol, or, on an ISO-DEP
+ *                     target, an earlier exchange failed and the target has
+ *                     not been released since (struct nfcs_xfer).
+ * @retval -EMSGSIZE   The command is longer than the target's @c max_xfer,
+ *                     or the answer does not fit @c rx_cap.
+ * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -ECANCELED  nfcs_stop() was called.
+ * @retval -EIO        The chip did not behave.
+ */
+int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer);
+
+/**
+ * @brief Read the NDEF message from the active target.
+ *
+ * Runs the tag's NDEF detection and then reads the message. Each exchange
+ * is checked as nfcs_rw_exchange() checks it and enters and leaves the
+ * backend on its own, but a stop is decided before the exchange rather than
+ * after it, so a call to nfcs_stop() refuses the exchanges that follow it.
+ * The message
+ * content is not parsed. Two kinds of target have a tag layer: a Type 2 tag
+ * (@ref NFCS_PROTO_T2T), in builds with CONFIG_NFC_STACK_TAG_T2T, and an
+ * ISO-DEP target (@ref NFCS_PROTO_ISO_DEP), read as a Type 4 tag of mapping
+ * version 2.x, in builds with CONFIG_NFC_STACK_TAG_T4T. A Type 2 tag whose
+ * capability container marks its write access as reserved or proprietary
+ * is still read, although the specification's tag states would have it
+ * ignored. A Type 4 tag whose NDEF file write access is not 00h is read
+ * (see "What the Type 4 tag layer reads and writes" above).
+ *
+ * Thread only: the pump thread, never an interrupt. Blocks for its
+ * exchanges, one after another: on a Type 2 tag at most 69, or 225 when its
+ * data go beyond its first 1024 bytes, each sending its command at most
+ * four times, with one activation and at most one selection of a sector
+ * between, and waiting at most 100 ms for each answer (at least 21 ms for
+ * SECTOR SELECT packet 2, 30 ms at a 100 Hz tick), up to one system tick
+ * more each; on a Type 4 tag at most 2190, each given 5000 ms; see
+ * "How long an NDEF call takes" above.
+ *
+ * @param stack The stack.
+ * @param msg   Where to store the message. Borrowed for the call. It is
+ *              written only once the length is known and fits, in order
+ *              from the message's first byte; an error while the message is
+ *              being read leaves the bytes read so far in it, any other
+ *              error leaves it unchanged.
+ * @param cap   Bytes available at @p msg.
+ * @param len   Where to store the message length; written on 0 and on
+ *              @c -EMSGSIZE only.
+ *
+ * @retval 0           @p msg holds the message, *len its length.
+ * @retval -EINVAL     @p stack, @p msg or @p len is NULL, or @p cap is 0.
+ * @retval -ENOTCONN   There was no active target when the call was made (a
+ *                     stop that had finished before the call included), or
+ *                     the backend lost the target during the call. The
+ *                     backend's @c -ENOTCONN is returned as it is, also when
+ *                     nfcs_stop() is called during that exchange.
+ * @retval -ENOTSUP    The active target's protocol has no tag layer in this
+ *                     build (Type 2 needs CONFIG_NFC_STACK_TAG_T2T, Type 4
+ *                     CONFIG_NFC_STACK_TAG_T4T). Type 2: its mapping major
+ *                     version is not 1, or it describes more than 4 lock or
+ *                     reserved areas. Type 4: the ISO-DEP target's @c max_xfer
+ *                     is below 260 bytes (nothing is sent), its mapping major
+ *                     version is not 2 (mapping 3.x included), or the message
+ *                     would need a ReadBinary offset above 7FFFh with pieces
+ *                     of at most 255 bytes.
+ * @retval -ENOENT     The tag holds no NDEF message. Type 2: no magic number,
+ *                     read access not granted, or length 0. Type 4: no NDEF
+ *                     Tag Application of mapping 2.x, NDEF file read access
+ *                     not 00h, or NLEN 0.
+ * @retval -EMSGSIZE   The message is longer than @p cap; *len holds its
+ *                     length and @p msg is unchanged.
+ * @retval -EPROTO     The answer to an exchange breaks the protocol. Type 2:
+ *                     the tag refused a READ or answered one with something
+ *                     other than 16 bytes, its memory structure breaks
+ *                     Type 2 Tag Operation 1.1, or it refused or answered a
+ *                     SECTOR SELECT on the last of its tries (a
+ *                     NACK to packet 1 says it holds no more than 1024
+ *                     bytes although its data go beyond them); release the
+ *                     target before the next NDEF call ("Sectors, on a Type
+ *                     2 tag" above). Type 4:
+ *                     the tag refused a file select or a ReadBinary, an
+ *                     answer had the wrong
+ *                     length or ended in a partial byte, an answer was
+ *                     longer than the layer's buffer for it (a command too
+ *                     long for the target cannot occur: that is @c -ENOTSUP
+ *                     before anything is sent), or the
+ *                     capability container or NLEN breaks Type 4 Tag
+ *                     Operation 3.0, or the ISO-DEP session had ended
+ *                     ("A failed NDEF call on a Type 4 tag" above).
+ * @retval -ETIMEDOUT  The target did not answer in time.
+ * @retval -EBADMSG    An answer was damaged on air. Type 2: release the
+ *                     target before the next NDEF call ("Sectors, on a Type
+ *                     2 tag" above).
+ * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -ECANCELED  nfcs_stop() was called during the call, or was still
+ *                     running when the call was made, and an exchange the
+ *                     call still needed was therefore not sent (the stop is
+ *                     decided before each exchange, while it runs or after
+ *                     it has finished), or the backend ended an exchange
+ *                     because of it with @c -ECANCELED. An exchange under way
+ *                     when the stop is called returns the backend's own
+ *                     result; a backend that reports the target lost gives
+ *                     @c -ENOTCONN. On a Type 2
+ *                     tag through the digital backend a frame already
+ *                     handed to the chip runs to its end: a stop that comes
+ *                     during the last exchange leaves its result as it is
+ *                     when that frame's answer is good, but when the answer
+ *                     is damaged, refused or missing, the retry or the
+ *                     activation that would follow is not sent and the call
+ *                     returns @c -ECANCELED. On a Type 4 tag whether a stop
+ *                     ends the exchange under way is the backend's to say.
+ * @retval -EIO        The chip did not behave.
+ */
+int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t *len);
+
+/**
+ * @brief Write an NDEF message to the active target.
+ *
+ * Runs the tag's NDEF detection and then replaces its NDEF message, its
+ * exchanges made as for nfcs_rw_read_ndef(). The length is set to 0
+ * first and to its final value by the last command, so until that command
+ * is acknowledged the tag shows no message. On a Type 2 tag the message in
+ * the first NDEF Message TLV is replaced, the last command is a WRITE, and
+ * the tag shows an empty NDEF Message TLV in between; the byte after the new
+ * message becomes a Terminator TLV when the tag has room for one, and the
+ * bytes after that keep their old content. On a Type 4 tag NLEN is set to
+ * 0000h by an UpdateBinary, the message written, and NLEN set by the last
+ * UpdateBinary; there is no Terminator, and the bytes of the NDEF file after
+ * the message keep their old content. The message content is not judged.
+ * The same two kinds of target as for nfcs_rw_read_ndef() have a tag layer.
+ *
+ * What a failed call leaves on the tag. Every code below says whether the
+ * tag may have been changed. Where it may: if the failure came before the
+ * first WRITE or UpdateBinary, nothing was written; otherwise the old
+ * message may be gone and the tag shows no message (Type 2: an empty NDEF
+ * Message TLV; Type 4: NLEN 0000h), unless the failed exchange was the last
+ * WRITE or UpdateBinary and the tag carried it out without its
+ * acknowledgement arriving, in which case it holds the new message.
+ *
+ * Thread only: the pump thread, never an interrupt. Blocks for its
+ * exchanges, one after another: on a Type 2 tag at most 339, or 1051 when
+ * its data go beyond its first 1024 bytes, each sending its command at most
+ * four times, with one activation and at most one selection of a sector
+ * between, and waiting at most 100 ms for each answer (at least 21 ms for
+ * SECTOR SELECT packet 2, 30 ms at a 100 Hz tick), up to one system tick
+ * more each; on a Type 4 tag at most 16390, each given 5000 ms; see
+ * "How long an NDEF call takes" above.
+ *
+ * @param stack The stack.
+ * @param msg   The message. Borrowed for the call.
+ * @param len   Its length in bytes, at least 1.
+ *
+ * @retval 0           The tag holds the message.
+ * @retval -EINVAL     @p stack or @p msg is NULL, or @p len is 0. The tag is
+ *                     unchanged.
+ * @retval -ENOTCONN   There was no active target when the call was made (a
+ *                     stop that had finished before the call included): the
+ *                     tag is unchanged. Or the backend lost the target during
+ *                     the call, also when nfcs_stop() is called during that
+ *                     exchange (the backend's code is returned as it is): the
+ *                     tag may have been changed.
+ * @retval -ENOTSUP    The active target's protocol has no tag layer in this
+ *                     build (Type 2 needs CONFIG_NFC_STACK_TAG_T2T, Type 4
+ *                     CONFIG_NFC_STACK_TAG_T4T). Type 2: its mapping major
+ *                     version is not 1, or it describes more than 4 lock or
+ *                     reserved areas. Type 4: the ISO-DEP target's
+ *                     @c max_xfer is below 260 bytes, its mapping major
+ *                     version is not 2 (mapping 3.x included), its MLc is 1,
+ *                     or the message would need an UpdateBinary offset above
+ *                     7FFFh with pieces of at most 255 bytes. The tag is
+ *                     unchanged.
+ * @retval -ENOENT     Not an NDEF tag. Type 2: no magic number, or read
+ *                     access not granted. Type 4: no NDEF Tag Application of
+ *                     mapping 2.x, or NDEF file read access not 00h. The tag
+ *                     is unchanged.
+ * @retval -ENOSPC     The message does not fit the tag. The tag is
+ *                     unchanged.
+ * @retval -EACCES     Type 2: CC3 is not 00h (read-only, or reserved or
+ *                     proprietary write access): the tag is unchanged. Or the
+ *                     tag refused a WRITE (through the digital backend, also any 4-bit
+ *                     answer other than ACK): if that was the first WRITE the
+ *                     tag is unchanged, otherwise the old message is gone and
+ *                     the tag shows an empty NDEF Message TLV. Lock bits
+ *                     are not read before a write: the write procedure of
+ *                     Type 2 Tag Operation 1.1 (RQ_T2T_NDA_022) has no such
+ *                     step, and sections 2.1.2 and 2.2.2 define only all
+ *                     lock bits 0 and all lock bits 1. On a tag whose CC
+ *                     grants write access but some of whose lock bits are
+ *                     set, the first WRITE goes to the block that holds the
+ *                     length: if that block is locked, it is refused and
+ *                     the tag is unchanged; if a later block is locked, the
+ *                     length was already set to 00h, and the tag shows an
+ *                     empty NDEF Message TLV.
+ *                     Type 4: the NDEF file's write access is not 00h
+ *                     (read-only, RFU or proprietary): the tag is unchanged.
+ *                     Or the tag answered an UpdateBinary with a status
+ *                     other than 9000h: if that was the first UpdateBinary
+ *                     the tag is assumed unchanged, otherwise the old message
+ *                     is gone and the tag is assumed to show NLEN 0000h (the
+ *                     specification does not say what a tag does with a
+ *                     refused command; the layer assumes it wrote nothing).
+ * @retval -EPROTO     Type 2: the tag refused a READ or answered one with
+ *                     something other than 16 bytes, answered a WRITE with
+ *                     one whole byte, its memory structure breaks Type 2
+ *                     Tag Operation 1.1, or it refused or answered a SECTOR
+ *                     SELECT (as for nfcs_rw_read_ndef()). The tag may have
+ *                     been changed. Release the target before the next NDEF
+ *                     call ("Sectors, on a Type 2 tag" above).
+ *                     Type 4: during detection, as for nfcs_rw_read_ndef():
+ *                     the tag is unchanged. Or an UpdateBinary answer was
+ *                     shorter than its status or ended in a partial byte, or
+ *                     the backend gave -EPROTO for an UpdateBinary: the tag
+ *                     may have been changed. Or the ISO-DEP session had
+ *                     ended before the call ("A failed NDEF call on a Type
+ *                     4 tag" above): nothing was sent, the tag is
+ *                     unchanged.
+ * @retval -EMSGSIZE   A WRITE command is longer than the target's
+ *                     @c max_xfer, or the answer to a WRITE was longer than
+ *                     1 byte or to an UpdateBinary longer than 2 bytes. The
+ *                     tag may have been changed. An UpdateBinary too long
+ *                     for the target is @c -ENOTSUP before anything is sent.
+ * @retval -ETIMEDOUT  The target did not answer in time. The tag may have
+ *                     been changed.
+ * @retval -EBADMSG    An answer was damaged on air. The tag may have been
+ *                     changed. Type 2: release the target before the next
+ *                     NDEF call ("Sectors, on a Type 2 tag" above).
+ * @retval -EBUSY      Another thread is inside the stack. The tag may have
+ *                     been changed.
+ * @retval -ECANCELED  nfcs_stop() was called during the call, or was still
+ *                     running when the call was made, and an exchange the
+ *                     call still needed was therefore not sent (the stop is
+ *                     decided before each exchange, while it runs or after
+ *                     it has finished), or the backend ended an exchange
+ *                     because of it with @c -ECANCELED. An exchange under way
+ *                     when the stop is called returns the backend's own
+ *                     result; a backend that reports the target lost gives
+ *                     @c -ENOTCONN. The tag may
+ *                     have been changed. A stop that comes during
+ *                     the last WRITE of a Type 2 tag, through the digital
+ *                     backend: if that WRITE had not been handed to the
+ *                     chip, it is not sent and the call returns
+ *                     -ECANCELED with the tag showing an empty NDEF Message
+ *                     TLV; if it had been, it runs to its end, and with its
+ *                     ACK the call returns 0 with the write complete; if its
+ *                     answer was damaged, refused or missing, the retry or
+ *                     the activation that would follow is not sent and the
+ *                     call returns -ECANCELED, and the tag either holds the
+ *                     new message (it carried out the WRITE but its ACK was
+ *                     lost) or shows an empty NDEF Message TLV. A backend
+ *                     that can end a frame already sent may also return
+ *                     -ECANCELED after the tag carried out the last WRITE or
+ *                     UpdateBinary.
+ * @retval -EIO        The chip did not behave. The tag may have been changed.
+ */
+int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len);
+
+/**
+ * @brief Check whether the active target is still there.
+ *
+ * @param stack The stack.
+ *
+ * @retval 0          The target answered.
+ * @retval -ENOTCONN  There is no active target, or it is gone.
+ * @retval -EAGAIN    The backend cannot tell without disturbing the session.
+ * @retval -EINVAL    @p stack is NULL.
+ * @retval -EBUSY     Another thread is inside the stack.
+ * @retval -ECANCELED nfcs_stop() was called.
+ */
+int nfcs_rw_presence(struct nfcs_stack *stack);
+
+/**
+ * @brief Release the active target.
+ *
+ * @param stack The stack.
+ * @param mode  What to do with the target.
+ *
+ * @retval 0           The target is released and discovery has resumed.
+ * @retval -EINVAL     An argument is wrong.
+ * @retval -ENOTCONN   There is no active target.
+ * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -ECANCELED  nfcs_stop() was called.
+ * @retval -EIO        The chip did not behave. The target stays active.
+ */
+int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NFC_STACK_RW_H_ */

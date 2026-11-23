@@ -1,0 +1,131 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+menuconfig NFC_STACK
+	bool "NFC stack"
+	help
+	  Layered NFC stack over a chip backend. The stack has no thread of
+	  its own and allocates nothing at run time.
+
+if NFC_STACK
+
+config NFC_STACK_RW
+	bool "Reader/writer"
+	default y
+	help
+	  Calls that exchange commands with an activated tag and release it.
+
+config NFC_STACK_TAG_T2T
+	bool "NDEF read and write on Type 2 tags"
+	default y
+	depends on NFC_STACK_RW
+	help
+	  Tag layer that detects, reads and writes the NDEF message of an NFC
+	  Forum Type 2 tag (static and dynamic memory structure, data below
+	  byte address 3080, in sectors 0 to 3, reached with SECTOR SELECT
+	  beyond the first 1024 bytes), for nfcs_rw_read_ndef() and
+	  nfcs_rw_write_ndef(). Needs the
+	  reader/writer calls, which carry its exchanges. Without it both
+	  calls return -ENOTSUP for a Type 2 tag.
+
+if NFC_STACK_TAG_T2T
+
+module = NFC_STACK_TAG_T2T
+module-str = nfc_stack_t2t
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_TAG_T2T
+
+config NFC_STACK_TAG_T4T
+	bool "NDEF read and write on Type 4 tags"
+	default y
+	depends on NFC_STACK_RW
+	help
+	  Tag layer that detects, reads and writes the NDEF message of an NFC
+	  Forum Type 4 tag, mapping version 2.x, for nfcs_rw_read_ndef() and
+	  nfcs_rw_write_ndef() on an ISO-DEP target. Needs the reader/writer
+	  calls, which carry its exchanges. Without it both calls return
+	  -ENOTSUP for an ISO-DEP target.
+
+if NFC_STACK_TAG_T4T
+
+module = NFC_STACK_TAG_T4T
+module-str = nfc_stack_t4t
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_TAG_T4T
+
+config NFC_STACK_NDEF
+	bool "NDEF record codec"
+	default y
+	help
+	  Checks an NDEF message held in a buffer against NFC Forum NDEF 1.0,
+	  walks its records, and builds a message record by record
+	  (include/nfc_stack/ndef.h); reads and builds the payloads of the
+	  well-known Text and URI records (include/nfc_stack/ndef_wkt.h).
+	  Needs no tag, backend or chip. Without it nothing of ndef.h or
+	  ndef_wkt.h is built.
+
+if NFC_STACK_NDEF
+
+module = NFC_STACK_NDEF
+module-str = nfc_stack_ndef
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_NDEF
+
+rsource "drivers/nfc/Kconfig"
+
+config NFC_STACK_DIGITAL
+	bool "Digital backend for NFC-A over the ST25R3916"
+	default y
+	depends on NFC_STACK_ST25R3916
+	select CRC
+	help
+	  Backend that runs the NFC-A poll on the host, over a chip that only
+	  moves frames: detection, collision resolution and activation of
+	  Type 2 Tag platform devices (and ISO-DEP devices with
+	  NFC_STACK_DIGITAL_ISODEP) at 106 kbit/s. One backend is defined
+	  for every enabled st,st25r3916 or st,st25r3916b node; an
+	  application uses it with NFCS_STACK_DT_DEFINE(). Needs the ST25R3916
+	  chip layer, and CRC for CRC_A: to check Type 2 answers and to know
+	  the last bit of each frame the chip sends with CRC_A. CRC_A needs
+	  Zephyr's software crc16_ccitt(), so a build with CRC_HW_HANDLER and
+	  CRC16_CCITT both enabled is refused.
+
+if NFC_STACK_DIGITAL
+
+config NFC_STACK_DIGITAL_POLL_PERIOD_MS
+	int "Time between polls, in milliseconds"
+	default 200
+	range 1 60000
+	help
+	  Time from the end of a poll that found nothing, or from the release
+	  of a target, to the start of the next poll. The field is off and the
+	  chip may be suspended in between. Never shorter than tFIELD_OFF
+	  (5.1 ms). The default is chosen, not taken from a document.
+
+config NFC_STACK_DIGITAL_ISODEP
+	bool "ISO-DEP (Type 4A) targets"
+	default y
+	help
+	  Activation of NFC-A devices whose SEL_RES names ISO-DEP (RATS, ATS)
+	  and the ISO-DEP block protocol for their exchanges: chaining,
+	  waiting-time extension, error recovery. Part of the digital backend,
+	  so it needs NFC_STACK_DIGITAL. Without it such devices are found and
+	  left alone, and no backend in the tree produces an ISO-DEP target;
+	  the Type 4 tag layer (NFC_STACK_TAG_T4T) is still built unless it is
+	  switched off too. Logs go to the backend's log module.
+
+module = NFC_STACK_DIGITAL
+module-str = nfc_stack_digital
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_DIGITAL
+
+module = NFC_STACK
+module-str = nfc_stack
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK

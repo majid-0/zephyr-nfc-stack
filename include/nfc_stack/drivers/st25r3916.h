@@ -1,0 +1,356 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.2.1, 4.2.7 (B 4.2.6), 4.2.13, 4.4, 4.5,
+ *          Tables 38 and 72, DS13541 Tables 21 and 79; NFC Forum Digital Protocol 2.3 section 3.1;
+ *          NFC Forum Activity 2.3 Req 7.1.1.4
+ */
+
+/*
+ * The RF side of the ST25R3916 and ST25R3916B as a reader: the field, and one
+ * frame out and one frame back, for NFC-A at 106 kbit/s.
+ *
+ * This layer knows the chip, not the protocol. It sends the bytes it is given
+ * and returns the bytes that came back, with what the chip said about them.
+ * What a command means, how long a card may take and how long the field must
+ * be on before the first command belong to the caller, which has the
+ * standard.
+ *
+ * Public header of the chip layer, for a backend. The device must be resumed
+ * (the chip in Ready mode) for every call. Calls block and must come from a thread; only one
+ * thread may be inside the chip layer at a time.
+ *
+ * The receiver and the antenna driver run on what the chip holds after Set
+ * default; this layer writes none of their registers. Those settings depend
+ * on the antenna. Seen on the bench, 2026-11-17, nrf54lm20dk/nrf54lm20b/cpuapp
+ * with an ST25R3916B (revision 1) on ST's MB1749-B antenna board: with these
+ * values both of two Type 2 tags, each flat on the antenna, were received
+ * without error.
+ *
+ * Known departures; the first two still wait for a bench run:
+ * - The field is switched on without first checking for another device's
+ *   field: the RF collision avoidance of NFC Forum Activity 2.3 Req 7.1.1.4
+ *   is not done.
+ * - On the ST25R3916B the regulator and AM settings stay the chip's reset
+ *   pair, dis_reg_am 0 with act_amsink 0 (DS13541 Tables 79 and 21). That is
+ *   neither pair the datasheet documents: dis_reg_am 0 goes with act_amsink
+ *   1 and a 2.2 uF capacitor on VDD_AM, dis_reg_am 1 with act_amsink 0 and
+ *   10 to 50 nF. Which one fits depends on the board's VDD_AM capacitor.
+ * - Receiver configuration registers 1 to 3, Correlator configuration
+ *   register 1 and the EMD suppression configuration register are not
+ *   written: the receiver runs on what the chip holds after Set default
+ *   (DS12484 and DS13541 Tables 40 to 42, 46 and 38 print those values).
+ *   On the ST25R3916B of the bench run above, Receiver configuration 1
+ *   read 08h (z600k 1) after Set default, where DS13541 Table 40 prints 00h.
+ *   For ISO14443A the datasheets recommend squelch ratio 1 (pulz_61 0) and
+ *   the AGC algorithm with preset (agc_alg 0) in Table 41, and summation mode
+ *   (corr_s4 1) in Table 46, all reset values; they recommend nothing else
+ *   for the receiver. The hardware check application in
+ *   tests/hw/st25r3916_check sweeps the rest.
+ *   The correlator's collision level among them stays at the chip's reset
+ *   value, corr_s<1:0> 11 (DS13541 Table 46). Seen on the bench run above,
+ *   with two Type 2 tags stacked: at that level no collision was reported,
+ *   the NTAG213's NFCID1 came back clean in 50 of 50 selections, and the
+ *   ST25TN01K never answered on its own in that run. No setting is changed
+ *   for it.
+ */
+
+#ifndef NFC_STACK_DRIVERS_ST25R3916_H_
+#define NFC_STACK_DRIVERS_ST25R3916_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
+#include <zephyr/sys/util.h>
+
+/** FIFO depth in bytes. DS12484 section 4.3.1; DS13541 section 4.3.1. */
+#define ST25R3916_FIFO_SIZE 512
+
+/**
+ * Longest no-response time, in carrier periods: 65535 steps of 4096 periods.
+ * DS12484 and DS13541 Tables 49 and 50.
+ */
+#define ST25R3916_NFCA_NO_RESPONSE_FC_MAX (65535U * 4096U)
+
+/**
+ * Fine step of the No-response timer, in carrier periods (nrt_step = 0). A
+ * no-response time up to 65535 of these steps is rounded up to this step;
+ * a longer one to 4096 periods. DS12484 and DS13541 Tables 49 to 51.
+ */
+#define ST25R3916_NFCA_NO_RESPONSE_STEP_FC 64U
+
+/**
+ * Step of the Mask receive timer, in carrier periods (mrt_step = 0). A mask
+ * receive time is rounded down to this step, so a caller that needs the
+ * receiver masked for at least some time passes a whole number of steps.
+ * DS12484 and DS13541 Tables 48 and 51.
+ */
+#define ST25R3916_NFCA_MASK_RX_STEP_FC 64U
+
+/**
+ * Shortest and longest mask receive time, in carrier periods: the range the
+ * Mask receive timer register gives with mrt_step = 0, 4 to 255 steps of
+ * ST25R3916_NFCA_MASK_RX_STEP_FC. Register values 0 to 3 lie below that
+ * documented range. DS12484 and DS13541 Table 48, section 4.2.7 (DS13541
+ * 4.2.6).
+ */
+#define ST25R3916_NFCA_MASK_RX_FC_MIN (4U * ST25R3916_NFCA_MASK_RX_STEP_FC)
+#define ST25R3916_NFCA_MASK_RX_FC_MAX (255U * ST25R3916_NFCA_MASK_RX_STEP_FC)
+
+/**
+ * The chip's delay in detecting the start of an answer, in carrier periods,
+ * which st25r3916_nfca_transceive() adds to a frame's no_response_fc: four
+ * bit durations at 106 kbit/s, 4 x 128/fc (NFC Forum Digital Protocol 2.3
+ * section 3.1). With rx_start_emv at its reset value 0 a reception starts
+ * only once the first four bits are free of errors (DS12484 and DS13541
+ * Table 38), so the start is detected four bit durations after the first
+ * edge at the earliest. Assumed: the start bit is one of the four. The
+ * datasheets do not say; if it is not, detection comes 640/fc after the
+ * first edge, and an answer whose first edge comes in up to the last
+ * 128/fc of no_response_fc is taken for no answer (less after the rounding
+ * to the timer's 64/fc step: the last 84/fc for a wait of 1428/fc, the last
+ * 128/fc for one of 1472/fc).
+ *
+ * The delay is needed: seen on the bench, 2026-11-17, on
+ * nrf54lm20dk/nrf54lm20b/cpuapp with an ST25R3916B, with the No-response
+ * timer loaded with 1472/fc (the digital backend's wait alone, rounded) no
+ * REQA was answered, 20 of 20, in each of three runs with a Type 2 tag, with
+ * rx_start_emv 0 and with 1; SDD_REQ and SEL_REQ were then never sent, so
+ * SEL_REQ's 1536/fc was not tried. Loaded with 1984/fc (REQA, SDD_REQ) and
+ * 2048/fc (SEL_REQ), the delay added, 20 of 20 of each were received. That run does not tell four
+ * bits from five, so "at the earliest" and the assumption above stand; 512/fc was enough there.
+ *
+ * Not known yet: an error in the first four bits means no start is
+ * signalled at all (Table 38). The datasheets do not say whether a bit
+ * collision counts as such an error. If it does, two cards whose
+ * identifiers differ in their first bits answer an anticollision frame that
+ * reads as no answer (-ETIMEDOUT). A bench run with two cards decides.
+ */
+#define ST25R3916_NFCA_RX_START_DETECT_FC (4U * 128U)
+
+/** What a frame sends. */
+enum st25r3916_nfca_tx {
+	/** The bytes in the frame, with a parity bit after each byte. */
+	ST25R3916_NFCA_TX_DATA,
+	/** The 7-bit REQA short frame; the chip makes it. */
+	ST25R3916_NFCA_TX_REQA,
+	/** The 7-bit WUPA short frame; the chip makes it. */
+	ST25R3916_NFCA_TX_WUPA,
+};
+
+/** The chip appends the CRC to the bytes it sends. */
+#define ST25R3916_NFCA_TX_CRC        BIT(0)
+/**
+ * The chip checks the CRC of the answer. The two CRC bytes are then taken off
+ * the end of the answer before it is returned. Only together with
+ * ST25R3916_NFCA_TX_CRC.
+ */
+#define ST25R3916_NFCA_RX_CRC        BIT(1)
+/**
+ * Bit-oriented anticollision frame: the bytes sent may end in a partial byte,
+ * the answer may too, and a bit collision in the answer is reported instead
+ * of being an error. Not together with the two CRC flags, and not with REQA
+ * or WUPA.
+ *
+ * Assumed, not confirmed on a chip: when the last byte sent is partial, the
+ * answer's bits of that byte are in rx[0] at bit positions tx_last_bits to
+ * 7, the lower bits are undefined, and the parity bit after them is not
+ * checked. rx_last_bits, when it is not 0, counts valid bits from bit 0 of
+ * the last byte, also when the last byte is rx[0].
+ */
+#define ST25R3916_NFCA_ANTICOLLISION BIT(2)
+
+/** One frame to a card and its answer. Buffers are borrowed for the call. */
+struct st25r3916_nfca_frame {
+	/** What to send. */
+	enum st25r3916_nfca_tx kind;
+	/** ST25R3916_NFCA_ flags. */
+	uint32_t flags;
+	/** Bytes to send; unused for REQA and WUPA. */
+	const uint8_t *tx;
+	/** Number of bytes at @p tx, counting a partial last byte. */
+	size_t tx_len;
+	/**
+	 * Valid bits in the last byte sent, 1 to 7, in its low bits; 0 if the
+	 * last byte is whole. Only with ST25R3916_NFCA_ANTICOLLISION.
+	 */
+	uint8_t tx_last_bits;
+	/**
+	 * How long to wait for the answer to start, in carrier periods
+	 * (1/13.56 MHz): from the end of the transmission to the first edge of
+	 * the answer. The chip detects a start four bit durations after that
+	 * edge at the earliest, so its No-response timer is loaded with this
+	 * wait plus ST25R3916_NFCA_RX_START_DETECT_FC, rounded up to the
+	 * timer's step (see there for the assumption it rests on).
+	 */
+	uint32_t no_response_fc;
+	/**
+	 * How long after the frame is sent the receiver ignores the antenna, in
+	 * carrier periods, rounded down to ST25R3916_NFCA_MASK_RX_STEP_FC; pass
+	 * whole steps for a time that is not to be shortened. From
+	 * ST25R3916_NFCA_MASK_RX_FC_MIN to ST25R3916_NFCA_MASK_RX_FC_MAX.
+	 */
+	uint32_t mask_rx_fc;
+	/** Where the answer goes. */
+	uint8_t *rx;
+	/** Bytes available at @p rx. CRC bytes taken off the answer need no room. */
+	size_t rx_cap;
+
+	/** Out: bytes of the answer at @p rx, counting a partial last byte. */
+	size_t rx_len;
+	/** Out: valid bits in the last byte, 1 to 7, in its low bits; 0 if whole. */
+	uint8_t rx_last_bits;
+	/** Out: the chip saw a bit collision. Only with ST25R3916_NFCA_ANTICOLLISION. */
+	bool collision;
+	/**
+	 * Out: whole bytes the chip counted before the collision, counted from
+	 * the first bit of the frame sent, the bits sent included. Seen on the
+	 * bench, 2026-11-17, on nrf54lm20dk/nrf54lm20b/cpuapp with an
+	 * ST25R3916B: with two Type 2 tags stacked and the correlator's
+	 * collision level lowered, the Collision display read byte 3, bit 1
+	 * for SDD_REQ 93 20 in most rounds (rows col16, 13 of 20, and sdd16,
+	 * 15 of 20; also sdd28, one of its two collision rounds, and the gain
+	 * row rg1pm0, all 15 of its collision rounds), the first bit in which the two
+	 * CL1 answers differ (88 04 .. against 88 02 .., least significant bit
+	 * first), with the two bytes sent as bytes 0 and 1, and in the rest
+	 * bytes 5 and 6 (5.3, 5.6, 6.6), later bits in which they differ, which
+	 * no count from the answer's first bit could give. Not run on a chip:
+	 * the next SDD_REQ after a collision (the split byte and its answer).
+	 * The chip reports a position only for the answer to an anticollision
+	 * command; after a collision in a longer answer the two counts are not
+	 * valid; DS12484 and DS13541 Table 68 promise no valid position. Seen
+	 * on the same bench: a damaged answer from one tag was reported by the
+	 * chip with a collision position that fits the frame (byte 2, bit 1),
+	 * which the stack takes as a collision between two tags and tries to
+	 * resolve. It was seen only with a mask that ended too late (1024/fc
+	 * to 1152/fc) and once in a row with the first-stage gain at 7 (rg1x7).
+	 */
+	uint8_t collision_bytes;
+	/** Out: bits the chip counted before the collision in the byte after those. */
+	uint8_t collision_bits;
+};
+
+/**
+ * @brief Set the chip up as an NFC-A reader at 106 kbit/s in both directions.
+ *
+ * Writes the mode, the bit rate and the NFC-A frame settings, and enables the
+ * interrupts a frame needs. Does not touch the field. Call it after every
+ * resume and before the first frame; a suspend masks the interrupts again.
+ *
+ * @param dev Chip device.
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_nfca_setup(const struct device *dev);
+
+/**
+ * @brief Switch the field and the receiver on.
+ *
+ * Returns as soon as the chip has been told. The caller waits the time its
+ * standard asks for before the first frame. The chip is not asked to look
+ * for another reader's field first.
+ *
+ * @param dev Chip device.
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_field_on(const struct device *dev);
+
+/**
+ * @brief Switch the field and the receiver off. The chip stays in Ready mode.
+ *
+ * @param dev Chip device.
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_field_off(const struct device *dev);
+
+/**
+ * @brief Send one frame and receive the answer.
+ *
+ * The field must be on. Blocks until the answer is complete, the card stayed
+ * silent for @p no_response_fc, or the chip reported an error. The call
+ * waits twice, each wait bounded in software (bounds chosen, not chip
+ * values):
+ * - for the end of the transmission, at most Btx = (n + 2) x 2048 carrier
+ *   periods + 10 ms, n the bytes sent (1 for REQA and WUPA);
+ * - for the end of the answer or of the no-response time, at most Brx =
+ *   (@p no_response_fc + ST25R3916_NFCA_RX_START_DETECT_FC) rounded up to
+ *   the timer's step, at most 65535 x 4096 carrier periods, + 512 x 2048
+ *   carrier periods (77.4 ms, the longest answer the FIFO holds) + 10 ms.
+ * Each wait ends at most its bound rounded up to whole system ticks, plus two
+ * ticks, after it starts. So the call returns within Btx + Brx + 6 system
+ * ticks, plus the time of its own SPI transfers, at any tick rate.
+ *
+ * @param dev   Chip device.
+ * @param frame The frame; its out fields are written on success only.
+ *
+ * @retval 0 if an answer of at least one byte was received. With
+ *         ST25R3916_NFCA_ANTICOLLISION it may hold a collision; see the
+ *         frame's out fields.
+ * @retval -EINVAL if the frame is malformed: an unknown kind or flag; bytes,
+ *         a partial last byte or any flag given with REQA or WUPA; no bytes
+ *         for a data frame; a partial last byte without
+ *         ST25R3916_NFCA_ANTICOLLISION, or that flag with a CRC flag;
+ *         ST25R3916_NFCA_RX_CRC without ST25R3916_NFCA_TX_CRC;
+ *         @p tx_last_bits above 7; @p no_response_fc of 0 or above
+ *         ST25R3916_NFCA_NO_RESPONSE_FC_MAX; @p mask_rx_fc below
+ *         ST25R3916_NFCA_MASK_RX_FC_MIN or above ST25R3916_NFCA_MASK_RX_FC_MAX;
+ *         no room for an answer. Nothing was sent to the chip.
+ * @retval -EMSGSIZE if the bytes to send do not fit the chip's FIFO (nothing
+ *         was sent to the chip), or the answer does not fit the chip's FIFO
+ *         or @p rx_cap.
+ * @retval -ETIMEDOUT if no answer started within @p no_response_fc (the
+ *         chip's timer ran out before it detected a start). Within
+ *         ST25R3916_NFCA_RX_START_DETECT_FC of
+ *         ST25R3916_NFCA_NO_RESPONSE_FC_MAX the timer is loaded with its
+ *         longest count, 65535 x 4096 carrier periods, less than the wait
+ *         plus the delay: an answer whose first edge comes in the last
+ *         512 carrier periods of such a wait can then be -ETIMEDOUT.
+ * @retval -EBADMSG if the answer was damaged: a CRC or parity error, a
+ *         missing parity bit, a framing error that damaged the data, a
+ *         collision without ST25R3916_NFCA_ANTICOLLISION, a collision the
+ *         chip found first in a parity bit, an answer with no byte besides
+ *         its CRC; or an answer whose end the chip never reported, which is
+ *         when, at the end of Brx, the status registers show the start or
+ *         the end of a reception or an error, or the No-response timer has
+ *         stopped without running out.
+ * @retval -EIO on a bus error, or if the chip did not report the end of the
+ *         transmission in time, or if at the end of Brx it shows no answer
+ *         and its No-response timer is still running.
+ *
+ * What the call does with the chip, so that the frame on air is defined:
+ *
+ * - The chip adds a parity bit to every whole byte it sends and checks and
+ *   removes the parity bits of the answer. Parity is never switched off.
+ * - Without ST25R3916_NFCA_RX_CRC the chip is told not to check a CRC, and
+ *   the answer is returned as received. A partial last byte is then allowed
+ *   in any frame and reported in @p rx_last_bits. With the flag, a partial
+ *   last byte is -EBADMSG.
+ * - The chip's anticollision frame setting is on for a frame with
+ *   ST25R3916_NFCA_ANTICOLLISION and off for every other frame.
+ * - The no-response time plus ST25R3916_NFCA_RX_START_DETECT_FC goes into
+ *   the chip's No-response timer with the finer of its two steps that can
+ *   hold it, not in its EMV mode. Within that much of
+ *   ST25R3916_NFCA_NO_RESPONSE_FC_MAX the timer gets its longest count. The mask
+ *   receive time goes into the chip's Mask receive timer in its
+ *   ST25R3916_NFCA_MASK_RX_STEP_FC step, rounded down, so callers pass whole
+ *   steps; it starts at the end of the transmission.
+ * - An answer of no bytes at all is -EBADMSG.
+ * - A framing error that, by the chip's report, left the data intact is not
+ *   an error: the answer is returned.
+ * - The chip is not asked to report the start of a reception, so that no
+ *   interrupt has to be served while a short answer comes in.
+ * - When several things went wrong the order is: bus error, then no answer,
+ *   then an answer longer than the FIFO, then a damaged answer.
+ * - The chip's FIFO limits a frame: at most ST25R3916_FIFO_SIZE bytes each
+ *   way, counting the CRC bytes of the answer.
+ */
+int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_frame *frame);
+
+#endif /* NFC_STACK_DRIVERS_ST25R3916_H_ */

@@ -1,0 +1,163 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/**
+ * @file
+ * @brief The interface between the core and a chip backend.
+ *
+ * Internal to the stack. A backend makes one chip look like a controller:
+ * it discovers and activates targets, exchanges data with the active one,
+ * and reports listen-side events. A chip that does this itself is wrapped
+ * thinly; for a chip that only moves frames the backend does it on the host.
+ *
+ * At most one thread is inside a backend at a time. The only call that may
+ * arrive from another thread, or from an interrupt, is abort().
+ */
+
+#ifndef NFC_STACK_BACKEND_H_
+#define NFC_STACK_BACKEND_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/kernel.h>
+
+#include <nfc_stack/stack.h>
+#include <nfc_stack/xfer.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** What a backend can do. */
+struct nfcs_backend_caps {
+	/** Technologies it can poll for; a mask of NFCS_TECH_BIT() values. */
+	uint32_t poll_techs;
+	/** Technologies it can listen on; a mask of NFCS_TECH_BIT() values. */
+	uint32_t listen_techs;
+	/** Largest command, in bytes, for one exchange. */
+	uint16_t max_xfer;
+	/** Targets it can hold as candidates after one discovery. */
+	uint8_t max_targets;
+};
+
+/** Event kinds a backend reports. */
+enum nfcs_backend_event_type {
+	/** Several targets answered; @c count candidates wait for select(). */
+	NFCS_BE_EVT_DISCOVERED,
+	/** One target is active; @c target is filled in. */
+	NFCS_BE_EVT_ACTIVATED,
+	/** The active target, or the reader, is gone. */
+	NFCS_BE_EVT_DEACTIVATED,
+	/** An external field appeared. */
+	NFCS_BE_EVT_FIELD_ON,
+	/** The external field went away. */
+	NFCS_BE_EVT_FIELD_OFF,
+	/** A reader activated the emulated card. */
+	NFCS_BE_EVT_LISTEN_ACTIVATED,
+	/** A command for the emulated card is in the caller's buffer. */
+	NFCS_BE_EVT_LISTEN_DATA,
+};
+
+/** One backend event. */
+struct nfcs_backend_event {
+	/** In: buffer for a received command. Borrowed for the call. */
+	uint8_t *rx;
+	/** In: bytes available at @c rx. */
+	size_t rx_cap;
+	/** Out: what happened. */
+	enum nfcs_backend_event_type type;
+	/** Out: number of candidates; @ref NFCS_BE_EVT_DISCOVERED only. */
+	uint8_t count;
+	/** Out: the activated target; @ref NFCS_BE_EVT_ACTIVATED only. */
+	struct nfcs_target target;
+	/** Out: command length; @ref NFCS_BE_EVT_LISTEN_DATA only. */
+	size_t rx_len;
+};
+
+struct nfcs_backend;
+
+/** Backend operations. Every op is mandatory unless stated otherwise. */
+struct nfcs_backend_api {
+	/** Report what the backend can do. Does not touch the chip. */
+	int (*get_caps)(const struct nfcs_backend *be, struct nfcs_backend_caps *caps);
+
+	/**
+	 * Arm discovery for a poll list or for a listen profile.
+	 * Returns -ENOTSUP when @p cfg asks for both.
+	 */
+	int (*discovery_start)(const struct nfcs_backend *be, const struct nfcs_discovery_cfg *cfg);
+
+	/**
+	 * Block until one event occurs. Returns -EAGAIN when @p timeout ends
+	 * with nothing to report. Candidates of an earlier
+	 * @ref NFCS_BE_EVT_DISCOVERED that were not selected by then are no
+	 * longer valid; select() needs a new @ref NFCS_BE_EVT_DISCOVERED.
+	 */
+	int (*wait_event)(const struct nfcs_backend *be, struct nfcs_backend_event *evt,
+			  k_timeout_t timeout);
+
+	/**
+	 * Choose candidate @p index after @ref NFCS_BE_EVT_DISCOVERED. An
+	 * @ref NFCS_BE_EVT_ACTIVATED event follows.
+	 */
+	int (*select)(const struct nfcs_backend *be, uint8_t index);
+
+	/** Exchange one command with the active target; see struct nfcs_xfer. */
+	int (*exchange)(const struct nfcs_backend *be, struct nfcs_xfer *xfer);
+
+	/** Send the response to the last @ref NFCS_BE_EVT_LISTEN_DATA command. */
+	int (*send)(const struct nfcs_backend *be, const uint8_t *tx, size_t tx_len,
+		    k_timeout_t timeout);
+
+	/**
+	 * Release the active target and resume discovery. A target that has
+	 * already left the field is not an error.
+	 */
+	int (*deactivate)(const struct nfcs_backend *be, enum nfcs_release mode);
+
+	/**
+	 * Check the active target. Returns 0 when it answered, -ENOTCONN
+	 * when it is gone, -EAGAIN when the backend cannot tell without
+	 * disturbing the session. Called only when the application asks.
+	 */
+	int (*presence)(const struct nfcs_backend *be);
+
+	/**
+	 * Make a blocked op return -ECANCELED. Safe from any thread and from
+	 * an interrupt. The backend stays cancelled until stop().
+	 */
+	void (*abort)(const struct nfcs_backend *be);
+
+	/**
+	 * Bring the chip to idle and clear a pending abort. The core calls
+	 * it once no thread is inside the backend. It must be safe to call
+	 * when discovery was never started or has already been stopped.
+	 */
+	int (*stop)(const struct nfcs_backend *be);
+};
+
+/**
+ * @brief One backend instance.
+ *
+ * Follows the Zephyr device model: @c config is constant and can live in
+ * read-only memory, @c data is the mutable state. Both are statically
+ * allocated by the backend's definition macro.
+ */
+struct nfcs_backend {
+	/** Its operations. */
+	const struct nfcs_backend_api *api;
+	/** Constant configuration, including the chip's device. */
+	const void *config;
+	/** Mutable state. */
+	void *data;
+};
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NFC_STACK_BACKEND_H_ */

@@ -1,0 +1,84 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# On native_sim the app runs against the emulated chip with one scripted card:
+# each scenario has to run steps 6 to 8 and the receiver sweep of step 9b as
+# that card allows, put back every register the sweep changed, and reach the
+# last line without a bus violation. Of step 9b only the base row is checked
+# for clean answers: where the mask scan's answers stop being clean depends on
+# where the emulated chip starts its Mask receive timer, which is its business.
+# On a board with a real chip the app is built and run by hand; see README.md.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  harness: console
+  harness_config:
+    type: multi_line
+    ordered: true
+    regex:
+      - "step 6: REQA"
+      - "REQA with something on air .*: 20 of 20"
+      - "SDD_REQ totals: 0=10 "
+      - "step 7b: SKIPPED: no collision in step 7"
+      - "seed 6363h matches 25"
+      - "complete selections 50 of 50"
+      - "rxsweep: settings rows: "
+      - "rxsweep: row name +mask mrt +nrt \\| REQok REQto REQbd \\| SDDok SDDcol SDDpar SDDto SDDoth \\| SELok"
+      - "rxsweep: +1 base +768 +12 5332 \\| +20 +0 +0 \\| +20 +0 +0 +0 +0 \\| +20 +0 +0 \\| .*\\| none: as st25r3916_nfca_setup"
+      - "rxsweep: mask scan: the base row's registers"
+      - "rxsweep: row name +mask mrt +nrt \\| REQok"
+      - "rxsweep: mask scan, per command .*REQA: largest .*SDD_REQ: largest .*SEL_REQ: largest "
+      - "rxsweep: restored, read back: A:0Bh=08 A:0Ch=2d A:0Dh=d8 A:0Eh=00 B:0Ch=93 .* A:02h=c8; .*all as before the step"
+      - "step 10: field off and suspend"
+      - "emulator: 0 violation\\(s\\)"
+      - "st25r3916_check: complete"
+tests:
+  # No device PM: the app calls the driver's PM action itself.
+  nfc_stack.hw.st25r3916_check: {}
+  # Device PM without runtime PM: pm_device_action_run().
+  nfc_stack.hw.st25r3916_check.pm_device:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+  # Runtime PM enabled on the node: pm_device_runtime_get() and put().
+  nfc_stack.hw.st25r3916_check.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # The sweep rows each application option adds (Kconfig, README.md).
+  nfc_stack.hw.st25r3916_check.vdd_am_2u2:
+    extra_configs:
+      - CONFIG_ST25R3916_CHECK_VDD_AM_2U2=y
+  nfc_stack.hw.st25r3916_check.vdd_am_small:
+    extra_configs:
+      - CONFIG_ST25R3916_CHECK_VDD_AM_SMALL=y
+  nfc_stack.hw.st25r3916_check.aat:
+    extra_configs:
+      - CONFIG_ST25R3916_CHECK_AAT=y
+  # The ST25R3916 path on an emulated ST25R3916 (st25r3916.overlay), with the
+  # option whose rows are for the ST25R3916B only, so that they are skipped.
+  nfc_stack.hw.st25r3916_check.st25r3916:
+    extra_configs:
+      - CONFIG_ST25R3916_CHECK_VDD_AM_SMALL=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="st25r3916.overlay"
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "compatible \"st,st25r3916\""
+        - "regdump: after setup: B:2Eh AWS configuration 1 .*not on the ST25R3916"
+        - "complete selections 50 of 50"
+        - "rxsweep: step 9b: .*settings rows \\(63 on this chip\\).* on the ST25R3916 \\(DS12484"
+        - "rxsweep: +before: B:2Eh AWS configuration 1 .*: not on the ST25R3916, not touched"
+        - "rxsweep: +1 base +768 +12 5332 \\| +20 +0 +0 \\| +20 +0 +0 +0 +0 \\| +20 +0 +0 \\|"
+        - "rxsweep: +[0-9]+ awsslow +skipped: not for the ST25R3916"
+        - "rxsweep: +[0-9]+ cum6 +768 +12 5332 \\| +20 "
+        - "rxsweep: restored, read back: A:0Bh=00 A:0Ch=2c A:0Dh=d8 A:0Eh=00 B:0Ch=93 .* A:02h=c8; .*all as before the step"
+        - "emulator: 0 violation\\(s\\)"
+        - "st25r3916_check: complete"

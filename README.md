@@ -1,0 +1,771 @@
+# zephyr-nfc-stack
+
+A layered NFC stack for Zephyr: reader/writer and card emulation over a chip
+backend, for the ST25R3916 and the PN7160.
+
+**Status: an NFC-A reader for Type 2 tags and ISO-DEP (Type 4A) cards on
+the ST25R3916, with NDEF read and write, an NDEF record codec and the
+payloads of Text and URI records, tested on an emulated chip and in two
+bench runs on an ST25R3916B (below): with Type 2 tags, and with ISO-DEP
+and the Type 4 tag layer against an emulated card, not a physical
+tag.** The
+stack can be started, pumped and stopped. On the ST25R3916 and ST25R3916B
+it polls for NFC-A cards, resolves collisions between up to four of them,
+activates a Type 2 tag or an ISO-DEP card, reports it with its identifier,
+and exchanges commands with it: one Type 2 command, or one whole command
+message over ISO-DEP with chaining, waiting-time extension and error
+recovery handled below. It reads and writes the NDEF message of a Type 2
+tag and of a Type 4 tag, and a codec checks, walks and builds the records
+of an NDEF message in a buffer, and reads and builds the payloads of Text
+and URI records. The chip layer underneath talks to the chip over
+SPI, checks its identity, serves its interrupts, implements Zephyr device
+power management, switches the field on and off, and exchanges NFC-A frames
+at 106 kbit/s. NFC-A cards of other kinds are found and left alone.
+
+The tests run on `native_sim`, the chip layer against an emulated chip
+written from the same datasheets.
+
+**What has run on hardware.** Two bench runs, both on 2026-11-17, on the
+same board: an nRF54LM20 DK (`nrf54lm20dk/nrf54lm20b/cpuapp`) with an
+ST25R3916B (IC type 06h, revision 1) on ST's antenna board MB1749-B, VDD 5 V,
+VDD_IO 3.3 V, SPI at 2 MHz. The tags were an NTAG213 card and an ST25TN01K
+sticker, both NFC Forum Type 2 with a double-size NFCID1. Seen in the first
+run, at commit 60949db:
+
+- `tests/hw/st25r3916_check`, runs 1 to 4 of its README (nothing on the
+  antenna, each tag alone, both stacked), each ran to `complete`. Run 1,
+  with nothing on air, skipped steps 7, 7b and 8 and the sweep's other rows, as the
+  application does then; runs 2 to 4 (a tag on the antenna) made 50 of 50
+  selections through two cascade levels and the whole of step 9b, the
+  receiver sweep and the mask scan (about 30 s).
+- `samples/tag_scan` ran 12 minutes, found and read both tags (140 READ
+  commands), with no error and no restart.
+- `samples/ndef_rw` read a 131-byte NDEF message (a Text record, a URI
+  record, a Text record) from the NTAG213. In its write build it wrote its
+  61-byte message to the ST25TN01K and read it back equal, and a phone then
+  read the three records.
+- Main stack never used, of 4096 bytes: 3048 in `tag_scan`; in `ndef_rw`
+  2976 in the read build and 2936 in the write build.
+
+Seen in the second run, at commit 3dae432, with the samples in their
+default build (ISO-DEP on):
+
+- With the NTAG213 and the ST25TN01K side by side and both lying still,
+  `samples/tag_scan` reported the ST25TN01K 155 times in about six minutes,
+  every read complete and equal, no error counted, and the NTAG213 once
+  per placement. An explanation, not seen: the backend of that commit
+  forgot the weaker tag in polls in which the chip reported no collision;
+  another, that the tag missed whole polls, is not excluded. The poll that
+  goes on after each tag (below) follows from this run.
+- `tests/hw/st25r3916_check` with the two tags side by side: the chip
+  reported collisions at a later bit than the first one in which the two
+  answers differ, both inside the 32 identifier bits and in the check byte,
+  at its reset collision level (the facts on collisions below come from
+  this run).
+- `samples/ndef_rw` read the NTAG213 as in the first run.
+- ISO-DEP and the Type 4 tag layer ran against an NFC-A listener emulated
+  by the DK's own nRF54 NFCT peripheral, not a physical tag: it was found
+  as ISO-DEP, a 46-byte message was read, 61 bytes were written and read
+  back equal, and a phone read the result. No waiting-time extension,
+  R-block or retransmission occurred in those exchanges.
+
+**What has not run on hardware**: a physical Type 4 tag; ISO-DEP's error
+recovery (waiting-time extensions, R-blocks, retransmission); collision
+resolution (no SDD_REQ after a collision has run), and the poll as it now
+is, which goes on after each tag it finds, does not store a tag twice, and
+sends SEL_REQ after a collision in the check byte; the
+check application's three option groups and its corrected step 7b; a tag
+above 1 KB; a locked or read-only tag; a tag at a distance; two tags of
+similar strength; Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM),
+though the chip layer's suspend and resume ran, called directly by the
+check application; the ST25R3916 (without B); the PN7160.
+
+## How it runs
+
+- **No thread of its own.** The stack runs in whichever thread calls
+  `nfcs_process()`. All other calls come from that thread, except
+  `nfcs_stop()`, which may come from any thread.
+- **No allocation at run time.** A stack is one static object, defined with
+  `NFCS_STACK_DT_DEFINE()` on the devicetree node of its chip. Buffers
+  belong to the caller and are borrowed for the call.
+- **One meaning per error code.** The table is at the top of
+  `include/nfc_stack/stack.h`.
+
+```c
+/* The chip's devicetree node names the backend the stack runs on. */
+NFCS_STACK_DT_DEFINE(stack, DT_NODELABEL(nfc));
+
+static const struct nfcs_discovery_cfg cfg = {
+	.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+};
+
+nfcs_start(&stack, &cfg);
+
+while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
+	/* event.type == NFCS_EVT_TARGET_FOUND */
+	nfcs_rw_exchange(&stack, &xfer);
+	nfcs_rw_release(&stack, NFCS_RELEASE_SLEEP);
+}
+```
+
+## What is here
+
+| Path | Contents |
+|---|---|
+| `include/nfc_stack/stack.h` | Stack instance, discovery, events, start/stop/process |
+| `include/nfc_stack/rw.h` | Reader/writer calls on the active target |
+| `include/nfc_stack/xfer.h` | One command to a tag and its answer |
+| `include/nfc_stack/ndef.h` | The NDEF record codec: check and walk the records of a message, build one record by record |
+| `include/nfc_stack/ndef_wkt.h` | The payloads of the well-known Text and URI records: read their fields, build one |
+| `subsys/nfc_stack/backend/backend.h` | The internal interface a chip backend implements |
+| `subsys/nfc_stack/backend/digital/` | The backend for the ST25R3916: NFC-A discovery, collision resolution, activation, Type 2 exchange and ISO-DEP for Type 4A cards on the host; NFC-A, the activities and the Type 2 exchange from NFC Forum Digital Protocol 2.3 and Activity 2.3, ISO-DEP from Digital Protocol 2.3 with Activity 2.3 for its activation and release |
+| `subsys/nfc_stack/tag/` | Tag layers. `t2t`: the NDEF message of an NFC Forum Type 2 tag, detect, read and write, from Type 2 Tag Operation 1.1 |
+| `subsys/nfc_stack/tag/t4t.c` | The NDEF message of an NFC Forum Type 4 tag, mapping version 2.x: detect, read and write, from Type 4 Tag Operation 3.0 |
+| `subsys/nfc_stack/core/` | Discovery pump, stop protocol, reader/writer path, argument checks |
+| `subsys/nfc_stack/ndef/` | The NDEF record codec (`ndef.c`), from NFC Forum NDEF 1.0 and RTD 1.0, and the Text and URI payloads (`wkt.c`), from NFC Forum Text RTD 1.0 and URI RTD 1.0 with RFC 3629 for UTF-8. It needs no tag, backend or chip |
+| `dts/bindings/nfc/` | Devicetree bindings: `st,st25r3916`, `st,st25r3916b` |
+| `drivers/nfc/st25r3916/` | ST25R3916 and ST25R3916B chip layer: register map, SPI frames, identity check, interrupt service, bring-up and power management, field and NFC-A frames as a reader, and an emulated chip for tests |
+| `tests/support/` | A scripted chip backend, a scripted exchange function, and a model of an NFC-A card written from the listener's side of the specifications |
+| `tests/core/` | Unit tests of the core; they run on `native_sim` |
+| `tests/ndef/` | Tests of the NDEF record codec, written from NDEF 1.0 and RTD 1.0 with their own record writer, on `native_sim` |
+| `tests/ndef_wkt/` | Tests of the Text and URI payload helpers, written blind from `ndef_wkt.h` and the documents (Text RTD 1.0, URI RTD 1.0, RFC 3629 section 4) with payloads written by hand, on `native_sim` |
+| `tests/drivers/st25r3916/` | Tests of the chip layer against the emulated chip, on `native_sim`: without device PM, with it, with runtime PM, and at a 100 Hz system tick |
+| `tests/backend/digital/` | Tests of that backend through the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
+| `tests/tag/t2t/` | Tests of the Type 2 tag layer against a model of a tag's memory (`tests/support/t2t_tag.c`), with no chip |
+| `tests/tag/t4t/` | Tests of the Type 4 tag layer against a model of a tag's files at command level (`tests/support/t4t_tag.c`) |
+| `tests/integration/t2t_ndef/` | The public NDEF calls through core, tag layer, backend and chip layer to the emulated chip, with a modelled NFC-A card whose memory is the Type 2 tag model: read, write and read back, two tags, refusals, a tag removed in mid-call, a chip failure and the recovery, a stop from another thread |
+| `tests/integration/t4t_ndef/` | The same for Type 4 tags: the public NDEF calls through core, Type 4 tag layer, ISO-DEP in the digital backend and the chip layer to the emulated chip, with a modelled Type 4A card whose application is the Type 4 tag model (joined by `tests/support/t4t_isodep_app.c`): read and write in one piece and in several, an empty tag, a read-only tag, a message too long for the file, waiting-time extensions during a write, chaining both ways, a card that stops answering in mid-read and the recovery after release, wrong capability containers, a stop from another thread |
+| `tests/hw/st25r3916_check/` | An application for a real board: it brings the chip up, sends REQA, an anticollision frame and a select, and prints every result; its last step repeats a short exchange with one card under every documented receiver setting the datasheets print for it (63 rows by default on either chip; with the board-specific options up to 73 on the ST25R3916B and 68 on the ST25R3916; then 13 mask receive times) and prints one table, to find on the bench which settings the antenna needs. Its README says how to run it. It also runs on `native_sim` against the emulated chip with one scripted card |
+| `samples/tag_scan/` | An application on the stack's API for a real board: it finds NFC-A tags, prints each identifier, technology, protocol and `max_xfer`, reads blocks 0 to 15 of a Type 2 tag, reports an ISO-DEP target without sending it anything, releases each and counts every error. Its README says how to run it, with a section for Type 4 cards, and what to send back. On `native_sim` no card answers, so only start-up and empty polls are exercised there, with and without ISO-DEP; on a board it has found and read two Type 2 tags (above), and its ISO-DEP path has not run anywhere |
+| `samples/ndef_rw/` | An application for a real board: it reads the NDEF message of each Type 2 tag and each Type 4 tag and prints it, as bytes and record by record through the NDEF codec, with the fields of each Text and URI record; with a build option it writes a small message of three records (a Text, a URI and an external type record), built with the codec, and reads it back. Its README gives the bench procedure for both kinds of tag. As with `tag_scan`, only start-up and empty polls run on `native_sim` |
+| `scripts/check_headers.sh` | Checks that every file names its licence and its sources |
+| `scripts/check_gates.sh` | Checks which part of the tree includes which, that nothing uses a heap, that every feature that can be switched off has a scenario without it, and that nothing cites a working document from outside the repository or names a change by its working label in a comment |
+| `scripts/verify.sh` | Runs every check a change has to pass: the tests, the two scripts above, format and style |
+
+Not implemented yet: every technology and bit rate besides NFC-A at
+106 kbit/s; frames longer than the chip's FIFO; the
+check for another reader's field before the field is switched on (Initial RF
+Collision Avoidance), which NFC Forum Activity 2.3 requires; antenna and receiver tuning; the PN7160 chip
+layer and its backend; making a Type 2 tag read-only and formatting one; the contents of record types other than
+Text and URI (Smart Poster and the others are not parsed or built);
+card emulation.
+
+## The ST25R3916 chip layer
+
+A devicetree node on an SPI bus, with the chip's IRQ pin:
+
+```dts
+&spi1 {
+	nfc: st25r3916b@0 {
+		compatible = "st,st25r3916b";
+		reg = <0>;
+		spi-max-frequency = <5000000>;
+		irq-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		st,strong-io-drive;
+	};
+};
+```
+
+- **The compatible says which chip is expected.** When the chip is powered
+  the driver reads its identity register; if the bus does not answer or the
+  other chip answers, the device is left not ready.
+- **`st,supply-mode` is required**: `"3v3"` for a supply of 2.4 V to 3.6 V,
+  `"5v"` above that. The chip starts in its 5 V mode and the driver sets the
+  mode named here before it starts the regulators.
+- **`st,strong-io-drive`** selects the stronger drive on the chip's outputs,
+  which the datasheets recommend for an I/O supply below 3.3 V.
+- **`spi-max-frequency`** can be up to 10 MHz when the I/O supply is 3.0 V or
+  more. Below that the datasheets give read timing up to 5 MHz, and with
+  almost no margin there (data valid up to 95 ns after the clock edge, read
+  100 ns after it), so start lower on a 1.8 V board.
+- **The IRQ pin needs an edge interrupt** on the GPIO controller it is wired
+  to. On some SoCs not every port has one.
+- The chip's MCU_CLK output is switched off. I2C is not supported.
+
+### Power
+
+The device's power states are the chip's operation modes: suspended is
+Power-down (about 1 µA), active is Ready (oscillator and regulators on,
+several mA). Going to Ready takes an oscillator start, a regulator adjustment
+and, on the ST25R3916B, an RC calibration. The regulator adjustment switches
+the chip's transmitter on for up to 5 ms, so each resume drives the antenna
+briefly. Apart from that the field is on only while the chip layer was asked
+to switch it on; a suspend switches it off.
+
+- **Use runtime device PM** to keep the chip in Power-down whenever nothing
+  uses it: enable `CONFIG_PM_DEVICE` and `CONFIG_PM_DEVICE_RUNTIME` and add
+  `zephyr,pm-device-runtime-auto;` to the node. The chip is resumed while a
+  runtime reference is held (`pm_device_runtime_get()`) and suspended when
+  the last one is released.
+- Without `CONFIG_PM_DEVICE`, or without runtime PM on the node, the chip is
+  brought to Ready at boot and stays there until the application suspends it
+  from a thread with `pm_device_action_run()`.
+- **System-managed device PM does not suspend this device.** It calls from
+  the idle thread, where the driver cannot wait for the chip; the driver
+  answers `-ENOTSUP` and stays as it is.
+
+Two waits in the bring-up use timeouts that the datasheets do not specify
+(oscillator start and RC calibration); they are marked as chosen values in
+`st25r3916_priv.h`. Measured on the bench (2026-11-17, the board above,
+eight resumes over four runs): oscillator start 517 to 582 µs against a
+timeout of 100 ms, Adjust regulators 1707 to 2010 µs and RC calibration
+625 to 797 µs, each against 10016 µs. The timeouts stay as they are.
+
+### Field and frames
+
+The calls in `<nfc_stack/drivers/st25r3916.h>` are the chip layer's interface
+for a chip backend; an application does not call them. They set the chip up
+as an NFC-A reader at 106 kbit/s, switch the field on and off, and send one frame and return the answer: a standard
+frame with or without CRC, the REQA and WUPA short frames, or a bit-oriented
+anticollision frame, where a collision is reported with the position the chip
+gives for it.
+
+- **The chip layer knows the chip, not the protocol.** Command bytes, how
+  long a card may take to answer, and how long the field must be on before
+  the first frame come from the caller.
+- **Antenna and receiver settings are what the chip holds after Set
+  default.** The chip layer writes none of them. The datasheets give no
+  values per technology; they depend on the antenna. Seen on the bench
+  (2026-11-17, the board above): with these values both tags, each flat on
+  the antenna, were received without error.
+- **A frame fits the chip's FIFO**: 512 bytes each way, counting the two CRC
+  bytes of an answer.
+- **The chip is given four bit times more than the caller's wait for an
+  answer.** The caller counts its wait to the first edge of the answer; the
+  chip counts to the start of reception it detects, which with the reset
+  setting comes at the earliest once the first four bits arrived clean
+  (DS12484 and DS13541 Table 38). So the No-response timer is loaded with the
+  wait plus 512 carrier periods, 4 x 128/fc at 106 kbit/s. The datasheets do
+  not say whether the start bit is one of the four; if it is not, the chip
+  detects the start 640 carrier periods after the first edge, and an answer
+  whose first edge comes in up to the last 128 of the wait is taken for no
+  answer (less after the rounding to the timer's 64-period step: the last 84
+  for the backend's wait of 1428). The delay is needed: seen on the bench
+  (2026-11-17, the board above), with the timer loaded with 1472 carrier
+  periods (the backend's wait alone, rounded) no REQA was answered, 20 of
+  20, in each of the three runs with a tag, with rx_start_emv 0 and with 1;
+  SDD_REQ and SEL_REQ were then never sent, so SEL_REQ's 1536 was not
+  tried. With 1984 (REQA, SDD_REQ) and 2048 (SEL_REQ), the delay added, 20
+  of 20 of each were received. The run does not tell four bits from five,
+  so "at the earliest" stands; 512 was enough.
+- **An answer whose end never comes is damage, not a chip fault**, when the
+  chip shows it began: at the driver's bound the status registers are read
+  once, and the start of a reception, an error flag, or a No-response timer
+  that stopped without running out gives `-EBADMSG`, as does an end of
+  reception read only then. A timer that ran out, read only then, gives
+  `-ETIMEDOUT`. A timer still running there, or a bus error, is `-EIO`.
+- **Known departures** (the first two still wait for a bench run):
+  - The field is switched on without first checking for another reader's
+    field: Activity 2.3 Req 7.1.1.4 (RF collision avoidance before the
+    field goes on) is not done.
+  - On the ST25R3916B the regulator and AM settings are the chip's reset
+    pair, dis_reg_am 0 with act_amsink 0, which is neither pair DS13541
+    Tables 21 and 79 document (dis_reg_am 0 with act_amsink 1 and 2.2 µF on
+    VDD_AM, or dis_reg_am 1 with act_amsink 0 and 10 to 50 nF). Which pair
+    fits depends on the board's VDD_AM capacitor.
+  - Receiver configuration registers 1 to 3, Correlator configuration 1 and
+    the EMD suppression configuration are not written: the receiver runs on
+    what the chip holds after Set default. On the bench (2026-11-17, the
+    board above) Receiver configuration 1 read 08h (z600k 1) after Set
+    default, where DS13541 Table 40 prints 00h, and these values received
+    both tags flat on the antenna without error. For ISO14443A the
+    datasheets recommend squelch ratio 1 (pulz_61 0) and the AGC algorithm
+    with preset (agc_alg 0) in Table 41, and summation mode (corr_s4 1) in
+    Table 46, all reset values; they recommend nothing else for the
+    receiver. `tests/hw/st25r3916_check` sweeps the rest.
+- **Not known yet:** with
+  rx_start_emv 0 an error in the first four bits of an answer means the chip
+  signals no start of reception at all (Table 38). The datasheets do not say
+  whether a bit collision counts as such an error. If it does, two cards
+  whose identifiers differ in their first bits answer an SDD_REQ that reads
+  as no answer (`-ETIMEDOUT`), and collision resolution never starts. The
+  two tags of the bench run did not decide it: their CL1 answers first
+  differ in their second byte.
+- **Where the chip counts a collision from** is seen on the bench
+  (2026-11-17, the board above): with both tags stacked and the
+  correlator's collision level lowered by a sweep row of the check
+  application, the Collision display read byte 3, bit 1 in most rounds
+  (rows `col16`, 13 of 20, and `sdd16`, 15 of 20, both in run 4; also
+  `sdd28`, two collision rounds, one of them at byte 3, bit 1, and the gain
+  row `rg1pm0`, 15 collision rounds, all at byte 3, bit 1), the first bit in which the two CL1
+  answers differ (88 04 .. against 88 02 .., least significant bit first),
+  counted from the first bit of the SDD_REQ sent, whose two bytes are bytes
+  0 and 1. In the other rounds it read bytes 5 and 6 (5.3, 5.6, 6.6), each
+  a later bit in which the two answers differ. None of these positions
+  could exist if the chip counted from the answer's first bit. Not run on a
+  chip: the next SDD_REQ after a collision (the split byte and its answer).
+- **A damaged answer from one tag can look like a collision.** Seen on the
+  bench (2026-11-17, the board above): a damaged answer from one tag was
+  reported by the chip with a collision position that fits the frame (byte
+  2, bit 1), which the stack takes as a collision between two tags and
+  tries to resolve. It was seen only with a mask that ended too late
+  (1024/fc to 1152/fc) and once in a row with the first-stage gain at 7
+  (`rg1x7`).
+
+The limits on how long the driver waits for the chip to report the end of a
+transmission or reception are chosen values, marked as such in
+`st25r3916_rf.c`.
+
+## The NFC-A reader
+
+`subsys/nfc_stack/backend/digital/` is the backend for the ST25R3916. For
+NFC-A at 106 kbit/s, the poll activities and the Type 2 exchange it follows
+NFC Forum Digital Protocol 2.3 and Activity 2.3; the Type 2 waits and the ACK
+and NACK values are cited from Digital Protocol 1.0, since later versions of
+Digital Protocol moved them to a Type 2 Tag specification newer than the 1.1
+on hand. What to know before using it:
+
+- **Type 2 tags and ISO-DEP cards.** A Type 2 tag is found, activated and
+  reported with its identifier; `nfcs_rw_exchange()` sends it one Type 2
+  command. Other NFC-A cards that do not speak ISO-DEP are found and left
+  alone.
+- **ISO-DEP** (`CONFIG_NFC_STACK_DIGITAL_ISODEP`, on by default), written
+  to NFC Forum Digital Protocol 2.3 (its activation and release steps to
+  Activity 2.3). A card whose answer to selection names ISO-DEP is activated with RATS and
+  reported as an ISO-DEP target once the start-up guard time it states has
+  passed. `nfcs_rw_exchange()` then carries one whole command message of
+  at most 512 bytes and returns one whole answer, bounded only by the
+  caller's `rx_cap`. Chaining, waiting-time extensions and error recovery
+  happen below: at most three R(NAK), or three repeated R(ACK), in a row
+  and two resent answers to an extension request, chosen within the
+  specification's ranges. `timeout` is a budget for the whole answer, checked between blocks:
+  a wait for the card always lasts what the protocol requires, and the
+  first extension the card asks for after each block the reader sends is
+  answered even once the timeout has run out, as the specification
+  requires (Digital Protocol 2.3 Req 16.2.5.2). So a call can run past its
+  timeout by one waiting time and one extended waiting time; a further
+  extension asked for after that is not answered and the call returns
+  `-ETIMEDOUT`. Things to know:
+  - A card that says ISO-DEP but does not answer RATS is not reported, and
+    costs one unanswered RATS in every poll while it stays.
+  - Which number the reader writes into its own blocks is not stated in
+    the specification; the one reading that fits all its rules is used,
+    and only a real card confirms it.
+  - A damaged frame of fewer than 4 bytes (an ATS, an acknowledgement or
+    the answer to a release) is acted on like a longer one: a retry block
+    500 microseconds later, or a failed activation or release, where the
+    specification has the reader ignore it and keep listening until its
+    wait ends. The chip layer does not report how long a damaged frame
+    was. A stated departure.
+  - A card's block may carry a NAD byte, which is skipped, or a DID byte,
+    which must name DID 0; a block whose fixed bits are wrong is refused.
+  - No presence check: the specification describes none.
+  - **A failed exchange ends the session.** After `-ETIMEDOUT`, `-EBADMSG`
+    or `-EPROTO` the card may be out of step, and a card the specification
+    allows would answer the next command with its old pending block. So
+    every further exchange returns `-EPROTO` and sends nothing until the
+    target is released and found again.
+  - A release whose S(DESELECT) gets no clean answer still counts as done;
+    the field goes off next.
+- **A tag's refusal is `-EPROTO`.** An ACK comes back as one byte with four
+  valid bits; a NACK does not come back as data.
+- **A Type 2 exchange recovers once.** A READ or WRITE whose answer is
+  damaged is sent once more. After a refusal or no answer to a READ, WRITE
+  or SECTOR SELECT, the tag has fallen back out of its active state, so it
+  is activated again. A READ or WRITE is then sent once more and that
+  result is the call's. The backend takes a newly activated tag to be in
+  its first sector (a known limit: the specification gives that only after
+  power-up and after an error it does not define); after an activation
+  that followed an error of a SECTOR SELECT, the sector is not known and
+  the caller selects again before it addresses a block. If a SECTOR SELECT was started
+  since the tag was last activated successfully, the backend first selects
+  again, with both packets, the sector that the last acknowledged second
+  packet named (sector 0 included); if a first packet has gone out since
+  then without an acknowledged second packet, or that selection fails, the
+  command may have been meant for another sector, so the first error is
+  returned and nothing is resent. A
+  failed SECTOR SELECT is never resent: the caller starts it again. Any
+  answer to the second packet of a SECTOR SELECT is a refusal; only its
+  silence accepts it. The backend looks for an answer to the second packet
+  it sends itself for at least 20 ms (up to one system tick more), longer
+  than the 1 ms after which the
+  specification counts silence as acceptance: a chosen departure, so that a
+  late refusal is never taken for a change of sector. If the tag cannot be
+  activated again, the first error
+  is returned and the tag may no longer be listening: release it. So a
+  Type 2 call can take up to four frames, an activation and the two packets
+  of a selection. An SLP_REQ must
+  not be sent through `nfcs_rw_exchange()`; release the target instead.
+- **At most four cards are resolved in one poll**, a chosen number. After
+  each card it resolves, the poll puts that card to sleep and asks again,
+  whether or not the chip reported a collision. It ends when nothing
+  answers; after four resolutions (a card new in the fourth is then left
+  selected, not put to sleep, and nothing more is asked); on an error on
+  air; or when
+  a card answers whose reply shows no anticollision (the specification's
+  Symbol 23). A card whose sleep command did not take, and that answers
+  again, is put to sleep again and not counted twice; its second
+  resolution still counts toward the four.
+- **What a poll finds when one card hides another.** A card whose answer
+  is hidden under a stronger card's is found in a later round of the same
+  poll, when the stronger card's answer came back clean. When the chip
+  reports the collision at a later one of the 32 identifier bits than the
+  first one in which the two answers differ (seen on the bench, 2026-11-17,
+  the board above, in the second run: such positions at the chip's reset
+  collision level), the next anticollision
+  frame matches neither card: the poll ends with nothing reported and
+  nothing forgotten, and the next poll tries again. A collision first
+  reported in the check byte is different (two points below). Which card
+  is found first depends on the identifiers and on how strongly each card couples to
+  the antenna, not on the order they were placed.
+- **Tags that stay.** A tag
+  released with `NFCS_RELEASE_SLEEP` is remembered and not reported again
+  while it stays in the field, also beside other tags. It is forgotten after
+  one complete poll without it, a poll that ended with nothing answering
+  and in which no card answered twice;
+  a tag that stays on the antenna but answers nothing for the whole of such
+  a poll (one too weakly coupled, for example) is forgotten too and
+  reported again once it answers. A poll that ends any other way forgets
+  nothing; so a card that ends every poll on an error, or with a reply that
+  shows no anticollision, keeps remembered tags from being forgotten while
+  it stays. A tag with a random identifier, or with a fixed
+  identifier the specification marks as not unique, is reported at every
+  poll. Four remembered tags that stay in the field hide a fifth.
+  **Two stacked tags gave no collision** on the bench (2026-11-17, the
+  board above, at the chip's reset collision level corr_s<1:0> 11, DS13541
+  Table 46): the NTAG213's NFCID1 came back clean in 50 of 50 selections,
+  and the ST25TN01K never answered on its own in that run. No setting is
+  changed for it. In the second run (above) `samples/tag_scan` reported
+  the ST25TN01K again and again beside the NTAG213. The poll that goes on
+  after each card is meant to find such a hidden tag; it has not run on
+  hardware.
+- **A collision first reported in the check byte (BCC)** of an
+  anticollision answer leaves all 32 bits of that cascade level known. No
+  further anticollision frame can carry more bits, so the reader sends
+  SEL_REQ with those bits and does not check the BCC (Digital Protocol 2.3
+  checks it only for an answer without collision); only a card whose bits
+  they are answers, and its answer carries a CRC.
+- **The waits between frames are made in the thread that calls
+  `nfcs_process()`.** The specifications set only a least gap between
+  frames, so a thread that is kept from running makes discovery slower, not
+  wrong. The wait for a card's answer is timed by the chip.
+- **The 500 microsecond gap before every frame is a busy wait**, and so are
+  the 600 microseconds more after each SLP_REQ, which the specification
+  wants 1.1 ms clear of the next command. One tag lying still costs 7 to
+  11 frames per poll by the size of its identifier, two of them SLP_REQ,
+  about 4.7 to 6.7 ms of spinning in the calling thread; the poll that
+  reports it adds an ALL_REQ and one SEL_REQ per cascade level to wake and
+  select it again. Each further card costs two frames per cascade level,
+  one SLP_REQ and one more SENS_REQ, 4 to 8 frames and about 2.6
+  to 4.6 ms of spinning, and colliding cards more.
+- **Known departures from the specifications**, each stated in the header
+  it concerns: the field is switched on without checking for another
+  reader's field; the receiver is opened 768 carrier periods after each
+  frame, earlier than the specification's ignore window, and an answer a
+  few bit times late is still accepted, both because the chip's timers
+  start at the end of its own frame, a point the datasheets do not place
+  exactly against the specification's reference (the header gives the
+  arithmetic). The 768 is tuned on the bench (2026-11-17, the board
+  above). Seen: with a mask of 960 or less the answers to REQA, SDD_REQ and
+  SEL_REQ were clean, 20 of 20 each; from 1024 on the answers to REQA and
+  SDD_REQ came back damaged, not lost, and no SEL_REQ was sent. Inferred:
+  under the header's first reading an on-time answer starts 1044 plus the
+  pause after the chip's timers, so 1024 would still be clean, and the
+  bench excludes it; the second (916 plus the pause, below 960) fits if a
+  mask that ends a few carrier periods into the answer's first bit still
+  lets it be received. 768 is 192 below the last clean value. The others: any damaged answer to the
+  first poll command counts as a card being there, where the specification
+  names an answer with colliding anticollision bits, because the chip does
+  not say where the damage lies; a Type 2 exchange whose
+  `timeout` is shorter than the tag's allowed answer time stops waiting at
+  the caller's bound; and the reader counts lost answers to
+  separate extension requests together, so it gives up on a run of them
+  where Digital Protocol 2.3 would still recover.
+- **`timeout` in a Type 2 exchange is the wait for each answer**, not the
+  length of the call: the call lasts longer by the time the command and the
+  answer are on air, a few milliseconds, and after an error by the retry,
+  the activation and the second sending, up to four waits in all. A
+  `timeout` shorter than the tag's allowed answer time cuts the wait, and a
+  silence after such a cut wait is returned as `-ETIMEDOUT` with no
+  activation and nothing resent. The chip's timer is loaded with the cut
+  wait plus the chip's start-detection delay, so a cut call can pass the
+  caller's time by up to 575 carrier periods (42 µs: the delay of 512 and
+  up to 63 of rounding to the timer's step): the tag may still answer, or write, late.
+  Release it then, or wait out its time before the next command.
+- The poll period is `CONFIG_NFC_STACK_DIGITAL_POLL_PERIOD_MS`, 200 ms by
+  default, a chosen value. The field is off between polls. The chip is in
+  Power-down between polls and after `nfcs_stop()` only when runtime device
+  PM is enabled on its node (see "Power" above); otherwise it stays in
+  Ready.
+- **Stack of the calling thread.** A static analysis of a Cortex-M33 build
+  (`nrf54lm20dk/nrf54lm20b/cpuapp`, `-Os`, GCC 14.3, `-fstack-usage`,
+  logging off, every indirect call resolved by hand) gives 676 bytes from
+  `nfcs_process()` to the deepest leaf: activation of a Type 2 tag, down
+  through the chip layer's wait for its interrupt into the kernel's timeout
+  code. Through ISO-DEP activation (RATS) it is 652 bytes. Down to the SPI
+  call alone the two are 576 and 552 bytes. Not counted: the caller's own
+  frames, the SPI and GPIO drivers below their API calls, logging, and
+  interrupts (the 32-byte entry frame the core pushes and the handlers,
+  which run on the interrupt stack). The figures are the same with runtime
+  device PM.
+  This analysis is not measured on a board; on the bench (2026-11-17) the
+  samples left 3048 (`tag_scan`) and 2976 and 2936 (`ndef_rw`, read and
+  write build) of their 4096-byte main stack never used, with logging on.
+- **Not on a hardware CRC unit.** With `CONFIG_CRC_HW_HANDLER` and
+  `CONFIG_CRC16_CCITT` both set, Zephyr routes the checksum to a driver
+  this code has not been tested on; the build stops with a message.
+
+## NDEF on Type 2 tags
+
+`nfcs_rw_read_ndef()` and `nfcs_rw_write_ndef()` work on a Type 2 tag
+(`CONFIG_NFC_STACK_TAG_T2T`, on by default). They hand the NDEF message
+over as bytes; the NDEF record codec (below) reads and builds its records.
+
+- **Static and dynamic memory layouts, in every sector the data can lie
+  in.** Lock and reserved areas named by the tag's control TLVs are
+  skipped. A capability container states at most 2040 data bytes and each
+  of at most four areas adds at most 256, so every NDEF byte lies in the
+  first 3080 bytes, sectors 0 to 3 (a chosen limit, the smallest that
+  covers what a capability container can state; the specification sets
+  none). Bytes beyond the first 1024 are reached with SECTOR SELECT; a tag
+  whose data lie in its first 1024 bytes is never sent one, and sees
+  exactly the commands it saw before sectors were supported.
+- **Sectors.** Every call takes the tag to be in sector 0 when it starts
+  and selects sector 0 again before it returns, unless it returns `-EIO`,
+  `-ECANCELED` or `-ENOTCONN`; when that last selection fails, its code
+  replaces the call's result, success included. A selection is tried at
+  most three times; a refusal of the first packet (a tag of no more than
+  1 KB whose capability container claims more) ends the call with `-EPROTO`
+  at once. After any error of a SECTOR SELECT packet the layer does not take
+  the tag to be in any sector and selects again before the next block it
+  needs. After `-EBADMSG` or `-EPROTO` from a call, release the target
+  before the next one: the tag may be listening in another sector (a
+  failed return to sector 0 can end with either, `-EPROTO` when the first
+  SECTOR SELECT packet was answered with whole bytes on every try). An application that
+  selects a sector itself with `nfcs_rw_exchange()` selects sector 0 again
+  before the next NDEF call. Known limit: a newly activated tag is taken to
+  be in sector 0, which the specification states only after power-up and
+  after an error it does not define; a tag that kept its sector through
+  sleep and a new activation would be read in the wrong sector after a call
+  that failed to return to sector 0.
+- **At most four lock or reserved areas, a known limit.** The
+  specification sets no number of Lock and Memory Control TLVs
+  (RQ_T2T_MEM_021, RQ_T2T_MEM_026); this layer keeps the areas in static
+  memory, four of them (`NFCS_T2T_AREAS_MAX`, a chosen number), and refuses
+  a tag that names a fifth with `-ENOTSUP`, wherever that area lies.
+- **Where an area may start, two chosen rules**: at or after byte address
+  16, past the capability container, and past its own control TLV, so that
+  bytes already read keep their meaning; otherwise the tag is `-EPROTO`.
+  The specification has the reader jump over every area its TLVs name;
+  its note that such areas lie from block 16 on is not taken as a limit,
+  so an area between byte address 16 and block 16 is jumped over like any
+  other.
+- **Every call starts with detection**, so nothing is remembered between
+  calls and a tag can be swapped at any time.
+- **A write that the tag refuses half-way leaves an empty tag.** The
+  length is set to zero first, the message is written, and the length is
+  written last, as the specification's procedure does. Until the last
+  command is acknowledged the tag reads as empty; the old message is gone
+  from the first acknowledged command on. A refused write is `-EACCES`, a
+  write cut short by `nfcs_stop()` is `-ECANCELED`; `rw.h` says for every
+  code whether the tag may have been changed. Lock bits are not read
+  before a write: the specification's write procedure has no such step,
+  and it defines only a tag with all lock bits clear and one with all set.
+  On a tag that its capability container marks as writable but that has
+  some lock bits set, the first command goes to the block holding the
+  length: if that block is locked the write is refused and the tag is
+  unchanged; if a later block is locked the length has already been
+  cleared, and the tag is left empty.
+- **A tag with a proprietary write-access value is still read**, never
+  written. The specification's state rules would have a reader ignore it;
+  its detection procedure does not. A stated departure.
+- **The calls take no timeout.** A read of a tag whose data end in its
+  first sector is at most 69 commands and a write at most 339; with data up
+  to the 3080-byte limit, 225 and 1051, SECTOR SELECT packets included. An
+  ordinary tag needs a handful. A change of sector costs at least about
+  23 ms, most of it the at least 21 ms the layer waits for silence after
+  the second packet; that timeout is rounded up to whole system ticks, so
+  at a 100 Hz tick it is 30 ms and the change costs about 32 to 42 ms. A
+  tag that stops answering is activated again after one wait of under
+  30 ms; if nothing answers, the call ends with `-ETIMEDOUT` about 0.7 ms
+  later, and if the tag answers the activation and stays silent, after a
+  second wait. The formal worst case, in which every command is sent four
+  times with an activation between and every frame takes the longest the
+  chip layer allows, is a fixed time plus a number of system ticks: at a
+  1 kHz tick about 85.8 s for a read and 422.1 s (7.0 min) for a write
+  (about 5.5 min and 26.5 min with data up to the 3080-byte limit), and at
+  a 100 Hz tick about 118.1 s and 580.8 s (9.7 min), or 7.6 min and
+  36.6 min, the SPI transfers not counted and the chip's start-detection
+  delay of 512 carrier periods per frame counted; `rw.h` shows the
+  arithmetic. Only `nfcs_stop()` from another
+  thread ends a call early.
+- **Stack of the calling thread in an NDEF call** (static analysis,
+  Cortex-M33, `-Os`): about 900 bytes from the public call to the deepest
+  leaf with logging off, about 2.4 KB with the tag layer's log module at
+  debug level. Both figures were derived before SECTOR SELECT was added,
+  which put the frames of a selection under a READ in the tag layer and of
+  the selection again under an exchange in the backend; they are lower
+  bounds now. Not measured on a board.
+- **How far this has been tested.** The tag layer runs against a model of
+  a tag's memory, the public calls against a scripted backend, and
+  `tests/integration/t2t_ndef/` runs the public calls through every layer
+  down to the emulated chip, with a modelled card that has that tag memory
+  behind it. On real tags (the bench run of 2026-11-17, above):
+  `samples/ndef_rw` read a 131-byte message from an NTAG213, and wrote a
+  61-byte message to an ST25TN01K and read it back equal. Not on a real
+  tag: one above 1 KB (so SECTOR SELECT, and the selection again before a
+  resend, have run against models only), and a locked or read-only one.
+- Not there: making a tag read-only and formatting a blank tag.
+
+## NDEF on Type 4 tags
+
+`nfcs_rw_read_ndef()` and `nfcs_rw_write_ndef()` use the Type 4 tag layer
+(`CONFIG_NFC_STACK_TAG_T4T`, on by default) for an ISO-DEP target, which
+the digital backend reports (`CONFIG_NFC_STACK_DIGITAL_ISODEP`). The tag
+layer is tested against a model of a tag's files, ISO-DEP against a model
+of a card with a test application behind it, and
+`tests/integration/t4t_ndef/` runs the public calls through both and the
+chip layer down to the emulated chip, with a modelled Type 4A card whose
+application is that tag model. None of it on a physical tag; on a board
+only against a card emulated by the DK's NFCT peripheral (the second bench
+run, above).
+
+- **Mapping version 2.x only**, as NFC Forum Type 4 Tag Operation 3.0
+  specifies it. A tag of mapping version 3.x is refused with `-ENOTSUP`,
+  which Table 5 of that document prescribes for a reader that implements
+  2.x only: the Extended NDEF File Control TLV (section 5.1.2.3), the
+  4-byte length ENLEN of an Extended NDEF file (section 5.3) and commands
+  with an offset data object (Tables 18 and 26) are not implemented. A tag
+  with only the version 1.0 application reads as having no NDEF message.
+- **Short length fields only**: every command carries a one-byte Lc or Le.
+  Type 4 Tag Operation 3.0 asks for the extended form as well
+  (RQ_T4T_CSE_003, section 4.2.1); a known departure. A tag whose MLe and
+  MLc are at most 255 is not affected.
+- The write clears the length, writes the message, then writes the length,
+  as the specification's numbered procedure does; until the last command is
+  accepted the tag reads as empty.
+- A message is read and written in pieces of at most 255 bytes, or fewer if
+  the tag says so; so, with file offsets up to 7FFFh (Tables 17 and 25),
+  the longest message is 32 895 bytes. Both are chosen values, not limits
+  of the specification; a longer message is `-ENOTSUP`.
+- Each command is given 5 s for its whole answer, a chosen value: Type 4
+  Tag Operation gives no time per command. The longest frame waiting time a
+  card may state is 4.95 s (FWI 14; Digital Protocol 2.3 section 14.8.1,
+  Table 114), so a card that answers in its own time is never cut. A wait the card asks for before
+  the 5 s are up is answered and waited for in full. After that, the first
+  wait the card asks for after each block the reader sends is still
+  answered, as Digital Protocol 2.3 Req 16.2.5.2 requires; one asked for
+  right after the reader's answer to an extension is not, the call returns
+  `-ETIMEDOUT` and the session is over. One command can last about
+  15.2 s, and the formal worst case is about 9.2 h for a read and 69 h for
+  a write; `rw.h` shows the arithmetic. Only `nfcs_stop()` from another
+  thread ends a call early.
+- A tag whose capability container gives MLc 0001h, which Type 4 Tag
+  Operation 3.0 allows (Table 4), is read but not written (`-ENOTSUP`):
+  the layer sets NLEN, two bytes, in one UpdateBinary (section 5.5.7), and
+  such a tag takes one byte per command. A chosen limit.
+- Both calls need an ISO-DEP target that takes commands of 260 bytes (its
+  `max_xfer`; the digital backend's is 512). With less they return
+  `-ENOTSUP` before sending anything.
+- A tag whose write-access value is anything but 00h (read-only, RFU or
+  proprietary) is read and never written, as Type 4 Tag Operation 3.0 has
+  it (READ-ONLY state, section 5.4.3).
+- A tag whose read-access value is not 00h holds no NDEF data for the
+  stack, for a write too (`-ENOENT`), as the specification's detection
+  procedure says (section 5.5.1); a note in section 5.1.2.1 that would have
+  such a tag written is not followed.
+- After a call fails with `-ETIMEDOUT`, `-EBADMSG` or `-EPROTO` the target
+  has to be released before another call can succeed, because the ISO-DEP
+  session below has ended.
+- **Stack of the calling thread in an NDEF call** (the static analysis
+  above, Cortex-M33, `-Os`, logging off): 1092 bytes for a read and 1076
+  for a write, from the public call through the tag layer, ISO-DEP and the
+  chip layer to the deepest leaf in the kernel; 992 and 976 bytes down to
+  the SPI call. The tag layer's frame is about 400 bytes of it, most of
+  that one 328-byte structure that holds a 260-byte work buffer (the answer
+  of every select and ReadBinary, the command of every UpdateBinary).
+  Not counted, as above: the SPI and GPIO drivers, logging and interrupts.
+  Not measured on a board.
+
+## NDEF records
+
+`include/nfc_stack/ndef.h` (`CONFIG_NFC_STACK_NDEF`, on by default) works
+on an NDEF message in a buffer of the caller, such as the one
+`nfcs_rw_read_ndef()` stored. It needs no tag, backend or chip, keeps no
+state of its own and allocates nothing.
+
+- **The whole message is checked before any record is given.**
+  `nfcs_ndef_iter_init()` returns `-EPROTO` for a message that breaks NFC
+  Forum NDEF 1.0, with the fault, the offset and the index of the record at
+  fault; only a message that passed can be walked, so `nfcs_ndef_next()`
+  cannot fail while the buffer is unchanged. The faults and the order they
+  are checked in are listed in the header.
+- **A buffer changed after the check is still read only inside its
+  bounds**: the records and bytes `nfcs_ndef_next()` and
+  `nfcs_ndef_payload_copy()` then give are unspecified, as they are read
+  from the buffer as it now is, but nothing is read outside the message and
+  nothing is written outside the caller's buffer.
+- **Chosen, or departing from NDEF 1.0, each marked in the header**: bytes
+  after the record that ends the message are a fault; an Empty record with
+  CF set is a fault; TNF 07h is accepted and given as it is, where NDEF
+  would have a parser treat it as Unknown; an initial chunk of TNF Unknown
+  is accepted; duplicate IDs are not looked for when reading.
+- **A chunked payload is one record.** Its bytes are not in one piece, so
+  `nfcs_ndef_payload_copy()` gathers them; it reads any payload.
+- **Record types are not checked when reading.** `nfcs_ndef_is_wkt()` and
+  `nfcs_ndef_is_ext()` compare a record's type with a name that follows
+  RTD 1.0, with case for well-known names and without for external ones.
+- **`nfcs_ndef_append()` adds one record to a message**, which is complete
+  after every call. It refuses a record that breaks a rule NDEF or RTD sets
+  for a generator (a media or absolute-URI record with no TYPE among them,
+  and a well-known or external name with the `urn:nfc:` prefix), and an ID
+  already in the message, and writes no chunks. TYPE and ID are C strings;
+  a media type, an absolute URI and an ID are not checked further. The
+  payload length is 32 bits, the range of NDEF's PAYLOAD_LENGTH. Records
+  already in the message are kept as they are.
+- The contents of record types other than Text and URI (below) are not
+  interpreted: those specifications are not among the sources.
+
+## Text and URI records
+
+`include/nfc_stack/ndef_wkt.h`, part of the same codec
+(`CONFIG_NFC_STACK_NDEF`), reads the fields of the payload of an NFC Forum
+well-known Text record (`T`) or URI record (`U`), and builds such a payload,
+in buffers of the caller. It works on payload bytes: a record's payload is
+gathered with `nfcs_ndef_payload_copy()`, its type told with
+`nfcs_ndef_is_wkt()`, and a payload built here becomes a record with
+`nfcs_ndef_append()`.
+
+- **Nothing is transcoded or normalised.** A text in UTF-16 is given and
+  taken as bytes, with its encoding named and a byte order mark kept; a URI
+  is given and taken as the record's octets, with no conversion of an IRI
+  to a URI.
+- **Text, read**: the encoding, the language code and the text, as the
+  record holds them. The RFU bit is ignored. A language code of length 0
+  passes (chosen). The text and the language code are not checked further
+  (no UTF-8 or UTF-16 validity, no RFC 3066 grammar, no control
+  characters).
+- **Text, build**: a language code of 1 to 63 US-ASCII octets, the RFU bit
+  written 0, and a payload of at most 0xFFFFFFFF bytes, the most one
+  record's PAYLOAD_LENGTH holds (NDEF 3.2.9; NDEF carries a longer payload
+  in chunks, which this builder does not make).
+- **URI, read**: the identifier code, the prefix it stands for (Table 3 of
+  the URI RTD; an RFU code is read as 0x00, with no prefix) and the URI
+  field. A field with an octet 0x00 to 0x1F, or one that is not valid UTF-8,
+  is refused with `-EPROTO`: the URI RTD has such a record discarded. The URI
+  RTD names no definition of UTF-8; RFC 3629 section 4 is the one this stack
+  takes (chosen). The discard rule is applied whatever the URI's scheme
+  (chosen), although the URI RTD lets a scheme specify another encoding. An empty field passes (chosen).
+- **URI, build**: from a whole URI, with the code of the longest Table 3
+  string the URI starts with, matched with case (chosen), or 0x00. A URI
+  that a reader would have to discard is refused with `-EINVAL`.
+- A malformed payload is reported with the fault of
+  `enum nfcs_ndef_wkt_fault` and its offset, in the order the header lists.
+
+## Build and test
+
+Inside a Zephyr 4.5 workspace:
+
+```bash
+west twister -T /path/to/zephyr-nfc-stack/tests -p native_sim
+```
+
+## How this code is written
+
+See [PROVENANCE.md](PROVENANCE.md). In short: from public documents, and
+every file names the documents it was written from.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).

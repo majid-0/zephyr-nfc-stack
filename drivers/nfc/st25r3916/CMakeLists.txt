@@ -1,0 +1,13 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+zephyr_library()
+zephyr_library_sources(
+  st25r3916.c
+  st25r3916_bus.c
+  st25r3916_irq.c
+  st25r3916_power.c
+  st25r3916_rf.c
+)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_ST25R3916_EMUL st25r3916_emul.c)

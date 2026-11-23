@@ -1,0 +1,17 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: ST DS13541 Rev 11 sections 4.3.3, 5.5
+
+description: |
+  ST25R3916B NFC frontend on SPI. The SPI mode is fixed by the chip: clock idle
+  low, data sampled on the falling edge, most significant bit first, chip
+  select active low and released after every frame. Do not set spi-cpol,
+  spi-lsb-first, spi-cs-high or spi-hold-cs on the node.
+
+  spi-max-frequency can be up to 5 MHz at any I/O supply voltage the chip
+  allows. Up to 10 MHz, the datasheet gives the read timing only for an I/O
+  supply of 3.0 V or more.
+
+compatible: "st,st25r3916b"
+
+include: st,st25r3916-common.yaml

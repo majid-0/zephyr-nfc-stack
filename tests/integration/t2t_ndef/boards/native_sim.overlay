@@ -1,0 +1,22 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * The emulated chip on native_sim's emulated SPI bus with its IRQ line on the
+ * emulated GPIO controller, as in samples/ndef_rw. The tests put Type 2 tags
+ * in its field.
+ */
+
+&spi0 {
+	nfc: st25r3916b@0 {
+		compatible = "st,st25r3916b";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		st,strong-io-drive;
+	};
+};

@@ -1,0 +1,14 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The Type 4 tag layer against a command-level model of a tag.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  timeout: 300
+tests:
+  nfc_stack.tag.t4t: {}

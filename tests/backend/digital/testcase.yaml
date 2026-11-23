@@ -1,0 +1,63 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The digital backend through the real chip layer, on the emulated chip with
+# NFC-A card models in its field.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  timeout: 600
+tests:
+  # No device PM: the chip stays in Ready mode, the field off between polls.
+  nfc_stack.backend.digital: {}
+  # Device PM without runtime PM: the same, the device ACTIVE from init.
+  nfc_stack.backend.digital.pm_device:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+  # Runtime PM, zephyr,pm-device-runtime-auto: Power-down between polls.
+  nfc_stack.backend.digital.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # No device PM, at a 10 ms tick: every wait of a poll is a tick or more.
+  nfc_stack.backend.digital.tick_100hz:
+    extra_configs:
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # A poll period shorter than tFIELD_OFF: only the suite that checks the gaps runs.
+  nfc_stack.backend.digital.period_1ms:
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_POLL_PERIOD_MS=1
+  # Without ISO-DEP: cards whose SEL_RES names ISO-DEP are found and left
+  # alone, Type 2 tags work as ever.
+  nfc_stack.backend.digital.no_isodep:
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
+  # The emulated chip's EoF ending one bit duration later (reading 2 of
+  # st25r3916_emul_set_eof()): every answer starts 128/fc earlier against the
+  # chip's timers; once at each tick rate.
+  nfc_stack.backend.digital.eof_reading_2:
+    extra_configs:
+      - CONFIG_TEST_EOF_READING=2
+  nfc_stack.backend.digital.eof_reading_2.tick_100hz:
+    extra_configs:
+      - CONFIG_TEST_EOF_READING=2
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # The build without ISO-DEP, unoptimised for debugging (-Og): every call
+  # into digital_isodep.h must be compiled out, not left to the optimiser.
+  nfc_stack.backend.digital.no_isodep_debug_opt:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
+      - CONFIG_DEBUG_OPTIMIZATIONS=y
+  # The same with no optimisation at all (-O0).
+  nfc_stack.backend.digital.no_isodep_no_opt:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
+      - CONFIG_NO_OPTIMIZATIONS=y

@@ -1,0 +1,35 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: ST DS13541 Rev 11 section 4.2.12, Tables 7, 21, 74, 75 and 79; DS12484 Rev 8 Tables 20, 74 and 75
+
+mainmenu "st25r3916_check hardware check"
+
+config ST25R3916_CHECK_VDD_AM_2U2
+	bool "Sweep rows for a board with 2.2 uF on VDD_AM (ST25R3916B)"
+	help
+	  Adds one row to step 9b: regulator AM with the active sink,
+	  dis_reg_am 0 with act_amsink 1, the pair DS13541 Tables 21 and 79
+	  give for a 2.2 uF capacitor on VDD_AM. Switch it on only on a board
+	  that has that capacitor. The row runs on the ST25R3916B only.
+
+config ST25R3916_CHECK_VDD_AM_SMALL
+	bool "Sweep rows for a board with 10 to 50 nF and no 2.2 uF on VDD_AM (ST25R3916B)"
+	help
+	  Adds four rows to step 9b: active wave shaping as DS13541 section
+	  4.2.12 enables it for OOK (Auxiliary modulation setting 94h,
+	  AWS configuration 1 08h, am_mod Fh, AWS configuration
+	  2 1xh), with act_amsink 0 as DS13541 Tables 21 and 79 pair it with
+	  rgs_am 1, and with the slow, medium and fast presets of DS13541 Table 7,
+	  and medium again with AWS configuration 1 09h. Section 4.2.12 asks
+	  for 10 to 50 nF on VDD_AM and no 2.2 uF capacitor: switch it on only
+	  on such a board. The rows run on the ST25R3916B only.
+
+config ST25R3916_CHECK_AAT
+	bool "Sweep rows with the antenna tuning outputs on"
+	help
+	  Adds five rows to step 9b: aat_en 1 with Antenna tuning control
+	  registers 1 and 2 both at 00h, 40h, 80h, C0h and FFh (DS12484 Tables
+	  20, 74, 75; DS13541 Tables 21, 74, 75). Switch it on only on a board
+	  whose AAT_A and AAT_B pins drive a tuning circuit.
+
+source "Kconfig.zephyr"

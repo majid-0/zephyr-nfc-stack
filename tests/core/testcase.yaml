@@ -1,0 +1,25 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+common:
+  tags: nfc_stack
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+tests:
+  nfc_stack.core: {}
+  # Without the Type 2 tag layer: the NDEF calls return -ENOTSUP for a Type 2 tag.
+  nfc_stack.core.no_tag_t2t:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T2T=n
+  # Without the Type 4 tag layer: the NDEF calls return -ENOTSUP for an ISO-DEP target.
+  nfc_stack.core.no_tag_t4t:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T4T=n
+  # Without either tag layer: -ENOTSUP for a Type 2 and for an ISO-DEP target.
+  nfc_stack.core.no_tag_layers:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T2T=n
+      - CONFIG_NFC_STACK_TAG_T4T=n

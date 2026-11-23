@@ -1,0 +1,53 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+sample:
+  name: NFC-A tag scan
+  description: >-
+    Finds NFC-A tags, reads blocks 0 to 15 of each Type 2 tag, reports each ISO-DEP target,
+    releases every one with SLEEP
+
+# On native_sim the app runs against the emulated chip with no card in its
+# field: discovery starts, and every poll finds nothing, which the first
+# summary line reports. On a board with a real chip it is built and run by
+# hand; see README.md.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+tests:
+  sample.nfc_stack.tag_scan:
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "tag_scan: .* device ready yes"
+        - "tag_scan: .* ISO-DEP targets y "
+        - "tag_scan: .* start NFC-A discovery: 0 OK"
+        - "tag_scan: .* summary: no-tag waits [1-9][0-9]*, tags 0, reads OK 0, .* restarts 0"
+  # Without ISO-DEP in the backend: ISO-DEP cards are found and left alone, so
+  # the app never sees one. Run, to show the option took effect.
+  sample.nfc_stack.tag_scan.no_isodep:
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "tag_scan: .* device ready yes"
+        - "tag_scan: .* ISO-DEP targets n "
+        - "tag_scan: .* start NFC-A discovery: 0 OK"
+        - "tag_scan: .* summary: no-tag waits [1-9][0-9]*, tags 0, reads OK 0, .* restarts 0"
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
+  # Runtime device PM on the chip: the same app, built only.
+  sample.nfc_stack.tag_scan.pm_device_runtime:
+    build_only: true
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"

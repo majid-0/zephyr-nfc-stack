@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* For the runtime PM scenario: the chip stays suspended until the backend's get. */
+
+&nfc {
+	zephyr,pm-device-runtime-auto;
+};

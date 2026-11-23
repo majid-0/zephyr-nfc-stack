@@ -1,0 +1,36 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: ST DS12484 Rev 8 sections 4.2.11, 4.3; ST DS13541 Rev 11 sections 4.2.10, 4.3
+
+# Properties shared by the ST25R3916 family on SPI.
+
+include: spi-device.yaml
+
+properties:
+  irq-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The chip's IRQ output. The chip holds it high while an interrupt that
+      is not masked is pending, so the flags are normally GPIO_ACTIVE_HIGH.
+      The pin must support an edge interrupt on the GPIO controller it is
+      wired to; on some SoCs not every port does.
+
+  st,supply-mode:
+    type: string
+    required: true
+    enum:
+      - "3v3"
+      - "5v"
+    description: |
+      Supply of the chip's VDD and VDD_TX pins: "3v3" for 2.4 V to 3.6 V,
+      "5v" for above 3.6 V up to 5.5 V. The chip powers up in its 5 V mode;
+      the driver sets the mode named here before it starts the regulators.
+      Naming "3v3" on a board that supplies more than 3.6 V is outside the
+      chip's ratings.
+
+  st,strong-io-drive:
+    type: boolean
+    description: |
+      Use the stronger drive on the chip's MISO, IRQ and MCU_CLK outputs. The
+      datasheets recommend it when the I/O supply (VDD_IO) is below 3.3 V.

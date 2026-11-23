@@ -1,0 +1,32 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+mainmenu "ndef_rw sample"
+
+config NDEF_RW_MSG_SIZE
+	int "Bytes of the buffer the NDEF message is read into"
+	default 1024
+	range 1 1024
+	help
+	  Size of the static buffer nfcs_rw_read_ndef() reads the message
+	  into, for Type 2 and Type 4 tags alike. A longer message is
+	  reported with -EMSGSIZE and the length the tag holds, and is not
+	  written over. 1024 bytes hold any message the Type 2 tag layer
+	  reads, since it handles only a tag's first 1024 bytes. A Type 4 tag
+	  can hold a longer one, up to the limit rw.h gives (ReadBinary
+	  offsets up to 7FFFh); the buffer is not made larger because the
+	  log buffer in prj.conf is sized for the dump of 1024 bytes.
+
+config NDEF_RW_WRITE
+	bool "Write the sample's NDEF message to tags"
+	depends on NFC_STACK_NDEF
+	help
+	  After reading a tag, Type 2 or Type 4, that holds an NDEF message,
+	  or a formatted tag that holds none, write the sample's fixed message
+	  to it, then read it back and compare. The message is built with the
+	  NDEF codec, so the option needs it. This replaces the message on every such tag
+	  that is presented. A tag whose read failed in any other way is not
+	  written.
+
+source "Kconfig.zephyr"

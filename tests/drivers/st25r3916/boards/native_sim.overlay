@@ -1,0 +1,68 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * One emulated chip of each kind on the emulated SPI bus, initialised at
+ * boot, and two more of each whose device init the tests run by hand, each
+ * against a different failure. The two kinds of each pair have opposite
+ * supply modes and I/O drive.
+ */
+
+&spi0 {
+	st25r3916b: st25r3916b@0 {
+		compatible = "st,st25r3916b";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		st,strong-io-drive;
+	};
+
+	st25r3916: st25r3916@1 {
+		compatible = "st,st25r3916";
+		reg = <1>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "5v";
+	};
+
+	st25r3916b_deferred: st25r3916b@2 {
+		compatible = "st,st25r3916b";
+		reg = <2>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "5v";
+		zephyr,deferred-init;
+	};
+
+	st25r3916_deferred: st25r3916@3 {
+		compatible = "st,st25r3916";
+		reg = <3>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		st,strong-io-drive;
+		zephyr,deferred-init;
+	};
+
+	st25r3916b_deferred_osc: st25r3916b@4 {
+		compatible = "st,st25r3916b";
+		reg = <4>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		zephyr,deferred-init;
+	};
+
+	st25r3916_deferred_osc: st25r3916@5 {
+		compatible = "st,st25r3916";
+		reg = <5>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&gpio0 7 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "5v";
+		zephyr,deferred-init;
+	};
+};
