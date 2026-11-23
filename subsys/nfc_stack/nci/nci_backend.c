@@ -735,6 +735,11 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 		LOG_DBG("activation of the selected target failed");
 		return restart(be, "activation of the selected target failed");
 	}
+	if ((d->state == NFCS_NCI_BE_DISCOVERY) && is_ntf(m, GID_CORE, OID_CORE_GENERIC_ERROR) &&
+	    (m->len >= 1U) && (m->payload[0] == ST_ACTIVATION_FAILED)) {
+		/* Still RFST_DISCOVERY, nothing to report. NCI 2.0 section 5.2.2. */
+		LOG_WRN("a target answered and its activation failed; discovery goes on");
+	}
 	LOG_DBG("dropped: MT %u GID %u OID 0x%02x, %zu bytes", m->mt, m->gid, m->oid, m->len);
 	nfcs_nci_tracef("backend: dropped in state %u: MT %u GID %u OID 0x%02x, %zu bytes, first "
 			"0x%02x",
