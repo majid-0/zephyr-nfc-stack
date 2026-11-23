@@ -1,0 +1,171 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum Type 2 Tag Operation 1.1 (T2TOP, 2011-05-31) Table 3 (READ);
+ *          NFC Forum Type 4 Tag Operation 3.0 (T4TOP, 2014-01-23) Table 10;
+ *          include/nfc_stack/stack.h and rw.h (the contract under test)
+ */
+
+/* The public calls through the core and the tag layers to the emulated PN7160. */
+
+#include <string.h>
+
+#include "itest.h"
+
+/* NDEF Tag Application Select. T4TOP Table 10. */
+static const uint8_t select_app[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76,
+				     0x00, 0x00, 0x85, 0x01, 0x01, 0x00};
+
+/* stack.h struct nfcs_target and rw.h nfcs_rw_read_ndef(): a Type 2 tag's message. */
+ZTEST(pn7160_ndef, test_t2t_read)
+{
+	uint8_t msg[40];
+	const struct nfcs_target *t;
+
+	it_msg_fill(1, msg, sizeof(msg));
+	it_t2t_add(64U, msg, sizeof(msg));
+	it_start();
+	t = it_find();
+	zassert_equal(t->tech, NFCS_TECH_A);
+	zassert_equal(t->protocol, NFCS_PROTO_T2T);
+	zassert_equal(t->id_len, sizeof(it_id_t2t));
+	zassert_mem_equal(t->id, it_id_t2t, sizeof(it_id_t2t));
+	it_read_expect(msg, sizeof(msg));
+	zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&it_stack));
+}
+
+/* rw.h nfcs_rw_write_ndef(): the tag holds the new message; read back, also after release. */
+ZTEST(pn7160_ndef, test_t2t_write_read_back)
+{
+	uint8_t old[10];
+	uint8_t msg[100];
+
+	it_msg_fill(2, old, sizeof(old));
+	it_msg_fill(3, msg, sizeof(msg));
+	it_t2t_add(128U, old, sizeof(old));
+	it_start();
+	(void)it_find();
+	zassert_ok(nfcs_rw_write_ndef(&it_stack, msg, sizeof(msg)));
+	it_read_expect(msg, sizeof(msg));
+	zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_DROP));
+	(void)it_find();
+	it_read_expect(msg, sizeof(msg));
+	/* The model holds it: TLV 03h, length, the message. */
+	zassert_equal(it_t2t.mem[16], 0x03U);
+	zassert_equal(it_t2t.mem[17], sizeof(msg));
+	zassert_mem_equal(&it_t2t.mem[18], msg, sizeof(msg));
+}
+
+/* rw.h: a Type 4 tag through the ISO-DEP RF Interface. */
+ZTEST(pn7160_ndef, test_t4t_read)
+{
+	uint8_t msg[300];
+	const struct nfcs_target *t;
+
+	it_msg_fill(4, msg, sizeof(msg));
+	it_t4t_add(0x0400U, msg, sizeof(msg));
+	it_start();
+	t = it_find();
+	zassert_equal(t->protocol, NFCS_PROTO_ISO_DEP);
+	zassert_mem_equal(t->id, it_id_t4t, sizeof(it_id_t4t));
+	zassert_true(t->max_xfer >= 260U);
+	it_read_expect(msg, sizeof(msg));
+}
+
+ZTEST(pn7160_ndef, test_t4t_write_read_back)
+{
+	uint8_t old[20];
+	uint8_t msg[600];
+
+	it_msg_fill(5, old, sizeof(old));
+	it_msg_fill(6, msg, sizeof(msg));
+	it_t4t_add(0x0400U, old, sizeof(old));
+	it_start();
+	(void)it_find();
+	it_read_expect(old, sizeof(old));
+	zassert_ok(nfcs_rw_write_ndef(&it_stack, msg, sizeof(msg)));
+	it_read_expect(msg, sizeof(msg));
+	zassert_equal(t4t_tag_nlen(&it_t4t), sizeof(msg));
+}
+
+/* nfcs_rw_exchange() and nfcs_rw_presence() on each kind of target. */
+ZTEST(pn7160_ndef, test_exchange_and_presence)
+{
+	uint8_t msg[12];
+	uint8_t rx[64];
+	static const uint8_t read0[] = {0x30, 0x00};
+	struct nfcs_xfer x = {
+		.tx = read0,
+		.tx_len = sizeof(read0),
+		.rx = rx,
+		.rx_cap = sizeof(rx),
+		.timeout = K_MSEC(100),
+	};
+	const struct nfcs_target *t;
+
+	it_msg_fill(7, msg, sizeof(msg));
+	it_t2t_add(48U, msg, sizeof(msg));
+	it_start();
+	t = it_find();
+	zassert_equal(t->protocol, NFCS_PROTO_T2T);
+	zassert_ok(nfcs_rw_exchange(&it_stack, &x));
+	zassert_equal(x.rx_len, 16U);
+	zassert_mem_equal(rx, it_t2t.mem, 16U);
+	zassert_equal(nfcs_rw_presence(&it_stack), -EAGAIN);
+	zassert_ok(nfcs_stop(&it_stack));
+
+	nfcs_nci_emul_rf_remove(it_nci(), 0);
+	it_t4t_add(0x0100U, msg, sizeof(msg));
+	it_start();
+	t = it_find();
+	zassert_equal(t->protocol, NFCS_PROTO_ISO_DEP);
+	x.tx = select_app;
+	x.tx_len = sizeof(select_app);
+	zassert_ok(nfcs_rw_exchange(&it_stack, &x));
+	zassert_equal(x.rx_len, 2U);
+	zassert_equal(rx[0], 0x90U);
+	zassert_equal(rx[1], 0x00U);
+	zassert_ok(nfcs_rw_presence(&it_stack));
+	nfcs_nci_emul_rf_remove(it_nci(), 1);
+	zassert_equal(nfcs_rw_presence(&it_stack), -ENOTCONN);
+	zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_SLEEP));
+}
+
+/*
+ * Two tags at once: each found once, each its own message; released with
+ * SLEEP, neither is reported again while it stays (stack.h).
+ */
+ZTEST(pn7160_ndef, test_two_tags)
+{
+	uint8_t m2[30];
+	uint8_t m4[200];
+	bool seen2 = false;
+	bool seen4 = false;
+	struct nfcs_event evt;
+
+	it_msg_fill(8, m2, sizeof(m2));
+	it_msg_fill(9, m4, sizeof(m4));
+	it_t2t_add(64U, m2, sizeof(m2));
+	it_t4t_add(0x0400U, m4, sizeof(m4));
+	it_start();
+	for (int round = 0; round < 2; round++) {
+		const struct nfcs_target *t = it_find();
+
+		if (t->protocol == NFCS_PROTO_T2T) {
+			zassert_false(seen2, "Type 2 tag reported twice");
+			seen2 = true;
+			it_read_expect(m2, sizeof(m2));
+		} else {
+			zassert_false(seen4, "Type 4 tag reported twice");
+			seen4 = true;
+			it_read_expect(m4, sizeof(m4));
+		}
+		zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_SLEEP));
+	}
+	zassert_true(seen2 && seen4);
+	zassert_equal(nfcs_process(&it_stack, &evt, K_MSEC(300)), -EAGAIN);
+	zassert_equal(it_t2t.writes + it_t4t.updates, 0U);
+}
+
+ZTEST_SUITE(pn7160_ndef, NULL, NULL, it_before, it_after, NULL);

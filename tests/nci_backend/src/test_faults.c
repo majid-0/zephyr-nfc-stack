@@ -1,0 +1,467 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum NCI 2.0 sections 3.4, 5.2, 7.1-7.3, 8.2.1.2, 8.3.2.4, 8.3.2.5, Tables 20,
+ *          66, 68, 78-81, 129, 139; NFC Forum Digital Protocol 2.3 (2021-08-03) Table 17
+ */
+
+/*
+ * A controller that does not behave, or answers in ways the emulated chip
+ * does not by itself: raw packets in place of its answers (nci_emul.h
+ * scripts) and notifications queued by the test. What nci_backend.h says
+ * each becomes.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
+
+#include <nfc_stack/xfer.h>
+
+#include "fixture.h"
+
+/* Packet headers: MT RSP 010b, MT NTF 011b, GID in the low nibble. NCI 2.0 section 3.4. */
+#define RSP_CORE 0x40U
+#define RSP_RF   0x41U
+#define NTF_CORE 0x60U
+#define NTF_RF   0x61U
+
+/* Opcodes. NCI 2.0 Table 139. */
+#define OID_RESET         0x00U
+#define OID_MAP           0x00U
+#define OID_DISCOVER      0x03U
+#define OID_ACTIVATED     0x05U
+#define OID_DEACTIVATE    0x06U
+#define OID_PRESENCE      0x10U
+#define OID_GENERIC_ERROR 0x07U
+#define OID_INTF_ERROR    0x08U
+
+/* NDEF Tag Application Select. Type 4 Tag Operation 3.0 Table 10. */
+static const uint8_t select_app[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76,
+				     0x00, 0x00, 0x85, 0x01, 0x01, 0x00};
+static const uint8_t read0[] = {0x30, 0x00};
+
+/* The answer of the RF command @p oid is the raw packets @p pkts instead. */
+static void raw_answer(uint8_t gid, uint8_t oid, const struct nfcs_nci_emul_pkt *pkts, uint8_t n)
+{
+	const struct nfcs_nci_emul_script s = {
+		.gid = gid,
+		.oid = oid,
+		.mode = NFCS_NCI_EMUL_RAW,
+		.raw = pkts,
+		.raw_count = n,
+	};
+
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &s));
+}
+
+static int xchg_rx(const uint8_t *tx, size_t n, uint8_t *rx, size_t cap, k_timeout_t timeout,
+		   size_t *rx_len, uint8_t *bits)
+{
+	struct nfcs_xfer x = {
+		.tx = tx,
+		.tx_len = n,
+		.rx = rx,
+		.rx_cap = cap,
+		.timeout = timeout,
+	};
+	int ret = fx_be->api->exchange(fx_be, &x);
+
+	if (ret == 0) {
+		*rx_len = x.rx_len;
+		*bits = x.rx_last_bits;
+	}
+
+	return ret;
+}
+
+static int xchg(const uint8_t *tx, size_t n, k_timeout_t timeout)
+{
+	uint8_t rx[64];
+	size_t len;
+	uint8_t bits;
+
+	return xchg_rx(tx, n, rx, sizeof(rx), timeout, &len, &bits);
+}
+
+static void start_expect(int code)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A)};
+
+	zassert_equal(fx_be->api->discovery_start(fx_be, &cfg), code);
+}
+
+/* discovery_start(): a Status other than STATUS_OK, a response without one, no response. */
+ZTEST(nci_faults, test_start_failures)
+{
+	static const uint8_t disc_rejected[] = {RSP_RF, OID_DISCOVER, 1U, 0x01U};
+	static const uint8_t map_failed[] = {RSP_RF, OID_MAP, 1U, 0x03U};
+	static const uint8_t map_empty[] = {RSP_RF, OID_MAP, 0U};
+	static const struct nfcs_nci_emul_pkt p1[] = {{disc_rejected, sizeof(disc_rejected)}};
+	static const struct nfcs_nci_emul_pkt p2[] = {{map_failed, sizeof(map_failed)}};
+	static const struct nfcs_nci_emul_pkt p3[] = {{map_empty, sizeof(map_empty)}};
+	const struct nfcs_nci_emul_script silent = {
+		.gid = 0x0U,
+		.oid = OID_RESET,
+		.mode = NFCS_NCI_EMUL_SILENT,
+	};
+	struct nfcs_backend_event evt;
+
+	raw_answer(0x1U, OID_DISCOVER, p1, 1U);
+	start_expect(-EIO);
+	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_NO_WAIT), -EBUSY, "not IDLE");
+	raw_answer(0x1U, OID_MAP, p2, 1U);
+	start_expect(-EIO);
+	raw_answer(0x1U, OID_MAP, p3, 1U);
+	start_expect(-EIO);
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &silent));
+	start_expect(-EIO);
+	fx_start();
+}
+
+/* NCI 2.0 section 8.2.1.2: the Frame answers the emulated tag does not give by itself. */
+ZTEST(nci_faults, test_frame_answers)
+{
+	static const uint8_t no_status[] = {0};
+	static const uint8_t long_short[] = {0x0AU, 0x0BU, 0x14U};
+	static const uint8_t three_bits[] = {0xFDU, 0x13U};
+	static const uint8_t unknown[] = {0x01U, 0x99U};
+	static uint8_t too_long[21];
+	static const struct {
+		const uint8_t *p;
+		size_t n;
+		int code;
+	} cases[] = {
+		{no_status, 0U, -EIO},
+		{long_short, sizeof(long_short), -EIO},
+		{three_bits, sizeof(three_bits), 0},
+		{unknown, sizeof(unknown), -EIO},
+		{too_long, sizeof(too_long), -EMSGSIZE},
+	};
+
+	too_long[sizeof(too_long) - 1U] = 0x00U;
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	ARRAY_FOR_EACH(cases, i) {
+		uint8_t rx[16];
+		size_t len = 0U;
+		uint8_t bits = 0U;
+
+		nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_SILENT, 0U, 1U);
+		zassert_ok(
+			nfcs_nci_emul_queue_data(fx_nci(), 0U, 0U, cases[i].p, cases[i].n, 2000U));
+		zassert_equal(
+			xchg_rx(read0, sizeof(read0), rx, sizeof(rx), K_MSEC(50), &len, &bits),
+			cases[i].code, "case %zu", i);
+		if (cases[i].code == 0) {
+			/* Three bits in the low bits of the one octet. */
+			zassert_equal(len, 1U);
+			zassert_equal(bits, 3U);
+			zassert_equal(rx[0], 0x05U);
+		}
+	}
+}
+
+/* NCI 2.0 Table 129: RF_UNEXPECTED_DATA is -EPROTO, an unknown Status -EIO. */
+ZTEST(nci_faults, test_interface_error_codes)
+{
+	static const struct {
+		uint8_t st;
+		int code;
+	} cases[] = {{0xB3U, -EPROTO}, {0xE0U, -EIO}};
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	ARRAY_FOR_EACH(cases, i) {
+		uint8_t p[2] = {cases[i].st, 0x00U};
+
+		(void)fx_find();
+		nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_NO_NTF, 0U, 1U);
+		zassert_ok(nfcs_nci_emul_queue_ntf(fx_nci(), 0x0U, OID_INTF_ERROR, p, sizeof(p),
+						   2000U));
+		zassert_equal(xchg(select_app, sizeof(select_app), K_MSEC(100)), cases[i].code);
+		zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_DROP));
+	}
+}
+
+/* An APDU answer longer than the backend takes (NFCS_NCI_BACKEND_RX_MAX) is -EMSGSIZE. */
+ZTEST(nci_faults, test_isodep_answer_beyond_backend)
+{
+	static uint8_t big[NFCS_NCI_BACKEND_RX_MAX + 1U];
+	uint8_t rx[NFCS_NCI_BACKEND_RX_MAX + 4U];
+	size_t len;
+	uint8_t bits;
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_NO_NTF, 0U, 1U);
+	zassert_ok(nfcs_nci_emul_queue_data(fx_nci(), 0U, 0U, big, sizeof(big), 2000U));
+	zassert_equal(
+		xchg_rx(select_app, sizeof(select_app), rx, sizeof(rx), K_MSEC(100), &len, &bits),
+		-EMSGSIZE);
+}
+
+/* exchange(): arguments. */
+ZTEST(nci_faults, test_exchange_arguments)
+{
+	static uint8_t big[NFCS_NCI_BACKEND_APDU_MAX + 1U];
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	zassert_equal(fx_be->api->exchange(fx_be, NULL), -EINVAL);
+	zassert_equal(xchg(big, sizeof(big), K_MSEC(100)), -EMSGSIZE);
+	zassert_equal(fx_t4t_join[0].apdus, 0U);
+}
+
+/* RF_DEACTIVATE_NTF while an answer is awaited: -ENOTCONN. */
+ZTEST(nci_faults, test_deactivated_during_exchange)
+{
+	static const uint8_t ntf[] = {0x03U, 0x02U};
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_NO_NTF, 0U, 1U);
+	zassert_ok(
+		nfcs_nci_emul_queue_ntf(fx_nci(), 0x1U, OID_DEACTIVATE, ntf, sizeof(ntf), 2000U));
+	zassert_equal(xchg(select_app, sizeof(select_app), K_MSEC(100)), -ENOTCONN);
+	zassert_equal(fx_be->api->presence(fx_be), -ENOTCONN);
+}
+
+/*
+ * An Idle Mode deactivation by the controller (RFST_IDLE): the target is
+ * gone, and the release starts discovery again with RF_DISCOVER_CMD.
+ */
+ZTEST(nci_faults, test_idle_deactivation_by_controller)
+{
+	static const uint8_t ntf[] = {0x00U, 0x02U};
+	uint32_t disc;
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	zassert_ok(nfcs_nci_emul_queue_ntf(fx_nci(), 0x1U, OID_DEACTIVATE, ntf, sizeof(ntf), 0U));
+	k_sleep(K_MSEC(5));
+	zassert_equal(xchg(read0, sizeof(read0), K_MSEC(100)), -ENOTCONN);
+	disc = fx_rf_cmds(OID_DISCOVER);
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP));
+	zassert_equal(fx_rf_cmds(OID_DISCOVER), disc + 1U);
+}
+
+/*
+ * Deactivations whose notification does not come, or comes of another type:
+ * DROP starts discovery again; SLEEP with none is -EIO; SLEEP answered with
+ * Discovery (a link loss meanwhile) is a release to DISCOVERY.
+ */
+ZTEST(nci_faults, test_deactivation_notifications)
+{
+	static const uint8_t rsp_ok[] = {RSP_RF, OID_DEACTIVATE, 1U, 0x00U};
+	static const uint8_t ntf_disc[] = {NTF_RF, OID_DEACTIVATE, 2U, 0x03U, 0x02U};
+	static const uint8_t ntf_short[] = {NTF_RF, OID_DEACTIVATE, 1U, 0x01U};
+	static const struct nfcs_nci_emul_pkt only_rsp[] = {{rsp_ok, sizeof(rsp_ok)}};
+	static const struct nfcs_nci_emul_pkt other_type[] = {{rsp_ok, sizeof(rsp_ok)},
+							      {ntf_disc, sizeof(ntf_disc)}};
+	static const struct nfcs_nci_emul_pkt short_ntf[] = {{rsp_ok, sizeof(rsp_ok)},
+							     {ntf_short, sizeof(ntf_short)}};
+	uint32_t disc;
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	/* The card left, and the notification is lost: the next poll finds nothing. */
+	nfcs_nci_emul_rf_remove(fx_nci(), 0);
+	raw_answer(0x1U, OID_DEACTIVATE, only_rsp, 1U);
+	disc = fx_rf_cmds(OID_DISCOVER);
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_DROP));
+	zassert_equal(fx_rf_cmds(OID_DISCOVER), disc + 1U, "discovery not started again");
+
+	nfcs_nci_emul_rf_return(fx_nci(), 0);
+	(void)fx_find();
+	raw_answer(0x1U, OID_DEACTIVATE, only_rsp, 1U);
+	zassert_equal(fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP), -EIO);
+	zassert_ok(fx_be->api->stop(fx_be));
+
+	fx_start();
+	(void)fx_find();
+	raw_answer(0x1U, OID_DEACTIVATE, other_type, 2U);
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP));
+	zassert_ok(fx_be->api->stop(fx_be));
+
+	fx_start();
+	(void)fx_find();
+	raw_answer(0x1U, OID_DEACTIVATE, short_ntf, 2U);
+	zassert_equal(fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP), -EIO);
+}
+
+/* presence(): a refused command, no notification, a deactivation meanwhile. */
+ZTEST(nci_faults, test_presence_failures)
+{
+	static const uint8_t rsp_sem[] = {RSP_RF, OID_PRESENCE, 1U, 0x06U};
+	static const uint8_t rsp_ok[] = {RSP_RF, OID_PRESENCE, 1U, 0x00U};
+	static const uint8_t ntf_deact[] = {NTF_RF, OID_DEACTIVATE, 2U, 0x03U, 0x02U};
+	static const struct nfcs_nci_emul_pkt refused[] = {{rsp_sem, sizeof(rsp_sem)}};
+	static const struct nfcs_nci_emul_pkt none[] = {{rsp_ok, sizeof(rsp_ok)}};
+	static const struct nfcs_nci_emul_pkt deact[] = {{rsp_ok, sizeof(rsp_ok)},
+							 {ntf_deact, sizeof(ntf_deact)}};
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	raw_answer(0x1U, OID_PRESENCE, refused, 1U);
+	zassert_equal(fx_be->api->presence(fx_be), -EIO);
+	raw_answer(0x1U, OID_PRESENCE, none, 1U);
+	zassert_equal(fx_be->api->presence(fx_be), -EIO);
+	raw_answer(0x1U, OID_PRESENCE, deact, 2U);
+	zassert_equal(fx_be->api->presence(fx_be), -ENOTCONN);
+}
+
+/* Malformed RF_INTF_ACTIVATED_NTF and RF_DISCOVER_NTF (NCI 2.0 Tables 66, 68, 78): -EIO. */
+ZTEST(nci_faults, test_malformed_notifications)
+{
+	static const uint8_t act_short[] = {0x01U, 0x01U, 0x02U};
+	/* Technology length 13, but fewer octets follow. */
+	static const uint8_t act_tl[] = {0x01U, 0x01U, 0x02U, 0x00U, 0xFFU,
+					 0x01U, 13U,   0x44U, 0x00U, 0x04U};
+	/* NFCID1 Length 5, not 4, 7 or 10. */
+	static const uint8_t act_id[] = {0x01U, 0x01U, 0x02U, 0x00U, 0xFFU, 0x01U, 0x09U,
+					 0x44U, 0x00U, 0x05U, 1,     2,     3,     4,
+					 5,     0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+	static const uint8_t disc_short[] = {0x01U, 0x02U};
+	static const uint8_t disc_tl[] = {0x01U, 0x02U, 0x00U, 0x09U, 0x44U};
+	static const struct {
+		uint8_t oid;
+		const uint8_t *p;
+		size_t n;
+	} cases[] = {
+		{OID_ACTIVATED, act_short, sizeof(act_short)},
+		{OID_ACTIVATED, act_tl, sizeof(act_tl)},
+		{OID_ACTIVATED, act_id, sizeof(act_id)},
+		{OID_DISCOVER, disc_short, sizeof(disc_short)},
+		{OID_DISCOVER, disc_tl, sizeof(disc_tl)},
+	};
+
+	ARRAY_FOR_EACH(cases, i) {
+		struct nfcs_backend_event evt;
+
+		fx_start();
+		zassert_ok(nfcs_nci_emul_queue_ntf(fx_nci(), 0x1U, cases[i].oid, cases[i].p,
+						   cases[i].n, 0U));
+		zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_MSEC(50)), -EIO, "case %zu", i);
+		zassert_ok(fx_be->api->stop(fx_be));
+	}
+}
+
+/*
+ * An activation that is not an NFC-A poll (Activation RF Technology and Mode
+ * 01h, NCI 2.0 Table 131) is deactivated and not reported. Other
+ * notifications in DISCOVERY are dropped.
+ */
+ZTEST(nci_faults, test_not_nfca_and_dropped)
+{
+	static const uint8_t act_b[] = {0x01U, 0x01U, 0x02U, 0x01U, 0xFFU, 0x01U,
+					0x00U, 0x01U, 0x00U, 0x00U, 0x00U};
+	static const uint8_t gen_err[] = {0xA2U};
+	struct nfcs_backend_event evt;
+
+	fx_start();
+	zassert_ok(nfcs_nci_emul_queue_ntf(fx_nci(), 0x0U, OID_GENERIC_ERROR, gen_err,
+					   sizeof(gen_err), 0U));
+	zassert_ok(
+		nfcs_nci_emul_queue_ntf(fx_nci(), 0x1U, OID_ACTIVATED, act_b, sizeof(act_b), 0U));
+	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_MSEC(300)), -EAGAIN);
+	zassert_equal(fx_rf_cmds(OID_DEACTIVATE), 1U);
+}
+
+/* More RF_DISCOVER_NTFs in one series than NFCS_NCI_BACKEND_CANDIDATES_MAX: the rest dropped. */
+ZTEST(nci_faults, test_candidates_full)
+{
+	struct nfcs_backend_event evt = {0};
+
+	fx_start();
+	for (uint8_t i = 0U; i <= NFCS_NCI_BACKEND_CANDIDATES_MAX; i++) {
+		/* RF_DISCOVER_NTF, a Type 2 tag. NCI 2.0 Tables 66, 68. */
+		uint8_t p[] = {(uint8_t)(i + 1U),
+			       0x02U,
+			       0x00U,
+			       10U,
+			       0x44U,
+			       0x00U,
+			       4U,
+			       0x10U,
+			       0x20U,
+			       0x30U,
+			       i,
+			       1U,
+			       0x00U,
+			       0U,
+			       0x02U};
+
+		if (i == NFCS_NCI_BACKEND_CANDIDATES_MAX) {
+			p[sizeof(p) - 1U] = 0x00U;
+		}
+		zassert_ok(nfcs_nci_emul_queue_ntf(fx_nci(), 0x1U, OID_DISCOVER, p, sizeof(p), 0U));
+	}
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_MSEC(100)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(evt.count, NFCS_NCI_BACKEND_CANDIDATES_MAX);
+}
+
+/* backend.h wait_event(): candidates not selected are no longer valid; discovery again. */
+ZTEST(nci_faults, test_candidates_not_selected)
+{
+	struct nfcs_backend_event evt = {0};
+	uint32_t disc;
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 1, &fx_t2t_join[1], &conf_t2t[1], conf_id7, 7));
+	fx_start();
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	disc = fx_rf_cmds(OID_DISCOVER);
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(evt.count, 2U);
+	zassert_equal(fx_rf_cmds(OID_DISCOVER), disc + 1U);
+}
+
+/*
+ * The sleep list holds NFCS_NCI_BACKEND_SLEPT_MAX NFCID1s; the oldest is
+ * forgotten first. A fixed non-unique NFCID1 (nfcid10 xFh, Digital 2.3
+ * Table 17) is not remembered.
+ */
+ZTEST(nci_faults, test_sleep_list_bound)
+{
+	uint8_t ids[NFCS_NCI_BACKEND_SLEPT_MAX + 1U][4];
+	static const uint8_t nonunique[4] = {0x3FU, 0x01U, 0x02U, 0x03U};
+	struct nfcs_target t;
+
+	fx_start();
+	for (uint8_t k = 0U; k <= NFCS_NCI_BACKEND_SLEPT_MAX; k++) {
+		ids[k][0] = 0x40U;
+		ids[k][1] = 0x41U;
+		ids[k][2] = 0x42U;
+		ids[k][3] = k;
+		zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], ids[k], 4));
+		t = fx_find();
+		zassert_mem_equal(t.id, ids[k], 4U);
+		zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP));
+	}
+	/* The first one was forgotten when the list was full: reported again. */
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], ids[0], 4));
+	t = fx_find();
+	zassert_mem_equal(t.id, ids[0], 4U);
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_DROP));
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], nonunique, 4));
+	(void)fx_find();
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP));
+	t = fx_find();
+	zassert_mem_equal(t.id, nonunique, 4U);
+}
+
+ZTEST_SUITE(nci_faults, NULL, NULL, conf_before, conf_after, NULL);

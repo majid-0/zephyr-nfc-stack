@@ -1,0 +1,15 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* For the runtime PM scenario: the chips used by the tests start suspended. */
+
+&pn7160_i2c {
+	zephyr,pm-device-runtime-auto;
+};
+
+&pn7160_spi {
+	zephyr,pm-device-runtime-auto;
+};

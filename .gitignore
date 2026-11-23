@@ -2,3 +2,4 @@ build/
 build-*/
 twister-out*/
 __pycache__/
+!/tests/build/

@@ -110,6 +110,8 @@ endif # NFC_STACK_CE
 
 rsource "drivers/nfc/Kconfig"
 
+rsource "subsys/nfc_stack/nci/Kconfig"
+
 config NFC_STACK_DIGITAL
 	bool "Digital backend for NFC-A over the ST25R3916"
 	default y

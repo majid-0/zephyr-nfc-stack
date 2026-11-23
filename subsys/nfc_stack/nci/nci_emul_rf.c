@@ -1,0 +1,742 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum NCI 2.0 sections 5.2, 6.2, 7.1-7.3, 8.2, 8.3, Tables 20, 48, 49, 66-68,
+ *          77-81, 95, 97, 129, 131, 133, 134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
+ *          section 6.9, Table 21 (SLP_REQ)
+ */
+
+/*
+ * The RF side of the generic emulated NCI controller (nci_emul_rf.h),
+ * written from the controller's side of NCI 2.0.
+ *
+ * The lock is held over every handler, the target hooks included, and over
+ * the calls into the generic controller that queue what the handler sends:
+ * so a poll on the work queue and a command of the host never interleave,
+ * and what the controller sends keeps the order of its state changes.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/util.h>
+
+#include "nci_emul.h"
+#include "nci_emul_rf.h"
+
+/* RF Management opcodes. NCI 2.0 Table 139. */
+#define OID_DISCOVER_MAP    0x00U
+#define OID_DISCOVER        0x03U
+#define OID_DISCOVER_SELECT 0x04U
+#define OID_DEACTIVATE      0x06U
+#define OID_NAK_PRESENCE    0x10U
+
+/* Core opcodes. NCI 2.0 Table 139. */
+#define OID_GENERIC_ERROR   0x07U
+#define OID_INTERFACE_ERROR 0x08U
+
+/* Status codes. NCI 2.0 Table 129. */
+#define ST_OK                0x00U
+#define ST_REJECTED          0x01U
+#define ST_FRAME_CORRUPTED   0x02U
+#define ST_SEMANTIC_ERROR    0x06U
+#define ST_OK_1_BIT          0x11U
+#define ST_ALREADY_STARTED   0xA0U
+#define ST_ACTIVATION_FAILED 0xA1U
+#define ST_TRANSMISSION_EXC  0xB0U
+#define ST_PROTOCOL_EXC      0xB1U
+#define ST_TIMEOUT_EXC       0xB2U
+
+/* RF Protocols. NCI 2.0 Table 133. */
+#define PROTO_T2T     0x02U
+#define PROTO_ISO_DEP 0x04U
+
+/* RF Interfaces. NCI 2.0 Table 134. */
+#define INTF_FRAME   0x01U
+#define INTF_ISO_DEP 0x02U
+
+/* NFC_A_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
+#define MODE_A_POLL 0x00U
+
+/* Bit rate 106 kbit/s. NCI 2.0 Table 132. */
+#define BIT_RATE_106 0x00U
+
+/* Mode octet of a mapping: b0 Poll Mode. NCI 2.0 Table 49. */
+#define MAP_MODE_POLL BIT(0)
+
+/* Deactivation Types and Reasons. NCI 2.0 Tables 80, 81. */
+#define DEACT_IDLE      0x00U
+#define DEACT_SLEEP     0x01U
+#define DEACT_SLEEP_AF  0x02U
+#define DEACT_DISCOVERY 0x03U
+#define REASON_DH       0x00U
+#define REASON_LINK     0x02U
+#define REASON_DH_ERROR 0x04U
+
+/* Notification Type of RF_DISCOVER_NTF. NCI 2.0 Table 66. */
+#define NTF_LAST       0x00U
+#define NTF_LAST_LIMIT 0x01U
+#define NTF_MORE       0x02U
+
+/* SLP_REQ. Digital 2.3 section 6.9, Table 21. */
+#define SLP_REQ_0 0x50U
+#define SLP_REQ_1 0x00U
+
+/* Test values of the model's defaults (nci_emul_rf.h). */
+#define DEFAULT_DEVICES_LIMIT 4U
+#define DEFAULT_PERIOD_US     5000U
+#define DEFAULT_MAX_PAYLOAD   255U
+#define DEFAULT_CREDITS       1U
+/* Status codes for the presence octets of NCI 2.0 section 8.3.2.5. */
+#define DEFAULT_PRESENCE_OK   0x00U
+#define DEFAULT_PRESENCE_GONE 0x03U
+
+static struct nfcs_nci_emul_rf *rf_of(struct nfcs_nci_emul *emul)
+{
+	return emul->rf;
+}
+
+static void target_event(struct nfcs_nci_emul_rf *rf, uint8_t slot, enum nfcs_nci_emul_rf_event ev)
+{
+	const struct nfcs_nci_emul_rf_target *t = &rf->targets[slot];
+
+	if (t->event != NULL) {
+		t->event(t->ctx, ev);
+	}
+}
+
+/* Table 68: SENS_RES, NFCID1 Length, NFCID1, SEL_RES Length, SEL_RES, HRx Length. */
+static size_t put_tech_params(const struct nfcs_nci_emul_rf_target *t, uint8_t *out)
+{
+	size_t n = 0U;
+
+	out[n++] = t->sens_res[0];
+	out[n++] = t->sens_res[1];
+	out[n++] = t->nfcid1_len;
+	memcpy(&out[n], t->nfcid1, t->nfcid1_len);
+	n += t->nfcid1_len;
+	out[n++] = 1U;
+	out[n++] = t->sel_res;
+	out[n++] = 0U;
+
+	return n;
+}
+
+static uint8_t proto_of(const struct nfcs_nci_emul_rf_target *t)
+{
+	return (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) ? PROTO_ISO_DEP : PROTO_T2T;
+}
+
+/* RF_INTF_ACTIVATED_NTF for @p slot on @p intf, RFST_POLL_ACTIVE. NCI 2.0 Tables 78, 95. */
+static void activate_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, uint8_t intf,
+			    uint32_t delay_us)
+{
+	const struct nfcs_nci_emul_rf_target *t = &rf->targets[slot];
+	uint8_t p[64];
+	size_t n = 0U;
+	size_t tl;
+
+	p[n++] = (uint8_t)(slot + 1U);
+	p[n++] = intf;
+	p[n++] = proto_of(t);
+	p[n++] = MODE_A_POLL;
+	p[n++] = rf->max_payload;
+	p[n++] = rf->credits;
+	tl = put_tech_params(t, &p[n + 1U]);
+	p[n] = (uint8_t)tl;
+	n += 1U + tl;
+	p[n++] = MODE_A_POLL;
+	p[n++] = BIT_RATE_106;
+	p[n++] = BIT_RATE_106;
+	if (intf == INTF_ISO_DEP) {
+		p[n++] = (uint8_t)(1U + t->rats_res_len);
+		p[n++] = t->rats_res_len;
+		memcpy(&p[n], t->rats_res, t->rats_res_len);
+		n += t->rats_res_len;
+	} else {
+		/* No Activation Parameters on the Frame RF Interface. NCI 2.0 section 8.2.3.2. */
+		p[n++] = 0U;
+	}
+	rf->state = NFCS_NCI_EMUL_RFST_POLL_ACTIVE;
+	rf->active = slot;
+	rf->active_intf = intf;
+	rf->stats.activations++;
+	target_event(rf, slot, NFCS_NCI_EMUL_RF_EV_ACTIVATED);
+	(void)nfcs_nci_emul_queue_activated(rf->emul, p, n, delay_us);
+}
+
+static void schedule_poll_locked(struct nfcs_nci_emul_rf *rf)
+{
+	(void)k_work_reschedule(&rf->poll_work, K_USEC(rf->period_us));
+}
+
+/* One poll in RFST_DISCOVERY. NCI 2.0 sections 5.2.2, 7.1. */
+static void poll_locked(struct nfcs_nci_emul_rf *rf)
+{
+	uint8_t found[NFCS_NCI_EMUL_RF_TARGETS_MAX];
+	uint8_t count = 0U;
+	bool more = false;
+
+	rf->stats.polls++;
+	for (uint8_t i = 0U; i < NFCS_NCI_EMUL_RF_TARGETS_MAX; i++) {
+		if (!rf->present[i]) {
+			continue;
+		}
+		/* The field was off during the Idle Duration before: power-up. */
+		target_event(rf, i, NFCS_NCI_EMUL_RF_EV_POWER_UP);
+		if (count < rf->devices_limit) {
+			found[count++] = i;
+		} else {
+			more = true;
+		}
+	}
+
+	if (count == 0U) {
+		/* Nothing answered: the next poll comes when a target enters the field. */
+		return;
+	}
+	if (count == 1U) {
+		const struct nfcs_nci_emul_rf_target *t = &rf->targets[found[0]];
+		uint8_t intf = (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) ? rf->isodep_intf : INTF_FRAME;
+
+		activate_locked(rf, found[0], intf, 0U);
+		return;
+	}
+
+	rf->series = 0U;
+	for (uint8_t k = 0U; k < count; k++) {
+		const struct nfcs_nci_emul_rf_target *t = &rf->targets[found[k]];
+		uint8_t p[32];
+		size_t n = 0U;
+		size_t tl;
+
+		/* RF_DISCOVER_NTF. NCI 2.0 Table 66. */
+		p[n++] = (uint8_t)(found[k] + 1U);
+		p[n++] = proto_of(t);
+		p[n++] = MODE_A_POLL;
+		tl = put_tech_params(t, &p[n + 1U]);
+		p[n] = (uint8_t)tl;
+		n += 1U + tl;
+		p[n++] = (k + 1U < count) ? NTF_MORE : (more ? NTF_LAST_LIMIT : NTF_LAST);
+		rf->series |= (uint8_t)BIT(found[k]);
+		rf->stats.discover_ntfs++;
+		(void)nfcs_nci_emul_queue_ntf(rf->emul, NFCS_NCI_EMUL_GID_RF, OID_DISCOVER, p, n,
+					      0U);
+	}
+	rf->state = NFCS_NCI_EMUL_RFST_W4_HOST_SELECT;
+}
+
+static void poll_work_fn(struct k_work *work)
+{
+	struct k_work_delayable *dw = k_work_delayable_from_work(work);
+	struct nfcs_nci_emul_rf *rf = CONTAINER_OF(dw, struct nfcs_nci_emul_rf, poll_work);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	if (rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) {
+		poll_locked(rf);
+	}
+	k_spin_unlock(&rf->lock, key);
+}
+
+static void reply_status(struct nfcs_nci_emul_rf *rf, uint8_t oid, uint8_t status)
+{
+	nfcs_nci_emul_reply(rf->emul, NFCS_NCI_EMUL_GID_RF, oid, &status, 1U);
+}
+
+static void cmd_map_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
+{
+	rf->stats.map_cmds++;
+	if (rf->state != NFCS_NCI_EMUL_RFST_IDLE) {
+		/* Only in RFST_IDLE. NCI 2.0 section 5.2.1. */
+		reply_status(rf, OID_DISCOVER_MAP, ST_SEMANTIC_ERROR);
+		return;
+	}
+	if (len < 1U || len != 1U + 3U * (size_t)p[0]) {
+		reply_status(rf, OID_DISCOVER_MAP, ST_REJECTED);
+		return;
+	}
+	/* Unmapped protocols go to the Frame RF Interface. NCI 2.0 section 6.2. */
+	rf->isodep_intf = INTF_FRAME;
+	for (uint8_t i = 0U; i < p[0]; i++) {
+		const uint8_t *m = &p[1U + 3U * i];
+
+		if (m[0] == PROTO_ISO_DEP && (m[1] & MAP_MODE_POLL) != 0U) {
+			rf->isodep_intf = m[2];
+		}
+	}
+	reply_status(rf, OID_DISCOVER_MAP, ST_OK);
+}
+
+static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
+{
+	bool poll_a = false;
+
+	rf->stats.discover_cmds++;
+	if (rf->state != NFCS_NCI_EMUL_RFST_IDLE) {
+		reply_status(rf, OID_DISCOVER, ST_ALREADY_STARTED);
+		return;
+	}
+	if (len < 1U || len != 1U + 2U * (size_t)p[0]) {
+		reply_status(rf, OID_DISCOVER, ST_REJECTED);
+		return;
+	}
+	for (uint8_t i = 0U; i < p[0]; i++) {
+		if (p[1U + 2U * i] == MODE_A_POLL) {
+			poll_a = true;
+		}
+	}
+	if (!poll_a) {
+		/* The model polls NFC-A only. */
+		reply_status(rf, OID_DISCOVER, ST_REJECTED);
+		return;
+	}
+	reply_status(rf, OID_DISCOVER, ST_OK);
+	rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
+	schedule_poll_locked(rf);
+}
+
+static void cmd_select_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
+{
+	uint8_t slot;
+
+	rf->stats.select_cmds++;
+	if (rf->state != NFCS_NCI_EMUL_RFST_W4_HOST_SELECT) {
+		reply_status(rf, OID_DISCOVER_SELECT, ST_SEMANTIC_ERROR);
+		return;
+	}
+	/* RF Discovery ID, RF Protocol, RF Interface. NCI 2.0 Table 77. */
+	if (len != 3U || p[0] == 0U || p[0] > NFCS_NCI_EMUL_RF_TARGETS_MAX ||
+	    (rf->series & BIT(p[0] - 1U)) == 0U || p[1] != proto_of(&rf->targets[p[0] - 1U]) ||
+	    (p[2] != INTF_FRAME && p[2] != INTF_ISO_DEP) ||
+	    (p[2] == INTF_ISO_DEP && p[1] != PROTO_ISO_DEP)) {
+		reply_status(rf, OID_DISCOVER_SELECT, ST_REJECTED);
+		return;
+	}
+	slot = p[0] - 1U;
+	reply_status(rf, OID_DISCOVER_SELECT, ST_OK);
+	if (!rf->present[slot]) {
+		/* NCI 2.0 section 5.2.4: stays in RFST_W4_HOST_SELECT. */
+		uint8_t st = ST_ACTIVATION_FAILED;
+
+		(void)nfcs_nci_emul_queue_ntf(rf->emul, NFCS_NCI_EMUL_GID_CORE, OID_GENERIC_ERROR,
+					      &st, 1U, 0U);
+		return;
+	}
+	activate_locked(rf, slot, p[2], 0U);
+}
+
+static void cmd_deactivate_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
+{
+	uint8_t type;
+	uint8_t reason = REASON_DH;
+	bool isodep;
+
+	if (len != 1U) {
+		reply_status(rf, OID_DEACTIVATE, ST_REJECTED);
+		return;
+	}
+	type = p[0];
+	rf->stats.deactivate_cmds[MIN(type, 3U)]++;
+	rf->stats.last_deactivate = type;
+
+	switch (rf->state) {
+	case NFCS_NCI_EMUL_RFST_DISCOVERY:
+	case NFCS_NCI_EMUL_RFST_W4_HOST_SELECT:
+		/* The type is ignored: RFST_IDLE. NCI 2.0 sections 5.2.2-5.2.4. */
+		(void)k_work_cancel_delayable(&rf->poll_work);
+		rf->state = NFCS_NCI_EMUL_RFST_IDLE;
+		reply_status(rf, OID_DEACTIVATE, ST_OK);
+		return;
+	case NFCS_NCI_EMUL_RFST_POLL_ACTIVE:
+		break;
+	default:
+		reply_status(rf, OID_DEACTIVATE, ST_SEMANTIC_ERROR);
+		return;
+	}
+
+	isodep = rf->active_intf == INTF_ISO_DEP;
+	if (type > DEACT_DISCOVERY || (type == DEACT_SLEEP_AF && isodep)) {
+		/* NCI 2.0 sections 7.3.2, 8.3.2.3: no notification follows. */
+		reply_status(rf, OID_DEACTIVATE, ST_REJECTED);
+		return;
+	}
+	reply_status(rf, OID_DEACTIVATE, ST_OK);
+	if (isodep && !rf->present[rf->active]) {
+		/* The card does not answer its deactivation. NCI 2.0 sections 5.2.5, 8.3.2.3. */
+		reason = REASON_DH_ERROR;
+		if (type == DEACT_SLEEP || type == DEACT_SLEEP_AF) {
+			(void)nfcs_nci_emul_deactivate(rf->emul, type, reason, 0U);
+			return;
+		}
+	}
+	(void)nfcs_nci_emul_deactivate(rf->emul, type, reason, 0U);
+	target_event(rf, rf->active, NFCS_NCI_EMUL_RF_EV_DEACTIVATED);
+	if (type == DEACT_IDLE) {
+		rf->state = NFCS_NCI_EMUL_RFST_IDLE;
+	} else if (type == DEACT_DISCOVERY) {
+		rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
+		schedule_poll_locked(rf);
+	} else {
+		/* Sleep: the target stays in the greedy collection. NCI 2.0 section 5.2.5. */
+		rf->state = NFCS_NCI_EMUL_RFST_W4_HOST_SELECT;
+		rf->series |= (uint8_t)BIT(rf->active);
+	}
+}
+
+static void cmd_presence_locked(struct nfcs_nci_emul_rf *rf)
+{
+	uint8_t v;
+
+	rf->stats.presence_cmds++;
+	if (rf->state != NFCS_NCI_EMUL_RFST_POLL_ACTIVE || rf->active_intf != INTF_ISO_DEP) {
+		/* NCI 2.0 section 8.3.2.5. */
+		reply_status(rf, OID_NAK_PRESENCE, ST_SEMANTIC_ERROR);
+		return;
+	}
+	reply_status(rf, OID_NAK_PRESENCE, ST_OK);
+	v = rf->present[rf->active] ? rf->presence_ok : rf->presence_gone;
+	(void)nfcs_nci_emul_queue_ntf(rf->emul, NFCS_NCI_EMUL_GID_RF, OID_NAK_PRESENCE, &v, 1U,
+				      rf->answer_delay_us);
+}
+
+void nfcs_nci_emul_rf_cmd(struct nfcs_nci_emul *emul, uint8_t oid, const uint8_t *payload,
+			  size_t len)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	switch (oid) {
+	case OID_DISCOVER_MAP:
+		cmd_map_locked(rf, payload, len);
+		break;
+	case OID_DISCOVER:
+		cmd_discover_locked(rf, payload, len);
+		break;
+	case OID_DISCOVER_SELECT:
+		cmd_select_locked(rf, payload, len);
+		break;
+	case OID_DEACTIVATE:
+		cmd_deactivate_locked(rf, payload, len);
+		break;
+	case OID_NAK_PRESENCE:
+		cmd_presence_locked(rf);
+		break;
+	default:
+		/* Not modelled: an unknown command. NCI 2.0 section 3.2.2. */
+		reply_status(rf, oid, NFCS_NCI_EMUL_STATUS_SYNTAX_ERROR);
+		break;
+	}
+	k_spin_unlock(&rf->lock, key);
+}
+
+/* The fault to play on this exchange of @p slot, using it up. */
+static enum nfcs_nci_emul_rf_fault fault_take_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot)
+{
+	if (rf->fault[slot] == NFCS_NCI_EMUL_RF_FAULT_NONE) {
+		return NFCS_NCI_EMUL_RF_FAULT_NONE;
+	}
+	if (rf->fault_skip[slot] > 0U) {
+		rf->fault_skip[slot]--;
+		return NFCS_NCI_EMUL_RF_FAULT_NONE;
+	}
+	if (rf->fault_count[slot] > 0U) {
+		enum nfcs_nci_emul_rf_fault f = rf->fault[slot];
+
+		if (--rf->fault_count[slot] == 0U) {
+			rf->fault[slot] = NFCS_NCI_EMUL_RF_FAULT_NONE;
+		}
+		return f;
+	}
+	rf->fault[slot] = NFCS_NCI_EMUL_RF_FAULT_NONE;
+
+	return NFCS_NCI_EMUL_RF_FAULT_NONE;
+}
+
+static void interface_error(struct nfcs_nci_emul_rf *rf, uint8_t status)
+{
+	/* Status, Conn ID 0 (Static RF Connection). NCI 2.0 Table 20. */
+	uint8_t p[2] = {status, 0x00U};
+
+	(void)nfcs_nci_emul_queue_ntf(rf->emul, NFCS_NCI_EMUL_GID_CORE, OID_INTERFACE_ERROR, p,
+				      sizeof(p), rf->answer_delay_us);
+}
+
+static void answer(struct nfcs_nci_emul_rf *rf, size_t len)
+{
+	(void)nfcs_nci_emul_queue_data(rf->emul, 0U, 0U, rf->ans, len, rf->answer_delay_us);
+}
+
+/* One frame on the Frame RF Interface. NCI 2.0 sections 8.2.1, 8.2.3.4. */
+static void frame_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, enum nfcs_nci_emul_rf_fault f,
+			 const uint8_t *p, size_t len)
+{
+	const struct nfcs_nci_emul_rf_target *t = &rf->targets[slot];
+	enum nfcs_nci_emul_rf_result r;
+	size_t n = 0U;
+	uint8_t bits = 0U;
+
+	if (len == 2U && p[0] == SLP_REQ_0 && p[1] == SLP_REQ_1) {
+		rf->stats.slp_reqs++;
+	}
+	if (!rf->present[slot] || f == NFCS_NCI_EMUL_RF_FAULT_SILENT ||
+	    f == NFCS_NCI_EMUL_RF_FAULT_PROTOCOL || f == NFCS_NCI_EMUL_RF_FAULT_NO_NTF) {
+		return;
+	}
+	r = t->frame(t->ctx, p, len, rf->ans, NFCS_NCI_EMUL_RF_FRAME_MAX, &n, &bits);
+	if (f == NFCS_NCI_EMUL_RF_FAULT_CORRUPT || r == NFCS_NCI_EMUL_RF_CORRUPT) {
+		/* Part of the payload may come, with the Status. NCI 2.0 section 8.2.1.2. */
+		rf->ans[0] = ST_FRAME_CORRUPTED;
+		answer(rf, 1U);
+		return;
+	}
+	if (r != NFCS_NCI_EMUL_RF_ANSWER) {
+		return;
+	}
+	n = MIN(n, (size_t)NFCS_NCI_EMUL_RF_FRAME_MAX);
+	rf->ans[n] = (bits == 0U) ? ST_OK : (uint8_t)(ST_OK_1_BIT + bits - 1U);
+	answer(rf, n + 1U);
+}
+
+/* One APDU on the ISO-DEP RF Interface. NCI 2.0 sections 8.3.1, 8.3.2.4. */
+static void apdu_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, enum nfcs_nci_emul_rf_fault f,
+			const uint8_t *p, size_t len)
+{
+	const struct nfcs_nci_emul_rf_target *t = &rf->targets[slot];
+	enum nfcs_nci_emul_rf_result r;
+	size_t n = 0U;
+	uint8_t bits = 0U;
+
+	if (f == NFCS_NCI_EMUL_RF_FAULT_NO_NTF) {
+		return;
+	}
+	if (!rf->present[slot] || f == NFCS_NCI_EMUL_RF_FAULT_SILENT) {
+		interface_error(rf, ST_TIMEOUT_EXC);
+		return;
+	}
+	if (f == NFCS_NCI_EMUL_RF_FAULT_CORRUPT) {
+		interface_error(rf, ST_TRANSMISSION_EXC);
+		return;
+	}
+	if (f == NFCS_NCI_EMUL_RF_FAULT_PROTOCOL) {
+		interface_error(rf, ST_PROTOCOL_EXC);
+		return;
+	}
+	r = t->frame(t->ctx, p, len, rf->ans, NFCS_NCI_EMUL_RF_FRAME_MAX, &n, &bits);
+	switch (r) {
+	case NFCS_NCI_EMUL_RF_ANSWER:
+		answer(rf, MIN(n, (size_t)NFCS_NCI_EMUL_RF_FRAME_MAX));
+		break;
+	case NFCS_NCI_EMUL_RF_CORRUPT:
+		interface_error(rf, ST_TRANSMISSION_EXC);
+		break;
+	case NFCS_NCI_EMUL_RF_PROTOCOL:
+		interface_error(rf, ST_PROTOCOL_EXC);
+		break;
+	default:
+		interface_error(rf, ST_TIMEOUT_EXC);
+		break;
+	}
+}
+
+void nfcs_nci_emul_rf_data(struct nfcs_nci_emul *emul, const uint8_t *payload, size_t len)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+	uint8_t slot = rf->active;
+	enum nfcs_nci_emul_rf_fault f;
+
+	if (rf->state != NFCS_NCI_EMUL_RFST_POLL_ACTIVE) {
+		/* Not an activation of this model: the core's own tests. */
+		k_spin_unlock(&rf->lock, key);
+		return;
+	}
+	rf->stats.exchanges++;
+	if (rf->leave_armed[slot]) {
+		if (rf->leave_left[slot] == 0U) {
+			rf->leave_armed[slot] = false;
+			rf->present[slot] = false;
+		} else {
+			rf->leave_left[slot]--;
+		}
+	}
+	f = fault_take_locked(rf, slot);
+	if (rf->active_intf == INTF_ISO_DEP) {
+		apdu_locked(rf, slot, f, payload, len);
+	} else {
+		frame_locked(rf, slot, f, payload, len);
+	}
+	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_reset(struct nfcs_nci_emul *emul)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	(void)k_work_cancel_delayable(&rf->poll_work);
+	rf->state = NFCS_NCI_EMUL_RFST_IDLE;
+	rf->series = 0U;
+	/* The mapping is lost with the configuration. NCI 2.0 section 6.2. */
+	rf->isodep_intf = INTF_ISO_DEP;
+	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_init(struct nfcs_nci_emul_rf *rf, struct nfcs_nci_emul *emul)
+{
+	rf->emul = emul;
+	k_work_init_delayable(&rf->poll_work, poll_work_fn);
+	emul->rf = rf;
+	nfcs_nci_emul_rf_restart(emul);
+}
+
+void nfcs_nci_emul_rf_restart(struct nfcs_nci_emul *emul)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	(void)k_work_cancel_delayable(&rf->poll_work);
+	memset(&rf->devices_limit, 0,
+	       sizeof(*rf) - offsetof(struct nfcs_nci_emul_rf, devices_limit));
+	rf->devices_limit = DEFAULT_DEVICES_LIMIT;
+	rf->period_us = DEFAULT_PERIOD_US;
+	rf->presence_ok = DEFAULT_PRESENCE_OK;
+	rf->presence_gone = DEFAULT_PRESENCE_GONE;
+	rf->max_payload = DEFAULT_MAX_PAYLOAD;
+	rf->credits = DEFAULT_CREDITS;
+	rf->state = NFCS_NCI_EMUL_RFST_IDLE;
+	/* The default mapping. NCI 2.0 section 6.2. */
+	rf->isodep_intf = INTF_ISO_DEP;
+	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_config(struct nfcs_nci_emul *emul, uint8_t devices_limit, uint32_t period_us,
+			     uint8_t presence_ok, uint8_t presence_gone, uint8_t max_payload,
+			     uint8_t credits)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	rf->devices_limit = CLAMP(devices_limit, 1U, NFCS_NCI_EMUL_RF_TARGETS_MAX);
+	rf->period_us = period_us;
+	rf->presence_ok = presence_ok;
+	rf->presence_gone = presence_gone;
+	rf->max_payload = max_payload;
+	rf->credits = credits;
+	k_spin_unlock(&rf->lock, key);
+}
+
+int nfcs_nci_emul_rf_add(struct nfcs_nci_emul *emul, uint8_t slot,
+			 const struct nfcs_nci_emul_rf_target *target)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key;
+
+	if (slot >= NFCS_NCI_EMUL_RF_TARGETS_MAX || target == NULL || target->frame == NULL ||
+	    (target->nfcid1_len != 4U && target->nfcid1_len != 7U && target->nfcid1_len != 10U) ||
+	    target->rats_res_len > NFCS_NCI_EMUL_RF_RATS_MAX) {
+		return -EINVAL;
+	}
+	key = k_spin_lock(&rf->lock);
+	rf->targets[slot] = *target;
+	rf->present[slot] = true;
+	rf->fault[slot] = NFCS_NCI_EMUL_RF_FAULT_NONE;
+	rf->leave_armed[slot] = false;
+	if (rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) {
+		schedule_poll_locked(rf);
+	}
+	k_spin_unlock(&rf->lock, key);
+
+	return 0;
+}
+
+void nfcs_nci_emul_rf_remove(struct nfcs_nci_emul *emul, uint8_t slot)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	if (slot < NFCS_NCI_EMUL_RF_TARGETS_MAX) {
+		rf->present[slot] = false;
+	}
+	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_return(struct nfcs_nci_emul *emul, uint8_t slot)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	if (slot < NFCS_NCI_EMUL_RF_TARGETS_MAX && rf->targets[slot].frame != NULL) {
+		rf->present[slot] = true;
+		if (rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) {
+			schedule_poll_locked(rf);
+		}
+	}
+	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_fault(struct nfcs_nci_emul *emul, uint8_t slot,
+			    enum nfcs_nci_emul_rf_fault fault, uint32_t skip, uint32_t count)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	if (slot < NFCS_NCI_EMUL_RF_TARGETS_MAX) {
+		rf->fault[slot] = fault;
+		rf->fault_skip[slot] = skip;
+		rf->fault_count[slot] = (count == 0U) ? 1U : count;
+	}
+	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_leave_after(struct nfcs_nci_emul *emul, uint8_t slot, uint32_t n)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	if (slot < NFCS_NCI_EMUL_RF_TARGETS_MAX) {
+		rf->leave_armed[slot] = true;
+		rf->leave_left[slot] = n;
+	}
+	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_answer_delay(struct nfcs_nci_emul *emul, uint32_t us)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+
+	rf->answer_delay_us = us;
+}
+
+int nfcs_nci_emul_rf_link_loss(struct nfcs_nci_emul *emul)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+	int ret = -ENOTCONN;
+
+	if (rf->state == NFCS_NCI_EMUL_RFST_POLL_ACTIVE) {
+		/* NCI 2.0 section 5.2, Figure 10: RF_DEACTIVATE_NTF (Discovery, Link_Loss). */
+		ret = nfcs_nci_emul_deactivate(emul, DEACT_DISCOVERY, REASON_LINK, 0U);
+		target_event(rf, rf->active, NFCS_NCI_EMUL_RF_EV_DEACTIVATED);
+		rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
+		schedule_poll_locked(rf);
+	}
+	k_spin_unlock(&rf->lock, key);
+
+	return ret;
+}
+
+uint8_t nfcs_nci_emul_rf_state(struct nfcs_nci_emul *emul)
+{
+	return rf_of(emul)->state;
+}
+
+void nfcs_nci_emul_rf_stats_get(struct nfcs_nci_emul *emul, struct nfcs_nci_emul_rf_stats *stats)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	*stats = rf->stats;
+	k_spin_unlock(&rf->lock, key);
+}

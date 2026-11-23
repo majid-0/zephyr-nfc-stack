@@ -71,6 +71,11 @@ none.
 | `include/nfc_stack/ce.h`, `subsys/nfc_stack/core/listen.c`, `subsys/nfc_stack/ce/`, `tests/ce/` | NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) sections 2.1, 2.1.2, 2.2.2, 2.3, 5.1 to 5.4, 6.1 and Appendix D (the tag's memory, lock bits, commands and listen states); NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.8.2, 6.9, 12.3, 12.4 and 12.6 (SEL_RES of a Type 2 tag, SLP_REQ, the 4-bit answer frame, the tag's state after an error in the NOTE of Req 12.6.1.2); Digital Protocol 1.0 (2010-11-17) Tables 51 and 53 to 56 for the command codes and the ACK and NACK values, which no current document on hand gives; NFC Forum Activity 2.3 (2023-02-03) sections 6.6 and 6.7 (ACTIVE_A, SLEEP_A). What the documents leave open (a READ past the end of the image, which NACK value, a value of the static lock bytes with some bits set, how the default dynamic lock bits map to bytes) is marked as chosen in `ce.h`. The test of the reader end to end drives the stack's own Type 2 tag layer (`subsys/nfc_stack/tag/t2t.c`) as the reader |
 | `samples/tag_scan/` | NFC Forum Type 2 Tag Operation 1.1 sections 2 and 5.1 (the READ command and the block layout) and Digital Protocol 1.0 section 9.9 (the wait for a READ) |
 | `samples/ndef_rw/` | NFC Forum NDEF 1.0 (2006-07-24) sections 2.3.1, 2.3.3 and 3.2 and Table 1, and NFC Forum RTD 1.0 (2006-07-24) sections 2.2 and 3, for the records it prints and the message it writes (README); NFC Forum Text RTD 1.0 (2006-07-24) sections 3.2.1 and 3.4 and NFC Forum URI RTD 1.0 (2006-07-24) sections 3.2.1, 3.2.2 and 3.2.3, only as `ndef_wkt.h` states them, for the Text and URI records it prints and writes; NFC Forum Type 4 Tag Operation 3.0 (2014-01-23), only as `rw.h` states it, for the meaning of each code on a Type 4 tag |
+| `subsys/nfc_stack/nci/` (the core, `nci.h` and `nci.c`, and the emulated NCI controller, `nci_emul.*`), `tests/nci/` | NFC Forum NCI 2.0: sections 1.11, 3.2 to 3.6 (messages, packets, segmentation and reassembly, logical connections), 4.1 to 4.3 (reset, initialisation, configuration), 4.4.4 (credits), 5.2.5 (the RF interface a failed Sleep deactivation leaves active), 7.3.1 and 7.3.2 (the fields of RF_INTF_ACTIVATED_NTF the core reads, and RF_DEACTIVATE_NTF), 12, 12.2 and 12.3.1 (the transport and the controller's request line), and the Tables named on each file's Sources line. No chip document: the core names no chip, which `scripts/check_gates.sh` checks |
+| `drivers/nfc/pn7160/` (the chip part and its emulated personality, `pn7160_emul.*`), `include/nfc_stack/drivers/pn7160.h`, `dts/bindings/nfc/nxp,pn7160*.yaml`, `tests/drivers/pn7160/` | NXP PN7160/PN7161 data sheet Rev 4.2 (pins, power states, host interfaces, timings, the model ID) and NXP UM11495 Rev 1.8 (host interface framing, reset and initialisation, the proprietary activation, the clock and supply configuration and the parameters of Table 98, the chapter 11 note on EEPROM writes, the chip's own notifications; for the description the NCI backend reads, the device limit and discovery period of Table 14 and the presence notification of Table 73); the sections are on each file's Sources line, with NFC Forum NCI 2.0 for the messages they extend. The emulated controllers and both suites were first written from the same documents without sight of the core's and the chip part's code. The SPI transport is built and has run on the emulated chip only. The response, configuration-write and credit bounds and the count of resends are chosen, not taken from a document, and are marked so |
+| `subsys/nfc_stack/nci/nci_backend.*`, `subsys/nfc_stack/nci/nci_emul_rf.*` | NFC Forum NCI 2.0: sections 5.2 (the RF state machine), 6.2 (RF interface mapping), 7.1 to 7.3 (discovery, select, activation and deactivation), 8.2 (the Frame RF Interface) and 8.3 (the ISO-DEP RF Interface), and the Tables named on each file's Sources line; NFC Forum Digital Protocol 2.3 (2021-08-03) for SLP_REQ, the nfcid10 values and the longest frame waiting time; Digital Protocol 1.0 (2010-11-17) for the ACK value; Type 4 Tag Operation 3.0 (2014-01-23) for the longest short APDU. No chip document: what a chip does differently comes from the chip part's description, and `scripts/check_gates.sh` checks that nothing here names a chip. The candidate and sleep list sizes and the forget time are chosen and marked so |
+| `subsys/nfc_stack/backend/nci_dt.c`, `tests/nci_backend/`, `tests/integration/pn7160_ndef/`, `tests/support/nci_rf_tags.*` | The backend's contract (`nci_backend.h`) and the stack's (`stack.h`, `rw.h`, `xfer.h`); the tests' constants from the documents their Sources lines name (NCI 2.0, Digital Protocol 2.3 and 1.0, Type 2 Tag Operation 1.1, Type 4 Tag Operation 3.0, UM11495 Rev 1.8 for the emulated chip's description) |
+| `tests/build/pn7160/` | None: a build of the core and the chip part |
 | `LICENSE` | The Apache License 2.0 text, as distributed with Zephyr 4.5.0 |
 
 ### How the ST25R3916 chip layer was written
@@ -268,6 +273,29 @@ start-detection delay of 512 carrier periods is needed
 (`<nfc_stack/drivers/st25r3916.h>`); the origin of the collision position
 and what two stacked tags gave at the chip's reset collision level (the same
 header); and Receiver configuration 1 after Set default (above).
+
+### How the NCI core and the PN7160 chip part were written
+
+- A cited digest of the PN7160 data sheet, UM11495 and NCI 2.0 was made
+  first; it is not in this repository. Then the contract: the core's
+  internal header (`subsys/nfc_stack/nci/nci.h`) and the chip part's
+  headers, Kconfig and bindings, with the points the documents leave open
+  settled before any code.
+- Then two halves that cannot see each other's files: the core and the
+  chip part on one side; the emulated NCI controller, the PN7160's
+  emulated buses and pins, and the tests on the other, from the same
+  contract and documents.
+- The core is split from the chip part so that a second NCI controller
+  needs only a thin part of its own: the core includes no chip header and
+  names no chip, and its suite is written to run it on a test chip part with no vendor steps.
+- The NCI backend and the RF side of the emulated controller were then
+  written in one pass, contract first, from NCI 2.0 sections 5.2 and 6 to 8
+  and UM11495 sections 5.3, 5.5 and 7 for what the PN7160 does differently
+  (the device limit, the coding of the presence notification, the
+  deactivation of a tag on the Frame RF Interface). The emulated controller
+  is written from the controller's side of NCI 2.0; the tags in its field are
+  the existing tag models. Its tests and the backend's were written in the
+  same pass, and the whole was then reviewed once against the documents.
 
 Not verified on hardware: a physical Type 4 tag, ISO-DEP's error recovery
 (waiting-time extensions, R-blocks, retransmission), a device resolved

@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* Only the SPI node: the I2C transport is not built. */
+
+&pn7160_i2c {
+	status = "disabled";
+};

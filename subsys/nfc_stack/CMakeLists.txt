@@ -24,3 +24,10 @@ zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL
   backend/digital/digital_t2t.c
 )
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL_ISODEP backend/digital/digital_isodep.c)
+
+if(CONFIG_NFC_STACK_NCI_BACKEND)
+  zephyr_library_include_directories(nci)
+  zephyr_library_sources(backend/nci_dt.c)
+endif()
+
+add_subdirectory_ifdef(CONFIG_NFC_STACK_NCI nci)

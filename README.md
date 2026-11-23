@@ -189,11 +189,14 @@ Type 2 image are not read (`ce.h`).
 | `subsys/nfc_stack/tag/t4t.c` | The NDEF message of an NFC Forum Type 4 tag, mapping version 2.x: detect, its length, read whole or a byte range of it, and write, from Type 4 Tag Operation 3.0 |
 | `subsys/nfc_stack/core/` | Discovery pump, stop protocol, reader/writer path, argument checks |
 | `subsys/nfc_stack/ndef/` | The NDEF record codec (`ndef.c`), from NFC Forum NDEF 1.0 and RTD 1.0, and the Text and URI payloads (`wkt.c`), from NFC Forum Text RTD 1.0 and URI RTD 1.0 with RFC 3629 for UTF-8. It needs no tag, backend or chip |
-| `dts/bindings/nfc/` | Devicetree bindings: `st,st25r3916`, `st,st25r3916b` |
 | `drivers/nfc/nfct/` | The NFCT peripheral of the nRF54 series as an NFC-A listener at 106 kbit/s (`CONFIG_NFC_STACK_NFCT`): the chip layer (`nfct.c`, public header `include/nfc_stack/drivers/nfct.h`), its one way to the registers (`nfct_hw.h`) with the SoC's peripheral behind it (`nfct_hw_soc.c`) or a model of the peripheral for the qemu boards (`nfct_model.c`, `CONFIG_NFC_STACK_NFCT_MODEL`) |
 | `subsys/nfc_stack/rf/rf_nfct.c` | The NFCT radio behind `rf.h`: listen, NFC-A, 106 kbit/s, one radio per enabled `nordic,nrf-nfct-v2` or `nordic,nrf-nfct` node |
+| `dts/bindings/nfc/` | Devicetree bindings: `st,st25r3916`, `st,st25r3916b`, and `nxp,pn7160` on I2C or SPI |
+| `subsys/nfc_stack/nci/` | The chip-independent NCI 2.0 core (`nci.h`, internal): packets, segmentation and reassembly, a command and its response, notifications, data messages on the Static RF Connection with credits, CORE_RESET and CORE_INIT, abort. It names no chip; a chip part supplies the transport, the hard reset, its own initialisation steps and its time bounds. `nci_emul.*` is an emulated NCI 2.0 controller for tests, which a chip part extends with its own personality |
+| `subsys/nfc_stack/nci/nci_backend.*`, `subsys/nfc_stack/backend/nci_dt.c` | The backend for an NCI controller (`CONFIG_NFC_STACK_NCI_BACKEND`): NFC-A poll, a Type 2 tag on the Frame RF Interface and an ISO-DEP card on the ISO-DEP RF Interface, release with sleep or drop, the ISO-DEP presence check, abort and stop, over the NCI core. It names no chip; what differs between controllers comes from the chip part's description. `nci_dt.c` defines one for every enabled `nxp,pn7160` node, named as the digital backend names its own, for `NFCS_STACK_DEFINE()` |
+| `drivers/nfc/pn7160/` | The PN7160 and PN7161 chip part under the NCI core: I2C and SPI transports (a packet the chip refuses is reported to the core, which sends it again with the chip's count and delay), the IRQ, VEN and DWL_REQ pins, the proprietary activation, the clock and supply configuration (read and compared, written only when it differs), the chip's own notifications in the log, device power management, and the PN7160's emulated controller on Zephyr's emulated I2C and SPI buses and GPIO pins (`pn7160_emul.*`). `include/nfc_stack/drivers/pn7160.h` gives the model and firmware the chip reported |
 | `drivers/nfc/st25r3916/` | ST25R3916 and ST25R3916B chip layer: register map, SPI frames, identity check, interrupt service, bring-up and power management, field and NFC-A frames as a reader, and an emulated chip for tests |
-| `tests/support/` | A scripted chip backend, a scripted exchange function, and a model of an NFC-A card written from the listener's side of the specifications; `emul_buses.dtsi` adds Zephyr's emulated SPI and GPIO controllers to `mps2/an385` for the emulated chip |
+| `tests/support/` | A scripted chip backend, a scripted exchange function, a model of an NFC-A card written from the listener's side of the specifications, and a log backend that keeps the last messages so that a test can check what a component logged (`log_capture.*`); `emul_buses.dtsi` adds Zephyr's emulated SPI and GPIO controllers to `mps2/an385` for the emulated chip |
 | `tests/core/` | Unit tests of the core; they run in QEMU |
 | `tests/ndef/` | Tests of the NDEF record codec, written from NDEF 1.0 and RTD 1.0 with their own record writer, in QEMU |
 | `tests/ndef_wkt/` | Tests of the Text and URI payload helpers, written blind from `ndef_wkt.h` and the documents (Text RTD 1.0, URI RTD 1.0, RFC 3629 section 4) with payloads written by hand, in QEMU |
@@ -211,6 +214,11 @@ Type 2 image are not read (`ce.h`).
 | `tests/hw/nfct_check/` | An application for an nRF54LM20 DK: it listens as an NFC-A Type 2 platform device, prints every event and answers READ from a small Type 2 image with an empty NDEF message. Built only; its README says how to run it |
 | `samples/tag_scan/` | An application on the stack's API for a real board: it finds NFC-A tags, prints each identifier, technology, protocol and `max_xfer`, reads blocks 0 to 15 of a Type 2 tag, reports an ISO-DEP target without sending it anything, releases each and counts every error. Its README says how to run it, with a section for Type 4 cards, and what to send back. On `mps2/an385` in QEMU no card answers, so only start-up and empty polls are exercised there, with and without ISO-DEP; on a board it has found and read two Type 2 tags and an emulated one, and reported an emulated ISO-DEP card (above) |
 | `samples/ndef_rw/` | An application for a real board: it reads the NDEF message of each Type 2 tag and each Type 4 tag and prints it, as bytes and record by record through the NDEF codec, with the fields of each Text and URI record; with a build option it writes a small message of three records (a Text, a URI and an external type record), built with the codec, and reads it back. Its README gives the bench procedure for both kinds of tag. As with `tag_scan`, only start-up and empty polls run on `mps2/an385` in QEMU |
+| `tests/nci/` | Tests of the NCI core on stub chip parts with no bus: one with no vendor steps (the core suite), one whose vendor steps and notification hook the tests control (the downward interface), one whose transport is not ready; and tests of the emulated NCI controller alone. On `mps2/an385` in QEMU: at the default tick, at a 100 Hz tick, and with the smallest receive ring |
+| `tests/drivers/pn7160/` | Tests of the PN7160 chip part on the emulated chip over I2C and SPI, with the core's suite run again on both real transports, on `mps2/an385` in QEMU: without device PM, with it, with runtime PM, with the clock write option and at a 100 Hz tick; and two builds with one bus only |
+| `tests/nci_backend/` | The NCI backend's ops against the emulated PN7160 and the RF side of the emulated NCI controller (`subsys/nfc_stack/nci/nci_emul_rf.*`, remote NFC-A targets built on the tag models through `tests/support/nci_rf_tags.*`): a set of backend conformance cases written against a small description of the backend and its field (`src/conformance.h`, so that another backend can run the same file), and the NCI cases: the commands sent, release, link loss, a failed sleep, interface errors, the ISO-DEP budget, the sleep list, a reset by the controller. In QEMU on `mps2/an385` |
+| `tests/integration/pn7160_ndef/` | The public calls (start, process, NDEF read and write, exchange, presence, release, stop) through core, tag layers and the NCI backend to the emulated PN7160, with a Type 2 tag and a Type 4 tag: read, write and read back, two tags at once, a tag that leaves in mid-call, a stop from another thread. In QEMU on `mps2/an385`, also at a 100 Hz tick |
+| `tests/build/pn7160/` | Builds the NCI core and the PN7160 chip part on `mps2/an385` with a node on an emulated I2C bus and one on the emulated SPI bus, one bus at a time, with device PM, with the clock write option and with debug logging. It is only built: nothing answers on those buses |
 | `scripts/check_headers.sh` | Checks that every file names its licence and its sources |
 | `scripts/check_gates.sh` | Checks which part of the tree includes which, that nothing uses a heap, that every feature that can be switched off has a scenario without it, and that nothing cites a working document from outside the repository or names a change by its working label in a comment |
 | `scripts/verify.sh` | Runs every check a change has to pass: the tests, the two scripts above, format and style |
@@ -218,11 +226,72 @@ Type 2 image are not read (`ce.h`).
 Not implemented yet: every technology and bit rate besides NFC-A at
 106 kbit/s; frames longer than the chip's FIFO; the
 check for another reader's field before the field is switched on (Initial RF
-Collision Avoidance), which NFC Forum Activity 2.3 requires; antenna and receiver tuning; the PN7160 chip
-layer and its backend; making a Type 2 tag read-only and formatting one; the contents of record types other than
+Collision Avoidance), which NFC Forum Activity 2.3 requires; antenna and receiver tuning; on the PN7160 every
+technology but NFC-A poll, the Type 2 error recovery of Digital Protocol 2.3
+section 12.6, NFCS_STACK_DT_DEFINE() for its node, and firmware download; making a Type 2 tag read-only and formatting one; the contents of record types other than
 Text and URI (Smart Poster and the others are not parsed or built);
 card emulation above the frame level (the NFCT radio listens frame by frame
 only).
+
+## The NCI core and the PN7160 chip part
+
+The PN7160 is an NCI 2.0 controller. Everything NCI defines without RF is
+in a core every NCI chip shares (`subsys/nfc_stack/nci/`); the PN7160 part
+(`drivers/nfc/pn7160/`) adds only what its data sheet and user manual add.
+A node on I2C or SPI, with the IRQ and VEN pins (DWL_REQ when the board
+wires it):
+
+```dts
+&i2c1 {
+	pn7160: pn7160@28 {
+		compatible = "nxp,pn7160";
+		reg = <0x28>;
+		irq-gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+	};
+};
+```
+
+- **Initialisation** (`nfcs_nci_init()`): VEN low at least 10 us and high
+  again with DWL_REQ low, 2.5 ms for the chip to boot, CORE_RESET_CMD and
+  its notification, CORE_INIT_CMD, then NCI_PROPRIETARY_ACT_CMD. The model
+  and firmware version come from CORE_RESET_NTF (`pn7160_version_get()`).
+- **Configuration in EEPROM.** With `nxp,txldo-config` or `nxp,clock` on
+  the node, the chip part reads the stored values and writes only those
+  that differ, then resets and initialises the chip again. Each write is an
+  EEPROM cycle and is logged as a warning. The clock values are only
+  compared, and a difference logged, unless
+  `CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG=y`: the octet order of the two
+  PLL values on the wire is not confirmed on a chip yet.
+- **Time bounds.** No document gives the chip's response times. The bounds
+  in `pn7160_priv.h` (100 ms per response, 1000 ms for a configuration
+  write, 5 s for a credit) are chosen and wait for a bench run. A
+  controller that does not answer in time is `-EIO`.
+- **Power.** Suspend drives VEN low (Hard Power Down, the chip's lowest
+  state); the chip also stays there from boot until it is initialised.
+- **SPI.** The SPI transport is built; it has run on the emulated chip
+  only, never on a PN7160.
+
+- **The backend** (`nci_backend.h`). Discovery is the controller's: the
+  backend maps T2T to the Frame RF Interface and ISO-DEP to the ISO-DEP RF
+  Interface, starts an NFC-A poll, and reads what the controller reports.
+  Several targets come as candidates; one is selected. On the Frame RF
+  Interface an answer carries a Status octet (a 4-bit ACK or NACK, a
+  damaged frame); on the ISO-DEP RF Interface the controller runs ISO-DEP and
+  the host sees APDUs. A release with `NFCS_RELEASE_SLEEP` sends SLP_REQ
+  itself on the Frame RF Interface (the controller sends nothing there, NCI
+  2.0 section 8.2.3.3, UM11495 section 5.5) and remembers the target's
+  NFCID1, since the controller wakes every target again in its next
+  discovery period. Until `NFCS_STACK_DT_DEFINE()` covers NCI controllers,
+  define the stack on the node's backend:
+
+```c
+extern const struct nfcs_backend NFCS_BACKEND_DT_NAME(DT_NODELABEL(pn7160));
+NFCS_STACK_DEFINE(stack, &NFCS_BACKEND_DT_NAME(DT_NODELABEL(pn7160)));
+```
+
+Nothing of the NCI core, the backend or the PN7160 part has run on hardware.
 
 ## The ST25R3916 chip layer
 
@@ -1019,6 +1088,24 @@ board: a 64-bit cycle counter for the emulated chip's air log
 counter at 1 ns an instruction (`CONFIG_QEMU_ICOUNT_SHIFT=0`), so that the
 code between two timed points takes next to no emulated time, as the
 suites' timing windows expect.
+
+The suites of the NCI core and the PN7160 chip part are `tests/nci/` (the
+core on stub chip parts with no bus), `tests/drivers/pn7160/` (the chip
+part on the emulated PN7160) and `tests/build/pn7160/` (builds only); those
+of the NCI backend are `tests/nci_backend/` (the backend on the emulated
+PN7160 with NFC-A targets in its field) and `tests/integration/pn7160_ndef/`
+(the public calls down to the emulated PN7160). The
+emulated PN7160 sits on Zephyr's emulated I2C controller, which each such
+suite's `boards/mps2_an385.overlay` adds, or on the emulated SPI controller.
+To run only these:
+
+```bash
+west twister -T /path/to/zephyr-nfc-stack/tests/nci \
+  -T /path/to/zephyr-nfc-stack/tests/drivers/pn7160 \
+  -T /path/to/zephyr-nfc-stack/tests/build/pn7160 \
+  -T /path/to/zephyr-nfc-stack/tests/nci_backend \
+  -T /path/to/zephyr-nfc-stack/tests/integration/pn7160_ndef -p mps2/an385
+```
 
 ## How this code is written
 

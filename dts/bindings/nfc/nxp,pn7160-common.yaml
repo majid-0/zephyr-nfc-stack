@@ -1,0 +1,74 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 10, 11.3, 11.4.3, 11.5, 15.2.1,
+#          15.3.2, 15.3.3, 15.3.6, Tables 7, 18, 20, 36; NXP UM11495 Rev 1.8 sections 4.1,
+#          6.4, 6.5, 13.2.1, Table 98
+
+# Properties of the PN7160 and PN7161 on either bus.
+
+properties:
+  irq-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The chip's IRQ output. The chip drives it to its active level while it
+      has a packet for the host and releases it when the packet has been
+      read. The level is set in the chip, not by the driver; the chip's
+      default is active high, so the flags are normally GPIO_ACTIVE_HIGH.
+      The pin must support an edge interrupt.
+
+  ven-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The GPIO wired to the chip's VEN input. Low puts the chip in Hard Power
+      Down and resets it; the driver resets the chip with a low pulse and
+      keeps it low while the device is suspended. VEN belongs to the VBAT
+      supply domain; a high level is 1.1 V or more. The flags are normally
+      GPIO_ACTIVE_HIGH (active means the chip is enabled).
+
+  dwl-req-gpios:
+    type: phandle-array
+    description: |
+      The GPIO wired to the chip's DWL_REQ input, if the board wires one. The
+      chip enters its firmware download mode when DWL_REQ is high at a reset,
+      by VEN or by command; the driver holds it inactive. Leave it out when
+      DWL_REQ is tied low on the board. The flags are normally
+      GPIO_ACTIVE_HIGH.
+
+  nxp,clock:
+    type: string
+    enum:
+      - "xtal-27.12mhz"
+      - "pll-13mhz"
+      - "pll-19.2mhz"
+      - "pll-24mhz"
+      - "pll-26mhz"
+      - "pll-32mhz"
+      - "pll-38.4mhz"
+      - "pll-48mhz"
+    description: |
+      The chip's clock source: a 27.12 MHz crystal on NFC_CLK_XTAL1 and
+      XTAL2 (XTAL mode), or a clock of the named frequency on NFC_CLK_XTAL1
+      for the chip's PLL (PLL mode). The data sheet lists PLL inputs of
+      19.2, 26, 32, 38.4 and 48 MHz; the user manual adds 13 and 24 MHz.
+      When set, the driver compares the chip's clock configuration with it at
+      initialisation. If it differs, the driver logs a warning and writes
+      nothing, unless CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG is set: then it
+      writes the differing values; each write is an EEPROM cycle and survives
+      a firmware update. When left out, the driver does not read or touch the
+      clock configuration.
+
+  nxp,txldo-config:
+    type: string
+    enum:
+      - "cfg1"
+      - "cfg2"
+    description: |
+      How the board supplies the transmitter regulator's input VDD(UP):
+      "cfg1", VDD(UP) connected to VBAT; "cfg2", VDD(UP) from a separate
+      supply or a DC-DC converter. When set, the driver compares the chip's
+      setting with it at initialisation and writes it only if it differs, an
+      EEPROM cycle. Only that setting is written: the transmitter voltage and
+      the DC-DC settings stay as the chip holds them. When left out, the
+      driver does not touch the power configuration.

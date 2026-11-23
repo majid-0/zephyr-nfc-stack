@@ -1,0 +1,9 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+zephyr_library()
+zephyr_library_include_directories(../backend)
+zephyr_library_sources(nci.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_NCI_BACKEND nci_backend.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_NCI_EMUL nci_emul.c nci_emul_rf.c)

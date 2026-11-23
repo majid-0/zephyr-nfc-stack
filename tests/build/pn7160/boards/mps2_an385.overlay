@@ -1,0 +1,47 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * A PN7160 on an emulated I2C bus and one on the emulated SPI bus, with
+ * their pins on the emulated GPIO controller. Nothing answers on either bus:
+ * this application is only built.
+ */
+
+#include "../../../support/emul_buses.dtsi"
+
+/ {
+	nfc-test-buses {
+		emul_i2c: i2c@400 {
+			compatible = "zephyr,i2c-emul-controller";
+			reg = <0x400 4>;
+			clock-frequency = <I2C_BITRATE_FAST>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			pn7160_i2c: pn7160@28 {
+				compatible = "nxp,pn7160";
+				reg = <0x28>;
+				irq-gpios = <&emul_gpio 10 GPIO_ACTIVE_HIGH>;
+				ven-gpios = <&emul_gpio 11 GPIO_ACTIVE_HIGH>;
+				dwl-req-gpios = <&emul_gpio 12 GPIO_ACTIVE_HIGH>;
+				nxp,clock = "pll-19.2mhz";
+				nxp,txldo-config = "cfg2";
+			};
+		};
+	};
+};
+
+&emul_spi {
+	pn7160_spi: pn7160@0 {
+		compatible = "nxp,pn7160";
+		reg = <0>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio 13 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 14 GPIO_ACTIVE_HIGH>;
+		nxp,clock = "xtal-27.12mhz";
+	};
+};

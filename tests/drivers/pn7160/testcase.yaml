@@ -1,0 +1,45 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  # No device PM; the clock configuration is compared, not written.
+  nfc_stack.drivers.pn7160:
+    extra_configs:
+      - CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG=n
+  # The clock configuration is written where it differs.
+  nfc_stack.drivers.pn7160.write_clock_cfg:
+    extra_configs:
+      - CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG=y
+  # Device PM: suspend puts VEN low, resume keeps it there.
+  nfc_stack.drivers.pn7160.pm_device:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+  # Runtime PM with zephyr,pm-device-runtime-auto: the chips start suspended.
+  nfc_stack.drivers.pn7160.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # At a 10 ms tick: the bounds hold at any tick rate.
+  nfc_stack.drivers.pn7160.tick_100hz:
+    extra_configs:
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # Build only: a chip on I2C only, so no SPI transport is built.
+  nfc_stack.drivers.pn7160.i2c_only:
+    build_only: true
+    extra_args:
+      - DTC_OVERLAY_FILE="i2c_only.overlay"
+  # Build only: a chip on SPI only, so no I2C transport is built.
+  nfc_stack.drivers.pn7160.spi_only:
+    build_only: true
+    extra_args:
+      - DTC_OVERLAY_FILE="spi_only.overlay"

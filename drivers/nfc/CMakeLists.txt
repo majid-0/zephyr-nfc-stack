@@ -4,3 +4,4 @@
 
 add_subdirectory_ifdef(CONFIG_NFC_STACK_ST25R3916 st25r3916)
 add_subdirectory_ifdef(CONFIG_NFC_STACK_NFCT nfct)
+add_subdirectory_ifdef(CONFIG_NFC_STACK_PN7160 pn7160)

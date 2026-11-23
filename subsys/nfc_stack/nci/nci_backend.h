@@ -1,0 +1,428 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum NCI 2.0 sections 5.2, 6.1.1, 6.2, 7.1-7.3, 8.2, 8.3, Tables 20, 24, 48, 49,
+ *          66-68, 77-81, 95, 97, 129-134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
+ *          section 6.9 (SLP_REQ, Table 21), Table 17 (nfcid10) and Table 114 (FWT);
+ *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2.1, 4.2.2, Tables 2, 3
+ */
+
+/**
+ * @file
+ * @brief The NCI backend: struct nfcs_backend_api over the NCI core, for
+ * any NFC controller with an NCI 2.0 chip part.
+ *
+ * Internal to the stack. The controller runs discovery, collision
+ * resolution, activation and, on the ISO-DEP RF Interface, the ISO-DEP
+ * protocol; the backend tells it what to do with NCI commands sent through
+ * nfcs_nci_cmd() and reads what it reports with nfcs_nci_wait_msg()
+ * (nci.h). It names no chip: what differs from one controller to the next
+ * is read from the chip part's struct nfcs_nci_chip_desc (the fields
+ * marked "Backend") and from the controller's own CORE_INIT_RSP.
+ *
+ * Scope: poll, NFC-A, 106 kbit/s. A Type 2 tag (PROTOCOL_T2T) on the Frame
+ * RF Interface, an ISO-DEP card (PROTOCOL_ISO_DEP) on the ISO-DEP RF
+ * Interface. No listen side, no other protocol: a target of any other
+ * protocol is deactivated and not reported. Not done here: the Type 2 error
+ * recovery of Digital Protocol 2.3 section 12.6 (a damaged, refused or
+ * missing answer is returned as it is, the command is not sent again).
+ *
+ * Run context. No thread of its own: everything runs inside the ops, in
+ * the caller's thread (the core guarantees one at a time). Only abort()
+ * may come from another thread or an interrupt; it calls nfcs_nci_abort()
+ * and nothing else. Every op that talks to the controller blocks; each
+ * states its bound below.
+ *
+ * Cancel. abort() makes every blocked call of the NCI core return
+ * -ECANCELED, and every later one, until stop() clears it. A blocked op
+ * then returns -ECANCELED. An op that the controller already answered in
+ * part (a command whose response is owed, a data message whose answer is
+ * still to come) leaves that to stop() and to the next nfcs_nci_init().
+ *
+ * Power. discovery_start() takes one runtime PM reference on the
+ * controller (pm_device_runtime_get()) and initialises it with
+ * nfcs_nci_init(); stop() deactivates RF (field off, RFST_IDLE) and gives
+ * the reference back (pm_device_runtime_put()). With runtime PM the chip
+ * part then powers the controller down; without it the controller stays
+ * initialised in RFST_IDLE with its field off (NCI 2.0 section 5.2.1).
+ *
+ * States (@c state), and the RF state of NCI 2.0 section 5.2 each matches:
+ *
+ * | State      | RF state (NCI 2.0 5.2)   | Entered by                          |
+ * |------------|--------------------------|-------------------------------------|
+ * | IDLE       | RFST_IDLE, or not set up | definition, stop()                  |
+ * | DISCOVERY  | RFST_DISCOVERY           | discovery_start(), deactivate()     |
+ * | CANDIDATES | RFST_W4_HOST_SELECT      | wait_event() reporting DISCOVERED   |
+ * | SELECTING  | RFST_W4_HOST_SELECT      | select()                            |
+ * | ACTIVE     | RFST_POLL_ACTIVE         | wait_event() reporting ACTIVATED    |
+ * | SLEPT      | RFST_W4_HOST_SELECT      | deactivate() with NFCS_RELEASE_SLEEP|
+ *
+ * Restart. Where the controller waits for the host to select a target
+ * (RFST_W4_HOST_SELECT) and the backend has none to report, it sends
+ * RF_DEACTIVATE_CMD (Idle Mode) and RF_DISCOVER_CMD again (NCI 2.0 section
+ * 5.2.4: from that state a deactivation goes to RFST_IDLE whatever its
+ * type), and so is back in DISCOVERY.
+ *
+ * The sleep list. NFCS_RELEASE_SLEEP (stack.h) keeps a target from being
+ * reported again while it stays in the field, but the controller switches
+ * its field off between discovery periods (NCI 2.0 section 7.1, Idle
+ * Duration), and a target woken by the next period answers again. So the
+ * backend remembers the NFCID1 of every target released with SLEEP (at
+ * most NFCS_NCI_BACKEND_SLEPT_MAX, the oldest dropped first) and how long
+ * the controller has been discovering since it last reported it. Only time
+ * spent in DISCOVERY inside wait_event() counts: while another target is
+ * active, or no thread waits, the controller does not poll. A remembered
+ * target that the controller reports again is not reported: its time is
+ * set back to 0, and it is deactivated (an activated one with
+ * RF_DEACTIVATE_CMD, Discovery) or left out of the candidates. A target in
+ * the field is reported by the controller at least once per discovery
+ * period (discovery_period_ms of the description); one not reported for
+ * NFCS_NCI_BACKEND_SLEPT_FORGET_PERIODS periods of discovering counts as
+ * absent for a complete poll, and when it is reported after that it is
+ * forgotten and reported. A single-size NFCID1 with nfcid10 08h
+ * (random) or xFh (fixed, non-unique, Digital 2.3 Table 17) is not
+ * remembered. NFCS_RELEASE_DROP remembers nothing; stop() forgets all.
+ *
+ * Logging: log module nfc_stack_nci_backend, registered in nci_backend.c.
+ * A debug line at every state change and every error return, with the
+ * cause. Nothing is logged in abort().
+ */
+
+#ifndef NFC_STACK_NCI_BACKEND_H_
+#define NFC_STACK_NCI_BACKEND_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
+
+#include "backend.h"
+#include "nci.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * Largest command of an ISO-DEP target, in bytes: a C-APDU with short length
+ * fields, CLA INS P1 P2, Lc, 255 data bytes and Le (Type 4 Tag Operation 3.0
+ * section 4.2.1, Table 2). CHOSEN: the ISO-DEP RF Interface chains as long a
+ * message as the host sends (NCI 2.0 section 8.3.1.1), so its activation
+ * parameters set no limit; the stack sends short length fields only. Also
+ * caps.max_xfer.
+ */
+#define NFCS_NCI_BACKEND_APDU_MAX (4U + 1U + 255U + 1U)
+
+/**
+ * Largest message the backend takes from the controller, in bytes: an R-APDU
+ * of 256 data bytes, SW1 and SW2 (Type 4 Tag Operation 3.0 section 4.2.2,
+ * Table 3, a short Le of 00h). It also holds the longest Frame RF answer, 254
+ * bytes and its Status octet (NCI 2.0 section 8.2.1.2, Figure 15), and every
+ * notification the backend reads (one packet, NFCS_NCI_CTRL_PAYLOAD_MAX).
+ */
+#define NFCS_NCI_BACKEND_RX_MAX (256U + 2U)
+
+/**
+ * Candidates one discovery holds. CHOSEN: room for more than the
+ * PA_DEVICES_LIMIT of the controllers the stack has (2 or more); a
+ * controller's further RF_DISCOVER_NTFs of one series are dropped.
+ */
+#define NFCS_NCI_BACKEND_CANDIDATES_MAX 4U
+
+/** NFCID1s the sleep list holds. CHOSEN, as NFCS_NCI_BACKEND_CANDIDATES_MAX. */
+#define NFCS_NCI_BACKEND_SLEPT_MAX 4U
+
+/**
+ * Discovery periods a remembered target may go unseen while it is still
+ * taken to be in the field (file comment, the sleep list). CHOSEN: one
+ * period of slack over the period in which the controller reports it.
+ */
+#define NFCS_NCI_BACKEND_SLEPT_FORGET_PERIODS 2U
+
+/**
+ * Longest wait for RF_ISO_DEP_NAK_PRESENCE_NTF, in ms. CHOSEN: longer than
+ * the longest frame waiting time a card may ask for, FWI 14, 4096 x 2^14 fc =
+ * 4.95 s (Digital Protocol 2.3 Table 114), which the controller waits for
+ * the answer to its R(NAK).
+ */
+#define NFCS_NCI_BACKEND_PRESENCE_TIMEOUT_MS 5000U
+
+/** Longest NFCID1, in bytes. NCI 2.0 Table 68. */
+#define NFCS_NCI_BACKEND_NFCID1_MAX 10U
+
+/** Backend states; see the table in the file comment. */
+enum nfcs_nci_backend_state {
+	NFCS_NCI_BE_IDLE,
+	NFCS_NCI_BE_DISCOVERY,
+	NFCS_NCI_BE_CANDIDATES,
+	NFCS_NCI_BE_SELECTING,
+	NFCS_NCI_BE_ACTIVE,
+	NFCS_NCI_BE_SLEPT,
+};
+
+/** Constant part of an NCI backend. */
+struct nfcs_nci_backend_config {
+	/** The NCI controller: a chip part's device (nci.h, Instance). */
+	const struct device *dev;
+};
+
+/** One remote NFC endpoint of an RF_DISCOVER_NTF series or of an activation. */
+struct nfcs_nci_backend_cand {
+	/** RF Discovery ID. NCI 2.0 Table 67. */
+	uint8_t disc_id;
+	/** RF Protocol. NCI 2.0 Table 133. */
+	uint8_t protocol;
+	/** NFCID1, nfcid10 first. NCI 2.0 Table 68. */
+	uint8_t nfcid1[NFCS_NCI_BACKEND_NFCID1_MAX];
+	/** Bytes of @c nfcid1: 4, 7 or 10. */
+	uint8_t nfcid1_len;
+	/** Reported in the last DISCOVERED and not yet selected or put to sleep. */
+	bool open;
+};
+
+/** One NFCID1 of the sleep list. */
+struct nfcs_nci_backend_slept {
+	uint8_t nfcid1[NFCS_NCI_BACKEND_NFCID1_MAX];
+	uint8_t nfcid1_len;
+	/** Time spent discovering, in ms, since the controller last reported it. */
+	uint32_t absent_ms;
+};
+
+/** Mutable part of an NCI backend. Private to the backend. */
+struct nfcs_nci_backend_data {
+	/** An enum nfcs_nci_backend_state. */
+	uint8_t state;
+	/**
+	 * In DISCOVERY: the controller deactivated the active target on its own
+	 * to RFST_IDLE; deactivate() sends RF_DISCOVER_CMD, stop() sends nothing.
+	 */
+	bool rf_idle;
+	/** The backend holds one runtime PM reference on the controller. */
+	bool pm_held;
+	/** The controller lists the ISO-DEP RF Interface in CORE_INIT_RSP. */
+	bool isodep_intf;
+	/** The active target is on the ISO-DEP RF Interface. */
+	bool isodep;
+	/**
+	 * ISO-DEP: an exchange failed with -ETIMEDOUT, -EBADMSG or -EPROTO
+	 * since the target was activated (xfer.h).
+	 */
+	bool isodep_broken;
+	/**
+	 * Entries of @c cands from the last RF_DISCOVER_NTF series; emptied
+	 * whenever the backend enters DISCOVERY, where a new series starts.
+	 */
+	uint8_t cand_count;
+	/** Indexes in @c cands of the candidates reported, in the reported order. */
+	uint8_t report[NFCS_NCI_BACKEND_CANDIDATES_MAX];
+	/** Entries of @c report. */
+	uint8_t report_count;
+	/** Entries of @c slept, oldest first. */
+	uint8_t slept_count;
+	/** The active target, as reported. */
+	struct nfcs_target target;
+	/** The active target's NCI identity (its RF Discovery ID, protocol, NFCID1). */
+	struct nfcs_nci_backend_cand active;
+	/** Candidates of the last RF_DISCOVER_NTF series. */
+	struct nfcs_nci_backend_cand cands[NFCS_NCI_BACKEND_CANDIDATES_MAX];
+	/** The sleep list. */
+	struct nfcs_nci_backend_slept slept[NFCS_NCI_BACKEND_SLEPT_MAX];
+	/** Every message read from the controller. */
+	uint8_t rx[NFCS_NCI_BACKEND_RX_MAX];
+	/** Every response read from the controller. */
+	uint8_t rsp[NFCS_NCI_CTRL_PAYLOAD_MAX];
+};
+
+/** The operations; every instance points at them. */
+extern const struct nfcs_backend_api nfcs_nci_backend_api;
+
+/**
+ * @brief Define an NCI backend instance for an NCI controller.
+ *
+ * Defines `const struct nfcs_backend _name` (not static) with its config and
+ * data in static storage. At file scope.
+ *
+ * @param _name Name of the backend object.
+ * @param _dev  Expression for the controller's `const struct device *`.
+ */
+#define NFCS_NCI_BACKEND_DEFINE(_name, _dev) Z_NFCS_NCI_BACKEND_DEFINE(_name, _dev)
+
+/** @cond INTERNAL_HIDDEN */
+/* A second level, so that a macro given as @p _name is expanded before it is pasted onto. */
+#define Z_NFCS_NCI_BACKEND_DEFINE(_name, _dev)                                                     \
+	static const struct nfcs_nci_backend_config _name##_config = {.dev = (_dev)};              \
+	static struct nfcs_nci_backend_data _name##_data;                                          \
+	const struct nfcs_backend _name = {                                                        \
+		.api = &nfcs_nci_backend_api,                                                      \
+		.config = &_name##_config,                                                         \
+		.data = &_name##_data,                                                             \
+	}
+/** @endcond */
+
+/*
+ * What each op does. Every op is thread only unless stated; none may be
+ * called from an interrupt except abort(). "rsp" below is the response time
+ * of the description, rsp_timeout_ms; every command waits at most that for
+ * its response (nfcs_nci_cmd()), and the bound of a data message is that of
+ * nfcs_nci_data_send(). Codes of the NCI core: -ECANCELED is returned as it
+ * is; -EIO, -EBUSY, -EMSGSIZE of a command and an unexpected Status of a
+ * response become -EIO (the controller did not behave; stack.h).
+ *
+ * get_caps(be, caps)
+ *   poll_techs NFCS_TECH_BIT(NFCS_TECH_A), listen_techs 0, max_xfer
+ *   NFCS_NCI_BACKEND_APDU_MAX, max_targets the description's
+ *   poll_devices_max, capped at NFCS_NCI_BACKEND_CANDIDATES_MAX. Touches
+ *   nothing, does not block. Returns 0.
+ *
+ * discovery_start(be, cfg)
+ *   IDLE only. pm_device_runtime_get(), nfcs_nci_init() with Reset Type
+ *   0x01 (configuration reset); RF_DISCOVER_MAP_CMD with PROTOCOL_T2T to the
+ *   Frame RF Interface and, when CORE_INIT_RSP lists the ISO-DEP RF
+ *   Interface, PROTOCOL_ISO_DEP to it, both in Poll Mode (NCI 2.0 section
+ *   6.2, Tables 48, 49); RF_DISCOVER_CMD with NFC_A_PASSIVE_POLL_MODE in
+ *   every period (Table 66). -> DISCOVERY. Bound: that of nfcs_nci_init()
+ *   and two waits of rsp.
+ *   0          started.
+ *   -EINVAL    @p cfg is NULL.
+ *   -ENOTSUP   cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A).
+ *   -ENODEV    the controller's device is not ready.
+ *   -EBUSY     not IDLE.
+ *   -ECANCELED cancelled.
+ *   -EIO       the controller did not initialise or refused a command.
+ *   On error the reference is given back and the state is IDLE.
+ *
+ * wait_event(be, evt, timeout)
+ *   Reads the controller's notifications until one gives an event, or until
+ *   @p timeout (K_NO_WAIT and K_FOREVER allowed). evt->rx and evt->rx_cap
+ *   are not used. By state:
+ *   - DISCOVERY: RF_DISCOVER_NTF entries are kept (NCI 2.0 section 7.1,
+ *     Tables 66, 68) until the last of the series (Notification Type 0 or
+ *     1). Of those, the ones of protocol T2T, or ISO-DEP when mapped, whose
+ *     NFCID1 is not remembered (sleep list) are reported: DISCOVERED, count
+ *     their number, -> CANDIDATES; none: Restart. RF_INTF_ACTIVATED_NTF
+ *     (Table 78) of an NFC-A poll, a T2T target on the Frame RF Interface or
+ *     an ISO-DEP target on the ISO-DEP RF Interface, not remembered:
+ *     ACTIVATED, -> ACTIVE; any other: RF_DEACTIVATE_CMD (Discovery) and the
+ *     wait goes on. Other notifications and data messages are dropped.
+ *   - CANDIDATES (select() was not called): Restart, then as DISCOVERY.
+ *   - SELECTING: RF_INTF_ACTIVATED_NTF: ACTIVATED, -> ACTIVE.
+ *     CORE_GENERIC_ERROR_NTF (DISCOVERY_TARGET_ACTIVATION_FAILED, NCI 2.0
+ *     section 5.2.4): Restart, then as DISCOVERY.
+ *   - SLEPT: the candidates of the last series not yet selected or put to
+ *     sleep are reported again (DISCOVERED, -> CANDIDATES); none: Restart,
+ *     then as DISCOVERY.
+ *   ACTIVATED fills target: tech NFCS_TECH_A, protocol NFCS_PROTO_T2T or
+ *   NFCS_PROTO_ISO_DEP, id the NFCID1 of Table 68, nfcid10 first; max_xfer
+ *   for T2T the Max Data Packet Payload Size of the activation (octet 4,
+ *   Table 78: one command, one data packet), for ISO-DEP
+ *   NFCS_NCI_BACKEND_APDU_MAX. An RF_INTF_ACTIVATED_NTF too short for its
+ *   own length fields is -EIO.
+ *   Bound: @p timeout, plus the commands of a Restart or a deactivation
+ *   (two waits of rsp each) for each target that is not reported.
+ *   0          @p evt holds the event.
+ *   -EAGAIN    @p timeout ended with nothing to report.
+ *   -EBUSY     IDLE or ACTIVE.
+ *   -ECANCELED cancelled.
+ *   -EIO       the controller did not behave, or reset itself.
+ *
+ * select(be, index)
+ *   CANDIDATES only, @p index below the count reported. RF_DISCOVER_SELECT_CMD
+ *   with the candidate's RF Discovery ID, its protocol and its interface
+ *   (Frame for T2T, ISO-DEP for ISO-DEP; NCI 2.0 section 7.2, Table 77).
+ *   -> SELECTING; the ACTIVATED event comes from wait_event(). Bound: one
+ *   wait of rsp.
+ *   0, -EINVAL (@p index), -EBUSY (state), -ECANCELED, -EIO (a Status other
+ *   than STATUS_OK).
+ *
+ * exchange(be, xfer)
+ *   ACTIVE only; -ENOTCONN otherwise (also for a target the controller
+ *   deactivated on its own: RF_DEACTIVATE_NTF, any type, -> DISCOVERY).
+ *   First every message the controller already offers is read and dropped
+ *   (a late answer to an earlier exchange), a deactivation among them
+ *   ending the call. The command goes out as one data message
+ *   (nfcs_nci_data_send()). With NFCS_XFER_NO_RX the call returns then.
+ *   - T2T, Frame RF Interface (NCI 2.0 section 8.2.1): the answer is a data
+ *     message whose last octet is its Status. STATUS_OK: the bytes before
+ *     it, rx_last_bits 0. STATUS_OK_n_BIT, one payload octet: a short frame
+ *     of n bits in its low bits (section 8.2.1.2); with n = 4 and the low
+ *     nibble Ah it is an ACK, rx_len 1, rx_last_bits 4, any other 4-bit
+ *     value is a NACK, -EPROTO (as subsys/nfc_stack/tag/t2t.h wants
+ *     them); other n: rx_len 1, rx_last_bits n. RF_FRAME_CORRUPTED:
+ *     -EBADMSG. No answer within xfer->timeout: -ETIMEDOUT (the controller
+ *     reports no error on this interface, section 8.2.3.4).
+ *   - ISO-DEP RF Interface (section 8.3.1): one APDU each way. After a
+ *     failure (below) every exchange is -EPROTO and sends nothing until the
+ *     target is released (xfer.h). NFCS_XFER_NO_RX is -EINVAL: an APDU is
+ *     always answered. CORE_INTERFACE_ERROR_NTF on the Static RF Connection
+ *     (Table 20, section 8.3.2.4): RF_TIMEOUT_EXCEPTION -ETIMEDOUT,
+ *     RF_TRANSMISSION_EXCEPTION -EBADMSG, RF_PROTOCOL_EXCEPTION and
+ *     RF_UNEXPECTED_DATA -EPROTO, any other Status -EIO. xfer->timeout is
+ *     the budget of the whole answer: the controller answers every waiting
+ *     time extension itself (section 8.3.2.4), so when it runs out the call
+ *     returns -ETIMEDOUT and the session is failed; the answer that comes
+ *     later is dropped, and release ends what the controller still does.
+ *   Bound: nfcs_nci_data_send() of the command, then xfer->timeout.
+ *   0          the answer is in @p xfer.
+ *   -EINVAL    @p xfer is NULL, or NO_RX on ISO-DEP.
+ *   -ENOTCONN  no active target, or it was deactivated before or during
+ *              the call.
+ *   -EMSGSIZE  tx_len above the target's max_xfer (nothing sent), or the
+ *              answer does not fit rx_cap (it is dropped; the target stays
+ *              usable).
+ *   -ETIMEDOUT, -EBADMSG, -EPROTO as above.
+ *   -ECANCELED cancelled.
+ *   -EIO       the controller did not behave: a data message with no Status
+ *              octet, a short frame of more than one octet, an unknown
+ *              Status, a credit that did not come back, a reset.
+ *
+ * send(be, ...)
+ *   -ENOTSUP always: no listen side.
+ *
+ * deactivate(be, mode)
+ *   ACTIVE: with NFCS_RELEASE_DROP, RF_DEACTIVATE_CMD (Discovery) (NCI 2.0
+ *   section 5.2.5, Table 80) -> DISCOVERY. With NFCS_RELEASE_SLEEP, on the
+ *   Frame RF Interface first SLP_REQ (50h 00h, Digital 2.3 section 6.9,
+ *   Table 21) as a data message with no answer: the host sends the
+ *   deactivation commands of the Frame RF Interface itself (NCI 2.0 section
+ *   8.2.3.3); then RF_DEACTIVATE_CMD (Sleep Mode), on the ISO-DEP RF
+ *   Interface the controller deactivating the card (section 8.3.2.3), and
+ *   its RF_DEACTIVATE_NTF is awaited for rsp: reason DH_Request -> SLEPT;
+ *   "DH request failed due to error" (Table 81, the interface stays active,
+ *   section 5.2.5): RF_DEACTIVATE_CMD (Discovery) -> DISCOVERY. The NFCID1
+ *   goes on the sleep list either way. Not ACTIVE (the controller already
+ *   deactivated the target): 0, nothing sent; from IDLE (an Idle Mode
+ *   deactivation by the controller) discovery is started again with
+ *   RF_DISCOVER_CMD. Messages left from the target are dropped.
+ *   Bound: at most 3 commands and one data message, a wait of rsp each,
+ *   plus one wait of rsp for the notification.
+ *   0, -EINVAL (@p mode), -ECANCELED, -EIO (the target stays active).
+ *
+ * presence(be)
+ *   ACTIVE ISO-DEP target: RF_ISO_DEP_NAK_PRESENCE_CMD (NCI 2.0 section
+ *   8.3.2.5, Table 97), then its notification, awaited for
+ *   NFCS_NCI_BACKEND_PRESENCE_TIMEOUT_MS: its octet equal to the
+ *   description's nak_presence_ok is 0, any other -ENOTCONN. A Status other
+ *   than STATUS_OK in the response is -EIO. An RF_DEACTIVATE_NTF meanwhile
+ *   is -ENOTCONN. ACTIVE T2T target: -EAGAIN, nothing sent. Not ACTIVE:
+ *   -ENOTCONN. -ECANCELED when cancelled.
+ *
+ * abort(be)
+ *   nfcs_nci_abort(). Any context, interrupts included. Does not block.
+ *
+ * stop(be)
+ *   nfcs_nci_abort_clear(); outside IDLE, RF_DEACTIVATE_CMD (Idle Mode),
+ *   and from ACTIVE its RF_DEACTIVATE_NTF awaited for rsp; the candidates
+ *   and the sleep list are forgotten; pm_device_runtime_put(). -> IDLE. Safe
+ *   in IDLE. Bound: two waits of rsp (the command may first wait for a
+ *   response an abort left owed, nci.h).
+ *   0, or -EIO when the controller did not answer or the put failed: the
+ *   backend is IDLE all the same.
+ */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NFC_STACK_NCI_BACKEND_H_ */

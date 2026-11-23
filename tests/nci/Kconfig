@@ -1,0 +1,13 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The NCI core and the generic emulated controller, with no chip part: the
+# suite's stub chip parts stand where a chip part's driver would select them.
+config TEST_NFC_STACK_NCI_CORE
+	bool
+	default y
+	select NFC_STACK_NCI
+	select NFC_STACK_NCI_EMUL
+
+source "Kconfig.zephyr"

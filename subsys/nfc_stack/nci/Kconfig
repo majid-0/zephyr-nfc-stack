@@ -1,0 +1,60 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: NFC Forum NCI 2.0 sections 3.2-3.5, 5.2, 7, 8.2, 8.3, 12
+
+config NFC_STACK_NCI
+	bool
+	help
+	  The chip-independent NCI 2.0 core: reset and initialisation,
+	  segmentation and reassembly, commands and responses,
+	  notifications, data messages on the Static RF Connection with
+	  credits, and abort. Selected by the chip part of each NCI
+	  controller, which supplies the transport and the chip's own steps.
+
+if NFC_STACK_NCI
+
+config NFC_STACK_NCI_RX_BUF_SIZE
+	int "Receive ring size in bytes"
+	default 1032
+	range 516 65535
+	help
+	  Bytes per controller for NCI packets read and not yet taken by a
+	  call. Notifications and data messages can arrive while a command
+	  waits for its response, and are kept here until the owner thread
+	  asks for them. A received message must fit whole, with 3 header
+	  bytes per packet. The default holds four packets of the longest
+	  size, 258 bytes; the minimum holds two.
+
+config NFC_STACK_NCI_BACKEND
+	bool "NCI controller backend"
+	default y
+	help
+	  The stack's backend for an NCI controller: NFC-A poll, a Type 2
+	  tag on the Frame RF Interface and an ISO-DEP card on the ISO-DEP
+	  RF Interface, over this core. One backend is defined for every
+	  enabled controller node of a chip part on this core, for
+	  NFCS_STACK_DEFINE(). Without it the core serves only its own
+	  calls.
+
+if NFC_STACK_NCI_BACKEND
+
+module = NFC_STACK_NCI_BACKEND
+module-str = nfc_stack_nci_backend
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_NCI_BACKEND
+
+config NFC_STACK_NCI_EMUL
+	bool
+	help
+	  Generic emulated NCI controller, for tests: a controller with no
+	  bus behind a packet interface, and its RF side with remote NFC-A
+	  targets. Selected by a chip part's emulator,
+	  which puts its bus and its own commands in front of it, and by the
+	  core's own test suite.
+
+module = NFC_STACK_NCI
+module-str = nfc_stack_nci
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_NCI

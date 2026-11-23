@@ -1,0 +1,799 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.3.5, 5.4.4,
+ *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 13.2.1, Tables 5, 7, 10, 13, 14, 18, 35-38, 73,
+ *          98; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.2.2.1,
+ *          11.5.4, 15.2.1, Tables 15, 36, 42; NFC Forum NCI 2.0 sections 1.11, 3.4, 4.1,
+ *          Tables 5, 8
+ */
+
+#define DT_DRV_COMPAT nxp_pn7160
+
+#include <errno.h>
+#include <limits.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/drivers/emul.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/gpio/gpio_emul.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
+
+#ifdef CONFIG_NFC_STACK_PN7160_I2C
+#include <zephyr/drivers/i2c.h>
+#include <zephyr/drivers/i2c_emul.h>
+#endif
+#ifdef CONFIG_NFC_STACK_PN7160_SPI
+#include <zephyr/drivers/spi.h>
+#include <zephyr/drivers/spi_emul.h>
+#endif
+
+#include "nci_emul.h"
+#include "nci_emul_rf.h"
+#include "pn7160_emul.h"
+
+/* tWL(VEN), shortest VEN low that resets the chip, us. Data sheet Table 36. */
+#define EMUL_VEN_LOW_MIN_US 10U
+/* tboot, VEN high to host communication possible, us. Data sheet Table 36. */
+#define EMUL_BOOT_US        2500U
+/* SPI clock limit, Hz. Data sheet section 11.2.2.1, Table 42 (Tclk >= 142 ns). */
+#define EMUL_SPI_MAX_HZ     7000000U
+/* SPI direction bytes and idle MISO. UM11495 sections 4.3.1, 4.3.2, Table 7. */
+#define EMUL_SPI_READ       0xFFU
+#define EMUL_SPI_IDLE       0xFFU
+#define EMUL_SPI_WRITE      BIT(7) /* bit that must be clear for a write */
+/* First MISO byte of a refused write: anything but 0xFF (UM11495 section 4.3.3). Chosen. */
+#define EMUL_SPI_NOT_READY  0x00U
+/* Proprietary group and NCI_PROPRIETARY_ACT. UM11495 section 6.3.1, Table 36. */
+#define EMUL_GID_PROP       0xFU
+#define EMUL_OID_PROP_ACT   0x02U
+/* Reset Trigger "assert" of the chip. UM11495 section 5.4.9, Table 24. */
+#define EMUL_TRIGGER_ASSERT 0xA0U
+/* First octet of a proprietary configuration tag. UM11495 section 5.4.7. */
+#define EMUL_TAG_PREFIX     0xA0U
+/* PA_DEVICES_LIMIT, default 0x02. UM11495 section 5.3.5, Table 14. */
+#define EMUL_DEVICES_LIMIT  2U
+/*
+ * One discovery period of the model, in us: 5 ms, a test value. The chip's
+ * TOTAL_DURATION is 1 s by default (UM11495 Table 14); a period shorter than
+ * that only finds a target sooner.
+ */
+#define EMUL_PERIOD_US      5000U
+/* RF_ISO_DEP_NACK_PRESENCE_NTF: 0x01 card still in the field, 0x00 gone. UM11495 Table 73. */
+#define EMUL_PRESENCE_OK    0x01U
+#define EMUL_PRESENCE_GONE  0x00U
+/* Static RF Connection: Max Data Packet Payload Size 255, 1 credit. UM11495 5.3.1, Table 10. */
+#define EMUL_RF_MAX_PAYLOAD 255U
+#define EMUL_RF_CREDITS     1U
+
+enum {
+	DIR_NONE,
+	DIR_READ,
+	DIR_WRITE,
+	DIR_DISCARD,
+};
+
+struct pn7160_emul_cfg {
+	struct gpio_dt_spec irq;
+	struct gpio_dt_spec ven;
+	struct gpio_dt_spec dwl;
+	bool on_spi;
+};
+
+struct pn7160_emul_data {
+	/* Set up once. */
+	const struct emul *target;
+	struct nfcs_nci_emul nci;
+	struct nfcs_nci_emul_rf rf;
+	struct gpio_callback pin_cb;
+	struct gpio_callback dwl_cb;
+
+	/* From here on, cleared by a restart. */
+	bool ven;
+	bool hpd;
+	bool download;
+	bool irq_active;
+	uint32_t ven_low_cyc;
+	uint32_t ven_rise_cyc;
+	bool first_traffic_seen;
+	uint8_t prop_act_status;
+	uint32_t fail_skip;
+	uint32_t fail_count;
+	/* Read cursor in the head packet. */
+	size_t rpos;
+	/* SPI frame. */
+	bool in_frame;
+	uint8_t dir;
+	bool frame_has_pkt;
+	bool frame_done;
+	uint8_t frame_xfers;
+	uint8_t wbuf[NFCS_NCI_EMUL_PKT_MAX];
+	size_t wlen;
+	uint8_t last_dir;
+	uint16_t last_write_len;
+	uint16_t read_lens[PN7160_EMUL_READ_LOG];
+	uint32_t read_count;
+	struct pn7160_emul_stats stats;
+};
+
+static bool pin_level(const struct gpio_dt_spec *spec)
+{
+	int raw;
+
+	if (spec->port == NULL) {
+		return false;
+	}
+	raw = gpio_emul_output_get(spec->port, spec->pin);
+	if (raw < 0) {
+		/* Not an output: the chip's pull-down holds it low (data sheet Tables 49, 52). */
+		return false;
+	}
+
+	return ((raw != 0) != ((spec->dt_flags & GPIO_ACTIVE_LOW) != 0));
+}
+
+static void irq_drive(const struct pn7160_emul_cfg *cfg, bool active)
+{
+	gpio_flags_t flags;
+	bool phys = active != ((cfg->irq.dt_flags & GPIO_ACTIVE_LOW) != 0);
+
+	if (cfg->irq.port == NULL || !device_is_ready(cfg->irq.port)) {
+		return;
+	}
+	if (gpio_emul_flags_get(cfg->irq.port, cfg->irq.pin, &flags) != 0 ||
+	    (flags & GPIO_INPUT) == 0) {
+		return;
+	}
+	(void)gpio_emul_input_set(cfg->irq.port, cfg->irq.pin, phys ? 1 : 0);
+}
+
+static void pending_changed(struct nfcs_nci_emul *nci, bool pending)
+{
+	const struct emul *target = nfcs_nci_emul_ctx(nci);
+	const struct pn7160_emul_cfg *cfg = target->cfg;
+	struct pn7160_emul_data *data = target->data;
+
+	if (pending && !data->irq_active) {
+		data->stats.irq_rises++;
+	}
+	data->irq_active = pending;
+	irq_drive(cfg, pending);
+}
+
+static uint8_t cfg_id_len(uint8_t first)
+{
+	/* Two-octet tags start with 0xA0. UM11495 section 5.4.7. */
+	return (first == EMUL_TAG_PREFIX) ? 2U : 1U;
+}
+
+static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const uint8_t *payload,
+		    size_t len)
+{
+	const struct emul *target = nfcs_nci_emul_ctx(nci);
+	const struct pn7160_emul_cfg *cfg = target->cfg;
+	struct pn7160_emul_data *data = target->data;
+
+	ARG_UNUSED(payload);
+	ARG_UNUSED(len);
+
+	if (data->download) {
+		/* Download mode: NCI is not answered. UM11495 section 13.2.1. */
+		return 0;
+	}
+	if (gid == 0x0U && oid == 0x00U && pin_level(&cfg->dwl)) {
+		/* CORE_RESET_CMD with DWL_REQ high: download mode. UM11495 section 13.2.1. */
+		data->stats.dwl_high_at_reset++;
+		data->download = true;
+		nfcs_nci_emul_violate(nci, "CORE_RESET_CMD with DWL_REQ high");
+		return 0;
+	}
+	if (gid == EMUL_GID_PROP && oid == EMUL_OID_PROP_ACT) {
+		/* Status, FW_Build_Number (UM11495 Tables 37, 38); the number is a test value. */
+		uint8_t rsp[5] = {data->prop_act_status, 0x01U, 0x02U, 0x03U, 0x04U};
+
+		data->stats.prop_acts++;
+		nfcs_nci_emul_reply(nci, gid, oid, rsp, sizeof(rsp));
+		return 0;
+	}
+
+	return -ENOENT;
+}
+
+static const struct nfcs_nci_emul_ops chip_ops = {
+	.cmd = chip_cmd,
+	.cfg_id_len = cfg_id_len,
+	.pending_changed = pending_changed,
+};
+
+/* Defaults of the chip, on top of the generic controller's. */
+static void chip_defaults(struct pn7160_emul_data *data)
+{
+	/* UM11495 Table 98, defaults. PLL_SETTING and DPLL_SETTING as printed, little endian on the
+	 * wire (NCI 2.0 section 1.11).
+	 */
+	static const uint8_t clock_sel[] = {0x08U};
+	static const uint8_t pmu[] = {0x11U, 0x01U, 0xC2U, 0xB2U, 0x00U, 0xDAU,
+				      0x1EU, 0x14U, 0x00U, 0xD0U, 0x0CU};
+	/* 0x02E3518802E121B8, 19.2 MHz. */
+	static const uint8_t pll[] = {0xB8U, 0x21U, 0xE1U, 0x02U, 0x88U, 0x51U, 0xE3U, 0x02U};
+	/* 0x02E2018801A200F0, 19.2 MHz. */
+	static const uint8_t dpll[] = {0xF0U, 0x00U, 0xA2U, 0x01U, 0x88U, 0x01U, 0xE2U, 0x02U};
+	struct nfcs_nci_emul_reset_info ri;
+	struct nfcs_nci_emul_init_info ii;
+
+	nfcs_nci_emul_reset_info_get(&data->nci, &ri);
+	/* Manufacturer 0x04 and 4 bytes: model 0x61, firmware 12.50.05. Data sheet section 6.1;
+	 * UM11495 section 6.2, Table 35.
+	 */
+	ri.mfr_id = 0x04U;
+	ri.mfr_len = 4U;
+	ri.mfr_sent = 4U;
+	ri.mfr[0] = 0x61U;
+	ri.mfr[1] = 0x12U;
+	ri.mfr[2] = 0x50U;
+	ri.mfr[3] = 0x05U;
+	nfcs_nci_emul_reset_info_set(&data->nci, &ri);
+
+	nfcs_nci_emul_init_info_get(&data->nci, &ii);
+	/* One dynamic connection, one credit on the static HCI connection. UM11495 5.3.1. */
+	ii.max_logical_conns = 1U;
+	ii.hci_credits = 1U;
+	ii.hci_max_data = 255U;
+	/* Frame, ISO-DEP, NFC-DEP (UM11495 Table 13) and TAG-CMD (section 5.4.4, Table 18). */
+	ii.intf_count = 4U;
+	ii.intf[0] = 0x01U;
+	ii.intf[1] = 0x02U;
+	ii.intf[2] = 0x03U;
+	ii.intf[3] = 0x80U;
+	nfcs_nci_emul_init_info_set(&data->nci, &ii);
+
+	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_CLOCK_SEL, clock_sel,
+				       sizeof(clock_sel), true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_PMU, pmu, sizeof(pmu), true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_PLL, pll, sizeof(pll), true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_DPLL, dpll, sizeof(dpll), true);
+}
+
+static void frame_reset(struct pn7160_emul_data *data)
+{
+	data->rpos = 0U;
+	data->in_frame = false;
+	data->dir = DIR_NONE;
+	data->wlen = 0U;
+}
+
+/* VEN or DWL_REQ changed (gpio_emul calls back on output changes). */
+static void pins_changed(const struct device *port, struct gpio_callback *cb, uint32_t pins)
+{
+	struct pn7160_emul_data *data = CONTAINER_OF(cb, struct pn7160_emul_data, pin_cb);
+	const struct emul *target = data->target;
+	const struct pn7160_emul_cfg *cfg = target->cfg;
+	bool ven = pin_level(&cfg->ven);
+	uint32_t now = k_cycle_get_32();
+
+	ARG_UNUSED(port);
+	ARG_UNUSED(pins);
+
+	if (ven == data->ven) {
+		return;
+	}
+	data->ven = ven;
+	if (!ven) {
+		/* Hard Power Down. Data sheet section 11.1.2.1. */
+		data->ven_low_cyc = now;
+		data->hpd = true;
+		data->download = false;
+		frame_reset(data);
+		nfcs_nci_emul_power_off(&data->nci);
+		return;
+	}
+
+	{
+		uint32_t low_us = k_cyc_to_us_floor32(now - data->ven_low_cyc);
+
+		data->stats.ven_pulses++;
+		data->stats.ven_low_min_us = MIN(data->stats.ven_low_min_us, low_us);
+		if (low_us < EMUL_VEN_LOW_MIN_US) {
+			data->stats.ven_short_pulses++;
+			nfcs_nci_emul_violate(&data->nci, "VEN low shorter than tWL(VEN)");
+		}
+	}
+	data->hpd = false;
+	data->ven_rise_cyc = now;
+	data->first_traffic_seen = false;
+	frame_reset(data);
+	if (pin_level(&cfg->dwl)) {
+		/* DWL_REQ high at a VEN reset: download mode. UM11495 section 13.2.1. */
+		data->stats.dwl_high_at_reset++;
+		data->download = true;
+		nfcs_nci_emul_violate(&data->nci, "VEN reset with DWL_REQ high");
+	} else {
+		data->download = false;
+	}
+	nfcs_nci_emul_hard_reset(&data->nci, EMUL_BOOT_US);
+}
+
+static void dwl_changed(const struct device *port, struct gpio_callback *cb, uint32_t pins)
+{
+	ARG_UNUSED(port);
+	ARG_UNUSED(cb);
+	ARG_UNUSED(pins);
+	/* DWL_REQ is read at each reset; a change alone does nothing. */
+}
+
+/* Every transfer: in Hard Power Down the chip answers nothing. */
+static bool traffic(struct pn7160_emul_data *data)
+{
+	if (!data->first_traffic_seen && !data->hpd) {
+		data->first_traffic_seen = true;
+		data->stats.first_traffic_us =
+			k_cyc_to_us_floor32(k_cycle_get_32() - data->ven_rise_cyc);
+	}
+	if (data->hpd) {
+		data->stats.traffic_in_hpd++;
+		nfcs_nci_emul_violate(&data->nci, "bus transfer while VEN is low");
+		return false;
+	}
+
+	return true;
+}
+
+static void read_logged(struct pn7160_emul_data *data, size_t len)
+{
+	data->read_lens[data->read_count % PN7160_EMUL_READ_LOG] = (uint16_t)len;
+	data->read_count++;
+}
+
+static bool read_fails(struct pn7160_emul_data *data)
+{
+	if (data->fail_skip > 0U) {
+		data->fail_skip--;
+		return false;
+	}
+	if (data->fail_count > 0U) {
+		data->fail_count--;
+		return true;
+	}
+
+	return false;
+}
+
+/* The next byte of the head packet, or @p fill past its end or with none waiting. */
+static uint8_t read_byte(struct pn7160_emul_data *data, uint8_t fill)
+{
+	size_t len;
+	const uint8_t *head = nfcs_nci_emul_head(&data->nci, &len);
+	uint8_t b;
+
+	if (head == NULL) {
+		/* A read with nothing waiting is counted once, where the transfer starts. */
+		if (data->rpos != 0U) {
+			data->stats.overreads++;
+		}
+		return fill;
+	}
+	b = head[data->rpos++];
+	if (data->rpos == len) {
+		data->rpos = 0U;
+		nfcs_nci_emul_head_done(&data->nci);
+		/* What follows in the same read is past the packet. */
+		data->frame_done = true;
+	}
+
+	return b;
+}
+
+#ifdef CONFIG_NFC_STACK_PN7160_I2C
+static int pn7160_emul_i2c_transfer(const struct emul *target, struct i2c_msg *msgs, int num_msgs,
+				    int addr)
+{
+	struct pn7160_emul_data *data = target->data;
+	bool writes = false;
+	bool reads = false;
+	size_t wlen = 0U;
+
+	ARG_UNUSED(addr);
+
+	for (int i = 0; i < num_msgs; i++) {
+		if ((msgs[i].flags & I2C_MSG_READ) != 0U) {
+			reads = true;
+		} else {
+			writes = true;
+		}
+	}
+	if (!traffic(data)) {
+		/* No answer in Hard Power Down: an address NACK. */
+		return -EIO;
+	}
+	if (writes && reads) {
+		data->stats.i2c_mixed++;
+		nfcs_nci_emul_violate(&data->nci, "I2C transfer mixes a write and a read");
+	}
+
+	if (writes) {
+		for (int i = 0; i < num_msgs; i++) {
+			if ((msgs[i].flags & I2C_MSG_READ) == 0U) {
+				size_t n = MIN(msgs[i].len, sizeof(data->wbuf) - wlen);
+
+				memcpy(&data->wbuf[wlen], msgs[i].buf, n);
+				wlen += n;
+			}
+		}
+		data->stats.i2c_writes++;
+		data->last_write_len = (uint16_t)wlen;
+		if (data->download) {
+			return 0;
+		}
+		/* No framing: the packet as it is. UM11495 section 4.2.2. NACK: section 4.2.3. */
+		if (nfcs_nci_emul_host_write(&data->nci, data->wbuf, wlen) == -EAGAIN) {
+			return -EIO;
+		}
+		return 0;
+	}
+
+	for (int i = 0; i < num_msgs; i++) {
+		if (read_fails(data)) {
+			return -EIO;
+		}
+		data->stats.i2c_reads++;
+		read_logged(data, msgs[i].len);
+		data->frame_done = false;
+		if (data->rpos == 0U && nfcs_nci_emul_head(&data->nci, &(size_t){0}) == NULL) {
+			/* The host reads only when IRQ asks (UM11495 section 4.2.4). */
+			nfcs_nci_emul_read_idle(&data->nci);
+		}
+		for (uint32_t k = 0; k < msgs[i].len; k++) {
+			/* More clocks than the packet give zeros. UM11495 Figure 17. */
+			msgs[i].buf[k] = data->frame_done ? 0x00U : read_byte(data, 0x00U);
+			if (data->frame_done && k + 1U < msgs[i].len) {
+				data->stats.overreads += msgs[i].len - k - 1U;
+				memset(&msgs[i].buf[k + 1U], 0, msgs[i].len - k - 1U);
+				break;
+			}
+		}
+	}
+
+	return 0;
+}
+
+static const struct i2c_emul_api pn7160_emul_i2c_api = {
+	.transfer = pn7160_emul_i2c_transfer,
+};
+#endif /* CONFIG_NFC_STACK_PN7160_I2C */
+
+#ifdef CONFIG_NFC_STACK_PN7160_SPI
+static bool spi_config_ok(const struct spi_config *config)
+{
+	spi_operation_t op = config->operation;
+
+	/* Mode 0, 8-bit words, MSB first (data sheet Table 15); NSS active low; 7 MHz. */
+	return SPI_OP_MODE_GET(op) == SPI_OP_MODE_CONTROLLER && SPI_WORD_SIZE_GET(op) == 8 &&
+	       (op & SPI_TRANSFER_LSB) == 0U && SPI_MODE_GET(op) == 0U &&
+	       (op & SPI_CS_ACTIVE_HIGH) == 0U && (op & SPI_LINES_MASK) == SPI_LINES_SINGLE &&
+	       config->frequency <= EMUL_SPI_MAX_HZ;
+}
+
+/* Byte @p i of a buffer set; NULL where the set has no buffer for it. */
+static uint8_t *set_byte(const struct spi_buf_set *set, size_t i)
+{
+	if (set == NULL || set->buffers == NULL) {
+		return NULL;
+	}
+	for (size_t b = 0; b < set->count; b++) {
+		const struct spi_buf *buf = &set->buffers[b];
+
+		if (i < buf->len) {
+			return (buf->buf == NULL) ? NULL : &((uint8_t *)buf->buf)[i];
+		}
+		i -= buf->len;
+	}
+
+	return NULL;
+}
+
+static size_t set_len(const struct spi_buf_set *set)
+{
+	size_t n = 0U;
+
+	if (set == NULL || set->buffers == NULL) {
+		return 0U;
+	}
+	for (size_t b = 0; b < set->count; b++) {
+		n += set->buffers[b].len;
+	}
+
+	return n;
+}
+
+static void spi_frame_end(struct pn7160_emul_data *data)
+{
+	if (data->dir == DIR_WRITE) {
+		data->last_write_len = (uint16_t)data->wlen;
+		if (!data->download) {
+			/* The refusal was given on the first MISO byte; this uses it up. */
+			(void)nfcs_nci_emul_host_write(&data->nci, data->wbuf, data->wlen);
+		}
+	} else if (data->dir == DIR_READ) {
+		if (data->frame_has_pkt && !data->frame_done) {
+			data->stats.spi_read_cut++;
+			nfcs_nci_emul_violate(&data->nci, "SPI read frame ended inside a packet");
+			data->rpos = 0U;
+		}
+		if (data->frame_has_pkt && data->frame_xfers > 1U) {
+			data->stats.spi_split_reads++;
+		}
+	}
+	data->in_frame = false;
+	data->dir = DIR_NONE;
+}
+
+static int pn7160_emul_spi_io(const struct emul *target, const struct spi_config *config,
+			      const struct spi_buf_set *tx_bufs, const struct spi_buf_set *rx_bufs)
+{
+	struct pn7160_emul_data *data = target->data;
+	size_t total = MAX(set_len(tx_bufs), set_len(rx_bufs));
+	bool hold = (config->operation & SPI_HOLD_ON_CS) != 0U;
+	bool reading;
+	size_t frame_bytes = 0U;
+
+	if (!spi_config_ok(config)) {
+		data->stats.spi_bad_config++;
+		nfcs_nci_emul_violate(&data->nci,
+				      "SPI mode, word, bit order or clock not the chip's");
+	}
+	if (!traffic(data)) {
+		for (size_t i = 0; i < total; i++) {
+			uint8_t *rx = set_byte(rx_bufs, i);
+
+			if (rx != NULL) {
+				*rx = 0x00U;
+			}
+		}
+		return 0;
+	}
+	{
+		uint8_t *first = set_byte(tx_bufs, 0);
+
+		reading = data->in_frame ? data->dir == DIR_READ
+					 : (first != NULL && *first == EMUL_SPI_READ);
+	}
+	if (reading && read_fails(data)) {
+		frame_reset(data);
+		return -EIO;
+	}
+
+	for (size_t i = 0; i < total; i++) {
+		uint8_t *txp = set_byte(tx_bufs, i);
+		uint8_t *rxp = set_byte(rx_bufs, i);
+		uint8_t tx = (txp != NULL) ? *txp : 0x00U;
+		uint8_t rx = EMUL_SPI_IDLE;
+
+		if (!data->in_frame) {
+			/* The direction byte. UM11495 section 4.3.2, Table 7. */
+			data->in_frame = true;
+			data->frame_xfers = 0U;
+			data->frame_done = false;
+			data->stats.spi_frames++;
+			if (tx == EMUL_SPI_READ) {
+				size_t len;
+
+				data->dir = DIR_READ;
+				data->stats.spi_read_frames++;
+				data->frame_has_pkt = nfcs_nci_emul_head(&data->nci, &len) != NULL;
+				if (!data->frame_has_pkt) {
+					nfcs_nci_emul_read_idle(&data->nci);
+				}
+			} else if ((tx & EMUL_SPI_WRITE) == 0U) {
+				data->dir = DIR_WRITE;
+				data->last_dir = tx;
+				data->wlen = 0U;
+				/* Not ready: first MISO byte not 0xFF. UM11495 section 4.3.3. */
+				rx = nfcs_nci_emul_write_refused_next(&data->nci)
+					     ? EMUL_SPI_NOT_READY
+					     : EMUL_SPI_IDLE;
+			} else {
+				/* Discarded frame. UM11495 section 4.3.6. */
+				data->dir = DIR_DISCARD;
+				data->stats.spi_discarded++;
+			}
+		} else if (data->dir == DIR_READ) {
+			if (data->frame_has_pkt && !data->frame_done) {
+				rx = read_byte(data, EMUL_SPI_IDLE);
+			} else if (data->frame_has_pkt) {
+				data->stats.overreads++;
+			}
+		} else if (data->dir == DIR_WRITE) {
+			if (data->wlen < sizeof(data->wbuf)) {
+				data->wbuf[data->wlen++] = tx;
+			}
+		}
+		frame_bytes++;
+		if (rxp != NULL) {
+			*rxp = rx;
+		}
+	}
+	data->frame_xfers++;
+	if (data->dir == DIR_READ) {
+		read_logged(data, frame_bytes);
+	}
+
+	if (!hold || (data->dir == DIR_READ && (data->frame_done || !data->frame_has_pkt)) ||
+	    (data->dir == DIR_WRITE && data->wlen >= NFCS_NCI_EMUL_HDR_LEN &&
+	     data->wlen >= NFCS_NCI_EMUL_HDR_LEN + data->wbuf[2]) ||
+	    data->dir == DIR_DISCARD) {
+		spi_frame_end(data);
+	}
+
+	return 0;
+}
+
+static const struct spi_emul_api pn7160_emul_spi_api = {
+	.io = pn7160_emul_spi_io,
+};
+#endif /* CONFIG_NFC_STACK_PN7160_SPI */
+
+void pn7160_emul_restart(const struct emul *target)
+{
+	const struct pn7160_emul_cfg *cfg = target->cfg;
+	struct pn7160_emul_data *data = target->data;
+
+	nfcs_nci_emul_restart(&data->nci);
+	memset(&data->ven, 0, sizeof(*data) - offsetof(struct pn7160_emul_data, ven));
+	data->stats.ven_low_min_us = UINT32_MAX;
+	data->stats.first_traffic_us = UINT32_MAX;
+	data->first_traffic_seen = true;
+	data->prop_act_status = 0x00U;
+	chip_defaults(data);
+	nfcs_nci_emul_rf_restart(&data->nci);
+	nfcs_nci_emul_rf_config(&data->nci, EMUL_DEVICES_LIMIT, EMUL_PERIOD_US, EMUL_PRESENCE_OK,
+				EMUL_PRESENCE_GONE, EMUL_RF_MAX_PAYLOAD, EMUL_RF_CREDITS);
+	data->ven = pin_level(&cfg->ven);
+	data->hpd = !data->ven;
+	data->ven_low_cyc = k_cycle_get_32();
+	if (data->hpd) {
+		nfcs_nci_emul_power_off(&data->nci);
+	}
+	irq_drive(cfg, false);
+}
+
+static int pn7160_emul_init(const struct emul *target, const struct device *parent)
+{
+	const struct pn7160_emul_cfg *cfg = target->cfg;
+	struct pn7160_emul_data *data = target->data;
+	gpio_port_pins_t mask = BIT(cfg->ven.pin);
+
+	ARG_UNUSED(parent);
+
+	data->target = target;
+	nfcs_nci_emul_init(&data->nci, &chip_ops, (void *)target);
+	nfcs_nci_emul_rf_init(&data->rf, &data->nci);
+	if (cfg->dwl.port != NULL && cfg->dwl.port == cfg->ven.port) {
+		mask |= BIT(cfg->dwl.pin);
+	} else if (cfg->dwl.port != NULL) {
+		gpio_init_callback(&data->dwl_cb, dwl_changed, BIT(cfg->dwl.pin));
+		(void)gpio_add_callback(cfg->dwl.port, &data->dwl_cb);
+	}
+	gpio_init_callback(&data->pin_cb, pins_changed, mask);
+	(void)gpio_add_callback(cfg->ven.port, &data->pin_cb);
+	pn7160_emul_restart(target);
+
+	return 0;
+}
+
+struct nfcs_nci_emul *pn7160_emul_nci(const struct emul *target)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	return &data->nci;
+}
+
+void pn7160_emul_stats_get(const struct emul *target, struct pn7160_emul_stats *stats)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	*stats = data->stats;
+}
+
+size_t pn7160_emul_read_lens(const struct emul *target, uint16_t *out, size_t cap)
+{
+	struct pn7160_emul_data *data = target->data;
+	uint32_t kept = MIN(data->read_count, PN7160_EMUL_READ_LOG);
+	size_t n = MIN((size_t)kept, cap);
+
+	for (size_t i = 0; i < n; i++) {
+		out[i] = data->read_lens[(data->read_count - n + i) % PN7160_EMUL_READ_LOG];
+	}
+
+	return n;
+}
+
+uint16_t pn7160_emul_last_write_len(const struct emul *target)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	return data->last_write_len;
+}
+
+uint8_t pn7160_emul_spi_last_write_dir(const struct emul *target)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	return data->last_dir;
+}
+
+void pn7160_emul_fail_read(const struct emul *target, uint32_t skip, uint32_t count)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	data->fail_skip = skip;
+	data->fail_count = count;
+}
+
+void pn7160_emul_prop_act_status(const struct emul *target, uint8_t status)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	data->prop_act_status = status;
+}
+
+bool pn7160_emul_ven(const struct emul *target)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	return data->ven;
+}
+
+bool pn7160_emul_download(const struct emul *target)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	return data->download;
+}
+
+bool pn7160_emul_irq_active(const struct emul *target)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	return data->irq_active;
+}
+
+int pn7160_emul_assert_reset(const struct emul *target, uint8_t cfg_status, uint32_t pc)
+{
+	struct pn7160_emul_data *data = target->data;
+	uint8_t p[6] = {EMUL_TRIGGER_ASSERT, cfg_status};
+
+	p[2] = (uint8_t)(pc & 0xFFU);
+	p[3] = (uint8_t)((pc >> 8) & 0xFFU);
+	p[4] = (uint8_t)((pc >> 16) & 0xFFU);
+	p[5] = (uint8_t)(pc >> 24);
+
+	return nfcs_nci_emul_queue_ntf(&data->nci, 0x0U, 0x00U, p, sizeof(p), 0U);
+}
+
+#ifdef CONFIG_NFC_STACK_PN7160_I2C
+#define PN7160_EMUL_I2C_API(inst) (&pn7160_emul_i2c_api)
+#else
+#define PN7160_EMUL_I2C_API(inst) NULL
+#endif
+#ifdef CONFIG_NFC_STACK_PN7160_SPI
+#define PN7160_EMUL_SPI_API(inst) (&pn7160_emul_spi_api)
+#else
+#define PN7160_EMUL_SPI_API(inst) NULL
+#endif
+
+#define PN7160_EMUL_DEFINE(inst)                                                                   \
+	static struct pn7160_emul_data pn7160_emul_data_##inst;                                    \
+	static const struct pn7160_emul_cfg pn7160_emul_cfg_##inst = {                             \
+		.irq = GPIO_DT_SPEC_INST_GET(inst, irq_gpios),                                     \
+		.ven = GPIO_DT_SPEC_INST_GET(inst, ven_gpios),                                     \
+		.dwl = GPIO_DT_SPEC_INST_GET_OR(inst, dwl_req_gpios, {0}),                         \
+		.on_spi = DT_INST_ON_BUS(inst, spi),                                               \
+	};                                                                                         \
+	EMUL_DT_INST_DEFINE(                                                                       \
+		inst, pn7160_emul_init, &pn7160_emul_data_##inst, &pn7160_emul_cfg_##inst,         \
+		COND_CODE_1(DT_INST_ON_BUS(inst, spi), (PN7160_EMUL_SPI_API(inst)),    \
+					(PN7160_EMUL_I2C_API(inst))), NULL)
+
+DT_INST_FOREACH_STATUS_OKAY(PN7160_EMUL_DEFINE)

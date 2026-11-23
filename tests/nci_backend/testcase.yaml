@@ -1,0 +1,29 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The NCI backend's ops against the emulated PN7160 and its RF side: the
+# backend conformance cases (src/test_conformance.c) and the NCI ones.
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  # No device PM: the controller stays initialised, RF idle, after stop().
+  nfc_stack.nci_backend: {}
+  # Runtime PM, zephyr,pm-device-runtime-auto: the controller is powered down (VEN low)
+  # between stop() and the next start.
+  nfc_stack.nci_backend.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # Build only: without the backend, the chip part and the NCI core build on their own.
+  nfc_stack.nci_backend.no_backend:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_NCI_BACKEND=n

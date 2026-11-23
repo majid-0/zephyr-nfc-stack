@@ -103,6 +103,10 @@ self_test() {
 		subsys/nfc_stack/core/selftest_label.c '/* The behaviour before c1. */'
 	plant "sources: a review finding or working list item named in a comment" \
 		subsys/nfc_stack/core/selftest_finding.c '/* Closes LR-R1. */'
+	plant "layering: code under subsys/nfc_stack includes a chip-specific public header" \
+		subsys/nfc_stack/backend/selftest/selftest_drv.c '#include <nfc_stack/drivers/selftest.h>'
+	plant "layering: the NCI core names a chip" \
+		subsys/nfc_stack/nci/selftest_chip.c '/* Written for an NXP controller. */'
 	printf 'config NFC_STACK_SELFTEST\n\tbool "Self-test option"\n' >"$tree/Kconfig.selftest"
 	printf '%s\t\n' "kconfig: no test or sample scenario builds with CONFIG_NFC_STACK_SELFTEST=n" >>"$expect"
 
@@ -190,6 +194,29 @@ chip_pattern="$(IFS='|'; echo "${chips[*]}")"
 forbid "code above the backend interface includes a chip header" \
 	"${chip_pattern}|drivers/" \
 	subsys/nfc_stack/core subsys/nfc_stack/tag subsys/nfc_stack/ce subsys/nfc_stack/ndef
+
+# Nothing under subsys/nfc_stack/ includes a chip-specific public header
+# (<nfc_stack/drivers/...>). Exempt: subsys/nfc_stack/backend/digital/, the
+# host-side backend of the ST25R3916, until its chip include moves; and each
+# radio provider subsys/nfc_stack/rf/rf_<chip>.c, whose one job is to put a
+# chip behind rf.h.
+drivers_hdr="$(grep -rnE --include='*.c' --include='*.h' \
+	'^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]nfc_stack/drivers/' \
+	subsys/nfc_stack 2>/dev/null | grep -v '^subsys/nfc_stack/backend/digital/' |
+	grep -vE '^subsys/nfc_stack/rf/rf_[a-z0-9]+\.c:' || true)"
+if [ -n "$drivers_hdr" ]; then
+	echo "layering: code under subsys/nfc_stack includes a chip-specific public header" >&2
+	echo "$drivers_hdr" | sed 's/^/  /' >&2
+	fail=1
+fi
+
+# The NCI core names no chip, in code, comments, Kconfig or Sources lines.
+nci_chip="$(grep -rniE "${chip_pattern}|nxp|pn71[0-9]{2}|um11495" subsys/nfc_stack/nci 2>/dev/null || true)"
+if [ -n "$nci_chip" ]; then
+	echo "layering: the NCI core names a chip" >&2
+	echo "$nci_chip" | sed 's/^/  /' >&2
+	fail=1
+fi
 
 # The tag layers use the backend interface, not a backend's own files.
 forbid "a tag layer includes a backend's internals" \
@@ -298,7 +325,10 @@ fi
 #   NFC_STACK_ST25R3916       follows the devicetree; suites without a chip node build without it
 #   NFC_STACK_ST25R3916_EMUL  off only on a real board, which Twister on the qemu boards cannot build
 #   NFC_STACK_NFCT_MODEL      off only on a Nordic SoC, which Twister on the qemu boards cannot build
-kconfig_exempt=' NFC_STACK NFC_STACK_ST25R3916 NFC_STACK_ST25R3916_EMUL NFC_STACK_NFCT_MODEL '
+#   NFC_STACK_PN7160          follows the devicetree; suites without a chip node build without it
+#   NFC_STACK_PN7160_EMUL     off only on a real board, as NFC_STACK_ST25R3916_EMUL
+#   NFC_STACK_NCI             selected by an NCI chip part; builds without a chip node have none
+kconfig_exempt=' NFC_STACK NFC_STACK_ST25R3916 NFC_STACK_ST25R3916_EMUL NFC_STACK_NFCT_MODEL NFC_STACK_PN7160 NFC_STACK_PN7160_EMUL NFC_STACK_NCI '
 # Options: every "config" or "menuconfig" of type bool or tristate that has a
 # prompt, on the type line or on a "prompt" line, in any Kconfig file outside
 # tests/ and samples/.

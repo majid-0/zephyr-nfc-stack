@@ -1,0 +1,70 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: NXP UM11495 Rev 1.8 sections 4.2, 4.3, 11 (preamble), Table 98
+
+config NFC_STACK_PN7160
+	bool "PN7160 and PN7161 chip part"
+	default y
+	depends on DT_HAS_NXP_PN7160_ENABLED
+	select GPIO
+	select NFC_STACK_NCI
+	help
+	  Chip part for the PN7160 and PN7161 NFC controllers under the
+	  shared NCI core: the I2C and SPI transports, the VEN and DWL_REQ
+	  pins, and the chip's own initialisation steps (the proprietary
+	  activation, the clock and supply configuration).
+
+if NFC_STACK_PN7160
+
+config NFC_STACK_PN7160_I2C
+	bool
+	default y
+	depends on $(dt_compat_on_bus,$(DT_COMPAT_NXP_PN7160),i2c)
+	select I2C
+	help
+	  I2C transport, built when a PN7160 node sits on an I2C bus.
+
+config NFC_STACK_PN7160_SPI
+	bool
+	default y
+	depends on $(dt_compat_on_bus,$(DT_COMPAT_NXP_PN7160),spi)
+	select SPI
+	help
+	  SPI transport, built when a PN7160 node sits on an SPI bus. It has
+	  run only against the emulated chip, not on a PN7160.
+
+config NFC_STACK_PN7160_INIT_PRIORITY
+	int "Init priority"
+	default 80
+	help
+	  Device init priority, in the POST_KERNEL level. It must come after
+	  the bus controller and the GPIO controllers of the IRQ, VEN and
+	  DWL_REQ pins.
+
+config NFC_STACK_PN7160_WRITE_CLOCK_CFG
+	bool "Write the clock configuration to the chip"
+	help
+	  When the devicetree names a clock (nxp,clock) and the chip's stored
+	  clock configuration differs from it, write the clock parameters
+	  (CLOCK_SEL_CFG and, for a PLL clock, PLL_SETTING and DPLL_SETTING)
+	  at initialisation. Each write is an EEPROM cycle, kept over a
+	  firmware update. The octet order of the two PLL parameters on the
+	  wire is not yet confirmed on a chip. Without this option the driver
+	  only reads and compares them, and logs a warning when they differ:
+	  a board whose stored clock setting is wrong then cannot start RF.
+
+config NFC_STACK_PN7160_EMUL
+	bool "PN7160 emulator"
+	default y
+	depends on EMUL
+	select NFC_STACK_NCI_EMUL
+	help
+	  Emulated PN7160 on the I2C and SPI emulator buses, for tests: the
+	  chip's buses, pins and own commands in front of the generic
+	  emulated NCI controller.
+
+module = NFC_STACK_PN7160
+module-str = pn7160
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_PN7160

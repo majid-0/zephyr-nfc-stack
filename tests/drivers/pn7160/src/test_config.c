@@ -1,0 +1,342 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.4, 6.5, 11 (preamble), Table 98; NFC Forum NCI 2.0
+ *          sections 1.11, 4.3, Tables 11, 12
+ */
+
+/*
+ * The clock and supply configuration of vendor_init() (pn7160_priv.h): read,
+ * compare, write only what differs, then reset and initialise again (UM11495
+ * chapter 11 preamble); the clock only with
+ * CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG.
+ */
+
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/ztest.h>
+
+#include "chip_test.h"
+#include "log_capture.h"
+
+/* PMU_CFG default. UM11495 Table 98. */
+static const uint8_t pmu_default[] = {0x11U, 0x01U, 0xC2U, 0xB2U, 0x00U, 0xDAU,
+				      0x1EU, 0x14U, 0x00U, 0xD0U, 0x0CU};
+/*
+ * PLL_SETTING and DPLL_SETTING for a 26 MHz clock, UM11495 Table 98
+ * (0x82A2520802E10130 and 0x01A3412002E20188), little endian on the wire
+ * (NCI 2.0 section 1.11).
+ */
+static const uint8_t pll_26[] = {0x30U, 0x01U, 0xE1U, 0x02U, 0x08U, 0x52U, 0xA2U, 0x82U};
+static const uint8_t dpll_26[] = {0x88U, 0x01U, 0xE2U, 0x02U, 0x20U, 0x41U, 0xA3U, 0x01U};
+/* CLOCK_SEL_CFG bit 3: 1 XTAL, 0 PLL. UM11495 Table 98. */
+#define CLOCK_SEL_XTAL 0x08U
+
+static void before(void *f)
+{
+	ARG_UNUSED(f);
+	chip_before();
+}
+
+static void after(void *f)
+{
+	ARG_UNUSED(f);
+	nci_test_abort_cancel();
+}
+
+static uint32_t cfg_sets(const struct chip *c)
+{
+	struct nfcs_nci_emul_stats s;
+
+	nfcs_nci_emul_stats_get(chip_nci(c), &s);
+
+	return s.cfg_sets;
+}
+
+static void get_param(const struct chip *c, uint16_t tag, uint8_t *buf, size_t cap, size_t *len)
+{
+	zassert_ok(nfcs_nci_emul_cfg_get(chip_nci(c), tag, buf, cap, len));
+}
+
+static size_t chip_warnings_with(const char *word)
+{
+	const char *const words[] = {word, NULL};
+
+	return log_capture_find(LOG_LEVEL_WRN, "pn7160", word != NULL ? words : NULL);
+}
+
+/* Supply configuration 2 and a crystal, as the chip holds them by default: nothing written. */
+ZTEST(pn7160_config, test_config_equal_nothing_written)
+{
+	ARRAY_FOR_EACH(cfg_chips, _k) {
+		struct chip *c = cfg_chips[_k];
+
+		nci_test_init(&c->t, NULL);
+		zassert_equal(cfg_sets(c), 0U, "%s: %u configuration writes", c->t.name,
+			      cfg_sets(c));
+		/* One read per pass. */
+		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 1U,
+			      "%s: CORE_GET_CONFIG_CMD count", c->t.name);
+		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 1U,
+			      "%s: a second reset with nothing written", c->t.name);
+		chip_assert_clean(c);
+	}
+}
+
+/*
+ * PMU_CFG VUP field (bytes 2 and 3, bits 1-0) different: PMU_CFG written back
+ * as read with only those fields changed, one CORE_SET_CONFIG_CMD, then reset,
+ * initialisation and a check.
+ */
+ZTEST(pn7160_config, test_config_txldo_differs)
+{
+	ARRAY_FOR_EACH(cfg_chips, _k) {
+		struct chip *c = cfg_chips[_k];
+
+		uint8_t pmu[sizeof(pmu_default)];
+		uint8_t want[sizeof(pmu_default)];
+		uint8_t got[16];
+		size_t len;
+
+		memcpy(pmu, pmu_default, sizeof(pmu));
+		/* Configuration 1 on and off, another DC/DC choice, another voltage code.
+		 */
+		pmu[2] = 0x41U;
+		pmu[3] = 0xB1U;
+		pmu[7] = 0x33U;
+		zassert_ok(
+			nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_PMU, pmu, sizeof(pmu)));
+		memcpy(want, pmu, sizeof(want));
+		want[2] = 0x42U;
+		want[3] = 0xB2U;
+
+		nci_test_init(&c->t, NULL);
+		zassert_equal(cfg_sets(c), 1U, "%s: %u configuration writes", c->t.name,
+			      cfg_sets(c));
+		get_param(c, PN7160_EMUL_TAG_PMU, got, sizeof(got), &len);
+		zassert_equal(len, sizeof(want));
+		zassert_mem_equal(got, want, sizeof(want), "%s: PMU_CFG written wrong", c->t.name);
+		zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), PN7160_EMUL_TAG_CLOCK_SEL), 0U,
+			      "%s: the clock was written with the supply", c->t.name);
+		/* Second pass: reset, init, activation again, and the check. */
+		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 2U);
+		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x01U), 2U);
+		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0xFU, 0x02U), 2U);
+		zassert_true(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U) >= 2U);
+		/* Logged by name. */
+		zassert_true(chip_warnings_with("PMU") >= 1U, "%s: write not logged by name",
+			     c->t.name);
+		chip_assert_clean(c);
+
+		/* Once written, the next init writes nothing. */
+		pn7160_emul_restart(c->emul);
+		zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_PMU, want,
+						 sizeof(want)));
+		nci_test_init(&c->t, NULL);
+		zassert_equal(cfg_sets(c), 0U);
+	}
+}
+
+/* The value does not stick: -EIO after the check of the second pass, one write only. */
+ZTEST(pn7160_config, test_config_txldo_does_not_stick)
+{
+	ARRAY_FOR_EACH(cfg_chips, _k) {
+		struct chip *c = cfg_chips[_k];
+
+		uint8_t pmu[sizeof(pmu_default)];
+
+		memcpy(pmu, pmu_default, sizeof(pmu));
+		pmu[2] = 0xC1U;
+		zassert_ok(
+			nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_PMU, pmu, sizeof(pmu)));
+		zassert_ok(nfcs_nci_emul_cfg_freeze(chip_nci(c), PN7160_EMUL_TAG_PMU, true));
+		zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO, "%s", c->t.name);
+		zassert_equal(cfg_sets(c), 1U, "%s: %u writes", c->t.name, cfg_sets(c));
+	}
+}
+
+/* A CORE_GET_CONFIG_RSP or CORE_SET_CONFIG_RSP with a Status other than OK: -EIO. */
+ZTEST(pn7160_config, test_config_status_not_ok)
+{
+	/* STATUS_REJECTED, no parameters. NCI 2.0 Tables 11, 12, 129. */
+	static const uint8_t get_rej[] = {0x40U, 0x03U, 0x02U, 0x01U, 0x00U};
+	static const uint8_t set_rej[] = {0x40U, 0x02U, 0x02U, 0x01U, 0x00U};
+	static const struct nfcs_nci_emul_pkt get_raw[] = {{get_rej, sizeof(get_rej)}};
+	static const struct nfcs_nci_emul_pkt set_raw[] = {{set_rej, sizeof(set_rej)}};
+
+	ARRAY_FOR_EACH(cfg_chips, _k) {
+		struct chip *c = cfg_chips[_k];
+
+		struct nfcs_nci_emul_script g = {
+			.gid = 0x0U,
+			.oid = 0x03U,
+			.mode = NFCS_NCI_EMUL_RAW,
+			.raw = get_raw,
+			.raw_count = 1U,
+		};
+		struct nfcs_nci_emul_script s = {
+			.gid = 0x0U,
+			.oid = 0x02U,
+			.mode = NFCS_NCI_EMUL_RAW,
+			.raw = set_raw,
+			.raw_count = 1U,
+		};
+		uint8_t pmu[sizeof(pmu_default)];
+
+		zassert_ok(nfcs_nci_emul_script(chip_nci(c), &g));
+		zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO, "%s: GET", c->t.name);
+
+		memcpy(pmu, pmu_default, sizeof(pmu));
+		pmu[2] = 0xC1U;
+		zassert_ok(
+			nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_PMU, pmu, sizeof(pmu)));
+		zassert_ok(nfcs_nci_emul_script(chip_nci(c), &s));
+		zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO, "%s: SET", c->t.name);
+	}
+}
+
+/*
+ * pn7160_priv.h, vendor_init(): "-EIO if ... CORE_GET_CONFIG_RSP ... is
+ * malformed". Responses with Status OK cut short (NCI 2.0 Table 12; two-octet
+ * tags, UM11495 section 5.4.7): no parameter count, a tag cut after its first
+ * octet, a parameter whose value is missing. Init fails and nothing is
+ * written.
+ */
+ZTEST(pn7160_config, test_config_get_rsp_short)
+{
+	/* Status OK and nothing else. */
+	static const uint8_t no_count[] = {0x40U, 0x03U, 0x01U, 0x00U};
+	/* One parameter: its tag cut after 0xA0. */
+	static const uint8_t cut_tag[] = {0x40U, 0x03U, 0x03U, 0x00U, 0x01U, 0xA0U};
+	/* CLOCK_SEL_CFG whole, then PMU_CFG with its 11 octets missing. UM11495 Table 98. */
+	static const uint8_t cut_value[] = {0x40U, 0x03U, 0x09U, 0x00U, 0x02U, 0xA0U,
+					    0x03U, 0x01U, 0x08U, 0xA0U, 0x0EU, 0x0BU};
+	static const struct nfcs_nci_emul_pkt raws[][1] = {
+		{{no_count, sizeof(no_count)}},
+		{{cut_tag, sizeof(cut_tag)}},
+		{{cut_value, sizeof(cut_value)}},
+	};
+
+	ARRAY_FOR_EACH(cfg_chips, _k) {
+		struct chip *c = cfg_chips[_k];
+
+		for (size_t i = 0; i < ARRAY_SIZE(raws); i++) {
+			struct nfcs_nci_emul_script g = {
+				.gid = 0x0U,
+				.oid = 0x03U,
+				.mode = NFCS_NCI_EMUL_RAW,
+				.raw = raws[i],
+				.raw_count = 1U,
+			};
+			int ret;
+
+			pn7160_emul_restart(c->emul);
+			zassert_ok(nfcs_nci_emul_script(chip_nci(c), &g));
+			ret = nci_test_try_init(&c->t, false, NULL);
+			zassert_equal(ret, -EIO, "%s: response %u gave %d", c->t.name, i, ret);
+			zassert_equal(cfg_sets(c), 0U, "%s: response %u: written", c->t.name, i);
+		}
+		pn7160_emul_restart(c->emul);
+		nci_test_init(&c->t, NULL);
+		chip_assert_clean(c);
+	}
+}
+
+/*
+ * A PLL clock of 26 MHz named, the chip in XTAL mode with the 19.2 MHz PLL
+ * values (UM11495 Table 98 defaults): with the option, CLOCK_SEL_CFG to PLL
+ * mode and the 26 MHz values written in one go; without it, nothing written
+ * and a warning that names the option; init succeeds either way.
+ */
+ZTEST(pn7160_config, test_config_clock_differs)
+{
+	ARRAY_FOR_EACH(pll_chips, _k) {
+		struct chip *c = pll_chips[_k];
+
+		uint8_t got[16];
+		size_t len;
+
+		nci_test_init(&c->t, NULL);
+		/* One read naming the clock parameters. */
+		{
+			struct nfcs_nci_emul_cmd cmd;
+			int i = nfcs_nci_emul_cmd_find_last(chip_nci(c), 0x0U, 0x03U);
+			bool pll = false;
+			bool dpll = false;
+
+			zassert_true(i >= 0, "%s: no CORE_GET_CONFIG_CMD", c->t.name);
+			zassert_ok(nfcs_nci_emul_cmd_get(chip_nci(c), (uint32_t)i, &cmd));
+			for (size_t k = 0; k + 1U < cmd.len; k++) {
+				pll |= cmd.payload[k] == 0xA0U && cmd.payload[k + 1U] == 0x20U;
+				dpll |= cmd.payload[k] == 0xA0U && cmd.payload[k + 1U] == 0x26U;
+			}
+			zassert_true(pll && dpll, "%s: PLL values not read", c->t.name);
+		}
+		get_param(c, PN7160_EMUL_TAG_CLOCK_SEL, got, sizeof(got), &len);
+		if (IS_ENABLED(CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG)) {
+			zassert_equal(cfg_sets(c), 1U, "%s: %u writes", c->t.name, cfg_sets(c));
+			zassert_equal(got[0] & CLOCK_SEL_XTAL, 0U, "%s: still XTAL mode",
+				      c->t.name);
+			get_param(c, PN7160_EMUL_TAG_PLL, got, sizeof(got), &len);
+			zassert_equal(len, sizeof(pll_26));
+			zassert_mem_equal(got, pll_26, sizeof(pll_26), "%s: PLL_SETTING",
+					  c->t.name);
+			get_param(c, PN7160_EMUL_TAG_DPLL, got, sizeof(got), &len);
+			zassert_mem_equal(got, dpll_26, sizeof(dpll_26), "%s: DPLL_SETTING",
+					  c->t.name);
+			zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 2U);
+			zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), PN7160_EMUL_TAG_PMU),
+				      0U, "%s: the supply was written with the clock", c->t.name);
+		} else {
+			zassert_equal(cfg_sets(c), 0U, "%s: %u writes without the option",
+				      c->t.name, cfg_sets(c));
+			zassert_equal(got[0], CLOCK_SEL_XTAL);
+			zassert_true(chip_warnings_with("WRITE_CLOCK_CFG") >= 1U,
+				     "%s: no warning naming the option", c->t.name);
+			zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 1U);
+		}
+		chip_assert_clean(c);
+	}
+}
+
+/* The chip already holds the 26 MHz PLL configuration: nothing written, no warning. */
+ZTEST(pn7160_config, test_config_clock_equal)
+{
+	static const uint8_t pll_mode[] = {0x00U};
+
+	ARRAY_FOR_EACH(pll_chips, _k) {
+		struct chip *c = pll_chips[_k];
+
+		zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_CLOCK_SEL, pll_mode,
+						 1U));
+		zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_PLL, pll_26,
+						 sizeof(pll_26)));
+		zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_DPLL, dpll_26,
+						 sizeof(dpll_26)));
+		nci_test_init(&c->t, NULL);
+		zassert_equal(cfg_sets(c), 0U, "%s: %u writes", c->t.name, cfg_sets(c));
+		zassert_equal(chip_warnings_with("WRITE_CLOCK_CFG"), 0U);
+		/* No supply named: PMU_CFG not touched. */
+		zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), PN7160_EMUL_TAG_PMU), 0U);
+		chip_assert_clean(c);
+	}
+}
+
+/* With the option, a clock value that does not stick: -EIO after the check. */
+ZTEST(pn7160_config, test_config_clock_does_not_stick)
+{
+	if (!IS_ENABLED(CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG)) {
+		ztest_test_skip();
+	}
+	ARRAY_FOR_EACH(pll_chips, _k) {
+		struct chip *c = pll_chips[_k];
+
+		zassert_ok(nfcs_nci_emul_cfg_freeze(chip_nci(c), PN7160_EMUL_TAG_CLOCK_SEL, true));
+		zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO, "%s", c->t.name);
+		zassert_equal(cfg_sets(c), 1U);
+	}
+}
+
+ZTEST_SUITE(pn7160_config, NULL, NULL, before, after, NULL);

@@ -1,0 +1,113 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NXP UM11495 Rev 1.8 section 4.2.1, Table 5; NXP PN7160/PN7161 data sheet Rev 4.2
+ *          section 11.2.2.1
+ */
+
+/*
+ * Emulated PN7160s on an emulated I2C bus (address 0x28 to 0x2B, UM11495
+ * Table 5) and on the emulated SPI bus (7 MHz, data sheet section
+ * 11.2.2.1), with IRQ, VEN and DWL_REQ on the emulated GPIO controller.
+ * On each bus: the chip the core suite and the chip tests use; one with a
+ * crystal and supply configuration 2 named; one with a 26 MHz PLL clock;
+ * one whose driver is never initialised, for tests of the emulated chip on
+ * its own bus.
+ */
+
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+#include "../../../support/emul_buses.dtsi"
+
+/ {
+	nfc-test-buses {
+		emul_i2c: i2c@400 {
+			compatible = "zephyr,i2c-emul-controller";
+			reg = <0x400 4>;
+			clock-frequency = <I2C_BITRATE_FAST>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+		};
+	};
+};
+
+&emul_i2c {
+	pn7160_i2c: pn7160@28 {
+		compatible = "nxp,pn7160";
+		reg = <0x28>;
+		irq-gpios = <&emul_gpio 0 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 1 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 2 GPIO_ACTIVE_HIGH>;
+	};
+
+	pn7160_i2c_cfg: pn7160@29 {
+		compatible = "nxp,pn7160";
+		reg = <0x29>;
+		irq-gpios = <&emul_gpio 3 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 4 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 5 GPIO_ACTIVE_HIGH>;
+		nxp,clock = "xtal-27.12mhz";
+		nxp,txldo-config = "cfg2";
+	};
+
+	pn7160_i2c_pll: pn7160@2a {
+		compatible = "nxp,pn7160";
+		reg = <0x2a>;
+		irq-gpios = <&emul_gpio 6 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 7 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 8 GPIO_ACTIVE_HIGH>;
+		nxp,clock = "pll-26mhz";
+	};
+
+	pn7160_i2c_raw: pn7160@2b {
+		compatible = "nxp,pn7160";
+		reg = <0x2b>;
+		irq-gpios = <&emul_gpio 9 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 10 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 11 GPIO_ACTIVE_HIGH>;
+		zephyr,deferred-init;
+	};
+};
+
+&emul_spi {
+	pn7160_spi: pn7160@0 {
+		compatible = "nxp,pn7160";
+		reg = <0>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio 12 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 13 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 14 GPIO_ACTIVE_HIGH>;
+	};
+
+	pn7160_spi_cfg: pn7160@1 {
+		compatible = "nxp,pn7160";
+		reg = <1>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio 15 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 16 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 17 GPIO_ACTIVE_HIGH>;
+		nxp,clock = "xtal-27.12mhz";
+		nxp,txldo-config = "cfg2";
+	};
+
+	pn7160_spi_pll: pn7160@2 {
+		compatible = "nxp,pn7160";
+		reg = <2>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio 18 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 19 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 20 GPIO_ACTIVE_HIGH>;
+		nxp,clock = "pll-26mhz";
+	};
+
+	pn7160_spi_raw: pn7160@3 {
+		compatible = "nxp,pn7160";
+		reg = <3>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio 21 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 22 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 23 GPIO_ACTIVE_HIGH>;
+		zephyr,deferred-init;
+	};
+};

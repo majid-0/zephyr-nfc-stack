@@ -1,0 +1,19 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 7, 11.2.2, Tables 2, 15, 42;
+#          NXP UM11495 Rev 1.8 section 4.3
+
+description: |
+  NXP PN7160 or PN7161 NFC controller on SPI (part numbers PN716xB...). The
+  SPI transport of this driver has run only against the emulated chip, not
+  on a PN7160.
+
+  The chip is set to SPI mode 0 at production: clock idle low, data sampled
+  on the first (rising) edge, most significant bit first, chip select active
+  low. Do not set spi-cpol, spi-cpha, spi-lsb-first or spi-cs-high on the
+  node, nor spi-hold-cs: the driver holds chip select itself across the two
+  parts of a read. spi-max-frequency can be up to 7 MHz.
+
+compatible: "nxp,pn7160"
+
+include: [spi-device.yaml, "nxp,pn7160-common.yaml"]

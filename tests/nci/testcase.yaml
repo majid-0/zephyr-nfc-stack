@@ -1,0 +1,22 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  # The core on stub chip parts with no bus, and the generic emulated controller alone.
+  nfc_stack.nci: {}
+  # At a 10 ms tick: the core's bounds hold at any tick rate (nci.h).
+  nfc_stack.nci.tick_100hz:
+    extra_configs:
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # The smallest receive ring the Kconfig allows: two packets of 258 bytes.
+  nfc_stack.nci.ring_516:
+    extra_configs:
+      - CONFIG_NFC_STACK_NCI_RX_BUF_SIZE=516

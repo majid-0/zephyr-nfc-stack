@@ -1,0 +1,17 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: NXP UM11495 Rev 1.8 sections 4.2.1, 4.2.2, Table 5; NXP PN7160/PN7161 data sheet
+#          Rev 4.2 sections 7, 11.2.1, Tables 2, 14, 40, 41
+
+description: |
+  NXP PN7160 or PN7161 NFC controller on I2C (part numbers PN716xA...). The
+  chip is an I2C target with a 7-bit address from 0x28 to 0x2B, set by its
+  I2C_ADR1 and I2C_ADR0 pins.
+
+  The chip runs at standard mode (100 kHz), fast mode (400 kHz) and
+  high-speed mode (3.4 MHz), not at fast mode plus (1 MHz). The bus must stay
+  powered from the chip's VDD(PAD) supply while it is used.
+
+compatible: "nxp,pn7160"
+
+include: [i2c-device.yaml, "nxp,pn7160-common.yaml"]

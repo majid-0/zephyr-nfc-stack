@@ -1,0 +1,19 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# NDEF read and write from the public API down to the emulated PN7160, with a
+# Type 2 tag and a Type 4 tag (the tag models of tests/support) in its field.
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  nfc_stack.integration.pn7160_ndef: {}
+  # At a 10 ms tick: every wait is a tick or more.
+  nfc_stack.integration.pn7160_ndef.tick_100hz:
+    extra_configs:
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
