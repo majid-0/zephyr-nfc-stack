@@ -441,7 +441,9 @@ int nfct_wait_par(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, u
  *                     longer waits and the receiver is armed again.
  * @retval -ECANCELED  The cancel function said so; a transmission under way
  *                     is stopped.
- * @retval -EIO        The peripheral did not start or end the frame in time.
+ * @retval -EIO        The peripheral did not start or end the frame in time;
+ *                     the transmission is stopped and the frame still waits
+ *                     for nfct_send() or nfct_skip().
  */
 int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint32_t flags);
 

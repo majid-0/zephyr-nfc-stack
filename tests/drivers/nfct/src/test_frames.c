@@ -209,6 +209,11 @@ ZTEST(nfct, test_send_no_started_is_eio)
 	nfct_model_fault(NFCT_MODEL_FAULT_NO_STARTED);
 	zassert_equal(nfct_send(t_dev, answer, 8U, 0U), -EIO);
 	zassert_equal(nfct_model_sent_count(), 0U);
+	/* The frame still waits (rf.h, listen_send): it may be answered again. */
+	zassert_equal(nfct_model_reg(NFCT_MAXLEN), NFCT_MAXLEN_MAX);
+	zassert_equal(nfct_send(t_dev, answer, 8U, 0U), 0);
+	zassert_equal(nfct_model_sent_count(), 1U);
+	t_frame(read4, sizeof(read4));
 }
 
 ZTEST(nfct, test_send_no_end_is_eio)
@@ -217,8 +222,11 @@ ZTEST(nfct, test_send_no_end_is_eio)
 	t_frame(read4, sizeof(read4));
 	nfct_model_fault(NFCT_MODEL_FAULT_NO_TXEND);
 	zassert_equal(nfct_send(t_dev, answer, 8U, 0U), -EIO);
-	/* The transmission is still under way in the model; disabling ends it. */
-	zassert_equal(nfct_listen_stop(t_dev), 0);
+	/* The frame still waits; leaving it unanswered arms the receiver again. */
+	zassert_equal(nfct_skip(t_dev, NFCT_NEXT_KEEP), 0);
+	zassert_true(nfct_model_rx_ready(), "receiver not armed again");
+	t_frame(read4, sizeof(read4));
+	zassert_equal(nfct_send(t_dev, answer, 8U, 0U), 0);
 }
 
 static void cancel_later(struct k_timer *timer)

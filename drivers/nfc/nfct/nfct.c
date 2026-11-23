@@ -1533,6 +1533,18 @@ static int send_buf(const struct device *dev, size_t bits, uint32_t cfg, size_t 
 		}
 		return ret;
 	}
+	if (ret == -EIO) {
+		/*
+		 * The frame still waits (rf.h, nfcs_rf_listen_send()): the
+		 * transmission is stopped and MAXLEN set back, so that a skip
+		 * or a second answer may follow.
+		 */
+		wr(dev, NFCT_TASKS_STOPTX, NFCT_TRIGGER);
+		(void)atomic_clear_bit(&data->isr, ISR_TX);
+		wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
+		data->frame_pending = true;
+		return ret;
+	}
 	if (ret != 0) {
 		return ret;
 	}
