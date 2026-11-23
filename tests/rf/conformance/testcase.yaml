@@ -1,0 +1,37 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The conformance suite of <nfc_stack/rf.h> against the fake radio provider,
+# once per pose of the fake. qemu_cortex_m3 is enough: the fake and the suite
+# are statically allocated and small.
+common:
+  tags: nfc_stack
+  # Wall-clock limit for the whole suite in QEMU on a loaded host.
+  timeout: 600
+  platform_allow:
+    - qemu_cortex_m3
+    - mps2/an385
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  # Poll and listen on every technology, every feature, a session handle.
+  nfc_stack.rf.conformance.full:
+    extra_args:
+      - RF_CONF_POSE=full
+  # Listen only, on every technology, without NFC-A collision resolution of its own.
+  nfc_stack.rf.conformance.listen_only:
+    extra_args:
+      - RF_CONF_POSE=listen_only
+  # A controller: the frame tier only, poll A, B, F and listen A, a session handle.
+  nfc_stack.rf.conformance.frame_only:
+    extra_args:
+      - RF_CONF_POSE=frame_only
+  # No direct claim: frames reach it through a session handle only.
+  nfc_stack.rf.conformance.no_claim:
+    extra_args:
+      - RF_CONF_POSE=no_claim
+  # Poll NFC-A below the frame tier and nothing else: no feature but direct claim.
+  nfc_stack.rf.conformance.poll_basic:
+    extra_args:
+      - RF_CONF_POSE=poll_basic

@@ -13,6 +13,7 @@ zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RW core/rw.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_TAG_T2T tag/t2t.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_TAG_T4T tag/t4t.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_NDEF ndef/ndef.c ndef/wkt.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RF rf/rf.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL
   backend/digital/activity_nfca.c
   backend/digital/digital_backend.c

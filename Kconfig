@@ -75,6 +75,8 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # NFC_STACK_NDEF
 
+rsource "subsys/nfc_stack/rf/Kconfig"
+
 rsource "drivers/nfc/Kconfig"
 
 config NFC_STACK_DIGITAL

@@ -148,6 +148,8 @@ while (nfcs_process(&stack, &event, K_FOREVER) == 0) {
 | `include/nfc_stack/xfer.h` | One command to a tag and its answer |
 | `include/nfc_stack/ndef.h` | The NDEF record codec: check and walk the records of a message, build one record by record |
 | `include/nfc_stack/ndef_wkt.h` | The payloads of the well-known Text and URI records: read their fields, build one |
+| `include/nfc_stack/rf.h` | Frame-level access to one radio: capability queries, claim and release, mode, field, one frame and its answer, low-power card detection, listening with an identity per technology, abort |
+| `subsys/nfc_stack/rf/` | The dispatch layer behind `rf.h` (`rf.c`): owner thread, state, frame options and capabilities checked before a radio provider is called; the internal provider interface (`rf_provider.h`) |
 | `subsys/nfc_stack/backend/backend.h` | The internal interface a chip backend implements |
 | `subsys/nfc_stack/backend/digital/` | The backend for the ST25R3916: NFC-A discovery, collision resolution, activation, Type 2 exchange and ISO-DEP for Type 4A cards on the host; NFC-A, the activities and the Type 2 exchange from NFC Forum Digital Protocol 2.3 and Activity 2.3, ISO-DEP from Digital Protocol 2.3 with Activity 2.3 for its activation and release |
 | `subsys/nfc_stack/tag/` | Tag layers. `t2t`: the NDEF message of an NFC Forum Type 2 tag, detect, its length, read whole or a byte range of it, and write, from Type 2 Tag Operation 1.1 |
@@ -829,6 +831,52 @@ gathered with `nfcs_ndef_payload_copy()`, its type told with
   that a reader would have to discard is refused with `-EINVAL`.
 - A malformed payload is reported with the fault of
   `enum nfcs_ndef_wkt_fault` and its offset, in the order the header lists.
+
+## Frame-level radio interface
+
+`include/nfc_stack/rf.h` (`CONFIG_NFC_STACK_RF`, off by default) gives one
+radio frame by frame. In this tree it is the interface and its dispatch
+layer only: no radio provider exists yet, so no radio can be reached
+through it, and `NFCS_RF_DT_GET()` is a build error for every node. The
+stack and the digital backend do not use it yet.
+
+- **What a radio carries is advertised in advance**, per role and
+  technology, as tiers, features and limits. A call the radio cannot carry
+  returns `-ENOTSUP` before anything reaches the chip.
+- **One owner thread.** A thread takes the radio with `nfcs_rf_claim()`;
+  every other call from another thread, or on a radio nobody owns, returns
+  `-EBUSY` and does nothing. The capability queries and `nfcs_rf_abort()`
+  may come from any thread and from an interrupt. `nfcs_rf_release()` and
+  `nfcs_rf_listen_stop()` may also come from another thread while no call is
+  in progress on the radio: that thread takes the claim in one atomic step,
+  and the former owner's next call returns `-EBUSY`. This is how a stack is
+  stopped while its pump thread is idle.
+- **Checks in a fixed order**, stated in the header, before the provider
+  is called: handle, operation, thread, state, arguments and frame
+  options, capabilities, pending abort. Nothing is sent when one fails.
+- **Abort is sticky** until `nfcs_rf_reset()`, `nfcs_rf_release()`,
+  `nfcs_rf_claim()` or a `nfcs_rf_set_mode()` that succeeds; a blocked call
+  returns `-ECANCELED` within 30 ms (a bound chosen for this stack, to be
+  measured). Claim, release, set_mode, reset and chip reset are never cut
+  short: they run to their end and the abort stays pending for the next call.
+- **Frame options**: CRC per direction, NFC-A short frames of 1 to 7 bits,
+  bit-oriented SDD frames of 16 to 48 bits with the collision position,
+  caller parity (NFC-A at 106 kbit/s), send-only; the NFC-V special frame and
+  isolated EoF are defined, and every radio returns `-ENOTSUP` for them for
+  now.
+- **Listening**: the radio answers collision resolution from the identity;
+  after activation every frame the reader sends is the caller's, sleep
+  requests included unless the radio handles them itself
+  (`NFCS_RF_FEAT_LISTEN_AUTO_SLEEP`). An answer can send the listener to
+  sleep or idle afterwards (`NFCS_RF_THEN_SLEEP`, `NFCS_RF_THEN_IDLE`), as
+  after the answer to S(DESELECT). An NFC-A identity is refused only where
+  it would make collision resolution impossible; anything else is presented
+  as given.
+- **Sessions.** A radio has at most one stack session open. While it is
+  open, the radio's own handle refuses every call but the queries and abort;
+  the session handle carries frames for the stack's pump thread. An abort on
+  the radio's own handle aborts the open session too.
+- Nothing allocated; the record of each radio's state is one static object.
 
 ## Build and test
 

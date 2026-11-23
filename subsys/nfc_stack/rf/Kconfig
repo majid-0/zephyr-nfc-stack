@@ -1,0 +1,24 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+config NFC_STACK_RF
+	bool "Frame-level radio interface"
+	help
+	  The calls of include/nfc_stack/rf.h: capability queries, claim and
+	  release of a radio, mode, field, one frame out and its answer, low-power
+	  card detection, listening with an identity per technology, and abort.
+	  Builds the dispatch layer that checks the owner thread, the state,
+	  every frame option and the radio's advertised capabilities before a
+	  provider is called. A radio provider depends on it; it needs no
+	  provider itself, and without one no radio exists and NFCS_RF_DT_GET()
+	  is a build error. Allocates nothing at run time. Without it nothing of
+	  rf.h is built.
+
+if NFC_STACK_RF
+
+module = NFC_STACK_RF
+module-str = nfc_stack_rf
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # NFC_STACK_RF

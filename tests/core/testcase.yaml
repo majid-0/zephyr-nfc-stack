@@ -27,3 +27,8 @@ tests:
     extra_configs:
       - CONFIG_NFC_STACK_TAG_T2T=n
       - CONFIG_NFC_STACK_TAG_T4T=n
+  # Without the frame-level radio interface: the stack builds without rf.c.
+  nfc_stack.core.no_rf:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_RF=n

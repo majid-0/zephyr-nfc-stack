@@ -56,7 +56,7 @@ none.
 
 | Part | Sources |
 |---|---|
-| `include/nfc_stack/` except `ndef.h` and `ndef_wkt.h`, what `rw.h` says about tags, and what `stack.h`'s error table says about tags, NDEF messages and Text and URI payloads (their Sources lines name the sections, or the header that states them), `subsys/nfc_stack/core/`, `subsys/nfc_stack/backend/backend.h`, `tests/core/` except `test_rw_ndef.c`, `tests/support/` except the card and tag models and the NDEF record writer, `scripts/` | None: the stack's own interfaces, its discovery pump and stop protocol, argument checks and test scaffolding. No protocol or chip content besides what those two Sources lines name |
+| `include/nfc_stack/` except `ndef.h`, `ndef_wkt.h` and `rf.h`, what `rw.h` says about tags, and what `stack.h`'s error table says about tags, NDEF messages and Text and URI payloads (their Sources lines name the sections, or the header that states them), `subsys/nfc_stack/core/`, `subsys/nfc_stack/backend/backend.h`, `tests/core/` except `test_rw_ndef.c`, `tests/support/` except the card and tag models and the NDEF record writer, `scripts/` | None: the stack's own interfaces, its discovery pump and stop protocol, argument checks and test scaffolding. No protocol or chip content besides what those two Sources lines name |
 | `drivers/nfc/st25r3916/`, `dts/bindings/nfc/st,st25r3916*.yaml`, `tests/drivers/st25r3916/` | ST DS12484 Rev 8 (ST25R3916, ST25R3917) and ST DS13541 Rev 11 (ST25R3916B, ST25R3917B, ST25R3919B); NFC Forum Digital Protocol 2.3 (2021-08-03) section 3.1 for the bit duration in the chip's start-detection delay, and Activity 2.3 (2023-02-03) Req 7.1.1.4 for a departure the public header states |
 | `subsys/nfc_stack/backend/digital/`, `tests/backend/digital/`, `tests/support/nfca_card*`, `tests/support/isodep_card*` | NFC-A, the poll activities and the Type 2 exchange: NFC Forum Digital Protocol 2.3 (2021-08-03) and Activity 2.3 (2023-02-03), with the Type 2 command codes, the sector a tag is in after power-up and the states of a tag around SECTOR SELECT (its Appendix D) from Type 2 Tag Operation 1.1 (2011-05-31), and the Type 2 waits, the ACK and NACK values and the SECTOR SELECT passive ACK from Digital Protocol 1.0 (2010-11-17) section 9, which no current document on hand gives. ISO-DEP: NFC Forum Digital Protocol 2.3 (2021-08-03), with Activity 2.3 (2023-02-03) for its activation and release |
 | `subsys/nfc_stack/backend/digital/digital_isodep.*` (ISO-DEP for Type 4A cards; this row, not the one above, for these files) | NFC Forum Digital Protocol 2.3 (2021-08-03) sections 1.9.3, 1.11, 4.1, 5, 6, 14 and 16 and Appendix B, and Activity 2.3 (2023-02-03) for the activation and deactivation steps |
@@ -65,6 +65,7 @@ none.
 | `tests/integration/t4t_ndef/`, `tests/support/t4t_isodep_app*`, besides their Type 4 content | NFC Forum Digital Protocol 2.3 (2021-08-03) sections 14 and 16 |
 | `include/nfc_stack/ndef.h`, `subsys/nfc_stack/ndef/ndef.c`, `tests/ndef/`, `tests/support/ndef_raw*` | NFC Forum NDEF 1.0 (2006-07-24) and NFC Forum RTD 1.0 (2006-07-24); the sections are on each file's Sources line |
 | `include/nfc_stack/ndef_wkt.h`, `subsys/nfc_stack/ndef/wkt.c`, `tests/ndef_wkt/` | NFC Forum Text RTD 1.0 (2006-07-24) and NFC Forum URI RTD 1.0 (2006-07-24); NFC Forum NDEF 1.0 (2006-07-24) section 3.2.9 for the range of a payload length, and for the tests also section 3.2 for the whole records some of them check; IETF RFC 3629 (November 2003) section 4 for what is valid UTF-8, a definition this stack chose because the URI RTD names none. `tests/ndef_wkt/` was written blind, from the header and the documents, without sight of `wkt.c`. The sections are on each file's Sources line |
+| `include/nfc_stack/rf.h`, `subsys/nfc_stack/rf/rf.c`, `subsys/nfc_stack/rf/rf_provider.h`, `subsys/nfc_stack/rf/Kconfig` | NFC Forum Digital Protocol 2.3 (2021-08-03) sections 3.1 and 3.2, 6.3 to 6.8, 6.10, 7.3 to 7.6, 8.3 to 8.6, 9.3 to 9.7 and 14.6.2 (frame formats, EoD, divisors, reply timing and the listen identities); NFC Forum Activity 2.3 (2023-02-03) sections 3.3, 6.2.1.13, 6.6.1, 6.10.1 and 6.14.1 (collision avoidance, the System Code match, the listen states); NFC Forum NCI 2.0 sections 5.3, 6.1.8 to 6.1.11, 7.3, 8.2.1 and 8.2.4.2 (the shapes of identities, events, activation and the frame tier); the sections are on each file's Sources line. The dispatch layer holds no chip code |
 | `samples/tag_scan/` | NFC Forum Type 2 Tag Operation 1.1 sections 2 and 5.1 (the READ command and the block layout) and Digital Protocol 1.0 section 9.9 (the wait for a READ) |
 | `samples/ndef_rw/` | NFC Forum NDEF 1.0 (2006-07-24) sections 2.3.1, 2.3.3 and 3.2 and Table 1, and NFC Forum RTD 1.0 (2006-07-24) sections 2.2 and 3, for the records it prints and the message it writes (README); NFC Forum Text RTD 1.0 (2006-07-24) sections 3.2.1 and 3.4 and NFC Forum URI RTD 1.0 (2006-07-24) sections 3.2.1, 3.2.2 and 3.2.3, only as `ndef_wkt.h` states them, for the Text and URI records it prints and writes; NFC Forum Type 4 Tag Operation 3.0 (2014-01-23), only as `rw.h` states it, for the meaning of each code on a Type 4 tag |
 | `LICENSE` | The Apache License 2.0 text, as distributed with Zephyr 4.5.0 |
@@ -197,6 +198,13 @@ none.
   check application's step 7b was corrected in the
   same change to send no anticollision frame longer than Digital Protocol
   2.3 allows.
+- The frame-level radio interface (`include/nfc_stack/rf.h`) and its
+  internal provider interface (`subsys/nfc_stack/rf/rf_provider.h`) were
+  written first as contract headers from the documents above, with the
+  points they left open settled by the owner. Then two halves that cannot
+  see each other's files: the dispatch layer (`subsys/nfc_stack/rf/rf.c`)
+  on one side, and a fake radio provider and a conformance suite every
+  later provider runs on the other.
 - Where the datasheets are silent or contradict themselves, the emulated chip
   had to pick a behaviour. Those choices are listed under "Assumptions" at
   the top of `st25r3916_emul.c`; they are assumptions until checked on a chip.
