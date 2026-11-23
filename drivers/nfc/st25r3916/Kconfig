@@ -8,8 +8,10 @@ config NFC_STACK_ST25R3916
 	depends on DT_HAS_ST_ST25R3916_ENABLED || DT_HAS_ST_ST25R3916B_ENABLED
 	select SPI
 	select GPIO
+	select NFC_STACK_POLL_RADIO
 	help
-	  Chip layer for the ST25R3916 and ST25R3916B NFC frontends on SPI.
+	  Chip layer for the ST25R3916 and ST25R3916B NFC frontends on SPI. Its
+	  radio provider polls NFC-A, so the digital backend is on by default.
 
 if NFC_STACK_ST25R3916
 

@@ -621,19 +621,19 @@ static void select_card(void)
 	test_chip_down();
 	k_sleep(K_USEC(DOC_FIELD_OFF_US));
 	test_chip_up();
-	zassert_ok(nfcs_act_nfca_detect(test_chip, &no_cancel));
-	zassert_ok(nfcs_act_nfca_resolve(test_chip, &no_cancel, devs, &count, &complete));
+	zassert_ok(nfcs_act_nfca_detect(test_rf, &no_cancel));
+	zassert_ok(nfcs_act_nfca_resolve(test_rf, &no_cancel, devs, &count, &complete));
 	zassert_equal(count, 1);
 	zassert_true(complete);
 	zassert_true(devs[0].asleep, "not asleep after Symbol 22");
 	zassert_true(nfcs_dig_isodep_sel_res(devs[0].sel_res));
-	zassert_ok(nfcs_act_nfca_activate(test_chip, &no_cancel, &devs[0]));
+	zassert_ok(nfcs_act_nfca_activate(test_rf, &no_cancel, &devs[0]));
 	zassert_equal(nfca_card_state(&iso_cards[0].card), NFCA_CARD_ACTIVE);
 }
 
 static int activate(struct nfcs_dig_isodep *s)
 {
-	return nfcs_dig_isodep_activate(test_chip, &no_cancel, &wake, s, buf, sizeof(buf));
+	return nfcs_dig_isodep_activate(test_rf, &no_cancel, &wake, s, buf, sizeof(buf));
 }
 
 /* 0: the session from the ATS (fwt_fc, fsc, bn 0, Req 16.2.4.1); errors leave it untouched. */
@@ -697,10 +697,10 @@ DTEST(digital_isodep_direct, test_activate_codes)
 	/* Nothing sent: a small buffer, a cancel. */
 	select_card();
 	n = rf_count();
-	zassert_equal(nfcs_dig_isodep_activate(test_chip, &no_cancel, &wake, &s, buf,
+	zassert_equal(nfcs_dig_isodep_activate(test_rf, &no_cancel, &wake, &s, buf,
 					       NFCS_DIG_ISODEP_BUF_SIZE - 1),
 		      -EINVAL);
-	zassert_equal(nfcs_dig_isodep_activate(test_chip, &cancelled, &wake, &s, buf, sizeof(buf)),
+	zassert_equal(nfcs_dig_isodep_activate(test_rf, &cancelled, &wake, &s, buf, sizeof(buf)),
 		      -ECANCELED);
 	zassert_equal(rf_count(), n, "a frame was sent");
 	zassert_ok(activate(&s), "the card is still waiting for RATS");
@@ -746,7 +746,7 @@ DTEST(digital_isodep_direct, test_activate_cancel_in_rats)
 		atomic_set(&rats_cancel, 0);
 		memset(&s, 0xEE, sizeof(s));
 		n = rf_count();
-		zassert_equal(nfcs_dig_isodep_activate(test_chip, &rats_cancel, &wake, &s, buf,
+		zassert_equal(nfcs_dig_isodep_activate(test_rf, &rats_cancel, &wake, &s, buf,
 						       sizeof(buf)),
 			      -ECANCELED, "SFGI %u", sfgis[k]);
 		zassert_equal(rf_count(), n + 1, "SFGI %u: RATS only", sfgis[k]);
@@ -775,7 +775,7 @@ DTEST(digital_isodep_direct, test_deselect_longer_than_fsd)
 	zassert_ok(activate(&s));
 	iso_fault(0, &f);
 	n = rf_count();
-	zassert_equal(nfcs_dig_isodep_deselect(test_chip, &no_cancel, buf, sizeof(buf)), -EPROTO);
+	zassert_equal(nfcs_dig_isodep_deselect(test_rf, &no_cancel, buf, sizeof(buf)), -EPROTO);
 	zassert_equal(rf_count(), n + 1, "sent once");
 	zassert_equal(iso_stats(0)->deselects, 1);
 }
@@ -833,7 +833,7 @@ DTEST(digital_isodep_direct, test_deselect_codes)
 		zassert_ok(activate(&s));
 		iso_fault(0, &f);
 		mark = test_air_count();
-		zassert_equal(nfcs_dig_isodep_deselect(test_chip, &no_cancel, buf, sizeof(buf)),
+		zassert_equal(nfcs_dig_isodep_deselect(test_rf, &no_cancel, buf, sizeof(buf)),
 			      cases[k].code, "case %u", (unsigned int)k);
 		zassert_equal(iso_air_frames(mark), 1, "case %u: sent once", (unsigned int)k);
 		ev = test_air(iso_air_frame(mark, 0));
@@ -851,15 +851,15 @@ DTEST(digital_isodep_direct, test_deselect_codes)
 	{
 		uint32_t n = rf_count();
 
-		zassert_equal(nfcs_dig_isodep_deselect(test_chip, &cancelled, buf, sizeof(buf)),
+		zassert_equal(nfcs_dig_isodep_deselect(test_rf, &cancelled, buf, sizeof(buf)),
 			      -ECANCELED);
-		zassert_equal(nfcs_dig_isodep_deselect(test_chip, &no_cancel, buf,
+		zassert_equal(nfcs_dig_isodep_deselect(test_rf, &no_cancel, buf,
 						       NFCS_DIG_ISODEP_BUF_SIZE - 1),
 			      -EINVAL);
 		zassert_equal(rf_count(), n, "a frame was sent");
 	}
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_WITH_CRC, 0, 1);
-	zassert_equal(nfcs_dig_isodep_deselect(test_chip, &no_cancel, buf, sizeof(buf)), -EIO);
+	zassert_equal(nfcs_dig_isodep_deselect(test_rf, &no_cancel, buf, sizeof(buf)), -EIO);
 }
 
 /*
@@ -893,7 +893,7 @@ DTEST(digital_isodep_direct, test_deselect_window_edges)
 		select_card();
 		zassert_ok(activate(&s));
 		mark = test_air_count();
-		zassert_equal(nfcs_dig_isodep_deselect(test_chip, &no_cancel, buf, sizeof(buf)),
+		zassert_equal(nfcs_dig_isodep_deselect(test_rf, &no_cancel, buf, sizeof(buf)),
 			      cases[k].code, "reading %d, response %u fc after S(DESELECT)",
 			      CONFIG_TEST_EOF_READING, cases[k].delay_fc);
 		zassert_equal(iso_air_frames(mark), 1, "case %u: sent once", (unsigned int)k);
@@ -921,17 +921,17 @@ DTEST(digital_isodep_direct, test_exchange_checks)
 	zassert_ok(activate(&s));
 	n = rf_count();
 	x.flags = NFCS_XFER_NO_RX;
-	zassert_equal(nfcs_dig_isodep_exchange(test_chip, &no_cancel, &s, &x, buf, sizeof(buf)),
+	zassert_equal(nfcs_dig_isodep_exchange(test_rf, &no_cancel, &s, &x, buf, sizeof(buf)),
 		      -EINVAL, "NO_RX");
 	x.flags = 0;
 	x.tx_len = sizeof(cmd);
-	zassert_equal(nfcs_dig_isodep_exchange(test_chip, &no_cancel, &s, &x, buf, sizeof(buf)),
+	zassert_equal(nfcs_dig_isodep_exchange(test_rf, &no_cancel, &s, &x, buf, sizeof(buf)),
 		      -EMSGSIZE, "513 bytes");
 	x.tx_len = 1;
-	zassert_equal(nfcs_dig_isodep_exchange(test_chip, &no_cancel, &s, &x, buf,
+	zassert_equal(nfcs_dig_isodep_exchange(test_rf, &no_cancel, &s, &x, buf,
 					       NFCS_DIG_ISODEP_BUF_SIZE - 1),
 		      -EINVAL, "small buffer");
-	zassert_equal(nfcs_dig_isodep_exchange(test_chip, &cancelled, &s, &x, buf, sizeof(buf)),
+	zassert_equal(nfcs_dig_isodep_exchange(test_rf, &cancelled, &s, &x, buf, sizeof(buf)),
 		      -ECANCELED);
 	zassert_equal(rf_count(), n, "a frame was sent");
 	zassert_equal(s.bn, 0, "bn changed");
@@ -945,8 +945,7 @@ DTEST(digital_isodep_direct, test_exchange_checks)
 		x.rx = big_rx;
 		x.rx_cap = sizeof(big_rx);
 		x.timeout = K_SECONDS(2);
-		zassert_ok(
-			nfcs_dig_isodep_exchange(test_chip, &no_cancel, &s, &x, buf, sizeof(buf)));
+		zassert_ok(nfcs_dig_isodep_exchange(test_rf, &no_cancel, &s, &x, buf, sizeof(buf)));
 		zassert_equal(x.rx_len, NFCS_DIG_ISODEP_MAX_XFER);
 		zassert_mem_equal(big_rx, cmd, NFCS_DIG_ISODEP_MAX_XFER);
 		zassert_equal(iso_log_at(0, 2)->bytes[0], 0x12, "first block I(0) chaining");
@@ -974,7 +973,7 @@ static int direct_xchg(struct nfcs_dig_isodep *s, const atomic_t *cancel, uint8_
 	int ret;
 
 	memset(cmd, b, sizeof(cmd));
-	ret = nfcs_dig_isodep_exchange(test_chip, cancel, s, &x, buf, sizeof(buf));
+	ret = nfcs_dig_isodep_exchange(test_rf, cancel, s, &x, buf, sizeof(buf));
 	if (ret == 0) {
 		zassert_equal(x.rx_len, len);
 		zassert_equal(rx[0], b, "the answer of another command");
@@ -1051,7 +1050,7 @@ DTEST(digital_isodep_direct, test_exchange_session_end)
 		zassert_equal(direct_xchg(&s, &no_cancel, 0x73, 300, K_SECONDS(1)), -EPROTO, "%s",
 			      what);
 		zassert_equal(rf_count(), n, "%s: a frame on a dead session", what);
-		zassert_ok(nfcs_dig_isodep_deselect(test_chip, &no_cancel, buf, sizeof(buf)), "%s",
+		zassert_ok(nfcs_dig_isodep_deselect(test_rf, &no_cancel, buf, sizeof(buf)), "%s",
 			   what);
 		zassert_equal(rf_count(), n + 1, "%s: S(DESELECT) once", what);
 	}

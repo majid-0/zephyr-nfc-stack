@@ -743,7 +743,9 @@ uint32_t nfcs_rf_limit(const struct nfcs_rf *rf, enum nfcs_rf_limit limit, enum 
  * @retval -EINVAL   @p rf is NULL.
  * @retval -EBUSY    A thread owns it already (the caller too), a session on
  *                   it is open (a stack attaches to a radio by opening one),
- *                   or @p rf is a session handle.
+ *                   a stack is started on it (one that polls over the radio
+ *                   holds it from its start to its stop), or @p rf is a
+ *                   session handle.
  * @retval -ENOTSUP  No @ref NFCS_RF_FEAT_DIRECT_CLAIM: start a stack on the
  *                   radio instead.
  * @retval -ENODEV   The chip device is not ready.

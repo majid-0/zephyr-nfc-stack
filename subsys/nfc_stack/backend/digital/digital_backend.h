@@ -10,14 +10,16 @@
 
 /**
  * @file
- * @brief The digital backend: an NFC-A reader on the host, over the ST25R3916.
+ * @brief The digital backend: an NFC-A reader on the host, over any radio.
  *
- * Implements struct nfcs_backend_api for a chip that only moves frames. The
+ * Implements struct nfcs_backend_api over a radio of <nfc_stack/rf.h> with
+ * the RF tier for poll NFC-A (the host provider of ARCHITECTURE amendment
+ * A7): the radio only moves frames. The
  * poll runs on the host: activity_nfca.h for the activities, digital_nfca.h
  * for the NFC-A commands, digital_t2t.h for the Type 2 exchange,
  * digital_isodep.h for the Type 4A activation and the ISO-DEP exchange. The
- * chip is reached only through the four calls of
- * <nfc_stack/drivers/st25r3916.h> and Zephyr's runtime device PM.
+ * radio is reached only through the calls of <nfc_stack/rf.h> and the
+ * attach of rf_provider.h; this file names no chip.
  *
  * Scope: poll, NFC-A, 106 kbit/s, Type 2 Tag platform and, with
  * CONFIG_NFC_STACK_DIGITAL_ISODEP, ISO-DEP devices (Type 4A,
@@ -25,9 +27,9 @@
  *
  * Known departure: Initial RF Collision Avoidance before the field is
  * switched on (Activity 2.3 Reqs 3.1.1.1, 3.3.1.1 to 3.3.1.3, 7.1.1.4 and
- * 9.2.3.15; its times in Appendix C Table 26) is not made, because the chip
- * layer has no field-on with collision avoidance yet; st25r3916_field_on()
- * does not look for another reader's field.
+ * 9.2.3.15; its times in Appendix C Table 26) is the radio's
+ * (nfcs_rf_field(), rf.h); where the radio does not make it, its provider
+ * says so, and its -EAGAIN is taken as the radio misbehaving.
  *
  * Run context. No thread of its own: everything runs inside the ops, in the
  * caller's thread. One thread inside at a time (the core guarantees it).
@@ -35,7 +37,8 @@
  *
  * Cancel. abort() sets @c cancelled and gives @c wake. The flag is read
  * before every frame and after every sleep; a blocked op then returns
- * -ECANCELED. A frame already handed to the chip runs to its end. Until
+ * -ECANCELED. A frame already handed to the radio runs to its end (the
+ * radio's own abort, nfcs_rf_abort(), is not used). Until
  * stop(), every op but get_caps(), presence(), send(), abort() and stop()
  * returns -ECANCELED at once, before any other code it could return (for
  * example before discovery_start()'s -EBUSY in POLLING). send() returns
@@ -46,26 +49,32 @@
  * end (k_wakeup() would miss an abort() that comes just before the sleep
  * starts, include/zephyr/kernel.h, k_wakeup()).
  *
- * Power. Between polls the field is off and no runtime PM reference is held
- * on the chip, so with runtime PM the chip is suspended. The backend takes
- * one reference (pm_device_runtime_get()) when a poll starts and holds it
- * while it polls, has candidates or has an active target; it calls
- * st25r3916_nfca_setup() after every get, since a resume masks the chip's
- * interrupts again. It switches the field off and releases the reference
- * (pm_device_runtime_put()) when a poll finds nothing, on release, on an
- * error and in stop(). Without runtime PM these calls do nothing and the
- * chip stays in Ready mode with the field off.
+ * The radio. discovery_start() attaches the backend to the radio
+ * (nfcs_rf_attach(), rf_provider.h) and stop() detaches it: from the one to
+ * the other a direct nfcs_rf_claim() returns -EBUSY, and a radio claimed
+ * directly keeps discovery_start() out. Inside that time the backend holds
+ * the radio (nfcs_rf_claim_attached()) only while it polls, has candidates
+ * or has an active target, and gives it back (nfcs_rf_release()) when a
+ * poll finds nothing, on release, on an error and in stop(). Each poll
+ * claims it, sets poll NFC-A at 106 kbit/s and switches the field on.
+ * Thread: the radio is claimed by the thread that calls wait_event() (the
+ * pump); stop() may give it back from another thread (rf.h, Run context).
  *
- * A failed put. When the chip's suspend fails, Zephyr's runtime PM puts the
- * usage count back (subsys/pm/device_runtime.c, runtime_suspend()), so the
- * reference is still held. The backend then keeps @c pm_held set, takes no
- * second reference at the next poll, and tries the put again at the end of
- * that poll and in stop(). Until one succeeds the chip is not suspended.
- * A failed get leaves no reference (Zephyr takes the count back).
+ * Power. Between polls the radio is released, so the chip is in its
+ * lowest-power state (rf.h, nfcs_rf_release(); with runtime PM the radio
+ * provider suspends its chip there).
+ *
+ * A failed release. nfcs_rf_release() releases the radio whatever it
+ * returns, but after -EIO the chip may not have reached its lowest-power
+ * state (for example a failed suspend, which keeps the provider's power
+ * reference, rf_provider.h). The backend then owes a release (@c
+ * release_owed): the next poll claims as usual (the provider takes no
+ * second reference) and releases at its end, and stop() claims and releases
+ * once more. Until one succeeds the chip is not suspended.
  *
  * States (@c state):
  *
- * | State      | Field, PM ref | Entered by                                 |
+ * | State      | Field, radio  | Entered by                                 |
  * |------------|---------------|--------------------------------------------|
  * | IDLE       | off, none     | definition, stop()                         |
  * | POLLING    | off, none (*) | discovery_start(), deactivate(), no find   |
@@ -74,8 +83,8 @@
  * | ACTIVE     | on, held      | wait_event() reporting ACTIVATED           |
  *
  * (*) On and held only inside wait_event() while a poll runs, and after a
- * cancel until stop(). The reference also stays held after a failed put
- * (Power, above); IDLE likewise.
+ * cancel until stop(). After a failed release one is owed (above); IDLE
+ * likewise.
  *
  * The sleep list. NFCS_RELEASE_SLEEP keeps its meaning in stack.h although
  * the field goes off between polls and with it every device's SLEEP_A
@@ -112,8 +121,9 @@
  * the limit and is not complete, they are not forgotten either.
  *
  * The poll (one, inside wait_event() in POLLING once @c next_poll has come):
- * 1. pm_device_runtime_get() unless a reference is still held,
- *    st25r3916_nfca_setup(), st25r3916_field_on().
+ * 1. nfcs_rf_claim_attached() unless the radio is held,
+ *    nfcs_rf_set_mode() (poll, NFC-A, 106 kbit/s both ways),
+ *    nfcs_rf_field() on.
  * 2. Sleep GT_A (NFCS_ACT_GT_A_US; Activity 2.3 Req 7.1.1.2 and the NOTE to
  *    Req 9.2.3.18).
  * 3. nfcs_act_nfca_detect() (SENS_REQ, and SLP_REQ when answered); on 0,
@@ -157,11 +167,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <zephyr/device.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 
-#include <nfc_stack/drivers/st25r3916.h>
+#include <nfc_stack/rf.h>
 
 #include "backend.h"
 #include "activity_nfca.h"
@@ -172,11 +181,12 @@ extern "C" {
 #endif
 
 /**
- * Largest command for one exchange, in bytes: the chip's FIFO, which the
- * chip-added CRC_A does not use. It is caps.max_xfer and the target's
- * max_xfer.
+ * CHOSEN, not from a document: largest command for one exchange, in bytes,
+ * 512, the size of NFCS_DIG_ISODEP_MAX_XFER. It is caps.max_xfer and the
+ * target's max_xfer. A Type 2 command is one frame: one longer than the
+ * radio's NFCS_RF_LIMIT_MAX_FRAME is refused by the radio (-EMSGSIZE).
  */
-#define NFCS_DIGITAL_MAX_XFER ST25R3916_FIFO_SIZE
+#define NFCS_DIGITAL_MAX_XFER 512U
 
 /**
  * NFCID1s the sleep list holds. CHOSEN, not from a document: the device
@@ -195,8 +205,8 @@ enum nfcs_digital_state {
 
 /** Constant part of a digital backend. */
 struct nfcs_digital_config {
-	/** The ST25R3916 or ST25R3916B chip device. */
-	const struct device *chip;
+	/** The radio: a direct handle with the RF tier for poll NFC-A. */
+	const struct nfcs_rf *rf;
 	/** Given by abort(), taken by every sleep. */
 	struct k_sem *wake;
 };
@@ -215,8 +225,12 @@ struct nfcs_digital_data {
 	atomic_t cancelled;
 	/** An enum nfcs_digital_state. */
 	uint8_t state;
-	/** The backend holds one runtime PM reference on the chip. */
-	bool pm_held;
+	/** The backend has attached to the radio (discovery_start() to stop()). */
+	bool attached;
+	/** The backend holds the radio: nfcs_rf_claim_attached() succeeded. */
+	bool held;
+	/** A release of the radio failed and is owed (header, A failed release). */
+	bool release_owed;
 	/** Devices kept in @c devs (Type 2 or ISO-DEP): candidates, or 1 with the active one. */
 	uint8_t count;
 	/** Index in @c devs of the device chosen by select() or active. */
@@ -261,11 +275,11 @@ struct nfcs_digital_data {
 	/** ISO-DEP state of the active target; valid in ACTIVE when its SEL_RES is ISO-DEP. */
 	struct nfcs_dig_isodep isodep;
 	/**
-	 * The chip's answer to a Type 2 exchange, CRC_A included; for ISO-DEP
+	 * The answer to a Type 2 exchange, CRC_A included; for ISO-DEP
 	 * the two blocks of digital_isodep.h (NFCS_DIG_ISODEP_BUF_SIZE, asserted
 	 * to fit).
 	 */
-	uint8_t buf[ST25R3916_FIFO_SIZE];
+	uint8_t buf[NFCS_DIGITAL_MAX_XFER];
 };
 
 /**
@@ -280,7 +294,7 @@ struct nfcs_digital_data {
  * its oldest entry first.
  *
  * Pure bookkeeping on @p data: thread only (as every op but abort()), does
- * not block, touches no chip.
+ * not block, touches no radio.
  *
  * @param data The backend's data.
  * @param dev  The device released.
@@ -298,7 +312,7 @@ void nfcs_digital_slept_add(struct nfcs_digital_data *data, const struct nfcs_ac
  * list is not changed, since a device in it may simply not have been
  * reached.
  *
- * Pure bookkeeping on @p data: thread only, does not block, touches no chip.
+ * Pure bookkeeping on @p data: thread only, does not block, touches no radio.
  *
  * @param data     The backend's data.
  * @param devs     Devices of this poll's Collision Resolution.
@@ -313,14 +327,32 @@ uint8_t nfcs_digital_slept_poll(struct nfcs_digital_data *data,
 				const struct nfcs_act_nfca_device *devs, uint8_t count,
 				bool complete);
 
-/*
- * Instances. digital_backend.c defines one backend, with its config, data
- * and wake semaphore in static storage, for every devicetree node with
- * status "okay" and compatible st,st25r3916 or st,st25r3916b. Each is the
- * `const struct nfcs_backend` named NFCS_BACKEND_DT_NAME(node) (stack.h);
- * an application reaches it with NFCS_STACK_DT_DEFINE(). Without such a node
- * there is no instance.
+/** The ops; reached through an instance's `api` pointer only. */
+extern const struct nfcs_backend_api nfcs_digital_api;
+
+/**
+ * @brief Define a digital backend named @p _name over the radio @p _rf.
+ *
+ * The `const struct nfcs_backend`, its config, its data and its wake
+ * semaphore, all in static storage. @p _rf is any radio of rf.h, its own
+ * handle, an expression usable in a static initialiser; whether it can poll
+ * NFC-A is checked by discovery_start(). backend/digital_dt.c defines one
+ * per devicetree node a register-level radio provider serves, named
+ * NFCS_BACKEND_DT_NAME(node) for NFCS_STACK_DT_DEFINE() (stack.h). A test
+ * defines one over any radio, the fake provider's included.
  */
+#define NFCS_DIGITAL_DEFINE(_name, _rf)                                                            \
+	static K_SEM_DEFINE(_name##_wake, 0, 1);                                                   \
+	static struct nfcs_digital_data _name##_data;                                              \
+	static const struct nfcs_digital_config _name##_config = {                                 \
+		.rf = (_rf),                                                                       \
+		.wake = &_name##_wake,                                                             \
+	};                                                                                         \
+	const struct nfcs_backend _name = {                                                        \
+		.api = &nfcs_digital_api,                                                          \
+		.config = &_name##_config,                                                         \
+		.data = &_name##_data,                                                             \
+	}
 
 /*
  * What each op of the digital backend does. The ops and their api object
@@ -332,24 +364,26 @@ uint8_t nfcs_digital_slept_poll(struct nfcs_digital_data *data,
  * get_caps(be, caps)
  *   Writes poll_techs = NFCS_TECH_BIT(NFCS_TECH_A), listen_techs = 0,
  *   max_xfer = NFCS_DIGITAL_MAX_XFER, max_targets =
- *   NFCS_ACT_NFCA_DEVICES_LIMIT. Does not touch the chip, does not block.
+ *   NFCS_ACT_NFCA_DEVICES_LIMIT. Does not touch the radio, does not block.
  *   Returns 0.
  *
  * discovery_start(be, cfg)
- *   Does not touch the chip, does not block. IDLE -> POLLING; @c next_poll
+ *   Does not touch the chip, does not block. IDLE -> POLLING, attached to
+ *   the radio (nfcs_rf_attach(), file comment); @c next_poll
  *   is left as stop() set it (or as defined, in the past), so the first
  *   poll is due at once, unless the field was switched off less than
  *   tFIELD_OFF ago: then it is due when tFIELD_OFF has passed. The sleep
  *   list is empty (stop() emptied it, or it never had an entry).
  *   0         started.
  *   -EINVAL   @p cfg is NULL.
- *   -ENOTSUP  cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A).
- *             (struct nfcs_discovery_cfg has no listen request to refuse.)
- *   -ENODEV   the chip device is not ready (device_is_ready()).
- *   -EBUSY    not IDLE, or the chip is held by another user: a radio of
- *             <nfc_stack/rf.h> claimed on the same chip (st25r3916_take()).
- *             From a successful start until stop() the backend holds the
- *             chip, and such a claim fails with -EBUSY in turn.
+ *   -ENOTSUP  cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A)
+ *             (struct nfcs_discovery_cfg has no listen request to refuse),
+ *             or the radio has no RF tier for poll NFC-A or no direct claim.
+ *   -ENODEV   the radio's chip device is not ready (nfcs_rf_attach()).
+ *   -EBUSY    not IDLE, or the radio has another user: claimed directly
+ *             (nfcs_rf_claim()), or another stack attached. From a
+ *             successful start until stop() a direct claim fails with
+ *             -EBUSY in turn.
  *   -ECANCELED cancelled.
  *   On error nothing changes.
  *
@@ -360,11 +394,11 @@ uint8_t nfcs_digital_slept_poll(struct nfcs_digital_data *data,
  *   @p timeout by up to one poll, which takes at most
  *     R + S + G + Nf x (500 us + B(7, NFCS_DIG_NFCA_NRT_FC(1))) + P + I + E
  *   with B() the bound of nfcs_dig_nfca_frame() (digital_nfca.h; 7 bytes, a
- *   SEL_REQ, is the longest NFC-A command sent, and Btx makes room for the
- *   CRC_A the chip adds):
- *   - R: the chip's resume in pm_device_runtime_get(), as long as the chip
- *     layer's resume takes; none while a reference is still held;
- *   - S: st25r3916_nfca_setup() and st25r3916_field_on(), SPI writes;
+ *   SEL_REQ, is the longest NFC-A command sent, with the CRC_A the radio
+ *   adds):
+ *   - R: nfcs_rf_claim_attached(), the radio's wake-up, bounded by its
+ *     provider; none while the radio is held;
+ *   - S: nfcs_rf_set_mode() and nfcs_rf_field() on, bounded by the provider;
  *   - G: the GT_A sleep, 5.1 ms rounded up to whole system ticks plus two
  *     ticks;
  *   - Nf frames: one SENS_REQ and one SLP_REQ of detection, one ALL_REQ;
@@ -399,11 +433,10 @@ uint8_t nfcs_digital_slept_poll(struct nfcs_digital_data *data,
  *     NFCS_DIG_ISODEP_RATS_WAIT_FC), and the SFGT sleep of
  *     nfcs_dig_isodep_activate() (at most 5.41 s plus two ticks for SFGI 14);
  *     none for a Type 2 device;
- *   - E: at the end of a poll that gives no event, st25r3916_field_off() and
- *     pm_device_runtime_put(), which with runtime PM runs the chip's
- *     suspend.
- *   The bound is formal: it lets every frame run to the chip layer's
- *   software bound, about 100 ms, where a frame on air takes a few ms. In
+ *   - E: at the end of a poll that gives no event, nfcs_rf_field() off and
+ *     nfcs_rf_release(), which puts the chip in its lowest-power state.
+ *   The bound is formal: it lets every frame run to the bound rf.h gives
+ *   nfcs_rf_transceive(), where a frame on air takes a few ms. In
  *   SELECTED the activation's 4 frames, I and E come before the loop below.
  *   In POLLING: loop { if @c next_poll has come, run a poll (file comment);
  *   if it gives an event, return it; else sleep until the earlier of
@@ -429,14 +462,16 @@ uint8_t nfcs_digital_slept_poll(struct nfcs_digital_data *data,
  *   No other event.
  *   0          @p evt holds the event.
  *   -EAGAIN    @p timeout ended with nothing to report; still POLLING, field
- *              off, no reference held unless a put failed (Power, above).
+ *              off, the radio given back (a release owed after a failed one,
+ *              file comment).
  *              Candidates of an earlier DISCOVERED that were not selected
  *              are dropped.
- *   -EIO       the chip misbehaved, or a runtime PM call failed. The field
- *              is switched off and the reference released as far as the chip
- *              allows (a reference whose put failed stays held, Power
- *              above); POLLING; @c next_poll = now + tFIELD_OFF.
- *   -ECANCELED cancelled. Field and reference stay as they were for stop().
+ *   -EIO       the radio misbehaved (any of its calls returned -EIO, or a
+ *              code this layer does not expect). The field is switched off
+ *              and the radio given back as far as it allows (a failed
+ *              release is owed, file comment); POLLING; @c next_poll = now +
+ *              tFIELD_OFF.
+ *   -ECANCELED cancelled. Field and radio stay as they were for stop().
  *   -EBUSY     IDLE or ACTIVE.
  *
  * select(be, index)
@@ -641,24 +676,23 @@ uint8_t nfcs_digital_slept_poll(struct nfcs_digital_data *data,
  *   a release whose S(DESELECT) got no clean answer still counts as
  *   released with SLEEP, and the card is remembered in the sleep list. If abort()
  *   came during the frame, -ECANCELED (below). NFCS_RELEASE_DROP: no
- *   frame. Then field off, put, and only then, for SLEEP,
+ *   frame. Then field off, the radio given back, and only then, for SLEEP,
  *   nfcs_digital_slept_add(); ACTIVE -> POLLING, @c next_poll = now + the
  *   larger of the poll period and tFIELD_OFF. Blocks for at most one
- *   SLP_REQ or S(DESELECT), the field-off and the chip's suspend. With DROP a device still
+ *   SLP_REQ or S(DESELECT), the field-off and the radio's release. With DROP a device still
  *   in the field is found again at the next poll; with SLEEP it is not
  *   reported while it stays (the sleep list), unless its NFCID1 is random
  *   or non-unique.
  *   0          released.
  *   -EINVAL    @p mode is neither value.
  *   -ENOTCONN  not ACTIVE.
- *   -EIO       the chip misbehaved; still ACTIVE (rw.h: "the target stays
+ *   -EIO       the radio misbehaved; still ACTIVE (rw.h: "the target stays
  *              active"), the field may already be off; nothing remembered;
- *              only stop() follows. The reference is held, unless the put
- *              returned -EALREADY: then Zephyr counted none and the backend
- *              holds none either.
+ *              only stop() follows. After a failed field-off the radio is
+ *              still held; after a failed release one is owed.
  *   -ECANCELED cancelled, before the call or during its SLP_REQ or
  *              S(DESELECT) (the frame then ran to its end); state unchanged:
- *              still ACTIVE, field on, reference held; nothing remembered;
+ *              still ACTIVE, field on, radio held; nothing remembered;
  *              only stop() follows.
  *
  * presence(be)
@@ -673,20 +707,23 @@ uint8_t nfcs_digital_slept_poll(struct nfcs_digital_data *data,
  *   one point in its run); the core does not abort during stop().
  *
  * stop(be)
- *   Any state, also IDLE. If a reference is held: st25r3916_field_off(),
- *   then pm_device_runtime_put(); both are attempted. Then: @c cancelled
+ *   Any state, also IDLE; any thread (rf.h lets another thread give the
+ *   radio back while no call is in progress on it). If the radio is held:
+ *   nfcs_rf_field() off, then nfcs_rf_release(); both are attempted. If a
+ *   release is owed: the radio is claimed and released again. Then: @c cancelled
  *   cleared (a give left on @c wake costs the next sleep one more loop),
  *   candidates dropped, sleep list emptied, IDLE,
  *   and @c next_poll = @c field_on_ok: the earliest moment a new discovery
  *   may switch the field on, tFIELD_OFF after it was last switched off (by
  *   this call or earlier), or now if that has passed. The poll period does
- *   not apply after stop(). Blocks for the field-off and the chip's
- *   suspend.
- *   0    the field is off and no reference is held.
- *   -EIO field-off or put failed; the backend is IDLE all the same. After a
- *        failed put the reference is still held (Power, above) and the
- *        chip not suspended; the next stop(), or the end of the next poll,
- *        tries the put again. After a failed field-off the field may be on.
+ *   not apply after stop(). Last, the backend detaches from the radio, so
+ *   that a direct claim may take it. Blocks for the field-off and the
+ *   radio's release.
+ *   0    the field is off and the radio given back.
+ *   -EIO field-off or release failed; the backend is IDLE and detached all
+ *        the same. After a failed release one is owed: the next stop(), or
+ *        the end of the next poll, gives it again. After a failed
+ *        field-off the field may be on.
  */
 
 #ifdef __cplusplus

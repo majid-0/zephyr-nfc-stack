@@ -18,14 +18,12 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <zephyr/device.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
-#include <nfc_stack/drivers/st25r3916.h>
+#include <nfc_stack/rf.h>
 #include <nfc_stack/stack.h>
 #include <nfc_stack/xfer.h>
 
@@ -36,6 +34,7 @@
 #include "digital_nfca.h"
 #include "digital_t2t.h"
 #include "digital_trace.h"
+#include "rf_provider.h"
 
 LOG_MODULE_REGISTER(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
@@ -99,9 +98,9 @@ static int sleep_until(const struct nfcs_digital_config *cfg, struct nfcs_digita
  */
 static int field_off(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data)
 {
-	int err = st25r3916_field_off(cfg->chip);
+	int err = nfcs_rf_field(cfg->rf, false);
 
-	nfcs_digital_trace_field(cfg->chip, false, state_name[data->state], err);
+	nfcs_digital_trace_field(cfg->rf, false, state_name[data->state], err);
 	data->field_on_ok = after_us(NFCS_ACT_FIELD_OFF_US);
 	if (err != 0) {
 		LOG_DBG("field off failed (%d)", err);
@@ -111,37 +110,33 @@ static int field_off(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 }
 
 /*
- * Release the reference. On a failed suspend Zephyr puts the usage count
- * back (subsys/pm/device_runtime.c, runtime_suspend()), so the reference is
- * still ours and pm_held stays set; -EALREADY means Zephyr counted none.
- * 0 or -EIO.
+ * Give the radio back (nfcs_rf_release(): field off, the chip in its
+ * lowest-power state). The radio is released whatever it returns; on -EIO
+ * the chip may not have reached that state (a failed suspend keeps the
+ * radio's power reference, rf_provider.h), so a release is owed and the next
+ * claim, or stop(), gives the radio back again. 0 or -EIO.
  */
-static int put_ref(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data)
+static int give_radio(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data)
 {
-	int err = pm_device_runtime_put(cfg->chip);
+	int err = nfcs_rf_release(cfg->rf);
 
-	if (err == 0) {
-		data->pm_held = false;
-		LOG_DBG("reference released");
-		return 0;
+	data->held = false;
+	data->release_owed = (err != 0);
+	if (err != 0) {
+		LOG_DBG("release failed (%d), owed", err);
+		return -EIO;
 	}
+	LOG_DBG("radio given back");
 
-	if (err == -EALREADY) {
-		data->pm_held = false;
-		LOG_DBG("runtime PM put: no reference was counted (%d)", err);
-	} else {
-		LOG_DBG("runtime PM put failed (%d), reference still held", err);
-	}
-
-	return -EIO;
+	return 0;
 }
 
-/* Field off and the reference released, both attempted. 0 or -EIO. */
-static int release_chip(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data)
+/* Field off and the radio given back, both attempted. 0 or -EIO. */
+static int release_radio(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data)
 {
 	int ret = 0;
 
-	if (!data->pm_held) {
+	if (!data->held) {
 		return 0;
 	}
 
@@ -149,7 +144,7 @@ static int release_chip(const struct nfcs_digital_config *cfg, struct nfcs_digit
 		ret = -EIO;
 	}
 
-	if (put_ref(cfg, data) != 0) {
+	if (give_radio(cfg, data) != 0) {
 		ret = -EIO;
 	}
 
@@ -167,33 +162,33 @@ static void to_polling(struct nfcs_digital_data *data, const char *why, uint64_t
 
 /*
  * The end of a poll, or of candidates, that gives no event: field off, put,
- * POLLING, next poll after the gap. 0, or -EIO if the chip did not follow
+ * POLLING, next poll after the gap. 0, or -EIO if the radio did not follow
  * (then the next poll comes after tFIELD_OFF).
  */
 static int found_nothing(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
 			 const char *why)
 {
-	int ret = release_chip(cfg, data);
+	int ret = release_radio(cfg, data);
 
 	to_polling(data, why, (ret == 0) ? POLL_GAP_US : NFCS_ACT_FIELD_OFF_US);
 
 	return ret;
 }
 
-/* found_nothing() for a poll: -EAGAIN, or -EIO if the chip did not follow. */
+/* found_nothing() for a poll: -EAGAIN, or -EIO if the radio did not follow. */
 static int no_event(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
 		    const char *why)
 {
 	return (found_nothing(cfg, data, why) == 0) ? -EAGAIN : -EIO;
 }
 
-/* The chip misbehaved: release what can be released; POLLING; -EIO. */
-static int chip_error(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
-		      const char *what, int err)
+/* The radio misbehaved: release what can be released; POLLING; -EIO. */
+static int radio_error(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
+		       const char *what, int err)
 {
-	LOG_DBG("%s failed (%d): chip error", what, err);
-	(void)release_chip(cfg, data);
-	to_polling(data, "chip error", NFCS_ACT_FIELD_OFF_US);
+	LOG_DBG("%s failed (%d): radio error", what, err);
+	(void)release_radio(cfg, data);
+	to_polling(data, "radio error", NFCS_ACT_FIELD_OFF_US);
 
 	return -EIO;
 }
@@ -243,17 +238,17 @@ static int activate(const struct nfcs_digital_config *cfg, struct nfcs_digital_d
 {
 	int ret;
 
-	ret = nfcs_act_nfca_activate(cfg->chip, &data->cancelled, &data->devs[i]);
+	ret = nfcs_act_nfca_activate(cfg->rf, &data->cancelled, &data->devs[i]);
 	if (IS_ISODEP(&data->devs[i]) && (ret == 0)) {
 		/* Activity 2.3 Req 9.4.4.13, Symbol 12. */
-		ret = nfcs_dig_isodep_activate(cfg->chip, &data->cancelled, cfg->wake,
-					       &data->isodep, data->buf, sizeof(data->buf));
+		ret = nfcs_dig_isodep_activate(cfg->rf, &data->cancelled, cfg->wake, &data->isodep,
+					       data->buf, sizeof(data->buf));
 		if (ret != 0) {
 			LOG_DBG("RATS to device %u failed (%d)", i, ret);
 		}
 	}
 	if (ret == -EIO) {
-		return chip_error(cfg, data, "activation", ret);
+		return radio_error(cfg, data, "activation", ret);
 	}
 	if (ret == -ECANCELED) {
 		return ret;
@@ -385,26 +380,31 @@ static int poll_once(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 
 	LOG_DBG("poll starts");
 
-	/* Step 1. A reference whose put failed is still held: no second get. */
-	if (!data->pm_held) {
-		/* A failed get leaves no reference: Zephyr takes the count back. */
-		ret = pm_device_runtime_get(cfg->chip);
-		if (ret < 0) {
-			return chip_error(cfg, data, "runtime PM get", ret);
+	/*
+	 * Step 1. A radio whose release failed kept its power reference
+	 * (rf_provider.h): the claim takes no second one, and the release at
+	 * the end of this poll tries again.
+	 */
+	if (!data->held) {
+		ret = nfcs_rf_claim_attached(cfg->rf);
+		if (ret != 0) {
+			return radio_error(cfg, data, "claim", ret);
 		}
-		data->pm_held = true;
-		LOG_DBG("reference taken");
+		data->held = true;
+		data->release_owed = false;
+		LOG_DBG("radio taken");
 	}
 
-	ret = st25r3916_nfca_setup(cfg->chip);
+	ret = nfcs_rf_set_mode(cfg->rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+			       NFCS_BITRATE_106);
 	if (ret != 0) {
-		return chip_error(cfg, data, "NFC-A setup", ret);
+		return radio_error(cfg, data, "poll mode", ret);
 	}
 
-	ret = st25r3916_field_on(cfg->chip);
-	nfcs_digital_trace_field(cfg->chip, true, "poll", ret);
+	ret = nfcs_rf_field(cfg->rf, true);
+	nfcs_digital_trace_field(cfg->rf, true, "poll", ret);
 	if (ret != 0) {
-		return chip_error(cfg, data, "field on", ret);
+		return radio_error(cfg, data, "field on", ret);
 	}
 
 	/* Step 2: GT_A, Activity 2.3 Req 7.1.1.2 and the NOTE to Req 9.2.3.18. */
@@ -414,12 +414,12 @@ static int poll_once(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 	}
 
 	/* Steps 3 and 4. */
-	ret = nfcs_act_nfca_detect(cfg->chip, &data->cancelled);
+	ret = nfcs_act_nfca_detect(cfg->rf, &data->cancelled);
 	switch (ret) {
 	case 0:
-		ret = nfcs_act_nfca_resolve(cfg->chip, &data->cancelled, devs, &n, &complete);
+		ret = nfcs_act_nfca_resolve(cfg->rf, &data->cancelled, devs, &n, &complete);
 		if (ret == -EIO) {
-			return chip_error(cfg, data, "collision resolution", ret);
+			return radio_error(cfg, data, "collision resolution", ret);
 		}
 		if (ret != 0) {
 			return ret;
@@ -430,7 +430,7 @@ static int poll_once(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 		(void)nfcs_digital_slept_poll(data, devs, 0U, true);
 		return no_event(cfg, data, "nothing answered");
 	case -EIO:
-		return chip_error(cfg, data, "technology detection", ret);
+		return radio_error(cfg, data, "technology detection", ret);
 	default:
 		return ret;
 	}
@@ -455,9 +455,9 @@ static int poll_once(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 
 		/* Only a resolution that ended at the limit leaves one device selected. */
 		if (!devs[i].asleep) {
-			ret = nfcs_act_nfca_sleep(cfg->chip, &data->cancelled, &devs[i]);
+			ret = nfcs_act_nfca_sleep(cfg->rf, &data->cancelled, &devs[i]);
 			if (ret == -EIO) {
-				return chip_error(cfg, data, "SLP_REQ", ret);
+				return radio_error(cfg, data, "SLP_REQ", ret);
 			}
 			if (ret != 0) {
 				return ret;
@@ -498,6 +498,7 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 {
 	const struct nfcs_digital_config *config = be->config;
 	struct nfcs_digital_data *data = be->data;
+	int ret;
 
 	if (atomic_get(&data->cancelled) != 0) {
 		LOG_DBG("discovery_start: cancelled");
@@ -514,9 +515,9 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		return -ENOTSUP;
 	}
 
-	if (!device_is_ready(config->chip)) {
-		LOG_DBG("discovery_start: chip %s not ready", config->chip->name);
-		return -ENODEV;
+	if ((nfcs_rf_tiers(config->rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A) & NFCS_TIER_RF) == 0U) {
+		LOG_DBG("discovery_start: the radio has no RF tier for poll NFC-A");
+		return -ENOTSUP;
 	}
 
 	if (data->state != NFCS_DIGITAL_IDLE) {
@@ -524,11 +525,16 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		return -EBUSY;
 	}
 
-	/* The chip has one user at a time: a claimed radio on it keeps the backend out. */
-	if (st25r3916_take(config->chip, be->data) != 0) {
-		LOG_DBG("discovery_start: chip %s in use by a radio claim", config->chip->name);
-		return -EBUSY;
+	/*
+	 * The radio has one user at a time: attached, it refuses direct claims
+	 * until stop(), and a radio claimed directly keeps the backend out.
+	 */
+	ret = nfcs_rf_attach(config->rf);
+	if (ret != 0) {
+		LOG_DBG("discovery_start: the radio refused the attach (%d)", ret);
+		return ret;
 	}
+	data->attached = true;
 
 	set_state(data, NFCS_DIGITAL_POLLING, "discovery started");
 
@@ -551,7 +557,7 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 	switch (data->state) {
 	case NFCS_DIGITAL_CANDIDATES:
 		if (found_nothing(cfg, data, "candidates not selected, dropped") != 0) {
-			LOG_DBG("wait_event: chip error dropping candidates");
+			LOG_DBG("wait_event: radio error dropping candidates");
 			return -EIO;
 		}
 		break;
@@ -635,7 +641,7 @@ static int t2t_reactivate(const struct nfcs_digital_config *cfg, struct nfcs_dig
 
 	LOG_DBG("exchange: Type 2 error (%d), activating the device again", first);
 	dev->asleep = true;
-	ret = nfcs_act_nfca_activate(cfg->chip, &data->cancelled, dev);
+	ret = nfcs_act_nfca_activate(cfg->rf, &data->cancelled, dev);
 	if ((ret == -EIO) || (ret == -ECANCELED)) {
 		LOG_DBG("exchange: activation after the error failed (%d), sector flag kept", ret);
 		return ret;
@@ -669,7 +675,7 @@ static int t2t_packet2(const struct nfcs_digital_config *cfg, struct nfcs_digita
 	int ret;
 
 	/* Packet 2 is no recognised command, so its wait is never cut. */
-	ret = nfcs_dig_t2t_exchange(cfg->chip, &data->cancelled, xfer, data->buf, sizeof(data->buf),
+	ret = nfcs_dig_t2t_exchange(cfg->rf, &data->cancelled, xfer, data->buf, sizeof(data->buf),
 				    &cut);
 	if ((xfer->flags & NFCS_XFER_NO_RX) != 0U) {
 		LOG_DBG("exchange: SECTOR SELECT packet 2 without answer, %d, sector not known",
@@ -734,7 +740,7 @@ static int t2t_reselect(const struct nfcs_digital_config *cfg, struct nfcs_digit
 	data->t2t_ss_started = true;
 	data->t2t_sector = NFCS_DIG_T2T_SECNO_RFU;
 
-	ret = nfcs_dig_t2t_exchange(cfg->chip, &data->cancelled, &sel, data->buf, sizeof(data->buf),
+	ret = nfcs_dig_t2t_exchange(cfg->rf, &data->cancelled, &sel, data->buf, sizeof(data->buf),
 				    &cut);
 	if ((ret == -EIO) || (ret == -ECANCELED)) {
 		LOG_DBG("exchange: packet 1 of the selection failed (%d)", ret);
@@ -751,7 +757,7 @@ static int t2t_reselect(const struct nfcs_digital_config *cfg, struct nfcs_digit
 	memset(&tx[1], 0x00, NFCS_DIG_T2T_SECTOR_SELECT_P2_LEN - 1U);
 	sel.tx_len = NFCS_DIG_T2T_SECTOR_SELECT_P2_LEN;
 	sel.timeout = T2T_SEL2_TIMEOUT;
-	ret = nfcs_dig_t2t_exchange(cfg->chip, &data->cancelled, &sel, data->buf, sizeof(data->buf),
+	ret = nfcs_dig_t2t_exchange(cfg->rf, &data->cancelled, &sel, data->buf, sizeof(data->buf),
 				    &cut);
 	if (ret == -ETIMEDOUT) {
 		/* The passive ACK, Digital 1.0 Req 9.8.3.3 (digital_t2t.h, the window). */
@@ -799,8 +805,8 @@ static int t2t_exchange(const struct nfcs_digital_config *cfg, struct nfcs_digit
 		data->t2t_sector = NFCS_DIG_T2T_SECNO_RFU;
 	}
 
-	first = nfcs_dig_t2t_exchange(cfg->chip, &data->cancelled, xfer, data->buf,
-				      sizeof(data->buf), &cut);
+	first = nfcs_dig_t2t_exchange(cfg->rf, &data->cancelled, xfer, data->buf, sizeof(data->buf),
+				      &cut);
 
 	if ((cmd == NFCS_DIG_T2T_CMD_SECTOR_SELECT_1) && (first == 0) && t2t_acked(xfer)) {
 		LOG_DBG("exchange: SECTOR SELECT packet 1 acknowledged, packet 2 next");
@@ -849,8 +855,8 @@ static int t2t_exchange(const struct nfcs_digital_config *cfg, struct nfcs_digit
 	LOG_DBG("exchange: command sent once more");
 
 	/* Its result is returned as it is, so its wait needs no decision. */
-	return nfcs_dig_t2t_exchange(cfg->chip, &data->cancelled, xfer, data->buf,
-				     sizeof(data->buf), &cut);
+	return nfcs_dig_t2t_exchange(cfg->rf, &data->cancelled, xfer, data->buf, sizeof(data->buf),
+				     &cut);
 }
 
 static int dig_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
@@ -870,7 +876,7 @@ static int dig_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	}
 
 	if (IS_ISODEP(&data->devs[data->index])) {
-		ret = nfcs_dig_isodep_exchange(cfg->chip, &data->cancelled, &data->isodep, xfer,
+		ret = nfcs_dig_isodep_exchange(cfg->rf, &data->cancelled, &data->isodep, xfer,
 					       data->buf, sizeof(data->buf));
 	} else {
 		ret = t2t_exchange(cfg, data, xfer);
@@ -920,7 +926,7 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 
 	if (IS_ISODEP(dev) && (mode == NFCS_RELEASE_SLEEP)) {
 		/* Activity 2.3 Req 9.6.5.1. */
-		ret = nfcs_dig_isodep_deselect(cfg->chip, &data->cancelled, data->buf,
+		ret = nfcs_dig_isodep_deselect(cfg->rf, &data->cancelled, data->buf,
 					       sizeof(data->buf));
 		if ((ret == -ETIMEDOUT) || (ret == -EBADMSG) || (ret == -EPROTO)) {
 			/* The field goes off next, which ends the card's session. */
@@ -938,7 +944,7 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 		}
 	} else if (mode == NFCS_RELEASE_SLEEP) {
 		/* Activity 2.3 Reqs 9.6.6.1 and 9.6.6.2. */
-		ret = nfcs_act_nfca_sleep(cfg->chip, &data->cancelled, dev);
+		ret = nfcs_act_nfca_sleep(cfg->rf, &data->cancelled, dev);
 		if (ret != 0) {
 			LOG_DBG("deactivate: SLP_REQ failed (%d), still active", ret);
 			return ret;
@@ -951,10 +957,11 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 	}
 
 	/*
-	 * Field off and put before the sleep list is changed, so that -EIO
-	 * leaves nothing remembered. After -EIO the state stays ACTIVE, the
-	 * field may be off, and the reference is held unless Zephyr counted
-	 * none (put_ref()); stop() releases what is left.
+	 * Field off and the radio given back before the sleep list is changed,
+	 * so that -EIO leaves nothing remembered. After -EIO the state stays
+	 * ACTIVE and the field may be off: after a failed field-off the radio
+	 * is still held, after a failed release it is owed one
+	 * (give_radio()); stop() releases what is left.
 	 */
 	err = field_off(cfg, data);
 	if (err != 0) {
@@ -962,8 +969,8 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 		return -EIO;
 	}
 
-	if (put_ref(cfg, data) != 0) {
-		LOG_DBG("deactivate: put failed, still active");
+	if (give_radio(cfg, data) != 0) {
+		LOG_DBG("deactivate: release failed, still active");
 		return -EIO;
 	}
 
@@ -1006,17 +1013,33 @@ static int dig_stop(const struct nfcs_backend *be)
 {
 	const struct nfcs_digital_config *cfg = be->config;
 	struct nfcs_digital_data *data = be->data;
-	int ret;
+	int ret = 0;
 
 	/*
-	 * Touch the chip only if it is the backend's to touch: a radio claimed
-	 * on it (st25r3916_take()) keeps its field whatever a stopped stack does.
+	 * Touch the radio only if it is the backend's to touch: a radio claimed
+	 * directly keeps its field whatever a stopped stack does. A release
+	 * owed (a failed one before) is given again: claimed for that alone.
 	 */
-	if (st25r3916_take(cfg->chip, be->data) == 0) {
-		ret = release_chip(cfg, data);
+	if (data->held) {
+		/*
+		 * nfcs_rf_release() alone, which switches the field off itself:
+		 * stop() may come from another thread than the owner, and rf.h
+		 * lets that thread call nothing else on the radio.
+		 */
+		data->field_on_ok = after_us(NFCS_ACT_FIELD_OFF_US);
+		ret = give_radio(cfg, data);
+		nfcs_digital_trace_field(cfg->rf, false, state_name[data->state], ret);
+	} else if (data->release_owed) {
+		ret = data->attached ? nfcs_rf_claim_attached(cfg->rf) : nfcs_rf_claim(cfg->rf);
+		if (ret == 0) {
+			data->held = true;
+			ret = give_radio(cfg, data);
+		} else {
+			LOG_DBG("stop: the release owed cannot be given (%d)", ret);
+			ret = -EIO;
+		}
 	} else {
-		LOG_DBG("stop: chip %s held by a radio claim, left alone", cfg->chip->name);
-		ret = 0;
+		LOG_DBG("stop: the radio is not held");
 	}
 	/* A new discovery polls at once, once tFIELD_OFF since the last field-off has passed. */
 	data->next_poll = data->field_on_ok;
@@ -1030,17 +1053,20 @@ static int dig_stop(const struct nfcs_backend *be)
 	}
 	data->slept_count = 0U;
 	set_state(data, NFCS_DIGITAL_IDLE, "stopped");
-	/* After the chip's release: from here on a radio claim may take it. */
-	st25r3916_give(cfg->chip, be->data);
+	/* After the release: from here on a direct claim may take the radio. */
+	if (data->attached) {
+		(void)nfcs_rf_detach(cfg->rf);
+		data->attached = false;
+	}
 
 	if (ret != 0) {
-		LOG_DBG("stop: chip did not release (%d)", ret);
+		LOG_DBG("stop: the radio did not release (%d)", ret);
 	}
 
 	return ret;
 }
 
-static const struct nfcs_backend_api nfcs_digital_backend_api = {
+const struct nfcs_backend_api nfcs_digital_api = {
 	.get_caps = dig_get_caps,
 	.discovery_start = dig_discovery_start,
 	.wait_event = dig_wait_event,
@@ -1052,29 +1078,3 @@ static const struct nfcs_backend_api nfcs_digital_backend_api = {
 	.abort = dig_abort,
 	.stop = dig_stop,
 };
-
-/*
- * One backend per enabled chip node, named for NFCS_STACK_DT_DEFINE(): the
- * `const struct nfcs_backend`, its config, its data and its wake semaphore,
- * all static storage. The chip device's readiness is checked by
- * discovery_start(), not here. DIGITAL_DT_DEFINE_EXPANDED() exists so that
- * the name is expanded before DIGITAL_DT_DEFINE_NAMED() pastes tokens onto it.
- */
-#define DIGITAL_DT_DEFINE_NAMED(_name, _node_id)                                                   \
-	static K_SEM_DEFINE(_name##_wake, 0, 1);                                                   \
-	static struct nfcs_digital_data _name##_data;                                              \
-	static const struct nfcs_digital_config _name##_config = {                                 \
-		.chip = DEVICE_DT_GET(_node_id),                                                   \
-		.wake = &_name##_wake,                                                             \
-	};                                                                                         \
-	const struct nfcs_backend _name = {                                                        \
-		.api = &nfcs_digital_backend_api,                                                  \
-		.config = &_name##_config,                                                         \
-		.data = &_name##_data,                                                             \
-	};
-#define DIGITAL_DT_DEFINE_EXPANDED(_name, _node_id) DIGITAL_DT_DEFINE_NAMED(_name, _node_id)
-#define DIGITAL_DT_DEFINE(_node_id)                                                                \
-	DIGITAL_DT_DEFINE_EXPANDED(NFCS_BACKEND_DT_NAME(_node_id), _node_id)
-
-DT_FOREACH_STATUS_OKAY(st_st25r3916, DIGITAL_DT_DEFINE)
-DT_FOREACH_STATUS_OKAY(st_st25r3916b, DIGITAL_DT_DEFINE)

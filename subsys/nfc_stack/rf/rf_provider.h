@@ -225,6 +225,12 @@ struct nfcs_rf_api {
 	 * thread or interrupt; no bus access; does not block.
 	 */
 	void (*abort)(const struct nfcs_rf *rf);
+	/**
+	 * Optional: whether the chip device is ready, for nfcs_rf_attach().
+	 * Any thread; no bus access; does not block. NULL: always ready. May
+	 * be non-NULL only where claim is.
+	 */
+	bool (*ready)(const struct nfcs_rf *rf);
 };
 
 /**
@@ -332,6 +338,56 @@ int nfcs_rf_session_open(const struct nfcs_rf *session, k_tid_t pump);
  * @retval -EALREADY  Not open.
  */
 int nfcs_rf_session_close(const struct nfcs_rf *session);
+
+/**
+ * @brief Attach a stack to @p rf: keep direct claims out until detached.
+ *
+ * For the stack whose host provider runs over the radio (the digital
+ * backend), at its discovery start. From then on nfcs_rf_claim() returns
+ * @c -EBUSY from any thread (rf.h: "a stack is started on it"), and the
+ * stack takes and gives the radio around its own work with
+ * nfcs_rf_claim_attached() and nfcs_rf_release(), so that the chip is in its
+ * lowest-power state whenever the stack does not hold it. Any thread; does
+ * not block or touch the chip.
+ *
+ * @param rf The radio's own handle.
+ *
+ * @retval 0        Attached.
+ * @retval -EINVAL  @p rf is NULL.
+ * @retval -EBUSY   @p rf is a session handle, a session on it is open, it is
+ *                  claimed, or a stack is attached already.
+ * @retval -ENOTSUP No @ref NFCS_RF_FEAT_DIRECT_CLAIM.
+ * @retval -ENODEV  The provider's ready() says the chip is not ready.
+ */
+int nfcs_rf_attach(const struct nfcs_rf *rf);
+
+/**
+ * @brief nfcs_rf_claim() for the stack attached to @p rf.
+ *
+ * As nfcs_rf_claim() in every respect, except that it works only while a
+ * stack is attached, and then returns @c -EBUSY where nfcs_rf_claim() would
+ * succeed without one.
+ *
+ * @param rf The radio's own handle.
+ *
+ * @return The codes of nfcs_rf_claim().
+ */
+int nfcs_rf_claim_attached(const struct nfcs_rf *rf);
+
+/**
+ * @brief End what nfcs_rf_attach() began.
+ *
+ * Any thread; does not block or touch the chip. The stack releases the
+ * radio first.
+ *
+ * @param rf The radio's own handle.
+ *
+ * @retval 0          Detached; nfcs_rf_claim() works again.
+ * @retval -EINVAL    @p rf is NULL or a session handle.
+ * @retval -EALREADY  No stack is attached.
+ * @retval -EBUSY     The radio is claimed.
+ */
+int nfcs_rf_detach(const struct nfcs_rf *rf);
 
 #ifdef __cplusplus
 }

@@ -31,19 +31,20 @@ runs one stack on an ST25R3916B, a PN7160 and an NFCT in one image.
 
 ### What is not there yet
 
-- **Poll on a new front end gets no reader stack.** The host-run backend
-  (`subsys/nfc_stack/backend/digital/`) calls the ST25R3916 chip layer
-  directly (`st25r3916_take()`, `st25r3916_nfca_setup()`) and is defined
-  only for `st,st25r3916` and `st,st25r3916b` nodes. It will move onto
-  `rf.h` later. Until then a new poll front end gets `rf.h` and the
-  conformance suite, but no `rw.h`, tag layers or NDEF above it.
+- **Poll on a new front end gets the reader stack by one line.** The
+  host-run backend (`subsys/nfc_stack/backend/digital/`) runs over any
+  radio of `rf.h` with the RF tier for poll NFC-A and names no chip
+  (`tests/backend/digital_fake` runs it over the fake radio with no chip
+  layer built). A new poll front end adds its compatibles to
+  `subsys/nfc_stack/backend/digital_dt.c`, as it adds them to the extern
+  list of `rf.h`, and gets `rw.h`, the tag layers and NDEF above its radio.
 - **NFC-A at 106 kbit/s only.** No NFC-B, NFC-F, NFC-V or other bit rate.
 - **Roles of the existing radios:**
 
 | Radio | Interface | Role | Tier |
 |---|---|---|---|
 | ST25R3916, ST25R3916B (`rf_st25r3916.c`) | `rf.h` | Poll NFC-A | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_COLLISION_POS` |
-| ST25R3916, ST25R3916B (digital backend) | backend | Poll NFC-A: Type 2, ISO-DEP | - |
+| ST25R3916, ST25R3916B (digital backend over that radio) | backend | Poll NFC-A: Type 2, ISO-DEP | - |
 | NFCT (`rf_nfct.c`) | `rf.h` | Listen NFC-A | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_LISTEN_AUTO_SDD`, `NFCS_RF_FEAT_FIELD_INFO`, `NFCS_RF_FEAT_LISTEN_AUTO_SLEEP` |
 | PN7160 (NCI backend) | backend | Poll NFC-A: Type 2, ISO-DEP | - |
 
@@ -232,10 +233,8 @@ the ST25R3916 (poll), and a vendor-interface tier for the PN7160.
   and `Sources:` lines (`scripts/check_headers.sh`).
 - `scripts/check_gates.sh` checks the layers. A chip layer includes no
   other chip's header and nothing of the stack. Nothing under
-  `subsys/nfc_stack/` includes a chip header, with exact exemptions: a
-  provider `rf/rf_<chip>.c` its own chip's header only, and the digital
-  backend's files that include the ST25R3916 header today, listed one by
-  one until that backend moves onto `rf.h`. `subsys/nfc_stack/nci/` names
+  `subsys/nfc_stack/` includes a chip header, with one exact exemption: a
+  provider `rf/rf_<chip>.c` its own chip's header only. `subsys/nfc_stack/nci/` names
   no chip. It also checks heap calls, citations of working documents and a
   `=n` scenario per Kconfig option.
 - Similarity with known implementations and attribution lines are also

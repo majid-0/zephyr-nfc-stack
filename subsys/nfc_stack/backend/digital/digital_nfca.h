@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 1.9 to 1.11, 3.1, 6.3 to 6.10,
  *          B.2; NFC Forum Activity 2.3 (2023-02-03) Reqs 7.1.1.2, 9.3.4.7;
- *          Zephyr 4.5 include/zephyr/sys/crc.h and subsys/crc/crc16_sw.c (CRC routine);
- *          ST DS12484 Rev 8 section 4.2.7, DS13541 Rev 11 section 4.2.6 and Table 48 (timer start),
- *          DS12484 and DS13541 Table 68 (collision position)
+ *          Zephyr 4.5 include/zephyr/sys/crc.h and subsys/crc/crc16_sw.c (CRC routine)
  */
 
 /**
@@ -13,7 +11,8 @@
  * @brief NFC-A poll commands at 106 kbit/s, one function per command.
  *
  * Each function builds one command of Digital 2.3 section 6, sends it with
- * st25r3916_nfca_transceive() and checks the answer as section 6 asks. This
+ * nfcs_rf_transceive() (<nfc_stack/rf.h>) and checks the answer as section 6
+ * asks. The radio is any one with the RF tier for poll NFC-A. This
  * layer does not know the activities: which command comes next and what an
  * error means for the poll belong to activity_nfca.h.
  *
@@ -27,13 +26,14 @@
  * - Transmission Error (a damaged frame, wrong parity, CRC or BCC): -EBADMSG.
  * - Protocol Error (a correct frame with wrong content or length): -EPROTO.
  * - Timeout Error (no answer in time): -ETIMEDOUT.
- * The chip misbehaving, including -EINVAL from st25r3916_nfca_transceive()
- * for a frame this layer built, is -EIO. A pending cancel is -ECANCELED.
+ * The radio misbehaving, including a refusal of a frame this layer built
+ * (-EINVAL, -ENOTSUP, -EBUSY from nfcs_rf_transceive()), is -EIO. A pending
+ * cancel is -ECANCELED, and so is an abort of the radio (rf.h).
  *
  * Rules for every function here that sends a frame:
- * - Thread only, never from an interrupt. It blocks. The chip must be
- *   resumed, set up with st25r3916_nfca_setup() and have its field on. The
- *   caller guarantees that no other thread is in the chip layer.
+ * - Thread only, never from an interrupt. It blocks. The calling thread owns
+ *   the radio, the poll mode of NFC-A at 106 kbit/s is set and the field is
+ *   on (nfcs_rf_claim(), nfcs_rf_set_mode(), nfcs_rf_field()).
  * - It sends exactly one frame, through nfcs_dig_nfca_frame(), so the cancel
  *   check and the wait before the frame described there apply.
  * - Buffers are the caller's and borrowed for the call. Out parameters are
@@ -50,11 +50,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/device.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
-#include <nfc_stack/drivers/st25r3916.h>
+#include <nfc_stack/rf.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -87,119 +86,36 @@ extern "C" {
  * The time Digital 2.3 Req 6.10.1.5 has the poller ignore any answer, counted
  * like FDT_A,LISTEN from the end of the poller's last pause (Figure 8):
  * FDT_A,LISTEN,MIN - 128 fc, 1044 fc after a last bit of 0, 1108 fc after a
- * last bit of 1. Documentation of the requirement that
- * NFCS_DIG_NFCA_MASK_RX_FC departs from, and used by its build-time checks.
+ * last bit of 1. Documentation of the requirement a radio meets with its
+ * receive mask (rf.h leaves the mask to the radio).
  */
 #define NFCS_DIG_NFCA_IGNORE_0_FC (NFCS_DIG_NFCA_FDT_LISTEN_0_FC - NFCS_DIG_NFCA_BD_FC)
 #define NFCS_DIG_NFCA_IGNORE_1_FC (NFCS_DIG_NFCA_FDT_LISTEN_1_FC - NFCS_DIG_NFCA_BD_FC)
 
 /**
- * Where an on-time answer can begin at the earliest, counted from the start
- * of the chip's timers, without the pause: 916 fc. See
- * NFCS_DIG_NFCA_MASK_RX_FC; digital_nfca.c checks the mask against it.
- */
-#define NFCS_DIG_NFCA_ANSWER_EARLIEST_FC (NFCS_DIG_NFCA_IGNORE_0_FC - NFCS_DIG_NFCA_BD_FC)
-
-/**
- * TUNED ON THE BENCH, not from a document: the mask receive time
- * handed to the chip for every frame of this layer, of digital_t2t.h (Digital
- * 2.3 Table 23, "All other Commands", and Req 6.10.1.5 apply to every NFC-A
- * poll frame, a Type 2 command included) and of
- * digital_isodep.h, whatever the last bit: 768 fc, 12 whole steps of
- * ST25R3916_NFCA_MASK_RX_STEP_FC, the register's reset value 0Ch on the
- * ST25R3916B (DS13541 Table 48).
- *
- * Seen on the bench, 2026-11-17, nrf54lm20dk/nrf54lm20b/cpuapp with an
- * ST25R3916B: with a mask of 960 fc or less the answers to REQA, SDD_REQ and
- * SEL_REQ were clean, 20 of 20 each; from 1024 fc on the answers to REQA and
- * SDD_REQ came back damaged, not lost, and no SEL_REQ was sent. Inferred,
- * not seen: reading 1 below (1044 + p fc) is excluded, since 1024 fc would
- * then be clean; reading 2 (916 + p fc, below 960 fc) fits if a mask that
- * ends a few carrier periods into the answer's first bit still lets it be
- * received. 768 fc is kept, 192 fc below the last clean value.
- *
- * Why not the window of Req 6.10.1.5. Digital 2.3 counts FDT_A,LISTEN from
- * the end of the poller's last pause (Figure 8); the chip starts its Mask
- * receive and No-response timers at the end of the EoF (DS12484 section
- * 4.2.7, DS13541 section 4.2.6), and the datasheets do not say where that
- * lies relative to the pause. The poller's EoF is a logic 0 followed by
- * pattern Y (Digital 2.3 Req 6.3.1.2). With p the pause length (about 27 to
- * 41 fc):
- * - Reading 1, the EoF ends with its logic 0 bit. After a last bit of 0 the
- *   EoF bit carries the last pause at its start, so the timers start
- *   128 - p fc after it, and an answer at FDT_A,LISTEN,MIN = 1172 fc starts
- *   1172 - 128 + p = 1044 + p fc after the timers' start. After a last bit
- *   of 1 the last pause ends 64 + p fc into that bit, the timers start
- *   256 - 64 - p fc after it, and an answer at 1236 fc starts 1236 - 192 + p
- *   = 1044 + p fc after the timers' start.
- * - Reading 2, the EoF ends with its pattern Y, one bit duration later, as
- *   Req 6.3.1.2 defines the EoF: the same less 128 fc, 916 + p fc
- *   (NFCS_DIG_NFCA_ANSWER_EARLIEST_FC + p), whatever the last bit. The
- *   datasheets' "end of EoF" is their own term, so this stays a reading;
- *   it is the one the bench run above leaves.
- * Masking the receiver past either point hides the start of a valid answer,
- * which breaks every exchange (a first bench report shows collisions with a
- * single card in every anticollision frame); accepting an early answer does
- * not. So the mask ends before 916 fc.
- *
- * KNOWN DEPARTURE from Digital 2.3 Req 6.10.1.5. The antenna is ignored for
- * 768 fc after the timers' start. Counted from the last pause that is, under
- * reading 1, 768 + 128 - p = 896 - p fc after a last bit of 0 and
- * 768 + 192 - p = 960 - p fc after a last bit of 1: short of 1044 and
- * 1108 fc by 148 + p, about 175 to 190 fc, either way. Under reading 2 it
- * is 128 fc more and short by 20 + p, about 47 to 61 fc. An answer that
- * starts up to that much too early is taken where the requirement has it
- * ignored. The bench excludes reading 1 (see above).
- */
-#define NFCS_DIG_NFCA_MASK_RX_FC (12U * ST25R3916_NFCA_MASK_RX_STEP_FC)
-
-/**
- * CHOSEN, not from a document: margin added to FDT_A,LISTEN,MIN before the
- * chip declares no answer, 256 fc (two bit durations). The chip's timer has a
- * 64 fc step and the datasheets do not say when the chip counts an answer as
- * started. To be tuned on a chip.
- *
- * Margins. The chip's No-response timer starts where its Mask receive timer
- * does, at the end of the EoF (DS13541 section 4.2.6, DS12484 section
- * 4.2.7), so an answer at FDT_A,LISTEN,MIN starts 1044 + p fc after it under
- * reading 1 and 916 + p fc under reading 2 (NFCS_DIG_NFCA_MASK_RX_FC; p the
- * pause length, about 27 to 41 fc; the bench run named at
- * NFCS_DIG_NFCA_MASK_RX_FC excludes reading 1). The chip layer loads the timer with the
- * no-response time of NFCS_DIG_NFCA_NRT_FC(), 1428 fc or 1492 fc, plus the
- * chip's detection delay ST25R3916_NFCA_RX_START_DETECT_FC (512 fc, four bit
- * durations), rounded up to the timer's 64 fc step: 1984 fc or 2048 fc. The
- * delay is needed: seen on the bench, 2026-11-17, nrf54lm20dk with an
- * ST25R3916B, with the timer loaded with 1472 fc (the wait alone, rounded)
- * no REQA was answered, 20 of 20, in each of three runs with a Type 2 tag
- * and rx_start_emv 0 or 1, so SEL_REQ's 1536 fc was never tried; with
- * 1984 fc and 2048 fc 20 of 20 of each command were received. The run does
- * not tell four bits from five. The
- * chip sees a start that delay after the answer's first edge at the
- * earliest, assuming the start bit is one of the four bits DS12484 and
- * DS13541 Table 38 name (the datasheets do not say). Then the first edge
- * may come up to 1984 - 512 or 2048 - 512 fc after the timer starts, and an
- * on-time answer has 428 - p fc (last bit 0) or 492 - p fc (last bit 1) to
- * spare under reading 1, about 387 to 465 fc, and 556 - p or 620 - p fc
- * under reading 2, about 515 to 593 fc; 44 fc of each is the rounding to the
- * step. If the start bit is not one of the four, detection comes 640 fc
- * after the first edge and each spare falls by 128 fc: 300 - p or 364 - p fc
- * under reading 1, about 259 to 337 fc, and 428 - p or 492 - p fc under
- * reading 2, about 387 to 465 fc.
+ * CHOSEN, not from a document: margin added to FDT_A,LISTEN,MIN in the frame
+ * waiting time of every command of this layer, 256 fc (two bit durations).
+ * The radio states how late it sees the start of an answer; this margin
+ * covers what rf.h leaves to the radio (when it counts an answer as
+ * started, its timer's step). The radio provider documents what it adds on
+ * top for its chip. To be tuned on a chip.
  *
  * KNOWN DEPARTURE from Digital 2.3 Req 6.10.1.3, which makes an answer to
  * ALL_REQ, SENS_REQ, SDD_REQ or SEL_REQ later than FDT_A,LISTEN,MIN a Timeout
- * Error: for the same reason an answer up to those margins late is accepted,
- * about 3 to 4.6 bit durations (about 2 to 3.6 if the start bit does not
- * count), not only the two of this constant. The
- * poller's tolerance is FDT_A,DELTA + 1 fc late (Req 6.10.1.1), FDT_A,DELTA
- * = 400 ns (Table 109), about 5.4 fc, so about 6.4 fc in all: the margins
- * above exceed it by about 381 to 587 fc (253 to 459 fc).
+ * Error: an answer up to this margin late, and whatever the radio adds to
+ * the wait, is accepted. The poller's tolerance is FDT_A,DELTA + 1 fc late
+ * (Req 6.10.1.1), FDT_A,DELTA = 400 ns (Table 109), about 5.4 fc, so about
+ * 6.4 fc in all.
+ *
+ * The receiver is not masked by this layer: rf.h has no receive mask, so
+ * Digital 2.3 Req 6.10.1.5 (answers before FDT_A,LISTEN,MIN - 128 fc are
+ * ignored) is left to the radio, which states how it meets it.
  */
 #define NFCS_DIG_NFCA_NRT_MARGIN_FC (2U * NFCS_DIG_NFCA_BD_FC)
 
 /**
- * No-response time handed to the chip for SENS_REQ, ALL_REQ, SDD_REQ, SEL_REQ
- * and SLP_REQ after a frame whose last bit before EoF is @p last:
+ * Frame waiting time (fwt_fc of struct nfcs_rf_frame) for SENS_REQ, ALL_REQ,
+ * SDD_REQ, SEL_REQ and SLP_REQ after a frame whose last bit before EoF is @p last:
  * FDT_A,LISTEN,MIN plus the chosen margin (1428 fc or 1492 fc). The last
  * bit, from nfcs_dig_nfca_last_bit(), matters only here.
  */
@@ -377,8 +293,8 @@ static inline bool nfcs_dig_nfca_sel_res_t2t(uint8_t sel_res)
  * ISO/IEC 13239 is not on hand, so that it is this polynomial, and that
  * "register content 6363h" is the value of this routine's right-shifting
  * register (not the bit-reversed reading, seed C6C6h), is taken from a
- * card: seen on the bench, 2026-11-17, nrf54lm20dk/nrf54lm20b/cpuapp with an
- * ST25R3916B, the bench application read SEL_RES raw at both cascade
+ * card: seen on the bench, 2026-11-17, nrf54lm20dk/nrf54lm20b/cpuapp with the
+ * reader radio of that board, the bench application read SEL_RES raw at both cascade
  * levels, and crc16_ccitt(6363h, payload) matched the card's two CRC_A bytes
  * in every raw round (25 per run; [04 da 17] and [00 fe 51] on an NTAG213),
  * where seed C6C6h did not.
@@ -405,27 +321,24 @@ uint16_t nfcs_dig_nfca_crc_a(const uint8_t *data, size_t len);
  * The bit on air is taken, so for a frame that ends on a whole byte it is
  * that byte's odd parity bit (Digital 2.3 Req 6.3.3.1, and section 6.3.4 for
  * an SDD_REQ split after a whole byte):
- * - ST25R3916_NFCA_TX_REQA and ST25R3916_NFCA_TX_WUPA: b7 of
- *   NFCS_DIG_NFCA_SENS_REQ or NFCS_DIG_NFCA_ALL_REQ (no parity, section
- *   6.3.2).
- * - ST25R3916_NFCA_TX_DATA with tx_last_bits not 0: the last data bit sent,
- *   bit tx_last_bits - 1 of the last byte (no parity after a split inside a
- *   byte, section 6.3.4).
- * - ST25R3916_NFCA_TX_DATA with ST25R3916_NFCA_TX_CRC: the parity bit of
- *   CRC_A2, the CRC_A the chip adds (nfcs_dig_nfca_crc_a() of the bytes).
- * - ST25R3916_NFCA_TX_DATA otherwise: the parity bit of the last byte.
+ * - tx_bits not a multiple of 8 (a short frame, an SDD frame split inside a
+ *   byte): the last data bit sent, bit tx_bits % 8 - 1 of the last byte (no
+ *   parity, sections 6.3.2 and 6.3.4); for SENS_REQ and ALL_REQ b7 of
+ *   NFCS_DIG_NFCA_SENS_REQ or NFCS_DIG_NFCA_ALL_REQ.
+ * - with NFCS_RF_TX_CRC: the parity bit of CRC_A2, the CRC_A the radio adds
+ *   (nfcs_dig_nfca_crc_a() of the bytes).
+ * - otherwise: the parity bit of the last byte.
  *
  * Pure function: any context, does not block.
  *
- * @param frame The frame, with kind, flags, tx, tx_len and tx_last_bits set;
- *              tx_len is not 0 for a data frame.
+ * @param frame The frame, with flags, tx and tx_bits set; tx_bits is not 0.
  *
  * @return 1 or 0.
  */
-uint8_t nfcs_dig_nfca_last_bit(const struct st25r3916_nfca_frame *frame);
+uint8_t nfcs_dig_nfca_last_bit(const struct nfcs_rf_frame *frame);
 
 /**
- * @brief Send one frame through the chip, with the checks every frame needs.
+ * @brief Send one frame through the radio, with the checks every frame needs.
  *
  * In order:
  * 1. If @p cancel is non-zero, returns -ECANCELED. Nothing is sent.
@@ -440,38 +353,35 @@ uint8_t nfcs_dig_nfca_last_bit(const struct st25r3916_nfca_frame *frame);
  *    Type 2 or ISO-DEP command that got no answer Digital 2.3 gives no
  *    FDT_A,PP, and the same wait is kept (CHOSEN). GT_A does not apply
  *    between commands (Activity 2.3 Req 7.1.1.2).
- * 3. Calls st25r3916_nfca_transceive() once.
+ * 3. Clears the out fields and calls nfcs_rf_transceive() once.
  *
- * Thread only. Blocks for at most the busy wait plus the bound the chip
- * header gives for st25r3916_nfca_transceive(), called B(n, nrt) in these
- * headers: Btx + Brx + 6 system ticks + the call's SPI transfers, for n
- * bytes sent and a no-response time nrt.
+ * Thread only. Blocks for at most the busy wait plus the bound rf.h gives
+ * for nfcs_rf_transceive(), called B(n, fwt) in these headers: the frame
+ * waiting time fwt, the air time of n bytes sent and of the answer, and
+ * NFCS_RF_LIMIT_TRANSPORT_MS of the radio.
  *
- * @param chip   Chip device: resumed, set up, field on.
+ * @param rf     The radio, owned by the calling thread, poll NFC-A, field on.
  * @param cancel The backend's cancel flag; read only.
- * @param frame  The frame; as for st25r3916_nfca_transceive().
+ * @param frame  The frame; as for nfcs_rf_transceive().
  *
- * @retval 0          As st25r3916_nfca_transceive().
- * @retval -ETIMEDOUT As st25r3916_nfca_transceive().
- * @retval -EBADMSG   As st25r3916_nfca_transceive().
- * @retval -EMSGSIZE  As st25r3916_nfca_transceive().
- * @retval -EIO       The chip returned -EIO, or -EINVAL (a frame this layer
- *                    built wrongly; logged as an error). The chip documents
- *                    no other code; any code it returns besides -EINVAL is
- *                    passed on as it is.
- * @retval -ECANCELED @p cancel was set; nothing was sent.
+ * @retval 0          As nfcs_rf_transceive().
+ * @retval -ETIMEDOUT As nfcs_rf_transceive().
+ * @retval -EBADMSG   As nfcs_rf_transceive(); rx_status says how.
+ * @retval -EMSGSIZE  As nfcs_rf_transceive().
+ * @retval -ECANCELED @p cancel was set, nothing was sent; or the radio was
+ *                    aborted (rf.h).
+ * @retval -EIO       The radio returned -EIO, or refused a frame this layer
+ *                    built (-EINVAL, -ENOTSUP, -EBUSY; logged as an error).
  */
-int nfcs_dig_nfca_frame(const struct device *chip, const atomic_t *cancel,
-			struct st25r3916_nfca_frame *frame);
+int nfcs_dig_nfca_frame(const struct nfcs_rf *rf, const atomic_t *cancel,
+			struct nfcs_rf_frame *frame);
 
 /**
  * @brief Send SENS_REQ or ALL_REQ and read the SENS_RES.
  *
- * SENS_REQ (26h, Digital 2.3 Table 8) is the chip's REQA short frame and
- * ALL_REQ (52h, Table 7) its WUPA short frame: kind ST25R3916_NFCA_TX_REQA or
- * ST25R3916_NFCA_TX_WUPA, no flags, no_response_fc NFCS_DIG_NFCA_NRT_FC() of
- * nfcs_dig_nfca_last_bit() (0 for SENS_REQ, 1 for ALL_REQ), mask_rx_fc
- * NFCS_DIG_NFCA_MASK_RX_FC, rx_cap
+ * SENS_REQ (26h, Digital 2.3 Table 8) and ALL_REQ (52h, Table 7) are 7-bit
+ * short frames (NFCS_RF_SHORT_FRAME), fwt_fc NFCS_DIG_NFCA_NRT_FC() of
+ * nfcs_dig_nfca_last_bit() (0 for SENS_REQ, 1 for ALL_REQ), rx_cap
  * NFCS_DIG_NFCA_SENS_RES_LEN.
  *
  * Checks: two whole bytes; Digital 2.3 Req 6.6.3.9 (byte 1 b5 to b1 = 00000b
@@ -479,7 +389,7 @@ int nfcs_dig_nfca_frame(const struct device *chip, const atomic_t *cancel,
  * value, RFU values included, is accepted (Req 6.6.3.5); RFU bits are
  * ignored (Req 1.9.3.2).
  *
- * @param chip     Chip device: resumed, set up, field on.
+ * @param rf       The radio, as for nfcs_dig_nfca_frame().
  * @param cancel   The backend's cancel flag; read only.
  * @param all_req  true for ALL_REQ, which also wakes devices in SLEEP_A;
  *                 false for SENS_REQ.
@@ -490,37 +400,30 @@ int nfcs_dig_nfca_frame(const struct device *chip, const atomic_t *cancel,
  * @retval -EBADMSG   An answer came but was damaged, a partial last byte
  *                    included (Transmission Error). Several devices answering
  *                    with different SENS_RES give this.
- * @retval -EPROTO    A correct frame of the wrong length (the chip's
+ * @retval -EPROTO    A correct frame of the wrong length (the radio's
  *                    -EMSGSIZE included), or Req 6.6.3.9 failed (a Syntax
  *                    Error, which is a Protocol Error).
- * @retval -EIO       The chip misbehaved.
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set; nothing was sent.
  */
-int nfcs_dig_nfca_sens_req(const struct device *chip, const atomic_t *cancel, bool all_req,
+int nfcs_dig_nfca_sens_req(const struct nfcs_rf *rf, const atomic_t *cancel, bool all_req,
 			   uint8_t sens_res[NFCS_DIG_NFCA_SENS_RES_LEN]);
 
 /**
  * @brief Number of NFCID1 CLn bits known before the first collision.
  *
- * The one place where the chip's collision position is interpreted.
- *
- * The chip counts collision_bytes and collision_bits from the first bit of
- * the frame sent, the bits sent included, and the counts point at the first
- * collided bit: seen on the bench, 2026-11-17, nrf54lm20dk with an
- * ST25R3916B and two Type 2 tags stacked, SDD_REQ 93 20 gave byte 3, bit 1
- * in most rounds (rows col16, 13 of 20, and sdd16, 15 of 20), the first bit in which the two CL1
- * answers differ (88 04 .. against 88 02 ..), with the two bytes sent as bytes 0 and 1, and later
- * bits in which they differ in the rest (5.3, 5.6, 6.6), which only a count
- * from the SDD_REQ allows (the chip header on collision_bytes). So that bit is frame bit p = 8 x
- * collision_bytes + collision_bits (SEL_CMD, SEL_PAR and the @p sent data bits come first), and the
- * bits of NFCID1 CLn before it number p - NFCS_DIG_NFCA_SDD_HDR_BITS. Not run on a chip: an SDD_REQ
- * with @p sent above 0, the next one after a collision.
+ * The first collided bit is given as a frame bit: p = 8 x @p collision_bytes
+ * + @p collision_bits, counted from the first bit of the SDD_REQ sent
+ * (SEL_CMD, SEL_PAR and the @p sent data bits come first), so the bits of
+ * NFCID1 CLn before it number p - NFCS_DIG_NFCA_SDD_HDR_BITS.
+ * nfcs_dig_nfca_sdd_res() turns the radio's coll_bit (rf.h, counted in the
+ * answer) into p.
  *
  * Pure function, but it logs at debug level: thread only, does not block.
  *
  * @param sent            NFCID1 CLn data bits the SDD_REQ carried, 0 to 32.
- * @param collision_bytes The chip's collision_bytes.
- * @param collision_bits  The chip's collision_bits.
+ * @param collision_bytes Byte index of the first collided frame bit.
+ * @param collision_bits  Bit index of it in that byte, 0 to 7.
  * @param known           Out: CLn bits known, @p sent to 32. Below 32, bit
  *                        @p known is the first collided one. 32: the first
  *                        collided bit lies in the BCC (CLn bits 32 to 39), so
@@ -534,89 +437,76 @@ int nfcs_dig_nfca_sens_req(const struct device *chip, const atomic_t *cancel, bo
  * @retval -EBADMSG The answer was damaged (Transmission Error): the position
  *                  does not fit the frame, inside the bits the poller sent or
  *                  past the end of the 56-bit SDD frame (Digital 2.3 section
- *                  6.3.4). The chip promises no valid position and can report
- *                  a framing error as a collision (DS12484 and DS13541
- *                  Table 68).
- *
- * Seen on the bench, 2026-11-17, nrf54lm20dk with an ST25R3916B: a damaged
- * answer from one tag was reported by the chip with a collision position
- * that fits the frame (byte 2, bit 1), which this function takes as a
- * collision between two tags (CLn bit 1, return 0) and the stack tries to
- * resolve. It was seen only with a mask that ended too late (1024/fc to
- * 1152/fc) and once in a row with the first-stage gain at 7 (rg1x7).
- * @retval -EIO     @p collision_bits above 7, which the chip's 3-bit field
- *                  cannot hold.
+ *                  6.3.4). A radio need not promise a valid position, and
+ *                  damage can come reported as a collision.
+ * @retval -EIO     @p collision_bits above 7.
  * @retval -EINVAL  @p sent above 32.
  */
 int nfcs_dig_nfca_sdd_collision(uint8_t sent, uint8_t collision_bytes, uint8_t collision_bits,
 				uint8_t *known);
 
 /**
- * @brief Take the bits of an SDD_RES out of the chip's answer.
+ * @brief Take the bits of an SDD_RES out of the radio's answer.
  *
- * The one place where the layout of the chip's answer to an anticollision
- * frame is interpreted.
- *
- * ASSUMPTION, for the hardware backlog. It rests on the chip header's
- * sentence on ST25R3916_NFCA_ANTICOLLISION with a partial last byte sent:
- * "assumed, not confirmed on a chip: the answer's bits of that byte are in
- * rx[0] at bit positions tx_last_bits to 7, the lower bits are undefined,
- * and the parity bit after them is not checked". So when the SDD_REQ ends
- * inside a byte (@p sent % 8 = s, not 0), bits s to 7 of rx[0] are CLn bits
- * of that byte and bits 0 to s - 1 are ignored; rx[1] onwards are the
- * following bytes, whole. When s is 0, rx[0] is the first whole byte
- * received. A complete answer (40 - @p sent bits, Digital 2.3 Req 6.7.2.13)
- * is then 5 - @p sent / 8 bytes with rx_last_bits 0. If a chip shows
- * otherwise, only this function changes.
+ * The answer is laid out as rf.h lays out the answer to an SDD frame: its
+ * first bit received is bit 0 of rx[0], also after an SDD_REQ that splits a
+ * byte, so rx bit i is CLn bit @p sent + i. A complete answer has 40 -
+ * @p sent bits (Digital 2.3 Req 6.7.2.13).
  *
  * Without a collision the answer must be complete, and every bit of
  * @p sdd_res from @p sent onwards is taken from it. With a collision, bits
  * @p sent up to the first collided one are taken (its position from
- * nfcs_dig_nfca_sdd_collision()), and the bits from the collided one to bit
- * 39 are cleared. For a collision in the BCC (@p known 32) the four CLn bytes
- * are taken and the BCC byte cleared. Bits before @p sent are left as they
- * are. The BCC is not checked here.
+ * nfcs_dig_nfca_sdd_collision(), of the frame bit NFCS_DIG_NFCA_SDD_HDR_BITS
+ * + @p sent + coll_bit), and the bits from the collided one to bit 39 are
+ * cleared. For a collision in the BCC (@p known 32) the four CLn bytes are
+ * taken and the BCC byte cleared. Bits before @p sent are left as they are.
+ * The BCC is not checked here.
  *
  * Pure function, but it logs at debug level: thread only, does not block.
  *
- * @param sdd_res In: bits 0 to @p sent - 1 are the bits the poller sent.
- *                Out: the merged NFCID1 CLn and BCC.
- * @param sent    NFCID1 CLn data bits the SDD_REQ carried, 0 to 32.
- * @param frame   The frame after st25r3916_nfca_transceive() returned 0.
- * @param known   Out: bits of @p sdd_res now known: 40 without a collision,
- *                else the value from nfcs_dig_nfca_sdd_collision() (32 for a
- *                collision in the BCC).
+ * @param sdd_res   In: bits 0 to @p sent - 1 are the bits the poller sent.
+ *                  Out: the merged NFCID1 CLn and BCC.
+ * @param sent      NFCID1 CLn data bits the SDD_REQ carried, 0 to 32.
+ * @param frame     The frame after nfcs_rf_transceive(): rx and rx_bits, and
+ *                  coll_bit with @p collision.
+ * @param collision The radio reported a collision (-EBADMSG with
+ *                  NFCS_RF_RX_COLLISION alone) and gives its position
+ *                  (NFCS_RF_FEAT_COLLISION_POS).
+ * @param known     Out: bits of @p sdd_res now known: 40 without a collision,
+ *                  else the value from nfcs_dig_nfca_sdd_collision() (32 for
+ *                  a collision in the BCC).
  *
  * @retval 0       @p sdd_res and @p known are set.
  * @retval -EPROTO The answer has not the number of bits the request allows:
- *                 none at all (rx_len 0), with or without a collision, or,
- *                 without a collision, other than 40 - @p sent bits (Digital
- *                 2.3 Req 6.7.2.12; a Syntax Error, a Protocol Error).
+ *                 none at all, with or without a collision, or, without a
+ *                 collision, other than 40 - @p sent bits (Digital 2.3
+ *                 Req 6.7.2.12; a Syntax Error, a Protocol Error).
  * @retval -EBADMSG As nfcs_dig_nfca_sdd_collision(), or a collision whose
- *                 bits before it are not all in the answer the chip returned
- *                 (Transmission Error).
+ *                 bits before it are not all in the answer (Transmission
+ *                 Error).
  * @retval -EIO    As nfcs_dig_nfca_sdd_collision().
  * @retval -EINVAL @p sent above 32.
  */
 int nfcs_dig_nfca_sdd_res(uint8_t sdd_res[NFCS_DIG_NFCA_SDD_RES_LEN], uint8_t sent,
-			  const struct st25r3916_nfca_frame *frame, uint8_t *known);
+			  const struct nfcs_rf_frame *frame, bool collision, uint8_t *known);
 
 /**
  * @brief Send one SDD_REQ and read the SDD_RES.
  *
- * Frame: kind ST25R3916_NFCA_TX_DATA, flag ST25R3916_NFCA_ANTICOLLISION,
- * tx = SEL_CMD of @p level, NFCS_DIG_NFCA_SEL_PAR(16 + *@p bits), then the
- * first *@p bits bits of @p cln; tx_len counts a partial last byte and
- * tx_last_bits = *@p bits % 8; no_response_fc and mask_rx_fc as for
- * SENS_REQ; rx_cap NFCS_DIG_NFCA_SDD_RES_LEN. No CRC (Digital 2.3 Table 5).
- * The answer goes through nfcs_dig_nfca_sdd_res().
+ * Frame: NFCS_RF_SDD_FRAME, tx = SEL_CMD of @p level,
+ * NFCS_DIG_NFCA_SEL_PAR(16 + *@p bits), then the first *@p bits bits of
+ * @p cln, tx_bits 16 + *@p bits; fwt_fc as for SENS_REQ; rx_cap
+ * NFCS_DIG_NFCA_SDD_RES_LEN. No CRC (Digital 2.3 Table 5). The answer goes
+ * through nfcs_dig_nfca_sdd_res(). A collision the radio reports without a
+ * position (no NFCS_RF_FEAT_COLLISION_POS) cannot be resolved and is
+ * -EBADMSG.
  *
  * Without a collision the BCC is checked: the exclusive-OR of the four CLn
  * bytes (Digital 2.3 Reqs 6.7.2.10 and 6.7.2.14). With a collision in the
  * BCC, *@p bits is 32 and the BCC is not checked (the same Reqs); the
  * caller's SEL_REQ is the check.
  *
- * @param chip   Chip device: resumed, set up, field on.
+ * @param rf     The radio, as for nfcs_dig_nfca_frame().
  * @param cancel The backend's cancel flag; read only.
  * @param level  Cascade level, 1 to 3.
  * @param cln    In: its first *@p bits bits are sent. Out: NFCID1 CLn, its
@@ -629,31 +519,31 @@ int nfcs_dig_nfca_sdd_res(uint8_t sdd_res[NFCS_DIG_NFCA_SDD_RES_LEN], uint8_t se
  * @retval 0          @p cln and @p bits are set. *@p bits below 32 means a
  *                    collision in the CLn.
  * @retval -ETIMEDOUT Nothing answered (Timeout Error).
- * @retval -EBADMSG   Damaged: the chip's -EBADMSG, a wrong BCC, a collision
- *                    position that does not fit the frame or the answer
- *                    (Transmission Error).
+ * @retval -EBADMSG   Damaged: the radio's -EBADMSG other than a collision, a
+ *                    wrong BCC, a collision position that does not fit the
+ *                    frame or the answer (Transmission Error).
  * @retval -EPROTO    An answer with no bit, a complete answer of the wrong
- *                    length, or the chip's -EMSGSIZE (Protocol Error).
- * @retval -EIO       The chip misbehaved, or reported a collision bit count
- *                    above 7.
+ *                    length, or the radio's -EMSGSIZE (Protocol Error).
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set; nothing was sent.
  * @retval -EINVAL    @p level or *@p bits out of range; nothing was sent.
  */
-int nfcs_dig_nfca_sdd_req(const struct device *chip, const atomic_t *cancel, uint8_t level,
+int nfcs_dig_nfca_sdd_req(const struct nfcs_rf *rf, const atomic_t *cancel, uint8_t level,
 			  uint8_t cln[NFCS_DIG_NFCA_CLN_LEN], uint8_t *bits);
 
 /**
  * @brief Send one SEL_REQ and read the SEL_RES.
  *
- * Frame: kind ST25R3916_NFCA_TX_DATA, flags ST25R3916_NFCA_TX_CRC and
- * ST25R3916_NFCA_RX_CRC (the chip adds and checks CRC_A; SEL_REQ and SEL_RES
- * carry it, Digital 2.3 Table 5), tx = SEL_CMD of @p level,
- * NFCS_DIG_NFCA_SEL_REQ_PAR, the four bytes of @p cln, BCC (Table 18);
- * no_response_fc and mask_rx_fc as for SENS_REQ; rx_cap 1.
+ * Frame: NFCS_RF_TX_CRC and NFCS_RF_RX_CRC (the radio adds and checks CRC_A;
+ * SEL_REQ and SEL_RES carry it, Digital 2.3 Table 5), tx = SEL_CMD of
+ * @p level, NFCS_DIG_NFCA_SEL_REQ_PAR, the four bytes of @p cln, BCC
+ * (Table 18); fwt_fc as for SENS_REQ; rx_cap 1. An answer of other than 8
+ * bits (rf.h returns one of fewer than 8 bits whole, with no CRC_A) is
+ * damage.
  *
  * The SEL_RES content is not checked here; the caller reads b3 and b7 b6.
  *
- * @param chip    Chip device: resumed, set up, field on.
+ * @param rf      The radio, as for nfcs_dig_nfca_frame().
  * @param cancel  The backend's cancel flag; read only.
  * @param level   Cascade level, 1 to 3.
  * @param cln     NFCID1 CLn.
@@ -661,46 +551,45 @@ int nfcs_dig_nfca_sdd_req(const struct device *chip, const atomic_t *cancel, uin
  *
  * @retval 0          @p sel_res is set.
  * @retval -ETIMEDOUT Nothing answered (Timeout Error).
- * @retval -EBADMSG   Damaged, a wrong CRC_A or an answer with no byte besides
- *                    it included (Transmission Error).
- * @retval -EPROTO    An answer longer than one byte, the chip's -EMSGSIZE
+ * @retval -EBADMSG   Damaged, a wrong CRC_A or an answer of other than one
+ *                    byte besides it included (Transmission Error).
+ * @retval -EPROTO    An answer longer than one byte, the radio's -EMSGSIZE
  *                    (Protocol Error).
- * @retval -EIO       The chip misbehaved.
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set; nothing was sent.
  * @retval -EINVAL    @p level out of range; nothing was sent.
  */
-int nfcs_dig_nfca_sel_req(const struct device *chip, const atomic_t *cancel, uint8_t level,
+int nfcs_dig_nfca_sel_req(const struct nfcs_rf *rf, const atomic_t *cancel, uint8_t level,
 			  const uint8_t cln[NFCS_DIG_NFCA_CLN_LEN], uint8_t *sel_res);
 
 /**
  * @brief Send SLP_REQ, and keep FDT_A,PP,SLP_REQ,MIN after it.
  *
- * Frame: kind ST25R3916_NFCA_TX_DATA, flag ST25R3916_NFCA_TX_CRC, tx =
- * NFCS_DIG_NFCA_SLP_REQ_0, NFCS_DIG_NFCA_SLP_REQ_1 (Digital 2.3 Table 21);
- * no_response_fc and mask_rx_fc as for SENS_REQ (CHOSEN: no document gives
- * a receive window, as no answer comes), a one-byte rx buffer of its own.
- * The device does not answer and the poller takes the command as
- * acknowledged (Req 6.9.2.1), so the chip's -ETIMEDOUT, -EBADMSG, -EMSGSIZE
- * and 0 all count as sent.
+ * Frame: NFCS_RF_TX_CRC, tx = NFCS_DIG_NFCA_SLP_REQ_0,
+ * NFCS_DIG_NFCA_SLP_REQ_1 (Digital 2.3 Table 21); fwt_fc as for SENS_REQ
+ * (CHOSEN: no document gives a receive window, as no answer comes), a
+ * one-byte rx buffer of its own. The device does not answer and the poller
+ * takes the command as acknowledged (Req 6.9.2.1), so the radio's
+ * -ETIMEDOUT, -EBADMSG, -EMSGSIZE and 0 all count as sent.
  *
  * Once sent, it busy-waits NFCS_DIG_NFCA_FDT_PP_SLP_REQ_MIN_US less
  * NFCS_DIG_NFCA_FDT_POLL_MIN_US (600 us) before it returns. With the wait
  * nfcs_dig_nfca_frame() makes before every frame, the next command then
  * starts at least FDT_A,PP,SLP_REQ,MIN = 1.1 ms after the end of the
- * SLP_REQ (Digital 2.3 Req 6.10.2.1, Table 109), since the chip returns
+ * SLP_REQ (Digital 2.3 Req 6.10.2.1, Table 109), since the radio returns
  * after the end of the frame. Every SLP_REQ of the stack goes through this
  * function, so this is the one place the wait is made.
  *
  * Blocks for the bound of nfcs_dig_nfca_frame() plus 600 us.
  *
- * @param chip   Chip device: resumed, set up, field on.
+ * @param rf     The radio, as for nfcs_dig_nfca_frame().
  * @param cancel The backend's cancel flag; read only.
  *
  * @retval 0          Sent.
- * @retval -EIO       The chip misbehaved.
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set; nothing was sent.
  */
-int nfcs_dig_nfca_slp_req(const struct device *chip, const atomic_t *cancel);
+int nfcs_dig_nfca_slp_req(const struct nfcs_rf *rf, const atomic_t *cancel);
 
 #ifdef __cplusplus
 }

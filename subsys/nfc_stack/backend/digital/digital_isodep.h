@@ -5,8 +5,7 @@
  *          6.8.2, 6.10, 14.4, 14.6 to 14.8, 16.1 to 16.3 and B.1, B.2, B.7, B.9 (Figures 6, 38;
  *          Tables 20, 22, 23, 54 to 63, 74 to 80, 108, 109, 114, 116);
  *          NFC Forum Activity 2.3 (2023-02-03) sections 6.10, 9.4.4, 9.5.5 and 9.6.5 and
- *          Tables 20, 22;
- *          ST DS12484 Rev 8 section 4.2.7, DS13541 Rev 11 section 4.2.6 and Table 49 (timer start)
+ *          Tables 20, 22
  */
 
 /**
@@ -19,7 +18,7 @@
  * Table 114, which is what this file cites. The Activity citations are
  * those of Activity 2.3.
  *
- * Three calls reach the chip: nfcs_dig_isodep_activate() sends RATS and
+ * Three calls reach the radio: nfcs_dig_isodep_activate() sends RATS and
  * reads the ATS (Activity 2.3 Req 9.4.4.13, Symbol 12; the ALL_REQ and
  * SEL_REQ before it are nfcs_act_nfca_activate()); nfcs_dig_isodep_exchange()
  * carries one whole command message and returns one whole answer, with
@@ -93,19 +92,19 @@
  * NFCS_DIG_ISODEP_BLOCK_MAX bytes before CRC_A, either way.
  *
  * Frames. Every block, RATS and S(DESELECT) is one standard frame through
- * nfcs_dig_nfca_frame(): kind ST25R3916_NFCA_TX_DATA, flags
- * ST25R3916_NFCA_TX_CRC and ST25R3916_NFCA_RX_CRC (the chip adds CRC_A,
- * checks the answer's and takes it off; Digital 2.3 Req 16.1.4.1), mask_rx_fc
- * NFCS_DIG_NFCA_MASK_RX_FC (the mask of digital_nfca.h, a stated departure
- * from Digital 2.3 Req 6.10.1.5; ISO-DEP answers are on the FDT_A,LISTEN grid
- * of the "all other commands" row, Tables 22 and 23), tx at @p buf, rx at
+ * nfcs_dig_nfca_frame(): NFCS_RF_TX_CRC and NFCS_RF_RX_CRC (the radio adds
+ * CRC_A, checks the answer's and takes it off; Digital 2.3 Req 16.1.4.1); the
+ * receive mask is the radio's (digital_nfca.h; ISO-DEP answers are on the
+ * FDT_A,LISTEN grid of the "all other commands" row, Tables 22 and 23), tx at
  * @p buf + NFCS_DIG_ISODEP_BLOCK_MAX with rx_cap NFCS_DIG_ISODEP_BLOCK_MAX.
  * nfcs_dig_nfca_frame() keeps FDT_A,POLL,MIN (Req 6.10.3.1) before each one.
- * What the chip returns for the answer means, here:
- * - 0: a Correct Frame of 1 to NFCS_DIG_ISODEP_BLOCK_MAX bytes, CRC_A removed.
- * - -EBADMSG: a Transmission Error (wrong CRC_A, parity, a partial byte, a
- *   frame with no byte besides CRC_A), whatever the frame's length (EMD
- *   below).
+ * What the radio returns for the answer means, here:
+ * - 0 with whole bytes: a Correct Frame of 1 to NFCS_DIG_ISODEP_BLOCK_MAX
+ *   bytes, CRC_A removed.
+ * - -EBADMSG, or 0 with fewer than 8 bits or none (rf.h returns such an
+ *   answer whole, without CRC_A): a Transmission Error (wrong CRC_A, parity,
+ *   a partial byte, a frame with no byte besides CRC_A), whatever the
+ *   frame's length (EMD below).
  * - -EMSGSIZE: a frame longer than FSD, a Syntax Error (Req 14.6.1.4), so a
  *   Protocol Error (section 1.11).
  * - -ETIMEDOUT: a Timeout Error, no answer within the protocol's whole wait.
@@ -118,7 +117,7 @@
  * and be ready to receive again within tRECOVERY,MAX (1280 fc, Table 108)
  * after its end; only a damaged frame of 4 bytes or more is a Transmission
  * Error to handle (Reqs 14.7.1.3, 16.2.6.3, 16.2.6.6, 16.2.7.6). The reason:
- * the chip layer does not report the length of a damaged frame, and it does
+ * rf.h does not report the length of a damaged frame, and a radio does
  * not go on receiving after it has reported one. The cost: after a short
  * damaged frame (noise, or a damaged R-block, S(DESELECT) response or ATS of
  * TL 1) an exchange sends its retry block 500 us (FDT_A,POLL,MIN) later, an
@@ -126,7 +125,7 @@
  * Digital 2.3 keeps the reader listening until its wait ends; a valid frame
  * the card would still have sent within that wait is lost.
  *
- * Waits handed to the chip as no_response_fc, in carrier periods (fc), with
+ * Waits handed to the radio as fwt_fc, in carrier periods (fc), with
  * Delta FWT_T4AT = 49152 fc and Delta T_T4AT,POLL = 16.4 ms = 222384 fc
  * (Table 114):
  * - after RATS: NFCS_DIG_ISODEP_RATS_WAIT_FC = FWT_T4AT,ACTIVATION + Delta
@@ -141,33 +140,28 @@
  * - after S(DESELECT): NFCS_DIG_ISODEP_DESELECT_WAIT_FC =
  *   FWT_ISODEP,DEACTIVATION = 71680 (Reqs 16.2.7.3, 16.2.7.7; see the
  *   constant).
- * Each wait is handed to the chip whole; @c xfer->timeout never shortens one
+ * Each wait is handed to the radio whole, cut only to the radio's
+ * NFCS_RF_LIMIT_FWT_FC_MAX; @c xfer->timeout never shortens one
  * (nfcs_dig_isodep_exchange(), Budget). Every wait but the one after
  * S(DESELECT) is longer than the least wait the documents ask, by at least
- * Delta T_T4AT,POLL - margin = 208824 fc, and, after the chip's rounding up
- * to its step (64 fc up to 65535 x 64 fc, 4096 fc above; at most 4095 fc)
- * and the chip's counting from the end of its EoF (DS13541 section 4.2.6),
- * which comes at most 2.5 bd - p = 320 - p fc after the last pause FDT
- * counts from (both readings of NFCS_DIG_NFCA_MASK_RX_FC in digital_nfca.h;
- * 4415 fc together, below the margin; the chip's timer runs
- * ST25R3916_NFCA_RX_START_DETECT_FC, 512 fc, longer than the wait, since it
- * counts to the start it detects that long after the first edge at the
- * earliest, which moves the point where silence is reported to 4927 fc,
- * still below the margin), ends no later than the point at
- * which the documents have the reader raise a Timeout Error. The wait after
- * S(DESELECT) has no such room: its least wait and its Timeout Error point
- * are the same (see the constant). The longest, NFCS_DIG_ISODEP_BLOCK_WAIT_FC(
- * NFCS_DIG_ISODEP_FWT_MAX_FC) = 67366840 fc (4.97 s), is below
- * ST25R3916_NFCA_NO_RESPONSE_FC_MAX = 268431360 fc; digital_isodep.c asserts
- * it at build time.
+ * Delta T_T4AT,POLL - margin = 208824 fc, and ends no later than the point
+ * at which the documents have the reader raise a Timeout Error as long as
+ * what the radio adds to a wait (its rounding to its timer step, where it
+ * counts the wait from, its start-detection delay; the radio provider
+ * states them) stays below the margin. The wait after S(DESELECT) has no
+ * such room: its least wait and its Timeout Error point are the same (see
+ * the constant). The longest, NFCS_DIG_ISODEP_BLOCK_WAIT_FC(
+ * NFCS_DIG_ISODEP_FWT_MAX_FC) = 67366840 fc (4.97 s), must not be above the
+ * radio's NFCS_RF_LIMIT_FWT_FC_MAX for the protocol's waits to be met in
+ * full.
  *
  * Sleeps, as in digital_backend.h: under 1 ms k_busy_wait(); 1 ms and more
  * k_sem_take() on @p wake in a loop until a timepoint of the wait rounded up
  * to whole ticks plus one tick has passed, reading @p cancel after each take.
  *
  * Errors, one code each (digital_nfca.h, digital_t2t.h): Transmission Error
- * -EBADMSG, Protocol Error -EPROTO, Timeout Error -ETIMEDOUT, the chip
- * misbehaving -EIO (also -EINVAL from the chip for a frame this layer built),
+ * -EBADMSG, Protocol Error -EPROTO, Timeout Error -ETIMEDOUT, the radio
+ * misbehaving -EIO (also its refusal of a frame this layer built),
  * a cancel -ECANCELED. An Unrecoverable Protocol, Transmission or Timeout
  * Exception of Digital 2.3 is the return of -EPROTO, -EBADMSG or
  * -ETIMEDOUT: error handling stops there (Reqs 5.1.1.1 to 5.1.1.3), and
@@ -184,8 +178,8 @@
  * 16.2.6.7 (and 16.2.7.5 after S(DESELECT)) say.
  *
  * Rules for every function here that sends a frame: thread only, never from
- * an interrupt; it blocks, within the bound it states; the chip must be
- * resumed, set up and have its field on, with the device selected (ACTIVE_A
+ * an interrupt; it blocks, within the bound it states; the radio is owned,
+ * in poll NFC-A, and has its field on, with the device selected (ACTIVE_A
  * or ACTIVE_A*) or activated; @p cancel is read before every frame and after
  * every sleep. Buffers are borrowed for the call. It logs the cause of every
  * error return at debug level and dumps every block sent and received at
@@ -199,11 +193,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/device.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
+#include <nfc_stack/rf.h>
 #include <nfc_stack/stack.h>
 #include <nfc_stack/xfer.h>
 
@@ -248,7 +242,7 @@ extern "C" {
 #define NFCS_DIG_ISODEP_BLOCK_MAX (NFCS_DIG_ISODEP_FSD - NFCS_DIG_NFCA_CRC_A_LEN)
 
 /**
- * Bytes of the buffer every chip-facing call here borrows: the block sent at
+ * Bytes of the buffer every radio-facing call here borrows: the block sent at
  * offset 0, the block received at offset NFCS_DIG_ISODEP_BLOCK_MAX.
  */
 #define NFCS_DIG_ISODEP_BUF_SIZE (2U * NFCS_DIG_ISODEP_BLOCK_MAX)
@@ -327,7 +321,7 @@ extern "C" {
 
 /**
  * CHOSEN, not from a document: margin kept inside Delta T_T4AT,POLL, 13560
- * fc (1 ms), for the chip's rounding up to its timer step and its unknown
+ * fc (1 ms), for the radio's rounding up to its timer step and its unknown
  * point of counting an answer as started. The value and reason of
  * NFCS_DIG_T2T_NRT_MARGIN_FC. To be checked on the bench.
  */
@@ -360,14 +354,12 @@ extern "C" {
  * FWT_ISODEP,DEACTIVATION (Req 16.2.7.3) and has a Timeout Error when no
  * response came within FWT_ISODEP,DEACTIVATION (Req 16.2.7.7): the two
  * points are the same, so no margin fits and the wait is that value. It is
- * 1120 whole steps of 64 fc, so the chip adds no rounding (digital_isodep.c
- * asserts it); the chip counts it from the end of its EoF, at most 320 - p
- * fc after the last pause (both readings of NFCS_DIG_NFCA_MASK_RX_FC in
- * digital_nfca.h), the same reference point every NFC-A wait here has.
- * So the wait equals the document's timeout with no margin of the code's
- * own; the only slack is that the chip starts its no-response timer at the
- * end of the transmitted frame (DS13541 Rev 11 section 4.2.6, No-response
- * timer), later than the point the document counts from.
+ * a whole number of 64 fc, so a radio whose timer has that step adds no
+ * rounding. So the wait equals the document's timeout with no margin of the
+ * code's own; the only slack is what the radio adds (it counts the wait
+ * from the end of the frame it sent, later than the point the document
+ * counts from, and its start-detection delay; the radio provider states
+ * them).
  */
 #define NFCS_DIG_ISODEP_DESELECT_WAIT_FC NFCS_DIG_ISODEP_FWT_DEACTIVATION_FC
 
@@ -551,7 +543,7 @@ struct nfcs_dig_isodep {
 };
 
 /*
- * --- Pure helpers: do not block, touch no chip --------------------------
+ * --- Pure helpers: do not block, touch no radio --------------------------
  *
  * Those that log (nfcs_dig_isodep_ats_parse(), nfcs_dig_isodep_block_parse())
  * are thread only; the others may run in any context.
@@ -650,7 +642,7 @@ uint32_t nfcs_dig_isodep_fwt_temp_fc(uint32_t fwt_fc, uint8_t wtxm);
  *    itself (Digital 2.3 Req 14.6.2.4); a TL that disagrees with the bytes
  *    received is a Syntax Error (Req 14.6.2.3), so a Protocol Error (section
  *    1.11). TL above 20 is accepted (Req 14.6.2.5 allows it) up to
- *    NFCS_DIG_ISODEP_BLOCK_MAX, the longest frame the chip is let return.
+ *    NFCS_DIG_ISODEP_BLOCK_MAX, the longest frame the radio is let return.
  * 2. TL = 1 (no T0): every field takes its default (Req 14.6.2.15): FSCI
  *    NFCS_DIG_ISODEP_FSCI_DEFAULT, FWI NFCS_DIG_ISODEP_FWI_DEFAULT, SFGI
  *    NFCS_DIG_ISODEP_SFGI_DEFAULT. Req 14.6.2.15 prescribes the defaults for
@@ -754,7 +746,7 @@ uint8_t nfcs_dig_isodep_pcb_r(bool nak, uint8_t bn);
  */
 int nfcs_dig_isodep_block_parse(const uint8_t *blk, size_t len, struct nfcs_dig_isodep_block *out);
 
-/* --- Calls that reach the chip ------------------------------------------ */
+/* --- Calls that reach the radio ----------------------------------------- */
 
 /**
  * @brief Type 4A activation of a selected ISO-DEP device: RATS, ATS, SFGT.
@@ -763,7 +755,7 @@ int nfcs_dig_isodep_block_parse(const uint8_t *blk, size_t len, struct nfcs_dig_
  * ACTIVE_A*: nfcs_act_nfca_activate() has run for it. In order:
  * 1. One frame: NFCS_DIG_ISODEP_RATS_CMD, NFCS_DIG_ISODEP_RATS_PARAM (Frames
  *    in the file comment), no_response_fc NFCS_DIG_ISODEP_RATS_WAIT_FC.
- * 2. The chip's -ETIMEDOUT, -EBADMSG, -EIO, -ECANCELED are returned; its
+ * 2. The radio's -ETIMEDOUT, -EBADMSG, -EIO, -ECANCELED are returned; its
  *    -EMSGSIZE is -EPROTO (Digital 2.3 Req 14.6.1.4). RATS is not sent
  *    again: nT4AT,RETRY,RATS = 0, CHOSEN within the 0 to 1 of Table 114
  *    (Req 14.7.1.1). So a Timeout Error raises the Unrecoverable Timeout
@@ -782,7 +774,7 @@ int nfcs_dig_isodep_block_parse(const uint8_t *blk, size_t len, struct nfcs_dig_
  *    nfcs_act_nfca_activate() before.
  *
  * An error leaves the device not activated; the caller treats it as an air
- * error in the activation (the poll found nothing), the chip's -EIO and a
+ * error in the activation (the poll found nothing), the radio's -EIO and a
  * cancel as such.
  *
  * Blocks for at most 500 us + B(2, NFCS_DIG_ISODEP_RATS_WAIT_FC) (B() as in
@@ -790,7 +782,7 @@ int nfcs_dig_isodep_block_parse(const uint8_t *blk, size_t len, struct nfcs_dig_
  * to whole ticks plus two ticks, at most 73400320 fc (5.41 s) for SFGI 14 and
  * 1146880 fc (84.6 ms) for a card that keeps SFGI <= 8 (Req 14.6.2.27).
  *
- * @param chip     Chip device: resumed, set up, field on.
+ * @param rf       The radio: owned, poll NFC-A, field on.
  * @param cancel   The backend's cancel flag; read only.
  * @param wake     The backend's wake semaphore, taken by the SFGT sleep.
  * @param s        Out: the session; written only on 0.
@@ -802,13 +794,13 @@ int nfcs_dig_isodep_block_parse(const uint8_t *blk, size_t len, struct nfcs_dig_
  * @retval -EBADMSG   The ATS was damaged (Transmission Error, Req 14.7.1.3).
  * @retval -EPROTO    The ATS breaks its coding (nfcs_dig_isodep_ats_parse())
  *                    or is longer than FSD.
- * @retval -EIO       The chip misbehaved.
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set, before the frame (nothing sent) or
  *                    during the SFGT sleep.
  * @retval -EINVAL    @p buf_size is below NFCS_DIG_ISODEP_BUF_SIZE; nothing
  *                    was sent.
  */
-int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, struct k_sem *wake,
+int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, struct k_sem *wake,
 			     struct nfcs_dig_isodep *s, uint8_t *buf, size_t buf_size);
 
 /**
@@ -861,7 +853,7 @@ int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, 
  * 0, kWTX = 0. After every frame the reader sends, the next wait is FWT, or FWT_TEMP of the request
  * when that frame was an S(WTX) response. "Toggle" is bn ^= 1 (Req 16.2.4.3).
  *
- * Events, from the chip's result for the frame sent and
+ * Events, from the radio's result for the frame sent and
  * nfcs_dig_isodep_block_parse() of the answer:
  *   IV0  Valid I-block, no chaining, number = bn
  *   IV1  Valid I-block, chaining, number = bn
@@ -869,10 +861,10 @@ int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, 
  *   AK=  R(ACK), number = bn          AKX  R(ACK), number != bn
  *   NAK  R(NAK)                       WTX  S(WTX) request, WTXM 1 to 59
  *   DSL  S(DESELECT)
- *   PE   parse -EPROTO, or the chip's -EMSGSIZE
- *   TE   the chip's -EBADMSG
- *   TO   the chip's -ETIMEDOUT, after the protocol's whole wait
- * The chip's -EIO and a cancel end the call with their code in every state,
+ *   PE   parse -EPROTO, or the radio's -EMSGSIZE
+ *   TE   the radio's -EBADMSG
+ *   TO   the radio's -ETIMEDOUT, after the protocol's whole wait
+ * The radio's -EIO and a cancel end the call with their code in every state,
  * and so does D passed before a frame after the first (Budget), with
  * -ETIMEDOUT, unless that frame is the S(WTX) response owed to the first
  * request after an I-block or R-block.
@@ -972,12 +964,12 @@ int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, 
  *   KNOWN DEPARTURE from Req 4.1.1.1).
  * - tISODEP,RETRANSMISSION and the window after FWT + Delta FWT_T4AT (Reqs
  *   16.2.6.3, 16.2.6.5, 16.2.6.6, 16.2.6.8): an R-block goes out
- *   FDT_A,POLL,MIN after the chip reported the error, which is after the end
+ *   FDT_A,POLL,MIN after the radio reported the error, which is after the end
  *   of the damaged frame or after the full wait for a timeout, and long
  *   before the largest tISODEP,RETRANSMISSION (16777216 fc, Table 116).
  *
  * Session. A frame "goes out" once nfcs_dig_nfca_frame() has passed it to
- * the chip, that is, unless that call returned -ECANCELED. The line is that
+ * the radio, that is, unless that call returned -ECANCELED. The line is that
  * call: everything before the first one (the checks above, a cancel found
  * before the first frame) leaves the session as it was. Once a frame of the
  * call has gone out, every code but 0 and -EMSGSIZE makes the session dead
@@ -1000,11 +992,11 @@ int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, 
  *   CHOSEN.
  * - -ECANCELED after a frame went out: the cancel stops the call before its
  *   next frame, so the card is left in the same states as above. Dead.
- * - -EIO after a frame went out: the chip layer does not say whether the
- *   frame reached the air or what came back. Dead. (The one chip error known
- *   to come before transmission, the chip's -EINVAL for a malformed frame,
- *   cannot happen for the frames this layer builds, and nfcs_dig_nfca_frame()
- *   reports it as -EIO like any other.)
+ * - -EIO after a frame went out: rf.h does not say whether the frame reached
+ *   the air or what came back. Dead. (The radio's refusal of a malformed
+ *   frame, which comes before transmission, cannot happen for the frames
+ *   this layer builds, and nfcs_dig_nfca_frame() reports it as -EIO like
+ *   any other.)
  * Nothing is sent on the application's behalf: release is the way back, as
  * S(DESELECT) carries no block number. After -EIO and -ECANCELED only stop()
  * follows in the backend (digital_backend.h).
@@ -1016,28 +1008,21 @@ int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, 
  * (Budget), each at most NFCS_DIG_ISODEP_BLOCK_WAIT_FC(
  * NFCS_DIG_ISODEP_FWT_MAX_FC) = 67366840 fc, 4.97 s, the call returns within
  *   @c xfer->timeout + 1 system tick
- *   + 500 us + (n + 2) x 2048 fc + W + Td + 4096 fc + 1048576 fc + 20 ms +
- *     6 ticks
- *   + 500 us + (2 + 2) x 2048 fc + W' + Td + 4096 fc + 1048576 fc + 20 ms +
- *     6 ticks
- * with Td = ST25R3916_NFCA_RX_START_DETECT_FC (512 fc), the chip's
- * start-detection delay, which the chip layer adds to every wait it loads,
- * plus the SPI transfers of two st25r3916_nfca_transceive() and the
- * processing between frames. D is at most @c xfer->timeout and one tick
- * after the call began. A frame started no later than D is followed by at
- * most one frame more: the S(WTX) response owed to the first request after
- * it, when that frame was an I-block or R-block; every frame after that one
- * meets D passed. Each of the two takes nfcs_dig_nfca_frame()'s bound, its
- * wait plus Td rounded up to the chip's step by at most 4096 fc; the S(WTX)
- * response is 2 bytes. So the overrun past @c xfer->timeout is at most one
- * protocol wait, one extended wait and the times of two frames: 1 tick +
- * 1 ms + (n + 6) x 2048 fc + W + W' + 2 x (Td + 4096 fc + 1048576 fc +
- * 20 ms + 6 ticks) + SPI. Without an S(WTX) request after D the second frame does
- * not happen and the bound is that of the first.
+ *   + 500 us + B(n, W) + 500 us + B(2, W')
+ * with B() the bound of nfcs_rf_transceive() (digital_nfca.h: the wait, what
+ * the radio adds to it, the air time of the frame and its answer and
+ * NFCS_RF_LIMIT_TRANSPORT_MS), plus the processing between frames. D is at most @c xfer->timeout
+ * and one tick after the call began. A frame started no later than D is followed by at most one
+ * frame more: the S(WTX) response owed to the first request after it, when that frame was an
+ * I-block or R-block; every frame after that one meets D passed. Each of the two takes
+ * nfcs_dig_nfca_frame()'s bound; the S(WTX) response is 2 bytes. So the overrun past @c
+ * xfer->timeout is at most one protocol wait, one extended wait and the times of two frames.
+ * Without an S(WTX) request after D the second frame does not happen and the bound is that of the
+ * first.
  *
  * Thread only, never from an interrupt. Blocks as stated above.
  *
- * @param chip     Chip device: resumed, set up, field on, device activated.
+ * @param rf       The radio: owned, poll NFC-A, field on, device activated.
  * @param cancel   The backend's cancel flag; read only.
  * @param s        The session from nfcs_dig_isodep_activate(); @c bn and
  *                 @c dead are updated.
@@ -1062,13 +1047,13 @@ int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, 
  * @retval -EMSGSIZE  The answer does not fit @c xfer->rx_cap (the chain was
  *                    followed to its end), or @c xfer->tx_len is above
  *                    NFCS_DIG_ISODEP_MAX_XFER (nothing sent).
- * @retval -EIO       The chip misbehaved. The session is dead.
- * @retval -ECANCELED @p cancel was set; a frame already handed to the chip
+ * @retval -EIO       The radio misbehaved. The session is dead.
+ * @retval -ECANCELED @p cancel was set; a frame already handed to the radio
  *                    ran to its end. The session is dead if a frame had gone
  *                    out, else as it was.
  * @retval -EINVAL    NFCS_XFER_NO_RX, or @p buf_size too small; nothing sent.
  */
-int nfcs_dig_isodep_exchange(const struct device *chip, const atomic_t *cancel,
+int nfcs_dig_isodep_exchange(const struct nfcs_rf *rf, const atomic_t *cancel,
 			     struct nfcs_dig_isodep *s, struct nfcs_xfer *xfer, uint8_t *buf,
 			     size_t buf_size);
 
@@ -1100,7 +1085,7 @@ int nfcs_dig_isodep_exchange(const struct device *chip, const atomic_t *cancel,
  * Thread only, never from an interrupt. Blocks for at most 500 us +
  * B(1, NFCS_DIG_ISODEP_DESELECT_WAIT_FC).
  *
- * @param chip     Chip device: resumed, set up, field on, device activated.
+ * @param rf       The radio: owned, poll NFC-A, field on, device activated.
  * @param cancel   The backend's cancel flag; read only.
  * @param buf      Borrowed: NFCS_DIG_ISODEP_BUF_SIZE bytes or more.
  * @param buf_size Bytes at @p buf.
@@ -1112,11 +1097,11 @@ int nfcs_dig_isodep_exchange(const struct device *chip, const atomic_t *cancel,
  *                    resend).
  * @retval -EPROTO    A Protocol Error in the response (Req 16.2.7.5), another
  *                    block, or a frame longer than FSD.
- * @retval -EIO       The chip misbehaved.
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set; nothing was sent.
  * @retval -EINVAL    @p buf_size too small; nothing was sent.
  */
-int nfcs_dig_isodep_deselect(const struct device *chip, const atomic_t *cancel, uint8_t *buf,
+int nfcs_dig_isodep_deselect(const struct nfcs_rf *rf, const atomic_t *cancel, uint8_t *buf,
 			     size_t buf_size);
 
 #ifdef __cplusplus

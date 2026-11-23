@@ -717,8 +717,8 @@ DTEST(digital_errors, test_activate_bad_length)
 		uint32_t mark = test_air_count();
 
 		memcpy(dev.nfcid1, id7, sizeof(id7));
-		zassert_equal(nfcs_act_nfca_activate(test_chip, &cancel, &dev), -EINVAL,
-			      "length %u", lens[i]);
+		zassert_equal(nfcs_act_nfca_activate(test_rf, &cancel, &dev), -EINVAL, "length %u",
+			      lens[i]);
 		zassert_equal(test_air_events(mark, ST25R3916_EMUL_AIR_FRAME), 0,
 			      "a frame was sent");
 	}
@@ -756,7 +756,7 @@ static void fault_found_at_once(const struct nfca_card_fault *f, const char *wha
 }
 
 /*
- * The mask receive time is NFCS_DIG_NFCA_MASK_RX_FC, 768/fc, whatever the
+ * The mask receive time is TEST_MASK_RX_FC, 768/fc, whatever the
  * last bit: a KNOWN DEPARTURE from Digital 2.3 Req 6.10.1.5 (digital_nfca.h).
  * To SENS_REQ, SDD_REQ and SEL_REQ, under the scenario's reading:
  * - an answer that starts 1/fc before the mask ends is not taken: no device
@@ -770,8 +770,8 @@ DTEST(digital_errors, test_answer_in_ignore_window)
 	static const uint8_t on[] = {NFCA_CARD_ON_SENS_RES, NFCA_CARD_ON_SDD_RES,
 				     NFCA_CARD_ON_SEL_RES};
 	const uint32_t s0 = on_time_start_fc();
-	const uint32_t hidden[] = {s0 - NFCS_DIG_NFCA_MASK_RX_FC + 1, 500};
-	const uint32_t taken[] = {s0 - NFCS_DIG_NFCA_MASK_RX_FC, DOC_BD_FC + 1};
+	const uint32_t hidden[] = {s0 - TEST_MASK_RX_FC + 1, 500};
+	const uint32_t taken[] = {s0 - TEST_MASK_RX_FC, DOC_BD_FC + 1};
 
 	TC_PRINT("reading %d: an on-time answer starts %u fc after the timers\n",
 		 CONFIG_TEST_EOF_READING, s0);
@@ -811,10 +811,10 @@ DTEST(digital_errors, test_t2t_answer_in_ignore_window)
 	test_start();
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, id7, 7);
-	test_card_fault(0, &(struct nfca_card_fault){.flags = NFCA_CARD_FAULT_EARLY,
-						     .on = NFCA_CARD_ON_T2T,
-						     .early_fc = on_time_start_fc() -
-								 NFCS_DIG_NFCA_MASK_RX_FC + 1});
+	test_card_fault(
+		0, &(struct nfca_card_fault){.flags = NFCA_CARD_FAULT_EARLY,
+					     .on = NFCA_CARD_ON_T2T,
+					     .early_fc = on_time_start_fc() - TEST_MASK_RX_FC + 1});
 	zassert_equal(test_read(0, rx, K_MSEC(100)), -ETIMEDOUT, "an answer inside the mask");
 	test_card_fault(0, &(struct nfca_card_fault){.flags = NFCA_CARD_FAULT_EARLY,
 						     .on = NFCA_CARD_ON_T2T,

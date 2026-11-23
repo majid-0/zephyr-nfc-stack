@@ -15,6 +15,8 @@
 
 #include <string.h>
 
+#include <nfc_stack/drivers/st25r3916.h>
+
 #include "common.h"
 
 ZTEST_SUITE(digital_pure, NULL, NULL, test_before_any, test_after, NULL);
@@ -76,15 +78,14 @@ DTEST(digital_pure, test_sel_par_and_constants)
 	 * (a KNOWN DEPARTURE from Req 4.10.1.6). From the documents: whole steps,
 	 * in the chip's range, before an on-time answer under both readings of
 	 * where the chip's EoF ends (st25r3916_emul.h). The earliest on-time
-	 * answer, without the pause, is the header's 916/fc.
+	 * answer, without the pause, is the provider's 916/fc.
 	 */
-	zassert_equal(NFCS_DIG_NFCA_MASK_RX_FC, 768, "CHOSEN");
-	zassert_equal(NFCS_DIG_NFCA_MASK_RX_FC % TEST_MASK_STEP_FC, 0);
-	zassert_true(NFCS_DIG_NFCA_MASK_RX_FC >= TEST_MASK_MIN_FC &&
-		     NFCS_DIG_NFCA_MASK_RX_FC <= TEST_MASK_MAX_FC);
-	zassert_true(NFCS_DIG_NFCA_MASK_RX_FC < TEST_ON_TIME_EARLIEST_FC);
-	zassert_equal(NFCS_DIG_NFCA_ANSWER_EARLIEST_FC,
-		      DOC_FDT_LISTEN_0 - TEST_EOF_OFFSET_FC(0, 2, 0));
+	zassert_equal(TEST_MASK_RX_FC, 768, "CHOSEN");
+	zassert_equal(TEST_MASK_RX_FC % TEST_MASK_STEP_FC, 0);
+	zassert_true(TEST_MASK_RX_FC >= TEST_MASK_MIN_FC && TEST_MASK_RX_FC <= TEST_MASK_MAX_FC);
+	zassert_true(TEST_MASK_RX_FC < TEST_ON_TIME_EARLIEST_FC);
+	/* 916/fc, the earliest on-time answer rf_st25r3916.c states for its mask. */
+	zassert_equal(916, DOC_FDT_LISTEN_0 - TEST_EOF_OFFSET_FC(0, 2, 0));
 	/* GT_A and tFIELD_OFF, 5.1 ms (Activity 2.3 Table 26). */
 	zassert_equal(NFCS_ACT_GT_A_US, DOC_GT_A_US);
 	zassert_equal(NFCS_ACT_FIELD_OFF_US, DOC_FIELD_OFF_US);
@@ -106,9 +107,9 @@ DTEST(digital_pure, test_last_bit)
 	struct st25r3916_nfca_frame f = {.kind = ST25R3916_NFCA_TX_REQA};
 	uint8_t tx[8];
 
-	zassert_equal(nfcs_dig_nfca_last_bit(&f), 0, "26h: b7 is 0");
+	zassert_equal(test_last_bit_chip(&f), 0, "26h: b7 is 0");
 	f.kind = ST25R3916_NFCA_TX_WUPA;
-	zassert_equal(nfcs_dig_nfca_last_bit(&f), 1, "52h: b7 is 1");
+	zassert_equal(test_last_bit_chip(&f), 1, "52h: b7 is 1");
 
 	/* Split SDD_REQ: 93h, 25h and 5 bits; the 5th bit decides. */
 	f = (struct st25r3916_nfca_frame){.kind = ST25R3916_NFCA_TX_DATA,
@@ -119,19 +120,19 @@ DTEST(digital_pure, test_last_bit)
 	tx[0] = 0x93;
 	tx[1] = 0x25;
 	tx[2] = 0x10;
-	zassert_equal(nfcs_dig_nfca_last_bit(&f), 1);
+	zassert_equal(test_last_bit_chip(&f), 1);
 	tx[2] = 0xEF;
-	zassert_equal(nfcs_dig_nfca_last_bit(&f), 0, "bits above the 5th are not sent");
+	zassert_equal(test_last_bit_chip(&f), 0, "bits above the 5th are not sent");
 
 	/* Whole bytes, no CRC: the parity bit of the last byte, 1 for an even count of 1s. */
 	f = (struct st25r3916_nfca_frame){.kind = ST25R3916_NFCA_TX_DATA, .tx = tx, .tx_len = 2};
 	tx[0] = 0x93;
 	tx[1] = 0x20;
-	zassert_equal(nfcs_dig_nfca_last_bit(&f), 0, "20h has one 1: parity 0");
+	zassert_equal(test_last_bit_chip(&f), 0, "20h has one 1: parity 0");
 	tx[1] = 0x30;
-	zassert_equal(nfcs_dig_nfca_last_bit(&f), 1, "30h has two: parity 1");
+	zassert_equal(test_last_bit_chip(&f), 1, "30h has two: parity 1");
 	tx[1] = 0x01;
-	zassert_equal(nfcs_dig_nfca_last_bit(&f), 0, "b8 of 01h is 0, its parity too");
+	zassert_equal(test_last_bit_chip(&f), 0, "b8 of 01h is 0, its parity too");
 
 	/* With CRC_A added by the chip: the parity bit of CRC_A2. */
 	for (uint8_t v = 0; v < 64; v++) {
@@ -144,7 +145,7 @@ DTEST(digital_pure, test_last_bit)
 						  .tx = tx,
 						  .tx_len = 2};
 		crc = nfca_card_crc_a(tx, 2);
-		zassert_equal(nfcs_dig_nfca_last_bit(&f), (POPCOUNT(crc >> 8) % 2) == 0 ? 1 : 0,
+		zassert_equal(test_last_bit_chip(&f), (POPCOUNT(crc >> 8) % 2) == 0 ? 1 : 0,
 			      "READ %02x: CRC_A2 %02x", v, crc >> 8);
 	}
 }
@@ -261,35 +262,35 @@ DTEST(digital_pure, test_sdd_res_join)
 		for (unsigned int i = 0; i < sent; i++) {
 			WRITE_BIT(sdd[i / 8], i % 8, bit_of(cln, i));
 		}
-		zassert_ok(nfcs_dig_nfca_sdd_res(sdd, sent, &f, &known), "sent %u", sent);
+		zassert_ok(test_sdd_res_chip(sdd, sent, &f, &known), "sent %u", sent);
 		zassert_equal(known, 40);
 		zassert_mem_equal(sdd, cln, 5, "sent %u", sent);
 
 		/* Bits before sent are left as they are. */
 		memset(sdd, 0, sizeof(sdd));
-		zassert_ok(nfcs_dig_nfca_sdd_res(sdd, sent, &f, &known));
+		zassert_ok(test_sdd_res_chip(sdd, sent, &f, &known));
 		for (unsigned int i = 0; i < sent; i++) {
 			zassert_false(bit_of(sdd, i), "sent %u: bit %u written", sent, i);
 		}
 
 		/* Not 40 - sent bits: Syntax Error, a Protocol Error (Digital 2.3 Req 6.7.2.12). */
 		f = answer_frame(rx, len - 1, 0);
-		ret = nfcs_dig_nfca_sdd_res(sdd, sent, &f, &known);
+		ret = test_sdd_res_chip(sdd, sent, &f, &known);
 		zassert_equal(ret, -EPROTO, "sent %u, %u bytes: %d", sent, len - 1, ret);
 		/* No bit at all, with or without a collision: -EPROTO. */
 		f = answer_frame(rx, 0, 0);
-		zassert_equal(nfcs_dig_nfca_sdd_res(sdd, sent, &f, &known), -EPROTO);
+		zassert_equal(test_sdd_res_chip(sdd, sent, &f, &known), -EPROTO);
 		/* A collision at the first bit not sent (inside CLn, so not a BCC case). */
 		if (sent < 32) {
 			f.collision = true;
 			f.collision_bytes = (16 + sent) / 8;
 			f.collision_bits = (16 + sent) % 8;
-			ret = nfcs_dig_nfca_sdd_res(sdd, sent, &f, &known);
+			ret = test_sdd_res_chip(sdd, sent, &f, &known);
 			zassert_equal(ret, -EPROTO, "sent %u, empty with a collision: %d", sent,
 				      ret);
 		}
 		f = answer_frame(rx, len, 3);
-		zassert_equal(nfcs_dig_nfca_sdd_res(sdd, sent, &f, &known), -EPROTO);
+		zassert_equal(test_sdd_res_chip(sdd, sent, &f, &known), -EPROTO);
 	}
 }
 
@@ -316,7 +317,7 @@ DTEST(digital_pure, test_sdd_res_collision)
 	f.collision_bytes = 26 / 8;
 	f.collision_bits = 26 % 8;
 	memset(sdd, 0xAA, sizeof(sdd));
-	zassert_ok(nfcs_dig_nfca_sdd_res(sdd, 0, &f, &known));
+	zassert_ok(test_sdd_res_chip(sdd, 0, &f, &known));
 	zassert_equal(known, 10);
 	zassert_mem_equal(sdd, ((uint8_t[]){0xFF, 0x03, 0, 0, 0}), 5);
 
@@ -328,7 +329,7 @@ DTEST(digital_pure, test_sdd_res_collision)
 	f.collision = true;
 	f.collision_bytes = 36 / 8;
 	f.collision_bits = 36 % 8;
-	zassert_ok(nfcs_dig_nfca_sdd_res(sdd, 13, &f, &known));
+	zassert_ok(test_sdd_res_chip(sdd, 13, &f, &known));
 	zassert_equal(known, 20);
 	zassert_mem_equal(sdd, ((uint8_t[]){0x5A, 0x0F | 0xE0, 0x0F, 0, 0}), 5);
 
@@ -340,7 +341,7 @@ DTEST(digital_pure, test_sdd_res_collision)
 	f.collision = true;
 	f.collision_bytes = 36 / 8;
 	f.collision_bits = 36 % 8;
-	zassert_equal(nfcs_dig_nfca_sdd_res(sdd, 0, &f, &known), -EBADMSG);
+	zassert_equal(test_sdd_res_chip(sdd, 0, &f, &known), -EBADMSG);
 
 	/* In the BCC, four bytes received, frame byte 6 bit 0. */
 	{
@@ -352,7 +353,7 @@ DTEST(digital_pure, test_sdd_res_collision)
 		f.collision_bits = 0;
 		memset(sdd, 0xAA, sizeof(sdd));
 		known = 0;
-		zassert_ok(nfcs_dig_nfca_sdd_res(sdd, 0, &f, &known));
+		zassert_ok(test_sdd_res_chip(sdd, 0, &f, &known));
 		zassert_equal(known, 32);
 		zassert_mem_equal(sdd, ((uint8_t[]){0x00, 0x00, 0x00, 0x00, 0}), 5);
 	}
@@ -370,20 +371,20 @@ DTEST(digital_pure, test_sdd_res_collision)
 		f.collision = true;
 		f.collision_bytes = 6;
 		f.collision_bits = 0;
-		zassert_equal(nfcs_dig_nfca_sdd_res(sdd, 0, &f, &known), -EBADMSG);
+		zassert_equal(test_sdd_res_chip(sdd, 0, &f, &known), -EBADMSG);
 		f = answer_frame(&four[1], 2, 0);
 		f.collision = true;
 		f.collision_bytes = 6;
 		f.collision_bits = 0;
 		memset(sdd, 0, sizeof(sdd));
 		sdd[0] = 0x88;
-		zassert_equal(nfcs_dig_nfca_sdd_res(sdd, 8, &f, &known), -EBADMSG);
+		zassert_equal(test_sdd_res_chip(sdd, 8, &f, &known), -EBADMSG);
 		f = answer_frame(&four[1], 3, 0);
 		f.collision = true;
 		f.collision_bytes = 6;
 		f.collision_bits = 0;
 		known = 0;
-		zassert_ok(nfcs_dig_nfca_sdd_res(sdd, 8, &f, &known));
+		zassert_ok(test_sdd_res_chip(sdd, 8, &f, &known));
 		zassert_equal(known, 32);
 		zassert_mem_equal(sdd, ((uint8_t[]){0x00, 0x00, 0x00, 0x00, 0}), 5);
 	}
@@ -394,11 +395,11 @@ DTEST(digital_pure, test_sdd_res_collision)
 	f.collision_bits = 50 % 8;
 	memset(sdd, 0xAA, sizeof(sdd));
 	known = 0;
-	zassert_ok(nfcs_dig_nfca_sdd_res(sdd, 0, &f, &known));
+	zassert_ok(test_sdd_res_chip(sdd, 0, &f, &known));
 	zassert_equal(known, 32);
 	zassert_mem_equal(sdd, ((uint8_t[]){0xFF, 0xFF, 0xFF, 0xFF, 0}), 5);
 	/* sent above 32: -EINVAL. */
-	zassert_equal(nfcs_dig_nfca_sdd_res(sdd, 33, &f, &known), -EINVAL);
+	zassert_equal(test_sdd_res_chip(sdd, 33, &f, &known), -EINVAL);
 }
 
 static struct nfcs_act_nfca_device dev_of(const uint8_t *id, uint8_t len)

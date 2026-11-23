@@ -9,7 +9,7 @@
 /*
  * The mask receive time of every kind of frame the backend sends for NFC-A
  * and Type 2, read from the emulated chip's air log: the CHOSEN
- * NFCS_DIG_NFCA_MASK_RX_FC, a KNOWN DEPARTURE from the window of Digital 2.3
+ * TEST_MASK_RX_FC, a KNOWN DEPARTURE from the window of Digital 2.3
  * Req 6.10.1.5 (FDT_A,LISTEN,MIN - 128/fc after the frame's last pause), a
  * whole number of the chip's 64/fc steps, and before an on-time answer
  * (test_expect_mask()). Table 23 ("All other Commands") and Req 6.10.1.5

@@ -201,7 +201,7 @@ Type 2 image are not read (`ce.h`).
 | `include/nfc_stack/rf.h` | Frame-level access to one radio: capability queries, claim and release, mode, field, one frame and its answer, low-power card detection, listening with an identity per technology, abort |
 | `subsys/nfc_stack/rf/` | The dispatch layer behind `rf.h` (`rf.c`): owner thread, state, frame options and capabilities checked before a radio provider is called; the internal provider interface (`rf_provider.h`); the radio provider for the ST25R3916 and ST25R3916B (`rf_st25r3916.c`), poll NFC-A at 106 kbit/s over the chip layer |
 | `subsys/nfc_stack/backend/backend.h` | The internal interface a chip backend implements |
-| `subsys/nfc_stack/backend/digital/` | The backend for the ST25R3916: NFC-A discovery, collision resolution, activation, Type 2 exchange and ISO-DEP for Type 4A cards on the host; NFC-A, the activities and the Type 2 exchange from NFC Forum Digital Protocol 2.3 and Activity 2.3, ISO-DEP from Digital Protocol 2.3 with Activity 2.3 for its activation and release |
+| `subsys/nfc_stack/backend/digital/`, `subsys/nfc_stack/backend/digital_dt.c` | The host provider, over any radio of `rf.h` that polls NFC-A at the RF tier (`digital_dt.c` defines one per enabled ST25R3916 node): NFC-A discovery, collision resolution, activation, Type 2 exchange and ISO-DEP for Type 4A cards on the host; NFC-A, the activities and the Type 2 exchange from NFC Forum Digital Protocol 2.3 and Activity 2.3, ISO-DEP from Digital Protocol 2.3 with Activity 2.3 for its activation and release |
 | `subsys/nfc_stack/tag/` | Tag layers. `t2t`: the NDEF message of an NFC Forum Type 2 tag, detect, its length, read whole or a byte range of it, and write, from Type 2 Tag Operation 1.1 |
 | `subsys/nfc_stack/tag/t4t.c` | The NDEF message of an NFC Forum Type 4 tag, mapping version 2.x: detect, its length, read whole or a byte range of it, and write, from Type 4 Tag Operation 3.0 |
 | `subsys/nfc_stack/core/` | Discovery pump, stop protocol, reader/writer path, argument checks |
@@ -222,7 +222,8 @@ Type 2 image are not read (`ce.h`).
 | `tests/rf/st25r3916/` | The conformance suite against the ST25R3916 provider on the emulated chip (`mps2/an385`, without device PM, with it, with runtime PM), with scripted NFC-A cards as its far end, and the provider's own cases: real cards activated and read through it, two cards and the split anticollision frame, the wait and mask handed to the chip, the one-user rule with the digital backend |
 | `tests/drivers/nfct/` | Tests of the NFCT chip layer against the peripheral model on `mps2/an385`: every event and error path, without device PM, with it and with runtime PM, and a build with the chip layer off |
 | `tests/rf/nfct/` | The conformance suite of `rf.h` (`tests/rf/conformance/lib`) against the NFCT radio, the model as the far end, on `mps2/an385`; only the listen cases apply |
-| `tests/backend/digital/` | Tests of that backend through the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
+| `tests/backend/digital/` | Tests of that backend through the ST25R3916 radio, the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
+| `tests/backend/digital_fake/` | The same backend over the fake radio provider in a build with no chip layer: a Type 2 tag played frame by frame, activated and read through the stack, the frames read back as `rf.h` carried them, direct claims kept out while the stack runs |
 | `tests/tag/t2t/` | Tests of the Type 2 tag layer against a model of a tag's memory (`tests/support/t2t_tag.c`), with no chip |
 | `tests/tag/t4t/` | Tests of the Type 4 tag layer against a model of a tag's files at command level (`tests/support/t4t_tag.c`) |
 | `tests/integration/t2t_ndef/` | The public NDEF calls through core, tag layer, backend and chip layer to the emulated chip, with a modelled NFC-A card whose memory is the Type 2 tag model: read, write and read back, two tags, refusals, a tag removed in mid-call, a chip failure and the recovery, a stop from another thread |
@@ -968,8 +969,10 @@ layer are both on), poll only, and the NFCT peripheral (below), listen
 only. `NFCS_RF_DT_GET()` gives a radio for every enabled `st,st25r3916`,
 `st,st25r3916b`, `nordic,nrf-nfct` or `nordic,nrf-nfct-v2` node whose
 provider is built, and is a build error for any other. The stack uses the
-interface for card emulation (`ce.h`); the digital backend does not use it
-yet.
+interface for card emulation (`ce.h`), and the digital backend polls over
+it: it reaches its chip through the radio only, so it runs over any radio
+with the RF tier for poll NFC-A (`tests/backend/digital_fake` runs it over
+the fake radio in a build with no chip layer).
 
 - **What a radio carries is advertised in advance**, per role and
   technology, as tiers, features and limits. A call the radio cannot carry
@@ -1014,23 +1017,25 @@ The ST25R3916 radio:
 - **Poll NFC-A at 106 kbit/s, at the RF tier, and nothing else**: no
   listen, no low-power card detection, no caller parity, no session handle.
   It reports collision positions after an anticollision frame and allows a
-  direct claim. Frames of up to 510 bytes either way (the 512-byte FIFO less
-  CRC_A); waits up to 65535 x 4096/fc, the chip's longest.
+  direct claim. Frames of up to 512 bytes either way (the FIFO), an answer
+  checked with `NFCS_RF_RX_CRC` up to 510 (its CRC_A takes the FIFO too); waits up to 65535 x 4096/fc, the chip's longest.
 - **Short frames**: only SENS_REQ and ALL_REQ (26h, 52h, 7 bits), which the
   chip makes itself; any other short frame is `-ENOTSUP` and nothing is sent.
 - **Waits**: a wait shorter than FDT_A,LISTEN,MIN (1236/fc) is raised to it,
-  as the receiver is masked for 768/fc after every frame (the value the
-  digital backend uses, tuned on the bench) and no card answers sooner.
+  as the receiver is masked for 768/fc after every frame (tuned on the
+  bench) and no card answers sooner.
 - **CRC**: with `NFCS_RF_RX_CRC` and `NFCS_RF_TX_CRC` the chip checks CRC_A,
   and a 4-bit answer comes back whole. With `NFCS_RF_RX_CRC` alone CRC_A is
   checked by the provider, and `rx_cap` must then hold its two bytes too.
 - **Departures from `rf.h`**: the field goes on without initial RF collision
   avoidance (`nfcs_rf_field()` never returns `-EAGAIN`); a first collision in
   a parity bit is reported as a parity error, not a collision.
-- **One user at a time**: while the digital backend has started on a chip,
-  `nfcs_rf_claim()` on that chip's radio returns `-EBUSY`, and while the radio
-  is claimed the backend's start returns `-EBUSY` (one holder in the chip
-  layer, `st25r3916_take()`).
+- **One user at a time**: while a stack is started on a chip (the digital
+  backend attaches to the radio from its start to its stop),
+  `nfcs_rf_claim()` on that chip's radio returns `-EBUSY`, and while the
+  radio is claimed the backend's start returns `-EBUSY`. The backend claims
+  the radio for each poll and releases it in between, so the chip is in
+  Power-down between polls with runtime PM.
 - **Power**: a claim takes a runtime PM reference and the release gives it
   back; without runtime PM the chip stays in Ready mode with the field off,
   as with the digital backend. `nfcs_rf_chip_reset()` suspends and resumes

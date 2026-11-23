@@ -101,20 +101,7 @@ struct st25r3916_data {
  */
 bool st25r3916_abort_marked(const struct device *dev);
 
-/**
- * @brief Check that the chip on the bus is the one devicetree describes.
- *
- * Reads the IC identity register and compares its type code with the one of
- * the node's compatible. The revision code is not checked. Called first by
- * the power-on action; works in every operation mode of the chip.
- *
- * @param dev Chip device.
- *
- * @retval 0 if the type code matches.
- * @retval -ENODEV if the chip reports another type code.
- * @retval -EIO on a bus error.
- */
-int st25r3916_check_id(const struct device *dev);
+/* st25r3916_check_id() is in the public header. */
 
 /**
  * @brief Device power management of the chip.

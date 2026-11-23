@@ -92,35 +92,33 @@ ZTEST(digital_direct, test_sens_req_codes)
 
 	test_chip_up();
 	SCRIPT(0, 0, 0x01, 0x00);
-	zassert_ok(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res));
+	zassert_ok(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res));
 	zassert_mem_equal(res, ((uint8_t[]){0x01, 0x00}), 2);
 
 	SCRIPT(0, 0, 0x01, 0x00, 0x00);
 	res[0] = 0xEE;
-	zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res), -EPROTO,
+	zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res), -EPROTO,
 		      "three bytes");
 	zassert_equal(res[0], 0xEE, "out parameter written on an error");
 	SCRIPT(0, 0, 0x01);
-	zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, true, res), -EPROTO,
-		      "one byte");
+	zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, true, res), -EPROTO, "one byte");
 	SCRIPT(3, 0, 0x01, 0x05);
-	zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res), -EBADMSG,
+	zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res), -EBADMSG,
 		      "a partial last byte");
 	SCRIPT(0, ST25R3916_EMUL_ANSWER_PARITY_ERROR, 0x01, 0x00);
-	zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res), -EBADMSG);
+	zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res), -EBADMSG);
 	SCRIPT(0, 0, 0x00, 0x00);
-	zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res), -EPROTO,
+	zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res), -EPROTO,
 		      "b5 to b1 00000b without 1100b (Req 6.6.3.9)");
-	zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res), -ETIMEDOUT);
+	zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res), -ETIMEDOUT);
 	{
 		uint32_t n = rf_count();
 
-		zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &cancelled, false, res),
-			      -ECANCELED);
+		zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &cancelled, false, res), -ECANCELED);
 		zassert_equal(rf_count(), n, "a frame was sent");
 	}
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_REQA, 0, 1);
-	zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res), -EIO);
+	zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res), -EIO);
 }
 
 /*
@@ -144,7 +142,7 @@ static void sens_res_value(uint8_t sdd, uint8_t conf)
 	int ret;
 
 	script((const uint8_t[]){b1, b2}, 2, 0, 0);
-	ret = nfcs_dig_nfca_sens_req(test_chip, &no_cancel, (sdd % 2) != 0, res);
+	ret = nfcs_dig_nfca_sens_req(test_rf, &no_cancel, (sdd % 2) != 0, res);
 	if (refused) {
 		zassert_equal(ret, -EPROTO, "SENS_RES %02x %02x: %d", b1, b2, ret);
 	} else {
@@ -193,29 +191,29 @@ ZTEST(digital_direct, test_detect_codes)
 	for (size_t i = 0; i < ARRAY_SIZE(answers); i++) {
 		mark = test_air_count();
 		script(answers[i], 2, 0, 0);
-		zassert_ok(nfcs_act_nfca_detect(test_chip, &no_cancel), "SENS_RES %02x %02x",
+		zassert_ok(nfcs_act_nfca_detect(test_rf, &no_cancel), "SENS_RES %02x %02x",
 			   answers[i][0], answers[i][1]);
 		test_expect_frames(mark, found, ARRAY_SIZE(found));
 	}
 	mark = test_air_count();
 	SCRIPT(0, 0, 0x01);
-	zassert_ok(nfcs_act_nfca_detect(test_chip, &no_cancel), "a SENS_RES of one byte");
+	zassert_ok(nfcs_act_nfca_detect(test_rf, &no_cancel), "a SENS_RES of one byte");
 	test_expect_frames(mark, found, ARRAY_SIZE(found));
 	mark = test_air_count();
 	SCRIPT(0, ST25R3916_EMUL_ANSWER_COLLISION, 0x01, 0x00);
-	zassert_ok(nfcs_act_nfca_detect(test_chip, &no_cancel), "a damaged SENS_RES is found");
+	zassert_ok(nfcs_act_nfca_detect(test_rf, &no_cancel), "a damaged SENS_RES is found");
 	test_expect_frames(mark, found, ARRAY_SIZE(found));
 
 	mark = test_air_count();
-	zassert_equal(nfcs_act_nfca_detect(test_chip, &no_cancel), -ETIMEDOUT);
+	zassert_equal(nfcs_act_nfca_detect(test_rf, &no_cancel), -ETIMEDOUT);
 	test_expect_frames(mark, found, 1);
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_REQA, 0, 1);
-	zassert_equal(nfcs_act_nfca_detect(test_chip, &no_cancel), -EIO);
+	zassert_equal(nfcs_act_nfca_detect(test_rf, &no_cancel), -EIO);
 	SCRIPT(0, 0, 0x01, 0x00);
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_WITH_CRC, 0, 1);
-	zassert_equal(nfcs_act_nfca_detect(test_chip, &no_cancel), -EIO, "the SLP_REQ failed");
+	zassert_equal(nfcs_act_nfca_detect(test_rf, &no_cancel), -EIO, "the SLP_REQ failed");
 	n = rf_count();
-	zassert_equal(nfcs_act_nfca_detect(test_chip, &cancelled), -ECANCELED);
+	zassert_equal(nfcs_act_nfca_detect(test_rf, &cancelled), -ECANCELED);
 	zassert_equal(rf_count(), n, "a frame was sent");
 }
 
@@ -232,7 +230,7 @@ ZTEST(digital_direct, test_resolve_no_answer)
 	bool complete = false;
 
 	test_chip_up();
-	zassert_ok(nfcs_act_nfca_resolve(test_chip, &no_cancel, devs, &count, &complete));
+	zassert_ok(nfcs_act_nfca_resolve(test_rf, &no_cancel, devs, &count, &complete));
 	zassert_equal(count, 0);
 	zassert_true(complete, "INT_COLL_PEND not 0 after no answer to ALL_REQ");
 	test_expect_frames(0, all_req, ARRAY_SIZE(all_req));
@@ -255,19 +253,19 @@ ZTEST(digital_direct, test_slp_req_then_next_command)
 	uint8_t sel;
 
 	test_chip_up();
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel));
-	(void)nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res);
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel));
-	(void)nfcs_dig_nfca_sens_req(test_chip, &no_cancel, true, res);
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel));
-	(void)nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 1, c, &bits);
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel));
-	(void)nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 1, cln, &sel);
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel));
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel));
-	zassert_ok(nfcs_act_nfca_sleep(test_chip, &no_cancel, &dev));
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel));
+	(void)nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res);
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel));
+	(void)nfcs_dig_nfca_sens_req(test_rf, &no_cancel, true, res);
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel));
+	(void)nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 1, c, &bits);
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel));
+	(void)nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 1, cln, &sel);
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel));
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel));
+	zassert_ok(nfcs_act_nfca_sleep(test_rf, &no_cancel, &dev));
 	zassert_true(dev.asleep, "asleep not set (Activity 2.3 Req 9.6.6.2)");
-	(void)nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, res);
+	(void)nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, res);
 	zassert_equal(test_check_slp_req_gaps(0), 7, "a SLP_REQ without a frame after it");
 }
 
@@ -287,37 +285,37 @@ ZTEST(digital_direct, test_sdd_req_codes)
 	test_chip_up();
 	n = rf_count();
 	bits = 0;
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 0, cln, &bits), -EINVAL);
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 4, cln, &bits), -EINVAL);
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 0, cln, &bits), -EINVAL);
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 4, cln, &bits), -EINVAL);
 	bits = 33;
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 1, cln, &bits), -EINVAL);
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 1, cln, &bits), -EINVAL);
 	zassert_equal(rf_count(), n, "a frame was sent");
 
 	for (uint8_t level = 1; level <= 3; level++) {
 		bits = 0;
 		script(res, 5, 0, 0);
-		zassert_ok(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, level, cln, &bits));
+		zassert_ok(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, level, cln, &bits));
 		zassert_equal(bits, 32);
 		zassert_mem_equal(cln, res, 4);
 	}
 	bits = 0;
 	SCRIPT(0, 0, 0x12, 0x34, 0x56, 0x78, 0x00);
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 1, cln, &bits), -EBADMSG,
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 1, cln, &bits), -EBADMSG,
 		      "wrong BCC");
 	bits = 0;
 	SCRIPT(0, 0, 0x12, 0x34, 0x56, 0x78, 0x08, 0x00);
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 1, cln, &bits), -EPROTO,
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 1, cln, &bits), -EPROTO,
 		      "six bytes");
 	bits = 0;
 	SCRIPT(0, 0, 0x12, 0x34, 0x56, 0x78);
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 1, cln, &bits), -EPROTO,
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 1, cln, &bits), -EPROTO,
 		      "four bytes");
 	bits = 0;
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 1, cln, &bits), -ETIMEDOUT);
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 1, cln, &bits), -ETIMEDOUT);
 	bits = 0;
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_WITHOUT_CRC, 0, 1);
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 1, cln, &bits), -EIO);
-	zassert_equal(nfcs_dig_nfca_sdd_req(test_chip, &cancelled, 1, cln, &bits), -ECANCELED);
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 1, cln, &bits), -EIO);
+	zassert_equal(nfcs_dig_nfca_sdd_req(test_rf, &cancelled, 1, cln, &bits), -ECANCELED);
 }
 
 /*
@@ -333,27 +331,27 @@ ZTEST(digital_direct, test_sel_req_codes)
 
 	test_chip_up();
 	n = rf_count();
-	zassert_equal(nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 0, cln, &res), -EINVAL);
-	zassert_equal(nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 4, cln, &res), -EINVAL);
+	zassert_equal(nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 0, cln, &res), -EINVAL);
+	zassert_equal(nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 4, cln, &res), -EINVAL);
 	zassert_equal(rf_count(), n, "a frame was sent");
 
 	script_crc((const uint8_t[]){0x00}, 1, 0);
-	zassert_ok(nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 2, cln, &res));
+	zassert_ok(nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 2, cln, &res));
 	zassert_equal(res, 0x00);
 	res = 0xEE;
 	script_crc((const uint8_t[]){0x00, 0x00}, 2, 0);
-	zassert_equal(nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 1, cln, &res), -EPROTO,
+	zassert_equal(nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 1, cln, &res), -EPROTO,
 		      "two bytes and CRC_A");
 	zassert_equal(res, 0xEE, "out parameter written on an error");
 	script_crc((const uint8_t[]){0x00}, 0, 0);
-	zassert_equal(nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 1, cln, &res), -EBADMSG,
+	zassert_equal(nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 1, cln, &res), -EBADMSG,
 		      "only a CRC_A");
 	SCRIPT(0, ST25R3916_EMUL_ANSWER_CRC_ERROR, 0x00, 0x00, 0x00);
-	zassert_equal(nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 1, cln, &res), -EBADMSG);
-	zassert_equal(nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 1, cln, &res), -ETIMEDOUT);
+	zassert_equal(nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 1, cln, &res), -EBADMSG);
+	zassert_equal(nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 1, cln, &res), -ETIMEDOUT);
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_WITH_CRC, 0, 1);
-	zassert_equal(nfcs_dig_nfca_sel_req(test_chip, &no_cancel, 1, cln, &res), -EIO);
-	zassert_equal(nfcs_dig_nfca_sel_req(test_chip, &cancelled, 1, cln, &res), -ECANCELED);
+	zassert_equal(nfcs_dig_nfca_sel_req(test_rf, &no_cancel, 1, cln, &res), -EIO);
+	zassert_equal(nfcs_dig_nfca_sel_req(test_rf, &cancelled, 1, cln, &res), -ECANCELED);
 }
 
 /*
@@ -366,34 +364,32 @@ ZTEST(digital_direct, test_slp_req_answers)
 	static uint8_t big[ST25R3916_FIFO_SIZE + 4];
 
 	test_chip_up();
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel), "no answer");
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel), "no answer");
 	SCRIPT(0, 0, 0x42);
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel), "a clean answer");
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel), "a clean answer");
 	SCRIPT(0, ST25R3916_EMUL_ANSWER_PARITY_ERROR | ST25R3916_EMUL_ANSWER_CRC_ERROR, 0x42, 0x43);
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel), "a damaged answer");
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel), "a damaged answer");
 	SCRIPT(0, 0, 1, 2, 3, 4, 5, 6);
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel), "an answer of six bytes");
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel), "an answer of six bytes");
 	script(big, sizeof(big), 0, 0);
-	zassert_ok(nfcs_dig_nfca_slp_req(test_chip, &no_cancel), "longer than the FIFO");
+	zassert_ok(nfcs_dig_nfca_slp_req(test_rf, &no_cancel), "longer than the FIFO");
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_WITH_CRC, 0, 1);
-	zassert_equal(nfcs_dig_nfca_slp_req(test_chip, &no_cancel), -EIO);
-	zassert_equal(nfcs_dig_nfca_slp_req(test_chip, &cancelled), -ECANCELED);
+	zassert_equal(nfcs_dig_nfca_slp_req(test_rf, &no_cancel), -EIO);
+	zassert_equal(nfcs_dig_nfca_slp_req(test_rf, &cancelled), -ECANCELED);
 }
 
 /*
- * nfcs_dig_nfca_frame(): the chip's -EINVAL for a malformed frame is -EIO,
+ * nfcs_dig_nfca_frame(): the radio's -EINVAL for a malformed frame is -EIO,
  * a bus error of any code is -EIO, the chip's -EMSGSIZE passes up.
  */
 ZTEST(digital_direct, test_frame_codes)
 {
 	static const uint8_t tx[] = {0x30, 0x00};
 	uint8_t rx[4];
-	struct st25r3916_nfca_frame f = {
-		.kind = ST25R3916_NFCA_TX_DATA,
+	struct nfcs_rf_frame f = {
 		.tx = tx,
-		.tx_len = sizeof(tx),
-		.no_response_fc = 13560,
-		.mask_rx_fc = 1024,
+		.tx_bits = 8U * sizeof(tx),
+		.fwt_fc = 13560,
 		.rx = rx,
 		.rx_cap = sizeof(rx),
 	};
@@ -401,19 +397,19 @@ ZTEST(digital_direct, test_frame_codes)
 
 	test_chip_up();
 	n = rf_count();
-	f.no_response_fc = 0;
-	zassert_equal(nfcs_dig_nfca_frame(test_chip, &no_cancel, &f), -EIO, "chip -EINVAL");
+	f.fwt_fc = 0;
+	zassert_equal(nfcs_dig_nfca_frame(test_rf, &no_cancel, &f), -EIO, "radio -EINVAL");
 	zassert_equal(rf_count(), n);
-	f.no_response_fc = 13560;
+	f.fwt_fc = 13560;
 	st25r3916_emul_fail(test_emul, 0, 1, -ENXIO);
-	zassert_equal(nfcs_dig_nfca_frame(test_chip, &no_cancel, &f), -EIO, "a bus error");
+	zassert_equal(nfcs_dig_nfca_frame(test_rf, &no_cancel, &f), -EIO, "a bus error");
 	st25r3916_emul_fail(test_emul, 0, 0, 0);
 	SCRIPT(0, 0, 1, 2, 3, 4, 5, 6);
-	zassert_equal(nfcs_dig_nfca_frame(test_chip, &no_cancel, &f), -EMSGSIZE);
+	zassert_equal(nfcs_dig_nfca_frame(test_rf, &no_cancel, &f), -EMSGSIZE);
 	SCRIPT(0, 0, 1, 2);
-	zassert_ok(nfcs_dig_nfca_frame(test_chip, &no_cancel, &f));
-	zassert_equal(f.rx_len, 2);
-	zassert_equal(nfcs_dig_nfca_frame(test_chip, &cancelled, &f), -ECANCELED);
+	zassert_ok(nfcs_dig_nfca_frame(test_rf, &no_cancel, &f));
+	zassert_equal(f.rx_bits, 16);
+	zassert_equal(nfcs_dig_nfca_frame(test_rf, &cancelled, &f), -ECANCELED);
 }
 
 /*
@@ -437,37 +433,36 @@ ZTEST(digital_direct, test_sdd_res_end_of_answer)
 	f.collision_bits = (16 + 12) % 8;
 	f.rx_len = 2;
 	f.rx_last_bits = 4;
-	zassert_ok(nfcs_dig_nfca_sdd_res(sdd, 0, &f, &known));
+	zassert_ok(test_sdd_res_chip(sdd, 0, &f, &known));
 	zassert_equal(known, 12);
 	f.rx_last_bits = 3;
-	zassert_equal(nfcs_dig_nfca_sdd_res(sdd, 0, &f, &known), -EBADMSG, "one bit short");
+	zassert_equal(test_sdd_res_chip(sdd, 0, &f, &known), -EBADMSG, "one bit short");
 
 	/* sent 5, collision at CLn bit 10: rx[0] holds bits 5 to 7, rx[1] bits 8 and 9. */
 	f.collision_bytes = (16 + 10) / 8;
 	f.collision_bits = (16 + 10) % 8;
 	f.rx_len = 2;
 	f.rx_last_bits = 2;
-	zassert_ok(nfcs_dig_nfca_sdd_res(sdd, 5, &f, &known));
+	zassert_ok(test_sdd_res_chip(sdd, 5, &f, &known));
 	zassert_equal(known, 10);
 	f.rx_last_bits = 1;
-	zassert_equal(nfcs_dig_nfca_sdd_res(sdd, 5, &f, &known), -EBADMSG, "one bit short");
+	zassert_equal(test_sdd_res_chip(sdd, 5, &f, &known), -EBADMSG, "one bit short");
 
 	/* A partial first byte: sent 2, answer ending inside rx[0] at bit 7 (rx_last_bits 7). */
 	f.collision_bytes = (16 + 7) / 8;
 	f.collision_bits = (16 + 7) % 8;
 	f.rx_len = 1;
 	f.rx_last_bits = 7;
-	zassert_ok(nfcs_dig_nfca_sdd_res(sdd, 2, &f, &known));
+	zassert_ok(test_sdd_res_chip(sdd, 2, &f, &known));
 	zassert_equal(known, 7);
 	f.rx_last_bits = 6;
-	zassert_equal(nfcs_dig_nfca_sdd_res(sdd, 2, &f, &known), -EBADMSG);
+	zassert_equal(test_sdd_res_chip(sdd, 2, &f, &known), -EBADMSG);
 
 	f.collision = false;
 	f.rx_len = 1;
 	f.rx_last_bits = 0;
 	for (uint8_t sent = 33; sent <= 40; sent++) {
-		zassert_equal(nfcs_dig_nfca_sdd_res(sdd, sent, &f, &known), -EINVAL, "sent %u",
-			      sent);
+		zassert_equal(test_sdd_res_chip(sdd, sent, &f, &known), -EINVAL, "sent %u", sent);
 	}
 }
 
@@ -494,13 +489,12 @@ ZTEST(digital_direct, test_t2t_direct)
 	test_chip_up();
 	script_crc(payload, 16, 0);
 	cut = true;
-	zassert_ok(nfcs_dig_t2t_exchange(test_chip, &no_cancel, &x, buf, 18, &cut),
-		   "18 bytes in 18");
+	zassert_ok(nfcs_dig_t2t_exchange(test_rf, &no_cancel, &x, buf, 18, &cut), "18 bytes in 18");
 	zassert_equal(x.rx_len, 16);
 	zassert_false(cut);
 	script_crc(payload, 16, 0);
 	cut = true;
-	zassert_equal(nfcs_dig_t2t_exchange(test_chip, &no_cancel, &x, buf, 17, &cut), -EMSGSIZE);
+	zassert_equal(nfcs_dig_t2t_exchange(test_rf, &no_cancel, &x, buf, 17, &cut), -EMSGSIZE);
 	zassert_false(cut);
 
 	x.flags = NFCS_XFER_NO_RX;
@@ -508,12 +502,12 @@ ZTEST(digital_direct, test_t2t_direct)
 	x.rx_cap = 0;
 	n = rf_count();
 	cut = true;
-	zassert_equal(nfcs_dig_t2t_exchange(test_chip, &cancelled, &x, buf, 18, &cut), -ECANCELED);
+	zassert_equal(nfcs_dig_t2t_exchange(test_rf, &cancelled, &x, buf, 18, &cut), -ECANCELED);
 	zassert_equal(rf_count(), n, "a frame was sent");
 	zassert_false(cut, "not written on -ECANCELED");
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_WITH_CRC, 0, 1);
 	cut = true;
-	zassert_equal(nfcs_dig_t2t_exchange(test_chip, &no_cancel, &x, buf, 18, &cut), -EIO);
+	zassert_equal(nfcs_dig_t2t_exchange(test_rf, &no_cancel, &x, buf, 18, &cut), -EIO);
 	zassert_false(cut, "not written on -EIO");
 }
 
@@ -527,7 +521,7 @@ static int t2t_cut_call(struct nfcs_xfer *x, const atomic_t *cancel, k_timeout_t
 
 	x->timeout = timeout;
 	*mark = test_air_count();
-	ret = nfcs_dig_t2t_exchange(test_chip, cancel, x, buf, sizeof(buf), &cut);
+	ret = nfcs_dig_t2t_exchange(test_rf, cancel, x, buf, sizeof(buf), &cut);
 	zassert_equal(cut, want, "command %02x, flags %x, returned %d: cut %d", x->tx[0], x->flags,
 		      ret, cut);
 
@@ -620,7 +614,7 @@ ZTEST(digital_direct, test_t2t_cut)
 		x.rx = NULL;
 		x.rx_cap = 0;
 		zassert_ok(t2t_cut_call(&x, &no_cancel, K_TICKS(1), false, &mark));
-		zassert_equal(test_air(mark).nrt_fc, test_chip_nrt(NFCS_DIG_T2T_NO_RX_FC));
+		zassert_equal(test_air(mark).nrt_fc, test_chip_nrt(TEST_NO_RX_FC));
 	}
 }
 
@@ -633,7 +627,7 @@ static void read_proto_untouched(struct nfcs_xfer *x, const char *what)
 	memset(x->rx, 0xA5, x->rx_cap);
 	x->rx_len = 0x5A;
 	x->rx_last_bits = 0x5A;
-	zassert_equal(nfcs_dig_t2t_exchange(test_chip, &no_cancel, x, buf, sizeof(buf), &cut),
+	zassert_equal(nfcs_dig_t2t_exchange(test_rf, &no_cancel, x, buf, sizeof(buf), &cut),
 		      -EPROTO, "%s", what);
 	for (size_t i = 0; i < x->rx_cap; i++) {
 		zassert_equal(x->rx[i], 0xA5, "%s: byte %u of the caller's buffer written", what,

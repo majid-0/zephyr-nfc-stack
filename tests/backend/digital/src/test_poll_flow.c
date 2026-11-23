@@ -353,7 +353,7 @@ DTEST(digital_poll_flow, test_resolve_at_symbol_22)
 								     .skip = 1});
 		}
 		test_chip_up();
-		zassert_ok(nfcs_act_nfca_resolve(test_chip, &no_cancel, devs, &count, &complete));
+		zassert_ok(nfcs_act_nfca_resolve(test_rf, &no_cancel, devs, &count, &complete));
 		zassert_equal(count, cases[k].count, "case %u: %u devices", k, count);
 		zassert_equal(complete, cases[k].complete, "case %u: complete %d", k, complete);
 		zassert_mem_equal(devs[0].nfcid1, a4, 4);
@@ -383,7 +383,7 @@ DTEST(digital_poll_flow, test_sens_res_parity_is_damage)
 	test_card_fault(1, &(struct nfca_card_fault){.flags = NFCA_CARD_FAULT_PARITY,
 						     .on = NFCA_CARD_ON_SENS_RES});
 	test_chip_up();
-	zassert_equal(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, false, sens), -EBADMSG);
+	zassert_equal(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, false, sens), -EBADMSG);
 	test_chip_down();
 }
 

@@ -44,9 +44,9 @@
 /** Parity bytes for @ref FAKE_RF_FRAME_MAX data bytes. */
 #define FAKE_RF_PAR_MAX   (FAKE_RF_FRAME_MAX / 8U)
 /** Answers and listen steps a test can queue at once. */
-#define FAKE_RF_QUEUE_LEN 8U
+#define FAKE_RF_QUEUE_LEN 16U
 /** Frames the fake remembers; older ones are overwritten. */
-#define FAKE_RF_SENT_LEN  8U
+#define FAKE_RF_SENT_LEN  16U
 
 /** The provider operations, to name one in a hold or an injected error. */
 enum fake_rf_op {

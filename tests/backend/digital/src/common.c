@@ -12,6 +12,7 @@
 #include <zephyr/sys/util.h>
 
 #include <nfc_stack/drivers/st25r3916.h>
+#include <nfc_stack/rf.h>
 
 #include "common.h"
 #include "st25r3916_reg.h"
@@ -22,6 +23,8 @@ const struct device *const test_chip = DEVICE_DT_GET(CHIP_NODE);
 const struct emul *const test_emul = EMUL_DT_GET(CHIP_NODE);
 const struct device *const test_chip2 = DEVICE_DT_GET(DT_NODELABEL(nfc2));
 const struct emul *const test_emul2 = EMUL_DT_GET(DT_NODELABEL(nfc2));
+const struct nfcs_rf *const test_rf = NFCS_RF_DT_GET(CHIP_NODE);
+const struct nfcs_rf *const test_rf2 = NFCS_RF_DT_GET(DT_NODELABEL(nfc2));
 
 struct nfca_card test_cards[TEST_CARDS];
 struct nfca_card_config test_cfgs[TEST_CARDS];
@@ -340,10 +343,10 @@ uint8_t test_last_bit(const struct st25r3916_emul_air_event *ev)
 
 void test_expect_mask(const struct st25r3916_emul_air_event *ev, uint8_t last)
 {
-	/* CHOSEN in digital_nfca.h, the same for every frame. */
-	zassert_equal(ev->mrt_fc, NFCS_DIG_NFCA_MASK_RX_FC,
-		      "frame %02x, last bit %u: mask %u fc, not the header's %u", ev->bytes[0],
-		      last, ev->mrt_fc, NFCS_DIG_NFCA_MASK_RX_FC);
+	/* TUNED in rf_st25r3916.c, the same for every frame. */
+	zassert_equal(ev->mrt_fc, TEST_MASK_RX_FC,
+		      "frame %02x, last bit %u: mask %u fc, not the provider's %u", ev->bytes[0],
+		      last, ev->mrt_fc, TEST_MASK_RX_FC);
 	zassert_equal(ev->mrt_fc % TEST_MASK_STEP_FC, 0, "frame %02x: mask %u fc, not whole steps",
 		      ev->bytes[0], ev->mrt_fc);
 	zassert_true(ev->mrt_fc >= TEST_MASK_MIN_FC && ev->mrt_fc <= TEST_MASK_MAX_FC,
@@ -417,12 +420,12 @@ static bool chip_is_up;
 
 void test_chip_up(void)
 {
-	if (IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
-		zassert_ok(pm_device_runtime_get(test_chip));
-	}
+	/* The radio the backend polls over, as a poll starts (digital_backend.h). */
+	zassert_ok(nfcs_rf_claim(test_rf));
 	chip_is_up = true;
-	zassert_ok(st25r3916_nfca_setup(test_chip));
-	zassert_ok(st25r3916_field_on(test_chip));
+	zassert_ok(nfcs_rf_set_mode(test_rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_ok(nfcs_rf_field(test_rf, true));
 	k_sleep(K_USEC(DOC_GT_A_US));
 }
 
@@ -432,10 +435,7 @@ void test_chip_down(void)
 		return;
 	}
 	chip_is_up = false;
-	(void)st25r3916_field_off(test_chip);
-	if (IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
-		(void)pm_device_runtime_put(test_chip);
-	}
+	(void)nfcs_rf_release(test_rf);
 }
 
 bool test_period_normal(const void *state)
@@ -520,4 +520,68 @@ void test_check_violations(void)
 	n = st25r3916_emul_violations(test_emul2) - violations2_at_start;
 	zassert_equal(n, 0, "%u violation(s) on the second chip, last: %s", n,
 		      st25r3916_emul_violation_reason(test_emul2));
+}
+
+/*
+ * The vectors below were written against the chip layer's frame
+ * (struct st25r3916_nfca_frame), which the digital backend took before it
+ * moved onto <nfc_stack/rf.h>. They are kept as they are and handed to the
+ * backend's functions as the ST25R3916 radio provider hands the chip's
+ * answer on (subsys/nfc_stack/rf/rf_st25r3916.c): the bits of a split byte
+ * moved down to bit 0 of rx[0], the bit count taken from the bytes, and the
+ * collision position counted in the answer.
+ */
+uint8_t test_last_bit_chip(const struct st25r3916_nfca_frame *c)
+{
+	static const uint8_t sens = NFCS_DIG_NFCA_SENS_REQ;
+	static const uint8_t all = NFCS_DIG_NFCA_ALL_REQ;
+	struct nfcs_rf_frame f = {.flags = NFCS_RF_SHORT_FRAME, .tx_bits = 7};
+
+	switch (c->kind) {
+	case ST25R3916_NFCA_TX_REQA:
+		f.tx = &sens;
+		break;
+	case ST25R3916_NFCA_TX_WUPA:
+		f.tx = &all;
+		break;
+	default:
+		f.flags = ((c->flags & ST25R3916_NFCA_TX_CRC) != 0U) ? NFCS_RF_TX_CRC : 0U;
+		f.tx = c->tx;
+		f.tx_bits = 8U * c->tx_len - ((c->tx_last_bits != 0U) ? 8U - c->tx_last_bits : 0U);
+		break;
+	}
+
+	return nfcs_dig_nfca_last_bit(&f);
+}
+
+int test_sdd_res_chip(uint8_t sdd[NFCS_DIG_NFCA_SDD_RES_LEN], uint8_t sent,
+		      const struct st25r3916_nfca_frame *c, uint8_t *known)
+{
+	uint8_t shift = sent % 8U;
+	uint8_t rx[NFCS_DIG_NFCA_SDD_RES_LEN + 1] = {0};
+	struct nfcs_rf_frame f = {.rx = rx, .rx_cap = NFCS_DIG_NFCA_SDD_RES_LEN};
+	size_t bits = 0;
+
+	if (c->rx_len != 0U) {
+		bits = 8U * c->rx_len - ((c->rx_last_bits != 0U) ? 8U - c->rx_last_bits : 0U);
+	}
+	if (bits > shift) {
+		for (size_t i = 0; i < bits - shift; i++) {
+			unsigned int from = i + shift;
+
+			WRITE_BIT(rx[i / 8], i % 8, (c->rx[from / 8] & BIT(from % 8)) != 0);
+		}
+		f.rx_bits = bits - shift;
+	}
+	if (c->collision) {
+		unsigned int at = 8U * c->collision_bytes + c->collision_bits;
+
+		if (at < 16U + sent) {
+			/* The provider reports a position inside the bits sent as damage. */
+			return -EBADMSG;
+		}
+		f.coll_bit = (uint16_t)(at - 16U - sent);
+	}
+
+	return nfcs_dig_nfca_sdd_res(sdd, sent, &f, c->collision, known);
 }

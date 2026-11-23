@@ -17,7 +17,7 @@
  * Activation Symbols 0 and 3 to 10; Symbol 12, RATS, is
  * nfcs_dig_isodep_activate() of digital_isodep.h). Each function runs one
  * activity, or the part of it named, by calling digital_nfca.h; the field,
- * the guard time and the chip's power belong to the caller
+ * the guard time and the radio's claim belong to the caller
  * (digital_backend.h).
  *
  * Configuration parameters, fixed (Activity 2.3 section 9.2.1, Table 8 and
@@ -32,7 +32,7 @@
  *
  * Rules for every function here: thread only, never from an interrupt; it
  * blocks, for at most the frames it names, each bounded as in
- * nfcs_dig_nfca_frame(); the chip must be resumed, set up and have its field
+ * nfcs_dig_nfca_frame(); the radio is owned, in poll NFC-A and has its field
  * on; @p cancel is checked before every frame (by nfcs_dig_nfca_frame()), so
  * a cancel ends the activity before its next frame with -ECANCELED. It logs
  * the cause of every error return and every device found or put to sleep at
@@ -45,7 +45,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <zephyr/device.h>
+#include <nfc_stack/rf.h>
 #include <zephyr/sys/atomic.h>
 
 #include "digital_nfca.h"
@@ -123,22 +123,22 @@ struct nfcs_act_nfca_device {
  * - 0, or -EPROTO (a correct frame that is not a Valid Response): a
  *   Response; found.
  * - -EBADMSG: a damaged Response; found. Req 9.2.3.19 counts a SENS_RES with
- *   collisions in b5 to b1 of byte 1 as found. The chip reports a collision
+ *   collisions in b5 to b1 of byte 1 as found. The radio reports a collision
  *   outside an anticollision frame as -EBADMSG without its position, so
  *   every damaged answer counts, a little wider than that requirement names.
  *   Two devices with different SENS_RES (for example different bit frame
  *   SDD codes) always collide, and are found this way.
  * - -ETIMEDOUT: no Response; not found, and no SLP_REQ is sent.
  *
- * @param chip   Chip device: resumed, set up, field on.
+ * @param rf     The radio, as for nfcs_dig_nfca_frame().
  * @param cancel The backend's cancel flag; read only.
  *
  * @retval 0          Found (FOUND_A): Collision Resolution is to run.
  * @retval -ETIMEDOUT Nothing answered.
- * @retval -EIO       The chip misbehaved.
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set.
  */
-int nfcs_act_nfca_detect(const struct device *chip, const atomic_t *cancel);
+int nfcs_act_nfca_detect(const struct nfcs_rf *rf, const atomic_t *cancel);
 
 /**
  * @brief Collision Resolution for NFC-A, after nfcs_act_nfca_detect()
@@ -203,7 +203,7 @@ int nfcs_act_nfca_detect(const struct device *chip, const atomic_t *cancel);
  *    whether or not a collision was seen at any level of this device: the
  *    poller always "wants to check for further devices in the operating
  *    volume", which Req 9.3.4.20 allows. CHOSEN, because a collision the
- *    chip does not report (a weaker device's answer under a stronger one's)
+ *    radio does not report (a weaker device's answer under a stronger one's)
  *    leaves INT_COLL_PEND at 0 while a device is still unresolved; only the
  *    SENS_REQ of Symbol 21 going unanswered shows that none is left. So
  *    INT_COLL_PEND decides nothing in this poller and is not kept; the
@@ -267,7 +267,7 @@ int nfcs_act_nfca_detect(const struct device *chip, const atomic_t *cancel);
  *   to 102 frames for the device in progress, which is dropped (415 for
  *   r = 3).
  *
- * @param chip   Chip device: resumed, set up, field on.
+ * @param rf     The radio, as for nfcs_dig_nfca_frame().
  * @param cancel The backend's cancel flag; read only.
  * @param devs   Out: the devices found, in the order resolved, each NFCID1
  *               once. Borrowed.
@@ -281,10 +281,10 @@ int nfcs_act_nfca_detect(const struct device *chip, const atomic_t *cancel);
  *
  * @retval 0          @p devs, @p count and @p complete are set (count may be
  *                    0).
- * @retval -EIO       The chip misbehaved. The out parameters are undefined.
+ * @retval -EIO       The radio misbehaved. The out parameters are undefined.
  * @retval -ECANCELED @p cancel was set. The out parameters are undefined.
  */
-int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
+int nfcs_act_nfca_resolve(const struct nfcs_rf *rf, const atomic_t *cancel,
 			  struct nfcs_act_nfca_device devs[NFCS_ACT_NFCA_DEVICES_LIMIT],
 			  uint8_t *count, bool *complete);
 
@@ -324,7 +324,7 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
  *
  * Frames: none, or one ALL_REQ and up to 3 SEL_REQ.
  *
- * @param chip   Chip device: resumed, set up, field on.
+ * @param rf     The radio, as for nfcs_dig_nfca_frame().
  * @param cancel The backend's cancel flag; read only.
  * @param dev    The device; must have a Type 2 or ISO-DEP SEL_RES and an
  *               NFCID1 of 4, 7 or 10 bytes. asleep is cleared and sel_res
@@ -335,12 +335,12 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
  * @retval -EBADMSG   A SEL_RES was damaged.
  * @retval -EPROTO    A SEL_RES with the wrong cascade bit or platform, or of
  *                    the wrong length.
- * @retval -EIO       The chip misbehaved.
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set.
  * @retval -EINVAL    @p dev is asleep and its nfcid1_len is not 4, 7 or 10
  *                    (a caller's error); nothing was sent.
  */
-int nfcs_act_nfca_activate(const struct device *chip, const atomic_t *cancel,
+int nfcs_act_nfca_activate(const struct nfcs_rf *rf, const atomic_t *cancel,
 			   struct nfcs_act_nfca_device *dev);
 
 /**
@@ -354,15 +354,15 @@ int nfcs_act_nfca_activate(const struct device *chip, const atomic_t *cancel,
  * One frame; SLP_REQ has no answer (nfcs_dig_nfca_slp_req(), which also
  * keeps FDT_A,PP,SLP_REQ,MIN before the next frame).
  *
- * @param chip   Chip device: resumed, set up, field on.
+ * @param rf     The radio, as for nfcs_dig_nfca_frame().
  * @param cancel The backend's cancel flag; read only.
  * @param dev    The device now selected.
  *
  * @retval 0          Sent.
- * @retval -EIO       The chip misbehaved.
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set; nothing was sent.
  */
-int nfcs_act_nfca_sleep(const struct device *chip, const atomic_t *cancel,
+int nfcs_act_nfca_sleep(const struct nfcs_rf *rf, const atomic_t *cancel,
 			struct nfcs_act_nfca_device *dev);
 
 #ifdef __cplusplus

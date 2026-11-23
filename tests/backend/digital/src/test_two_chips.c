@@ -81,8 +81,8 @@ ZTEST(digital_two_chips, test_instances_apart)
 	zassert_not_equal(test_be.data, test_be2.data, "one data object for two instances");
 	zassert_not_equal(c1, c2);
 	zassert_not_equal(c1->wake, c2->wake, "one wake semaphore for two instances");
-	zassert_equal(c1->chip, test_chip);
-	zassert_equal(c2->chip, test_chip2);
+	zassert_equal(c1->rf, test_rf);
+	zassert_equal(c2->rf, test_rf2);
 	zassert_true(device_is_ready(test_chip2));
 	zassert_equal(test_be2.api, test_be.api);
 }

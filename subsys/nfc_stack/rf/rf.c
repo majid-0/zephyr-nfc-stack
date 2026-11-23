@@ -77,6 +77,12 @@ enum rf_flag {
 	 * only while RF_CLAIMED is set.
 	 */
 	RF_IN_CALL,
+	/*
+	 * Radio handle: a stack has attached to the radio (nfcs_rf_attach()):
+	 * nfcs_rf_claim() is refused, nfcs_rf_claim_attached() is the stack's
+	 * own way in.
+	 */
+	RF_ATTACHED,
 };
 
 /* Number of features in enum nfcs_rf_feature. */
@@ -237,8 +243,9 @@ static int check_abort(const struct nfcs_rf *rf, const char *call)
 }
 
 /* The in-call and claim bits as masks of the flags word, unsigned. */
-#define RF_IN_CALL_MASK BIT(RF_IN_CALL)
-#define RF_CLAIMED_MASK BIT(RF_CLAIMED)
+#define RF_IN_CALL_MASK  BIT(RF_IN_CALL)
+#define RF_CLAIMED_MASK  BIT(RF_CLAIMED)
+#define RF_ATTACHED_MASK BIT(RF_ATTACHED)
 
 /*
  * The flags word with @p set set and @p clear cleared. The bits are worked
@@ -460,14 +467,18 @@ uint32_t nfcs_rf_limit(const struct nfcs_rf *rf, enum nfcs_rf_limit limit, enum 
 	return value;
 }
 
-/* Sets the claim and in-call bits together, only when the radio is not claimed. */
-static bool claim_take(const struct nfcs_rf *rf)
+/*
+ * Sets the claim and in-call bits together, only when the radio is not
+ * claimed and is attached exactly when @p attached says.
+ */
+static bool claim_take(const struct nfcs_rf *rf, bool attached)
 {
 	atomic_val_t old;
 
 	do {
 		old = atomic_get(&rf->state->flags);
-		if (flags_have(old, RF_CLAIMED_MASK)) {
+		if (flags_have(old, RF_CLAIMED_MASK) ||
+		    (flags_have(old, RF_ATTACHED_MASK) != attached)) {
 			return false;
 		}
 	} while (!atomic_cas(&rf->state->flags, old,
@@ -475,24 +486,26 @@ static bool claim_take(const struct nfcs_rf *rf)
 	return true;
 }
 
-int nfcs_rf_claim(const struct nfcs_rf *rf)
+/* nfcs_rf_claim() and nfcs_rf_claim_attached(). */
+static int claim_call(const struct nfcs_rf *rf, bool attached, const char *call)
 {
 	int ret;
 
 	if (rf == NULL) {
-		LOG_DBG("claim: no radio");
+		LOG_DBG("%s: no radio", call);
 		return -EINVAL;
 	}
-	ret = check_handle(rf, rf->api->claim != NULL, "claim");
+	ret = check_handle(rf, rf->api->claim != NULL, call);
 	if (ret != 0) {
 		return ret;
 	}
 	if (k_is_in_isr()) {
-		LOG_DBG("claim: from an interrupt");
+		LOG_DBG("%s: from an interrupt", call);
 		return -EBUSY;
 	}
-	if (!claim_take(rf)) {
-		LOG_DBG("claim: owned already");
+	if (!claim_take(rf, attached)) {
+		LOG_DBG("%s: owned already, or %s", call,
+			attached ? "no stack attached" : "a stack is attached");
 		return -EBUSY;
 	}
 
@@ -502,12 +515,73 @@ int nfcs_rf_claim(const struct nfcs_rf *rf)
 
 	ret = rf->api->claim(rf);
 	if (ret != 0) {
-		LOG_DBG("claim: provider %d, not claimed", ret);
+		LOG_DBG("%s: provider %d, not claimed", call, ret);
 		claim_end(rf);
 		return ret;
 	}
 	flag_clear(rf, RF_IN_CALL);
-	LOG_DBG("claimed");
+	LOG_DBG("claimed%s", attached ? " by the attached stack" : "");
+	return 0;
+}
+
+int nfcs_rf_claim(const struct nfcs_rf *rf)
+{
+	return claim_call(rf, false, "claim");
+}
+
+int nfcs_rf_claim_attached(const struct nfcs_rf *rf)
+{
+	return claim_call(rf, true, "claim_attached");
+}
+
+int nfcs_rf_attach(const struct nfcs_rf *rf)
+{
+	atomic_val_t old;
+	int ret;
+
+	if (rf == NULL) {
+		LOG_DBG("attach: no radio");
+		return -EINVAL;
+	}
+	ret = check_handle(rf, rf->api->claim != NULL, "attach");
+	if (ret != 0) {
+		return ret;
+	}
+	if ((rf->api->ready != NULL) && !rf->api->ready(rf)) {
+		LOG_DBG("attach: the chip is not ready");
+		return -ENODEV;
+	}
+	do {
+		old = atomic_get(&rf->state->flags);
+		if (flags_have(old, RF_CLAIMED_MASK | RF_ATTACHED_MASK)) {
+			LOG_DBG("attach: claimed, or a stack is attached");
+			return -EBUSY;
+		}
+	} while (!atomic_cas(&rf->state->flags, old, flags_with(old, RF_ATTACHED_MASK, 0UL)));
+	LOG_DBG("attached");
+	return 0;
+}
+
+int nfcs_rf_detach(const struct nfcs_rf *rf)
+{
+	atomic_val_t old;
+
+	if ((rf == NULL) || rf->session) {
+		LOG_DBG("detach: no radio, or a session handle");
+		return -EINVAL;
+	}
+	do {
+		old = atomic_get(&rf->state->flags);
+		if (!flags_have(old, RF_ATTACHED_MASK)) {
+			LOG_DBG("detach: no stack attached");
+			return -EALREADY;
+		}
+		if (flags_have(old, RF_CLAIMED_MASK)) {
+			LOG_DBG("detach: claimed; release first");
+			return -EBUSY;
+		}
+	} while (!atomic_cas(&rf->state->flags, old, flags_with(old, 0UL, RF_ATTACHED_MASK)));
+	LOG_DBG("detached");
 	return 0;
 }
 
@@ -1534,6 +1608,10 @@ int nfcs_rf_provider_check(const struct nfcs_rf *rf)
 	 */
 	if (ok && rf->session) {
 		ok = !claim && (api->lpcd_wait == NULL) && !listen;
+	}
+	/* ready() belongs with the claim: a radio a stack can attach to. */
+	if (ok && (api->ready != NULL)) {
+		ok = claim;
 	}
 	return ok ? 0 : -EPROTO;
 }

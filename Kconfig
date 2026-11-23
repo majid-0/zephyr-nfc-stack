@@ -141,21 +141,30 @@ rsource "drivers/nfc/Kconfig"
 rsource "subsys/nfc_stack/nci/Kconfig"
 
 config NFC_STACK_DIGITAL
-	bool "Digital backend for NFC-A over the ST25R3916"
-	default y
-	depends on NFC_STACK_ST25R3916
+	bool "Digital backend: NFC-A poll on the host, over a radio of rf.h"
+	default y if NFC_STACK_POLL_RADIO
+	select NFC_STACK_RF
 	select CRC
 	help
-	  Backend that runs the NFC-A poll on the host, over a chip that only
-	  moves frames: detection, collision resolution and activation of
-	  Type 2 Tag platform devices (and ISO-DEP devices with
-	  NFC_STACK_DIGITAL_ISODEP) at 106 kbit/s. One backend is defined
-	  for every enabled st,st25r3916 or st,st25r3916b node; an
-	  application uses it with NFCS_STACK_DT_DEFINE(). Needs the ST25R3916
-	  chip layer, and CRC for CRC_A: to check Type 2 answers and to know
-	  the last bit of each frame the chip sends with CRC_A. CRC_A needs
-	  Zephyr's software crc16_ccitt(), so a build with CRC_HW_HANDLER and
-	  CRC16_CCITT both enabled is refused.
+	  Backend that runs the NFC-A poll on the host, over a radio of
+	  include/nfc_stack/rf.h that only moves frames (the RF tier for poll
+	  NFC-A): detection, collision resolution and activation of Type 2 Tag
+	  platform devices (and ISO-DEP devices with NFC_STACK_DIGITAL_ISODEP)
+	  at 106 kbit/s. One backend is defined for every enabled devicetree
+	  node a register-level radio provider serves; an application uses it
+	  with NFCS_STACK_DT_DEFINE(). On by default whenever a chip layer with
+	  such a radio is built (NFC_STACK_POLL_RADIO). Needs the radio
+	  interface, and CRC for CRC_A: to know the last bit of each frame the
+	  radio sends with CRC_A. CRC_A needs Zephyr's software crc16_ccitt(),
+	  so a build with CRC_HW_HANDLER and CRC16_CCITT both enabled is
+	  refused.
+
+config NFC_STACK_POLL_RADIO
+	bool
+	help
+	  Selected by a chip layer whose radio provider polls at the RF tier
+	  (a register-level front end); it turns the digital backend on by
+	  default.
 
 if NFC_STACK_DIGITAL
 
@@ -184,9 +193,9 @@ config NFC_STACK_DIGITAL_ISODEP
 config NFC_STACK_DIGITAL_FIELD_TRACE
 	bool "Log each field on and off, for a bench run"
 	help
-	  One line each time the digital backend switches the chip's field
-	  on or off, with the state it is in and the result of the register
-	  write, in the log module nfc_stack_digital_trace at debug level,
+	  One line each time the digital backend switches the radio's field
+	  on or off, with the state it is in and the result of the radio
+	  call, in the log module nfc_stack_digital_trace at debug level,
 	  whatever the level of the backend's module. Two lines per poll:
 	  off for a product.
 

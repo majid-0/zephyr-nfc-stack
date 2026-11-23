@@ -68,8 +68,8 @@ extern const struct nfcs_backend test_be;
 #define CRC_A_PRESET 0x6363U
 
 /* Values the provider states, written out so that a changed one fails here. */
-/* FIFO of 512 bytes (DS12484 section 4.3.1) less the two bytes of CRC_A (Digital 2.3 6.4). */
-#define DOC_MAX_FRAME 510U
+/* FIFO of 512 bytes (DS12484 section 4.3.1); an answer received whole fills it. */
+#define DOC_MAX_FRAME 512U
 /* 65535 steps of 4096/fc (DS12484 Tables 49 and 50). */
 #define DOC_FWT_MAX   (65535U * 4096U)
 /* The mask receive time, 12 steps of 64/fc (DS12484 Table 48), tuned on the bench. */
@@ -422,7 +422,7 @@ ZTEST(rf_st25r3916, test_rx_crc_without_tx_crc)
 
 ZTEST(rf_st25r3916, test_answer_longer_than_max_frame_is_emsgsize)
 {
-	static uint8_t big[ST25R3916_FIFO_SIZE];
+	static uint8_t big[ST25R3916_FIFO_SIZE + 1U];
 	static const uint8_t tx[2] = {0x31, 0x42};
 	struct nfcs_rf_frame f;
 

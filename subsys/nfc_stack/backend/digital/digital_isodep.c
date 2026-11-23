@@ -25,7 +25,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
-#include <nfc_stack/drivers/st25r3916.h>
+#include <nfc_stack/rf.h>
 #include <nfc_stack/xfer.h>
 
 #include "digital_isodep.h"
@@ -33,31 +33,8 @@
 
 LOG_MODULE_DECLARE(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
-/* The longest wait handed to the chip fits its No-response timer (file comment of the header). */
-BUILD_ASSERT(NFCS_DIG_ISODEP_BLOCK_WAIT_FC(NFCS_DIG_ISODEP_FWT_MAX_FC) <=
-	     ST25R3916_NFCA_NO_RESPONSE_FC_MAX);
-BUILD_ASSERT(NFCS_DIG_ISODEP_RATS_WAIT_FC <= ST25R3916_NFCA_NO_RESPONSE_FC_MAX);
-BUILD_ASSERT(NFCS_DIG_ISODEP_DESELECT_WAIT_FC <= ST25R3916_NFCA_NO_RESPONSE_FC_MAX);
-
-/*
- * The S(DESELECT) wait is FWT_ISODEP,DEACTIVATION itself, with no margin (header): a whole
- * number of the chip's fine steps, so the chip's rounding adds nothing to it.
- */
+/* The S(DESELECT) wait is FWT_ISODEP,DEACTIVATION itself, with no margin (header). */
 BUILD_ASSERT(NFCS_DIG_ISODEP_DESELECT_WAIT_FC == NFCS_DIG_ISODEP_FWT_DEACTIVATION_FC);
-BUILD_ASSERT((NFCS_DIG_ISODEP_DESELECT_WAIT_FC % ST25R3916_NFCA_NO_RESPONSE_STEP_FC) == 0U);
-
-/*
- * The chip rounds a no-response time up to the step of its No-response
- * timer: ST25R3916_NFCA_NO_RESPONSE_STEP_FC (64 fc) for up to 65535 steps,
- * else 4096 fc, which is ST25R3916_NFCA_NO_RESPONSE_FC_MAX over the timer's
- * 16-bit count of 65535 (DS12484 and DS13541 Tables 49 to 51). Either
- * rounding adds less than the margin, so no rounded wait passes the last
- * moment the documents allow.
- */
-#define NRT_COUNT_MAX 65535U /* DS12484 and DS13541 Tables 49 and 50 */
-BUILD_ASSERT(ST25R3916_NFCA_NO_RESPONSE_STEP_FC - 1U < NFCS_DIG_ISODEP_NRT_MARGIN_FC);
-BUILD_ASSERT((ST25R3916_NFCA_NO_RESPONSE_FC_MAX / NRT_COUNT_MAX) - 1U <
-	     NFCS_DIG_ISODEP_NRT_MARGIN_FC);
 
 /* The longest product of nfcs_dig_isodep_fwt_temp_fc() fits 32 bits. */
 BUILD_ASSERT(NFCS_DIG_ISODEP_FWT_MAX_FC <= UINT32_MAX / NFCS_DIG_ISODEP_WTX_WTXM);
@@ -407,44 +384,49 @@ int nfcs_dig_isodep_block_parse(const uint8_t *blk, size_t len, struct nfcs_dig_
 }
 
 /*
- * One block, RATS or S(DESELECT) through the chip (Frames, file comment of
+ * One block, RATS or S(DESELECT) through the radio (Frames, file comment of
  * the header): @p tx_len bytes at @p buf out, the answer at @p buf +
- * NFCS_DIG_ISODEP_BLOCK_MAX. 0 with *@p rx_len set to 1 to
- * NFCS_DIG_ISODEP_BLOCK_MAX, or the chip's code.
+ * NFCS_DIG_ISODEP_BLOCK_MAX. A wait longer than the radio takes
+ * (NFCS_RF_LIMIT_FWT_FC_MAX) is cut to it. 0 with *@p rx_len set to 1 to
+ * NFCS_DIG_ISODEP_BLOCK_MAX, or the radio's code; an answer of other than
+ * whole bytes, or of none, is -EBADMSG.
  */
-static int block_frame(const struct device *chip, const atomic_t *cancel, uint8_t *buf,
+static int block_frame(const struct nfcs_rf *rf, const atomic_t *cancel, uint8_t *buf,
 		       size_t tx_len, uint32_t no_response_fc, size_t *rx_len)
 {
-	struct st25r3916_nfca_frame frame = {
-		.kind = ST25R3916_NFCA_TX_DATA,
-		/* The chip adds and checks CRC_A: Digital 2.3 Req 16.1.4.1. */
-		.flags = ST25R3916_NFCA_TX_CRC | ST25R3916_NFCA_RX_CRC,
+	struct nfcs_rf_frame frame = {
+		/* The radio adds and checks CRC_A: Digital 2.3 Req 16.1.4.1. */
+		.flags = NFCS_RF_TX_CRC | NFCS_RF_RX_CRC,
 		.tx = buf,
-		.tx_len = tx_len,
-		.no_response_fc = no_response_fc,
+		.tx_bits = 8U * tx_len,
+		.fwt_fc = MIN(no_response_fc,
+			      nfcs_rf_limit(rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_A)),
 		.rx = &buf[NFCS_DIG_ISODEP_BLOCK_MAX],
 		.rx_cap = NFCS_DIG_ISODEP_BLOCK_MAX,
 	};
 	int ret;
 
-	/* The mask of digital_nfca.h (a departure from Digital 2.3 Req 6.10.1.5). */
-	frame.mask_rx_fc = NFCS_DIG_NFCA_MASK_RX_FC;
-
 	LOG_HEXDUMP_DBG(buf, tx_len, "isodep tx");
-	LOG_DBG("isodep: waiting %u fc for the answer", no_response_fc);
+	LOG_DBG("isodep: waiting %u fc for the answer", frame.fwt_fc);
 
-	ret = nfcs_dig_nfca_frame(chip, cancel, &frame);
+	ret = nfcs_dig_nfca_frame(rf, cancel, &frame);
 	if (ret != 0) {
 		LOG_DBG("isodep: no usable answer (%d)", ret);
 		return ret;
 	}
 
-	/* With RX_CRC and this rx_cap the chip returns 0 only for 1 to rx_cap whole bytes. */
-	__ASSERT_NO_MSG((frame.rx_len != 0U) && (frame.rx_len <= NFCS_DIG_ISODEP_BLOCK_MAX) &&
-			(frame.rx_last_bits == 0U));
+	/*
+	 * rf.h passes an answer of fewer than 8 bits back whole, with no CRC_A:
+	 * a block is whole bytes and CRC_A (Digital 2.3 Req 16.1.4.1), so it is
+	 * damage, as is an answer with no byte besides the CRC_A.
+	 */
+	if (((frame.rx_bits % 8U) != 0U) || (frame.rx_bits == 0U)) {
+		LOG_DBG("isodep: answer of %zu bits (Transmission Error)", frame.rx_bits);
+		return -EBADMSG;
+	}
 
-	LOG_HEXDUMP_DBG(&buf[NFCS_DIG_ISODEP_BLOCK_MAX], frame.rx_len, "isodep rx");
-	*rx_len = frame.rx_len;
+	LOG_HEXDUMP_DBG(&buf[NFCS_DIG_ISODEP_BLOCK_MAX], frame.rx_bits / 8U, "isodep rx");
+	*rx_len = frame.rx_bits / 8U;
 
 	return 0;
 }
@@ -482,7 +464,7 @@ static int sleep_fc(const atomic_t *cancel, struct k_sem *wake, uint32_t fc)
 	return -ECANCELED;
 }
 
-int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, struct k_sem *wake,
+int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, struct k_sem *wake,
 			     struct nfcs_dig_isodep *s, uint8_t *buf, size_t buf_size)
 {
 	struct nfcs_dig_isodep_ats ats;
@@ -500,7 +482,7 @@ int nfcs_dig_isodep_activate(const struct device *chip, const atomic_t *cancel, 
 	buf[0] = NFCS_DIG_ISODEP_RATS_CMD;
 	buf[1] = NFCS_DIG_ISODEP_RATS_PARAM;
 
-	ret = block_frame(chip, cancel, buf, NFCS_DIG_ISODEP_RATS_LEN, NFCS_DIG_ISODEP_RATS_WAIT_FC,
+	ret = block_frame(rf, cancel, buf, NFCS_DIG_ISODEP_RATS_LEN, NFCS_DIG_ISODEP_RATS_WAIT_FC,
 			  &rx_len);
 
 	/* Step 2: a frame longer than FSD is a Syntax Error (Req 14.6.1.4). */
@@ -597,14 +579,14 @@ static const char *const event_name[] = {
 
 /* What one exchange keeps between its frames. */
 struct xchg {
-	const struct device *chip;
+	const struct nfcs_rf *rf;
 	const atomic_t *cancel;
 	struct nfcs_dig_isodep *s;
 	struct nfcs_xfer *xfer;
 	uint8_t *buf;
 	/** D: the end of the budget, checked before every frame after the first. */
 	k_timepoint_t deadline;
-	/** A frame of this exchange was handed to the chip. */
+	/** A frame of this exchange was handed to the radio. */
 	bool sent;
 	/**
 	 * The block in buf is the S(WTX) response to the first request after an
@@ -736,7 +718,7 @@ static int finish(struct xchg *x)
 /*
  * Send the block in buf with its whole protocol wait and name the event. 0
  * with *@p ev set; -ETIMEDOUT if this is not the first frame and D has
- * passed (nothing sent); -EIO, -ECANCELED or any other code of the chip as
+ * passed (nothing sent); -EIO, -ECANCELED or any other code of the radio as
  * it is.
  */
 static int step(struct xchg *x, enum xchg_event *ev)
@@ -760,7 +742,7 @@ static int step(struct xchg *x, enum xchg_event *ev)
 			phase_name[x->phase]);
 	}
 
-	ret = block_frame(x->chip, x->cancel, x->buf, x->tx_len, x->wait_fc, &rx_len);
+	ret = block_frame(x->rf, x->cancel, x->buf, x->tx_len, x->wait_fc, &rx_len);
 	/* nfcs_dig_nfca_frame() returns -ECANCELED only before it hands the frame on. */
 	if (ret != -ECANCELED) {
 		x->sent = true;
@@ -783,7 +765,7 @@ static int step(struct xchg *x, enum xchg_event *ev)
 			phase_name[x->phase], last_name[x->last]);
 		return ret;
 	default:
-		LOG_DBG("isodep: exchange ended by the chip (%d)", ret);
+		LOG_DBG("isodep: exchange ended by the radio (%d)", ret);
 		return ret;
 	}
 
@@ -1024,12 +1006,12 @@ static int xchg_run(struct xchg *x)
 	}
 }
 
-int nfcs_dig_isodep_exchange(const struct device *chip, const atomic_t *cancel,
+int nfcs_dig_isodep_exchange(const struct nfcs_rf *rf, const atomic_t *cancel,
 			     struct nfcs_dig_isodep *s, struct nfcs_xfer *xfer, uint8_t *buf,
 			     size_t buf_size)
 {
 	struct xchg x = {
-		.chip = chip,
+		.rf = rf,
 		.cancel = cancel,
 		.s = s,
 		.xfer = xfer,
@@ -1065,7 +1047,7 @@ int nfcs_dig_isodep_exchange(const struct device *chip, const atomic_t *cancel,
 	return ret;
 }
 
-int nfcs_dig_isodep_deselect(const struct device *chip, const atomic_t *cancel, uint8_t *buf,
+int nfcs_dig_isodep_deselect(const struct nfcs_rf *rf, const atomic_t *cancel, uint8_t *buf,
 			     size_t buf_size)
 {
 	struct nfcs_dig_isodep_block b;
@@ -1081,7 +1063,7 @@ int nfcs_dig_isodep_deselect(const struct device *chip, const atomic_t *cancel, 
 	/* Digital 2.3 Req 16.2.7.1, Table 77; sent once (header). */
 	buf[0] = NFCS_DIG_ISODEP_DESELECT;
 
-	ret = block_frame(chip, cancel, buf, 1U, NFCS_DIG_ISODEP_DESELECT_WAIT_FC, &rx_len);
+	ret = block_frame(rf, cancel, buf, 1U, NFCS_DIG_ISODEP_DESELECT_WAIT_FC, &rx_len);
 	if (ret == -EMSGSIZE) {
 		LOG_DBG("DESELECT: response longer than FSD (Protocol Error)");
 		return -EPROTO;

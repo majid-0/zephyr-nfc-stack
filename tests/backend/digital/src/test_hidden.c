@@ -1113,9 +1113,9 @@ DTEST(digital_hidden, test_sdd_req_bcc_collision)
 	two_tags();
 	mix_always(ST25R3916_EMUL_MIX_LATE, FRAME_BIT_BCC0, 0);
 	test_chip_up();
-	zassert_ok(nfcs_dig_nfca_sens_req(test_chip, &no_cancel, true, sens));
+	zassert_ok(nfcs_dig_nfca_sens_req(test_rf, &no_cancel, true, sens));
 	n = st25r3916_emul_rf_frame_count(test_emul);
-	zassert_ok(nfcs_dig_nfca_sdd_req(test_chip, &no_cancel, 1, cln, &bits));
+	zassert_ok(nfcs_dig_nfca_sdd_req(test_rf, &no_cancel, 1, cln, &bits));
 	zassert_equal(st25r3916_emul_rf_frame_count(test_emul), n + 1, "more than one SDD_REQ");
 	zassert_equal(st25r3916_emul_mix_contested(test_emul), 1);
 	zassert_equal(bits, 32, "%u CLn bits known", bits);
@@ -1185,7 +1185,7 @@ DTEST(digital_hidden, test_slp_req_ignored_once)
 	mix_always(ST25R3916_EMUL_MIX_CAPTURE, 0, 0);
 	nfca_card_emul_ignore_slp_req(test_emul, &test_cards[0], 1);
 	test_chip_up();
-	zassert_ok(nfcs_act_nfca_resolve(test_chip, &no_cancel, devs, &count, &complete));
+	zassert_ok(nfcs_act_nfca_resolve(test_rf, &no_cancel, devs, &count, &complete));
 	test_expect_frames(0, seq, ARRAY_SIZE(seq));
 	expect_round_of_a(1);
 	expect_round_of_a(13);
@@ -1301,7 +1301,7 @@ DTEST(digital_hidden, test_slp_req_ignored_limit)
 	nfca_card_emul_ignore_slp_req(test_emul, &test_cards[0], NFCA_CARD_SLP_IGNORE_ALL);
 	nfca_card_emul_ignore_slp_req(test_emul, &test_cards[1], NFCA_CARD_SLP_IGNORE_ALL);
 	test_chip_up();
-	zassert_ok(nfcs_act_nfca_resolve(test_chip, &no_cancel, devs, &count, &complete));
+	zassert_ok(nfcs_act_nfca_resolve(test_rf, &no_cancel, devs, &count, &complete));
 	test_expect_frames(0, seq, ARRAY_SIZE(seq));
 	expect_round_of_a(1);
 	expect_round_of_a(13);
@@ -1319,7 +1319,7 @@ DTEST(digital_hidden, test_slp_req_ignored_limit)
 	zassert_equal(nfca_card_state(&test_cards[2]), NFCA_CARD_IDLE);
 
 	st25r3916_emul_air_clear(test_emul);
-	zassert_equal(nfcs_act_nfca_activate(test_chip, &no_cancel, &devs[1]), -ETIMEDOUT);
+	zassert_equal(nfcs_act_nfca_activate(test_rf, &no_cancel, &devs[1]), -ETIMEDOUT);
 	test_expect_frames(0, (const enum test_cmd[]){ALL, SEL}, 2);
 	zassert_equal(test_air(frame_at(0, 0)).outcome, ST25R3916_EMUL_AIR_RX,
 		      "ALL_REQ unanswered");
@@ -1352,7 +1352,7 @@ DTEST(digital_hidden, test_short_nfcid1_prefix_of_long_one)
 	test_card_add(0, d7, 7, NFCA_CARD_SEL_RES_T2T);
 	test_card_add(1, d7, 4, NFCA_CARD_SEL_RES_T2T);
 	test_chip_up();
-	zassert_ok(nfcs_act_nfca_resolve(test_chip, &no_cancel, devs, &count, &complete));
+	zassert_ok(nfcs_act_nfca_resolve(test_rf, &no_cancel, devs, &count, &complete));
 	zassert_equal(count, 2, "%u devices", count);
 	zassert_equal(devs[0].nfcid1_len, 7);
 	zassert_mem_equal(devs[0].nfcid1, d7, 7);

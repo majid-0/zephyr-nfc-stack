@@ -952,7 +952,7 @@ DTEST(digital_isodep_timing, test_mask_deselect)
 }
 
 /*
- * The mask of NFCS_DIG_NFCA_MASK_RX_FC (768/fc, a KNOWN DEPARTURE from Req
+ * The mask of TEST_MASK_RX_FC (768/fc, a KNOWN DEPARTURE from Req
  * 6.10.1.5, digital_nfca.h) on ISO-DEP blocks, under the scenario's reading
  * of where the chip's EoF ends (st25r3916_emul.h): a card block that starts
  * 1/fc before the mask ends is not received (a Timeout Error, R(NAK), the
@@ -962,7 +962,7 @@ DTEST(digital_isodep_timing, test_mask_deselect)
 DTEST(digital_isodep_timing, test_block_in_ignore_window)
 {
 	const uint32_t s0 = DOC_FDT_LISTEN_0 - st25r3916_emul_eof_offset_fc(test_emul, 0);
-	const uint32_t early[] = {s0 - NFCS_DIG_NFCA_MASK_RX_FC + 1, DOC_BD_FC + 1};
+	const uint32_t early[] = {s0 - TEST_MASK_RX_FC + 1, DOC_BD_FC + 1};
 	uint32_t mark;
 
 	start(4);

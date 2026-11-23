@@ -35,6 +35,8 @@
 #include "nfca_card_emul.h"
 #include "st25r3916_emul.h"
 
+#include <nfc_stack/drivers/st25r3916.h>
+
 /**
  * The backend under test: the instance digital_backend.c defines for the
  * chip node "nfc" (digital_backend.h, "Instances"; stack.h,
@@ -55,6 +57,38 @@ extern const struct nfcs_backend test_be_unready;
 
 extern const struct device *const test_chip;
 extern const struct emul *const test_emul;
+
+/** The radio of node "nfc" (rf.h), the one test_be polls over; test_rf2 that of "nfc2". */
+extern const struct nfcs_rf *const test_rf;
+extern const struct nfcs_rf *const test_rf2;
+
+/**
+ * The mask receive time the radio provider loads for every NFC-A frame,
+ * 768/fc (TUNED ON THE BENCH in subsys/nfc_stack/rf/rf_st25r3916.c, which
+ * the digital backend's frames now go through).
+ */
+#define TEST_MASK_RX_FC 768U
+
+/** The provider's wait for a frame sent with NFCS_RF_NO_RX: 1/fc, its shortest. */
+#define TEST_NO_RX_FC 1U
+
+/**
+ * @brief nfcs_dig_nfca_last_bit() of a frame given as the chip layer's
+ *        struct st25r3916_nfca_frame (kind, flags, tx, tx_len, tx_last_bits),
+ *        turned into the struct nfcs_rf_frame the radio provider is given.
+ */
+uint8_t test_last_bit_chip(const struct st25r3916_nfca_frame *c);
+
+/**
+ * @brief nfcs_dig_nfca_sdd_res() of an answer given as the chip layer
+ *        returns it (rx, rx_len, rx_last_bits, collision, collision_bytes,
+ *        collision_bits), turned into the struct nfcs_rf_frame the radio
+ *        provider hands on (subsys/nfc_stack/rf/rf_st25r3916.c): the split
+ *        byte's bits moved down to bit 0, the collision counted in the
+ *        answer; a collision inside the bits sent is -EBADMSG there.
+ */
+int test_sdd_res_chip(uint8_t sdd[NFCS_DIG_NFCA_SDD_RES_LEN], uint8_t sent,
+		      const struct st25r3916_nfca_frame *c, uint8_t *known);
 
 /** Cards the tests can put in the field: one more than the device limit. */
 #define TEST_CARDS 5
@@ -209,8 +243,8 @@ uint8_t test_last_bit(const struct st25r3916_emul_air_event *ev);
 
 /**
  * @brief Assert the mask receive time of an air-log frame whose last bit
- *        before EoF is @p last: NFCS_DIG_NFCA_MASK_RX_FC whatever the last
- *        bit (CHOSEN in digital_nfca.h; no document gives it, a KNOWN
+ *        before EoF is @p last: TEST_MASK_RX_FC whatever the last
+ *        bit (TUNED in rf_st25r3916.c; no document gives it, a KNOWN
  *        DEPARTURE from Digital 2.3 Req 6.10.1.5), and from the documents a
  *        whole number of the chip's steps, within the chip's range, and
  *        before the start of an on-time answer under both readings

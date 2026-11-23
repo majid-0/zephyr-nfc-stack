@@ -1,0 +1,17 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The digital backend (the host provider) over the fake radio provider of
+# subsys/nfc_stack/rf/rf_fake.h, in a build with no chip layer: it runs over
+# any radio of <nfc_stack/rf.h>.
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - qemu_cortex_m3
+    - mps2/an385
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  nfc_stack.backend.digital_fake: {}

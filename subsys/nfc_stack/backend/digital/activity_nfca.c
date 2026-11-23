@@ -29,7 +29,7 @@ LOG_MODULE_DECLARE(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 /* NFCID1 bytes a cascade level adds when its CLn starts with CT. Digital 2.3 Table 16. */
 #define CT_LEVEL_BYTES (NFCS_DIG_NFCA_CLN_LEN - 1U)
 
-/* True for the codes that end an activity at once: the chip, or a cancel. */
+/* True for the codes that end an activity at once: the radio, or a cancel. */
 static bool is_fatal(int ret)
 {
 	return (ret == -EIO) || (ret == -ECANCELED);
@@ -46,13 +46,13 @@ static bool bit_frame_sdd(const uint8_t sens_res[NFCS_DIG_NFCA_SENS_RES_LEN])
 	return (sdd & (sdd - 1U)) == 0U;
 }
 
-int nfcs_act_nfca_detect(const struct device *chip, const atomic_t *cancel)
+int nfcs_act_nfca_detect(const struct nfcs_rf *rf, const atomic_t *cancel)
 {
 	uint8_t sens_res[NFCS_DIG_NFCA_SENS_RES_LEN];
 	int ret;
 
 	/* Symbol 17: SENS_REQ. Activity 2.3 Req 9.2.3.18. */
-	ret = nfcs_dig_nfca_sens_req(chip, cancel, false, sens_res);
+	ret = nfcs_dig_nfca_sens_req(rf, cancel, false, sens_res);
 	switch (ret) {
 	case 0:
 		LOG_DBG("detect: SENS_RES %02x %02x", sens_res[0], sens_res[1]);
@@ -71,7 +71,7 @@ int nfcs_act_nfca_detect(const struct device *chip, const atomic_t *cancel)
 	}
 
 	/* Symbol 19: SLP_REQ, then FOUND_A. Activity 2.3 Req 9.2.3.20. */
-	ret = nfcs_dig_nfca_slp_req(chip, cancel);
+	ret = nfcs_dig_nfca_slp_req(rf, cancel);
 	if (ret != 0) {
 		LOG_DBG("detect: SLP_REQ failed (%d)", ret);
 		return ret;
@@ -86,7 +86,7 @@ int nfcs_act_nfca_detect(const struct device *chip, const atomic_t *cancel)
  * One device, cascade level by cascade level (Symbols 3 to 16). Returns 0 with
  * @p dev filled in, an air error that ends the activity, -EIO or -ECANCELED.
  */
-static int resolve_one(const struct device *chip, const atomic_t *cancel,
+static int resolve_one(const struct nfcs_rf *rf, const atomic_t *cancel,
 		       struct nfcs_act_nfca_device *dev)
 {
 	uint8_t len = 0U;
@@ -106,7 +106,7 @@ static int resolve_one(const struct device *chip, const atomic_t *cancel,
 		 * (header, step 1).
 		 */
 		while (true) {
-			ret = nfcs_dig_nfca_sdd_req(chip, cancel, level, cln, &bits);
+			ret = nfcs_dig_nfca_sdd_req(rf, cancel, level, cln, &bits);
 			if (ret != 0) {
 				LOG_DBG("resolve: SDD_REQ CL%u failed (%d)", level, ret);
 				return ret;
@@ -122,7 +122,7 @@ static int resolve_one(const struct device *chip, const atomic_t *cancel,
 		}
 
 		/* Symbol 14; the SEL_RES is also the check of a CLn whose BCC was not. */
-		ret = nfcs_dig_nfca_sel_req(chip, cancel, level, cln, &sel_res);
+		ret = nfcs_dig_nfca_sel_req(rf, cancel, level, cln, &sel_res);
 		if (ret != 0) {
 			LOG_DBG("resolve: SEL_REQ CL%u failed (%d)", level, ret);
 			return ret;
@@ -182,7 +182,7 @@ static int stored_index(const struct nfcs_act_nfca_device *devs, uint8_t n,
 	return -1;
 }
 
-int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
+int nfcs_act_nfca_resolve(const struct nfcs_rf *rf, const atomic_t *cancel,
 			  struct nfcs_act_nfca_device devs[NFCS_ACT_NFCA_DEVICES_LIMIT],
 			  uint8_t *count, bool *complete)
 {
@@ -196,7 +196,7 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
 	*complete = false;
 
 	/* Symbol 0: ALL_REQ. Activity 2.3 Req 9.3.4.1. */
-	ret = nfcs_dig_nfca_sens_req(chip, cancel, true, sens_res);
+	ret = nfcs_dig_nfca_sens_req(rf, cancel, true, sens_res);
 	sens_ok = ret == 0;
 	if (is_fatal(ret)) {
 		return ret;
@@ -217,7 +217,7 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
 		struct nfcs_act_nfca_device *dev = &devs[n];
 		int same;
 
-		ret = resolve_one(chip, cancel, dev);
+		ret = resolve_one(rf, cancel, dev);
 		if (is_fatal(ret)) {
 			return ret;
 		}
@@ -268,7 +268,7 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
 		}
 
 		/* Symbol 20, also for a device seen again. */
-		ret = nfcs_act_nfca_sleep(chip, cancel, dev);
+		ret = nfcs_act_nfca_sleep(rf, cancel, dev);
 		if (ret != 0) {
 			return ret;
 		}
@@ -281,7 +281,7 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
 		}
 
 		/* Symbol 21. */
-		ret = nfcs_dig_nfca_sens_req(chip, cancel, false, sens_res);
+		ret = nfcs_dig_nfca_sens_req(rf, cancel, false, sens_res);
 		sens_ok = ret == 0;
 		if (is_fatal(ret)) {
 			return ret;
@@ -314,7 +314,7 @@ int nfcs_act_nfca_resolve(const struct device *chip, const atomic_t *cancel,
 	return 0;
 }
 
-int nfcs_act_nfca_activate(const struct device *chip, const atomic_t *cancel,
+int nfcs_act_nfca_activate(const struct nfcs_rf *rf, const atomic_t *cancel,
 			   struct nfcs_act_nfca_device *dev)
 {
 	uint8_t sens_res[NFCS_DIG_NFCA_SENS_RES_LEN];
@@ -345,7 +345,7 @@ int nfcs_act_nfca_activate(const struct device *chip, const atomic_t *cancel,
 	}
 
 	/* Symbol 3: ALL_REQ; a damaged or odd SENS_RES still means it answered. */
-	ret = nfcs_dig_nfca_sens_req(chip, cancel, true, sens_res);
+	ret = nfcs_dig_nfca_sens_req(rf, cancel, true, sens_res);
 	if ((ret != 0) && (ret != -EBADMSG) && (ret != -EPROTO)) {
 		LOG_DBG("activate: ALL_REQ failed (%d)", ret);
 		return ret;
@@ -363,7 +363,7 @@ int nfcs_act_nfca_activate(const struct device *chip, const atomic_t *cancel,
 			memcpy(cln, id, NFCS_DIG_NFCA_CLN_LEN);
 		}
 
-		ret = nfcs_dig_nfca_sel_req(chip, cancel, level, cln, &sel_res);
+		ret = nfcs_dig_nfca_sel_req(rf, cancel, level, cln, &sel_res);
 		if (ret != 0) {
 			LOG_DBG("activate: SEL_REQ CL%u failed (%d)", level, ret);
 			return ret;
@@ -394,13 +394,13 @@ int nfcs_act_nfca_activate(const struct device *chip, const atomic_t *cancel,
 	return 0;
 }
 
-int nfcs_act_nfca_sleep(const struct device *chip, const atomic_t *cancel,
+int nfcs_act_nfca_sleep(const struct nfcs_rf *rf, const atomic_t *cancel,
 			struct nfcs_act_nfca_device *dev)
 {
 	int ret;
 
 	/* Activity 2.3 Req 9.6.6.1, and Symbol 20 of Collision Resolution (Req 9.3.4.21). */
-	ret = nfcs_dig_nfca_slp_req(chip, cancel);
+	ret = nfcs_dig_nfca_slp_req(rf, cancel);
 	if (ret != 0) {
 		LOG_DBG("sleep: SLP_REQ failed (%d)", ret);
 		return ret;

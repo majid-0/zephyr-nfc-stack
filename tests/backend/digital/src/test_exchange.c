@@ -437,7 +437,7 @@ DTEST(digital_exchange, test_timeout_shorter_than_document)
 
 /*
  * A timeout that has already run out (an absolute one in the past): the
- * no-response time is NFCS_DIG_T2T_NO_RX_FC, never 0 (digital_t2t.h step 1),
+ * no-response time is TEST_NO_RX_FC, never 0 (digital_t2t.h step 1),
  * so the frame goes out and no answer fits in that time. That wait is
  * shorter than the READ's own, so the caller's timeout cut it: no Timeout
  * Error, no recovery, one frame (digital_backend.h, exchange(), "Caller's

@@ -405,7 +405,7 @@ ZTEST(digital_faults, test_put_without_counted_reference)
 	zassert_ok(pm_device_runtime_put(test_chip));
 	zassert_equal(usage(), 0);
 	(void)BE_API->stop(&test_be);
-	zassert_false(test_data()->pm_held, "a reference Zephyr does not count is marked held");
+	zassert_false(test_data()->held, "a reference Zephyr does not count is marked held");
 	zassert_ok(BE_API->stop(&test_be), "a second stop() put a reference back again");
 	zassert_equal(usage(), 0);
 	/* The field-off of stop() went to a suspended chip; leave it in Power-down. */
@@ -638,7 +638,7 @@ ZTEST(digital_faults, test_data_fields)
 	zassert_equal(test_data()->count, 1, "count after ACTIVATED from a poll");
 	test_stop();
 	zassert_equal(test_data()->state, NFCS_DIGITAL_IDLE);
-	zassert_false(test_data()->pm_held);
+	zassert_false(test_data()->held || test_data()->release_owed);
 	test_check_violations();
 }
 
@@ -817,7 +817,7 @@ ZTEST(digital_faults, test_deactivate_put_already)
 	zassert_ok(pm_device_runtime_put(test_chip));
 	ret = BE_API->deactivate(&test_be, NFCS_RELEASE_DROP);
 	zassert_equal(ret, -EIO, "deactivate() returned %d", ret);
-	zassert_false(test_data()->pm_held, "a reference Zephyr does not count is held");
+	zassert_false(test_data()->held, "a reference Zephyr does not count is held");
 	zassert_ok(BE_API->stop(&test_be), "stop() put a reference back again");
 	chip_power_down_by_hand();
 }

@@ -5,8 +5,7 @@
  *          12.4, 12.6 and B.6 (Table 113); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31)
  *          sections 5.1 to 5.3 (Tables 3 to 5); NFC Forum Digital Protocol 1.0 (2010-11-17)
  *          sections 9.6 to 9.9 and A.5 (Tables 53, 55, 118: waits, ACK and NACK);
- *          NFC Forum Activity 2.3 (2023-02-03) section 9.5.6;
- *          ST DS12484 Rev 8 section 4.2.7, DS13541 Rev 11 section 4.2.6 and Table 48 (timer start)
+ *          NFC Forum Activity 2.3 (2023-02-03) section 9.5.6
  */
 
 /**
@@ -38,9 +37,8 @@
  * section 9 and Table 118.
  *
  * Timing. Digital 2.3 Table 23 ("All other Commands") and Req 6.10.1.5 apply
- * to every NFC-A poll frame: the mask receive time of digital_nfca.h,
- * NFCS_DIG_NFCA_MASK_RX_FC, and its stated departure from Req 6.10.1.5 apply
- * as for every NFC-A frame.
+ * to every NFC-A poll frame; the receive mask is the radio's (digital_nfca.h,
+ * NFCS_DIG_NFCA_NRT_MARGIN_FC), as for every NFC-A frame.
  */
 
 #ifndef NFC_STACK_BACKEND_DIGITAL_T2T_H_
@@ -50,10 +48,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/device.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
+#include <nfc_stack/rf.h>
 #include <nfc_stack/xfer.h>
 
 #include "digital_nfca.h"
@@ -112,9 +110,9 @@ extern "C" {
 #define NFCS_DIG_T2T_DELTA_POLL_FC 271200U
 
 /**
- * CHOSEN, not from a document: margin kept inside Delta T_POLL for the chip,
- * 13560 fc (1 ms). The wait handed to the chip is FDT_T2T,x,MAX + Delta T_POLL
- * minus this margin, so that, with the chip's rounding up to its timer step
+ * CHOSEN, not from a document: margin kept inside Delta T_POLL for the radio,
+ * 13560 fc (1 ms). The wait handed to the radio is FDT_T2T,x,MAX + Delta T_POLL
+ * minus this margin, so that, with the radio's rounding up to its timer step
  * and its unknown point of counting an answer as started, no answer is taken
  * later than Req 9.9.1.3 allows. To be checked on the bench.
  */
@@ -143,14 +141,6 @@ extern "C" {
  * as long as its timeout says (step 1 below).
  */
 #define NFCS_DIG_T2T_SEL2_WAIT_FC NFCS_DIG_T2T_WAIT_FC(NFCS_DIG_T2T_FDT_SL_FC)
-
-/**
- * CHOSEN, not from a document: no-response time handed to the chip for an
- * exchange with NFCS_XFER_NO_RX, 1 fc, which the chip rounds up to its
- * timer step. The chip always waits for an answer; this makes that wait as
- * short as it can be.
- */
-#define NFCS_DIG_T2T_NO_RX_FC 1U
 
 /**
  * Data bits of ACK and NACK, a T2T Short Frame. Digital 2.3 Reqs 12.3.1.1 and
@@ -210,46 +200,43 @@ enum nfcs_dig_t2t_cmd nfcs_dig_t2t_command(const struct nfcs_xfer *xfer);
  * @brief Send one command to the active Type 2 device and return its answer.
  *
  * In order:
- * 1. The no-response time. Let T be the time left of @c xfer->timeout,
+ * 1. The frame waiting time. Let T be the time left of @c xfer->timeout,
  *    measured once at the start of the call in whole system ticks, never
  *    below it and at most one tick above it, in carrier periods rounded up,
- *    at least NFCS_DIG_T2T_NO_RX_FC (the chip refuses 0) and at most
- *    ST25R3916_NFCA_NO_RESPONSE_FC_MAX. With NFCS_XFER_NO_RX it is
- *    NFCS_DIG_T2T_NO_RX_FC. Otherwise, by nfcs_dig_t2t_command():
+ *    at most the radio's NFCS_RF_LIMIT_FWT_FC_MAX; 0 once the timeout has
+ *    run out. With NFCS_XFER_NO_RX no answer is waited for. Otherwise, by
+ *    nfcs_dig_t2t_command():
  *    - READ: NFCS_DIG_T2T_WAIT_FC(FDT_READ);
  *    - WRITE: NFCS_DIG_T2T_WAIT_FC(FDT_WRITE);
  *    - SECTOR SELECT packet 1: NFCS_DIG_T2T_WAIT_FC(FDT_SL);
- *    the shorter of that and T. For any other command, T. Each wait,
- *    rounded up to the chip's 64 fc step (the chip's timer runs
- *    ST25R3916_NFCA_RX_START_DETECT_FC longer, to the start it detects 512 fc
- *    after the answer's first edge at the earliest, so the first edge may
- *    come no later) and counted from the end of the
- *    chip's EoF, at most 320 fc after the poller's last pause (digital_nfca.h,
- *    NFCS_DIG_NFCA_MASK_RX_FC), stays within FDT_T2T,x,MAX + Delta T_POLL,
- *    beyond which Digital 1.0 Req 9.9.1.3 makes silence a Timeout Error.
+ *    the shorter of that and T. For any other command, T. Each wait stays
+ *    within FDT_T2T,x,MAX + Delta T_POLL, beyond which Digital 1.0
+ *    Req 9.9.1.3 makes silence a Timeout Error, less what the radio adds to
+ *    it (NFCS_DIG_T2T_NRT_MARGIN_FC; the radio provider states its own
+ *    detection delay and rounding).
  *    KNOWN DEPARTURE from Req 9.9.1.3: when T is shorter than FDT_T2T,x,MAX,
  *    the wait is cut to T, below the least wait that requirement asks of the
- *    poller; the caller's bound wins, up to the chip's start-detection
- *    delay: the chip's timer is loaded with T plus
- *    ST25R3916_NFCA_RX_START_DETECT_FC, so a silence after a cut wait is
- *    reported up to 575 fc (42 us) after T: the delay of 512 fc and up to
- *    63 fc of rounding to the chip's 64 fc step. *@p cut is set true exactly when the
+ *    poller; the caller's bound wins, up to what the radio adds to a wait.
+ *    A T of 0 sends the frame with NFCS_RF_NO_RX: it goes out and the
+ *    result is -ETIMEDOUT, as no answer can come in no time.
+ *    *@p cut is set true exactly when the
  *    command is one of the three, NFCS_XFER_NO_RX is clear and T is shorter
- *    than the wait above, so that the wait handed to the chip is T; false
+ *    than the wait above, so that the wait handed to the radio is T; false
  *    in every other case. This is the decision of this step, made once: the
  *    retry of step 4 waits as long, and the backend takes an -ETIMEDOUT
  *    with @p cut true as the caller's, not as a Timeout Error of the
  *    document. With an absolute timeout too, the decision is the one made
  *    here when the wait was chosen, however close the deadline is when the
  *    call returns.
- * 2. One frame through nfcs_dig_nfca_frame(): kind ST25R3916_NFCA_TX_DATA,
- *    flag ST25R3916_NFCA_TX_CRC only (the chip adds CRC_A and is told not to
- *    check the answer's), tx = @c xfer->tx, @c xfer->tx_len; mask_rx_fc
- *    NFCS_DIG_NFCA_MASK_RX_FC; rx = @p buf, rx_cap = @p buf_size.
+ * 2. One frame through nfcs_dig_nfca_frame(): NFCS_RF_TX_CRC only (the
+ *    radio adds CRC_A and is not asked to check the answer's, as ACK and
+ *    NACK have none), tx = @c xfer->tx,
+ *    8 x @c xfer->tx_len bits; rx = @p buf, rx_cap = @p buf_size. With
+ *    NFCS_XFER_NO_RX, or T 0: NFCS_RF_TX_CRC and NFCS_RF_NO_RX.
  * 3. The answer:
  *    - With NFCS_XFER_NO_RX, every outcome but -EIO and -ECANCELED is 0, and
- *      @c rx_len and @c rx_last_bits are 0.
- *    - One byte with 4 valid bits (no CRC_A, Digital 2.3 Req 12.4.1.3): an
+ *      @c rx_len and @c rx_last_bits are 0; with T 0 it is -ETIMEDOUT.
+ *    - 4 bits (no CRC_A, Digital 2.3 Req 12.4.1.3): an
  *      ACK (NFCS_DIG_T2T_ACK) is copied to @c xfer->rx[0] in its low 4 bits,
  *      upper bits 0; @c rx_len 1, @c rx_last_bits 4. A NACK is -EPROTO
  *      (Digital 1.0 Reqs 9.6.2.3, 9.7.2.1, 9.8.3.1). Any other 4-bit value
@@ -264,13 +251,14 @@ enum nfcs_dig_t2t_cmd nfcs_dig_t2t_command(const struct nfcs_xfer *xfer);
  *      CRC_A over all but the last two bytes, by nfcs_dig_nfca_crc_a(),
  *      must equal the last two (CRC_A1 first), else -EBADMSG (Digital 2.3
  *      Reqs 6.4.1.4 and 12.4.1.4). For a READ, the payload, CRC_A removed,
- *      must be NFCS_DIG_T2T_READ_RESP_LEN bytes (Table 3), else -EPROTO (a
+ *      must be
+ *      NFCS_DIG_T2T_READ_RESP_LEN bytes (Table 3), else -EPROTO (a
  *      Syntax Error). Then the payload must fit
  *      @c xfer->rx_cap, else -EMSGSIZE: the tag broke no rule, the caller's
  *      buffer is too small, and the backend starts no recovery for it. The
  *      payload is copied, @c rx_len is its length, @c rx_last_bits 0.
  * 4. A READ or WRITE whose answer was -EBADMSG (a Transmission Error) is sent
- *    again, steps 2 and 3 with the same no-response time, up to
+ *    again, steps 2 and 3 with the same wait, up to
  *    NFCS_DIG_T2T_RETRY_ERROR times (Digital 2.3 Req 12.6.1.1). The last
  *    answer is the result: -EBADMSG after the last retry is the
  *    Unrecoverable Transmission Exception of that requirement. No other
@@ -281,53 +269,46 @@ enum nfcs_dig_t2t_cmd nfcs_dig_t2t_command(const struct nfcs_xfer *xfer);
  * command is not checked: only the caller knows what it expects.
  *
  * @c xfer->timeout is how long to wait for each answer (xfer.h): it bounds
- * the no-response time, measured at the start of the call in whole system
+ * the frame waiting time, measured at the start of the call in whole system
  * ticks, at most one system tick above it. Each frame lasts longer by the
- * busy wait of nfcs_dig_nfca_frame(), the time the command and the answer
- * are on air and the chip layer's own bounds. With n = @c xfer->tx_len, one
- * frame returns within @c xfer->timeout + 500 us + (n + 2) x 2048 fc +
- * ST25R3916_NFCA_RX_START_DETECT_FC (512 fc, the chip's start-detection
- * delay, which the chip layer adds to every no-response time) + 64 fc +
- * 1048576 fc (77.4 ms) + 20 ms + 7 system ticks (the one of the
- * measure and the 6 of the chip layer) + the SPI transfers of one
- * st25r3916_nfca_transceive(): that is nfcs_dig_nfca_frame()'s bound with
- * the no-response time above. The fixed part is the chip layer's software
- * bound for a longest answer, not a time on air. The call sends at most
+ * busy wait of nfcs_dig_nfca_frame() and the bound of nfcs_rf_transceive()
+ * (the air time of the command and the answer, what the radio adds to the
+ * wait and NFCS_RF_LIMIT_TRANSPORT_MS). The call sends at most
  * 1 + NFCS_DIG_T2T_RETRY_ERROR frames, so it returns within that many times
  * this bound.
  *
- * Thread only, never from an interrupt. Blocks as stated above. The chip
- * must be resumed, set up and have its field on, with the device active.
+ * Thread only, never from an interrupt. Blocks as stated above. The radio
+ * is owned, in poll NFC-A, field on, with the device active.
  * Logs the cause of every error return and of every retry at debug level,
  * and dumps the command and the answer at debug level.
  *
- * @param chip     Chip device.
+ * @param rf       The radio.
  * @param cancel   The backend's cancel flag; read only.
  * @param xfer     The exchange, already checked by nfcs_xfer_check(). Its
  *                 buffers are the caller's, borrowed for the call; the out
  *                 fields are written only on 0.
- * @param buf      Room for the chip's answer, CRC_A included. Borrowed.
+ * @param buf      Room for the answer, CRC_A included. Borrowed.
  * @param buf_size Bytes at @p buf, at least 3.
  * @param cut      Out: whether the caller's timeout cut the wait (step 1).
  *                 Written on every return.
  *
  * @retval 0          The answer is in @p xfer.
- * @retval -ETIMEDOUT No answer within the no-response time.
- * @retval -EBADMSG   The answer was damaged: the chip's -EBADMSG, a wrong
+ * @retval -ETIMEDOUT No answer within the wait.
+ * @retval -EBADMSG   The answer was damaged: the radio's -EBADMSG, a wrong
  *                    CRC_A, a partial byte other than a 4-bit answer, or no
  *                    payload; for a READ or WRITE, also after the retry.
  * @retval -EPROTO    A 4-bit answer other than ACK: a NACK (the tag refused)
  *                    or an undefined value. For a READ, also an ACK, or an
  *                    answer that is not NFCS_DIG_T2T_READ_RESP_LEN bytes.
  * @retval -EMSGSIZE  The answer does not fit @c xfer->rx_cap (for a READ, a
- *                    READ Response of the right length), or the chip's
- *                    -EMSGSIZE (the command or the answer does not fit its
- *                    FIFO or @p buf).
- * @retval -EIO       The chip misbehaved.
+ *                    READ Response of the right length), or the radio's
+ *                    -EMSGSIZE (the command or the answer is longer than its
+ *                    NFCS_RF_LIMIT_MAX_FRAME or @p buf).
+ * @retval -EIO       The radio misbehaved.
  * @retval -ECANCELED @p cancel was set; nothing was sent, or the retry was
  *                    not sent.
  */
-int nfcs_dig_t2t_exchange(const struct device *chip, const atomic_t *cancel, struct nfcs_xfer *xfer,
+int nfcs_dig_t2t_exchange(const struct nfcs_rf *rf, const atomic_t *cancel, struct nfcs_xfer *xfer,
 			  uint8_t *buf, size_t buf_size, bool *cut);
 
 #ifdef __cplusplus

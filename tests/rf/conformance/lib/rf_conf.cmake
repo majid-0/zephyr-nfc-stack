@@ -15,6 +15,7 @@ target_include_directories(app PRIVATE
 
 target_sources(app PRIVATE
   ${RF_CONF_DIR}/rf_conf_abort.c
+  ${RF_CONF_DIR}/rf_conf_attach.c
   ${RF_CONF_DIR}/rf_conf_caps.c
   ${RF_CONF_DIR}/rf_conf_claim.c
   ${RF_CONF_DIR}/rf_conf_common.c

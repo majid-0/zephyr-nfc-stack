@@ -25,7 +25,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
-#include <nfc_stack/drivers/st25r3916.h>
+#include <nfc_stack/rf.h>
 #include <nfc_stack/xfer.h>
 
 #include "digital_nfca.h"
@@ -34,26 +34,15 @@
 LOG_MODULE_DECLARE(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
 /*
- * A recognised command's wait, rounded up to the chip's fine timer step (all
- * of them are far below 65535 steps), stays within FDT + Delta T_POLL.
- */
-#define T2T_WAIT_FITS(fdt)                                                                         \
-	(ROUND_UP(NFCS_DIG_T2T_WAIT_FC(fdt), ST25R3916_NFCA_NO_RESPONSE_STEP_FC) <=                \
-	 ((fdt) + NFCS_DIG_T2T_DELTA_POLL_FC))
-BUILD_ASSERT(T2T_WAIT_FITS(NFCS_DIG_T2T_FDT_READ_FC));
-BUILD_ASSERT(T2T_WAIT_FITS(NFCS_DIG_T2T_FDT_WRITE_FC));
-BUILD_ASSERT(T2T_WAIT_FITS(NFCS_DIG_T2T_FDT_SL_FC));
-
-/*
- * Time left of @p timeout, in carrier periods rounded up, at most the chip's
- * limit. sys_timepoint_calc() and sys_timepoint_timeout() each read the tick
- * counter (kernel/timeout.c), so a tick boundary between them loses one
- * tick; the ticks counted around the two calls put it back. The result is
+ * Time left of @p timeout, in carrier periods rounded up, at most @p max,
+ * the radio's longest wait (NFCS_RF_LIMIT_FWT_FC_MAX). 0 once it has run out. sys_timepoint_calc()
+ * and sys_timepoint_timeout() each read the tick counter (kernel/timeout.c), so a tick boundary
+ * between them loses one tick; the ticks counted around the two calls put it back. The result is
  * never below the timeout and at most one tick above it. Zephyr has no
  * public call that turns a k_timeout_t into a number, so the ticks of the
  * remaining time the kernel returns are read here.
  */
-static uint32_t timeout_left_fc(k_timeout_t timeout)
+static uint32_t timeout_left_fc(k_timeout_t timeout, uint32_t max)
 {
 	int64_t before = k_uptime_ticks();
 	k_timeout_t left = sys_timepoint_timeout(sys_timepoint_calc(timeout));
@@ -62,12 +51,12 @@ static uint32_t timeout_left_fc(k_timeout_t timeout)
 	uint64_t fc;
 
 	if (ticks > (UINT64_MAX / NFCS_DIG_NFCA_FC_HZ)) {
-		return ST25R3916_NFCA_NO_RESPONSE_FC_MAX;
+		return max;
 	}
 
 	fc = DIV_ROUND_UP(ticks * NFCS_DIG_NFCA_FC_HZ, (uint64_t)CONFIG_SYS_CLOCK_TICKS_PER_SEC);
 
-	return (uint32_t)MIN(fc, (uint64_t)ST25R3916_NFCA_NO_RESPONSE_FC_MAX);
+	return (uint32_t)MIN(fc, (uint64_t)max);
 }
 
 enum nfcs_dig_t2t_cmd nfcs_dig_t2t_command(const struct nfcs_xfer *xfer)
@@ -115,7 +104,8 @@ static uint32_t cmd_wait_fc(enum nfcs_dig_t2t_cmd cmd)
  * @p cmd. *@p cut is true when the caller's timeout cut a recognised
  * command's wait, false otherwise.
  */
-static uint32_t no_response_fc(const struct nfcs_xfer *xfer, enum nfcs_dig_t2t_cmd cmd, bool *cut)
+static uint32_t no_response_fc(const struct nfcs_rf *rf, const struct nfcs_xfer *xfer,
+			       enum nfcs_dig_t2t_cmd cmd, bool *cut)
 {
 	uint32_t wait = cmd_wait_fc(cmd);
 	uint32_t t;
@@ -123,18 +113,19 @@ static uint32_t no_response_fc(const struct nfcs_xfer *xfer, enum nfcs_dig_t2t_c
 	*cut = false;
 
 	if ((xfer->flags & NFCS_XFER_NO_RX) != 0U) {
-		return NFCS_DIG_T2T_NO_RX_FC;
+		return 0U;
 	}
 
-	/* At least NFCS_DIG_T2T_NO_RX_FC: the chip refuses 0. */
-	t = MAX(timeout_left_fc(xfer->timeout), NFCS_DIG_T2T_NO_RX_FC);
+	/* 0: the timeout has run out, and the frame goes out with no wait (step 1). */
+	t = timeout_left_fc(xfer->timeout,
+			    nfcs_rf_limit(rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_A));
 
 	if (wait == 0U) {
 		LOG_DBG("t2t: command %02x not recognised, waiting %u fc", xfer->tx[0], t);
 		return t;
 	}
 
-	if (t < wait) {
+	if ((t < wait) || (t == 0U)) {
 		LOG_DBG("t2t: %s, waiting %u fc, cut by the caller's timeout from %u fc",
 			cmd_name[cmd], t, wait);
 		*cut = true;
@@ -177,36 +168,44 @@ static int ack_nack(struct nfcs_xfer *xfer, enum nfcs_dig_t2t_cmd cmd, uint8_t v
 	return -EPROTO;
 }
 
-/* Steps 2 and 3 of the header: one frame with no-response time @p nrt, and its answer. */
-static int exchange_once(const struct device *chip, const atomic_t *cancel, struct nfcs_xfer *xfer,
+/*
+ * Steps 2 and 3 of the header: one frame with frame waiting time @p nrt (0:
+ * none, the frame goes out without an answer looked for), and its answer.
+ */
+static int exchange_once(const struct nfcs_rf *rf, const atomic_t *cancel, struct nfcs_xfer *xfer,
 			 enum nfcs_dig_t2t_cmd cmd, uint8_t *buf, size_t buf_size, uint32_t nrt)
 {
 	bool no_rx = (xfer->flags & NFCS_XFER_NO_RX) != 0U;
-	struct st25r3916_nfca_frame frame = {
-		.kind = ST25R3916_NFCA_TX_DATA,
-		/* The chip adds CRC_A; the answer's is checked here, as ACK has none. */
-		.flags = ST25R3916_NFCA_TX_CRC,
-		.tx = xfer->tx,
-		.tx_len = xfer->tx_len,
-		.no_response_fc = nrt,
-		.rx = buf,
-		.rx_cap = buf_size,
+	struct nfcs_rf_frame frame = {
+		/* The radio adds CRC_A; the answer's is checked here, as ACK has none. */
+		.flags = NFCS_RF_TX_CRC, .tx = xfer->tx, .tx_bits = 8U * xfer->tx_len,
+		.fwt_fc = nrt,           .rx = buf,      .rx_cap = buf_size,
 	};
 	size_t payload;
+	size_t len;
 	uint16_t crc;
 	int ret;
 
-	/* The mask of digital_nfca.h, by Digital 2.3 Table 23 (a departure from Req 6.10.1.5). */
-	frame.mask_rx_fc = NFCS_DIG_NFCA_MASK_RX_FC;
+	if (no_rx || (nrt == 0U)) {
+		frame.flags = NFCS_RF_TX_CRC | NFCS_RF_NO_RX;
+		frame.fwt_fc = 0U;
+		frame.rx = NULL;
+		frame.rx_cap = 0U;
+	}
 
 	LOG_HEXDUMP_DBG(xfer->tx, xfer->tx_len, "t2t tx");
 
-	ret = nfcs_dig_nfca_frame(chip, cancel, &frame);
+	ret = nfcs_dig_nfca_frame(rf, cancel, &frame);
 
-	if (no_rx) {
+	if (no_rx || (nrt == 0U)) {
 		if ((ret == -EIO) || (ret == -ECANCELED)) {
 			LOG_DBG("t2t: command without answer not sent (%d)", ret);
 			return ret;
+		}
+		if (!no_rx) {
+			/* The timeout had run out: no answer can come in no time. */
+			LOG_DBG("t2t: timeout run out, no answer looked for");
+			return -ETIMEDOUT;
 		}
 		xfer->rx_len = 0U;
 		xfer->rx_last_bits = 0U;
@@ -218,28 +217,28 @@ static int exchange_once(const struct device *chip, const atomic_t *cancel, stru
 		return ret;
 	}
 
-	LOG_HEXDUMP_DBG(buf, frame.rx_len, "t2t rx");
+	LOG_HEXDUMP_DBG(buf, DIV_ROUND_UP(frame.rx_bits, 8U), "t2t rx");
 
-	if (frame.rx_last_bits != 0U) {
+	if ((frame.rx_bits % 8U) != 0U) {
 		/* ACK and NACK: 4 bits, no CRC_A. Digital 2.3 Reqs 12.3.1.1, 12.4.1.3. */
-		if ((frame.rx_len == 1U) && (frame.rx_last_bits == NFCS_DIG_T2T_ACK_NACK_BITS)) {
+		if (frame.rx_bits == NFCS_DIG_T2T_ACK_NACK_BITS) {
 			return ack_nack(xfer, cmd,
 					buf[0] & (uint8_t)BIT_MASK(NFCS_DIG_T2T_ACK_NACK_BITS));
 		}
 		/* A standard frame ends on a whole byte: Digital 2.3 section 6.3.3. */
-		LOG_DBG("t2t: answer of %zu bytes ends in %u bits (Transmission Error)",
-			frame.rx_len, frame.rx_last_bits);
+		LOG_DBG("t2t: answer of %zu bits ends in a partial byte (Transmission Error)",
+			frame.rx_bits);
 		return -EBADMSG;
 	}
 
-	if (frame.rx_len < (NFCS_DIG_NFCA_CRC_A_LEN + 1U)) {
-		LOG_DBG("t2t: answer of %zu bytes has no payload (Transmission Error)",
-			frame.rx_len);
+	len = frame.rx_bits / 8U;
+	if (len < (NFCS_DIG_NFCA_CRC_A_LEN + 1U)) {
+		LOG_DBG("t2t: answer of %zu bytes has no payload (Transmission Error)", len);
 		return -EBADMSG;
 	}
 
 	/* Digital 2.3 Reqs 6.4.1.3, 6.4.1.4 and 12.4.1.4: CRC_A1, the low byte, first. */
-	payload = frame.rx_len - NFCS_DIG_NFCA_CRC_A_LEN;
+	payload = len - NFCS_DIG_NFCA_CRC_A_LEN;
 	crc = nfcs_dig_nfca_crc_a(buf, payload);
 	if (crc != sys_get_le16(&buf[payload])) {
 		LOG_DBG("t2t: CRC_A %04x, %04x expected (Transmission Error)",
@@ -271,21 +270,21 @@ static int exchange_once(const struct device *chip, const atomic_t *cancel, stru
 	return 0;
 }
 
-int nfcs_dig_t2t_exchange(const struct device *chip, const atomic_t *cancel, struct nfcs_xfer *xfer,
+int nfcs_dig_t2t_exchange(const struct nfcs_rf *rf, const atomic_t *cancel, struct nfcs_xfer *xfer,
 			  uint8_t *buf, size_t buf_size, bool *cut)
 {
 	enum nfcs_dig_t2t_cmd cmd = nfcs_dig_t2t_command(xfer);
-	uint32_t nrt = no_response_fc(xfer, cmd, cut);
+	uint32_t nrt = no_response_fc(rf, xfer, cmd, cut);
 	bool retry = (cmd == NFCS_DIG_T2T_CMD_READ) || (cmd == NFCS_DIG_T2T_CMD_WRITE);
 	int ret;
 
-	ret = exchange_once(chip, cancel, xfer, cmd, buf, buf_size, nrt);
+	ret = exchange_once(rf, cancel, xfer, cmd, buf, buf_size, nrt);
 
 	/* Step 4: READ or WRITE sent again after a Transmission Error. Digital 2.3 Req 12.6.1.1. */
 	for (uint8_t i = 0U; retry && (ret == -EBADMSG) && (i < NFCS_DIG_T2T_RETRY_ERROR); i++) {
 		LOG_DBG("t2t: %s answer damaged, sent again (%u of %u)", cmd_name[cmd], i + 1U,
 			NFCS_DIG_T2T_RETRY_ERROR);
-		ret = exchange_once(chip, cancel, xfer, cmd, buf, buf_size, nrt);
+		ret = exchange_once(rf, cancel, xfer, cmd, buf, buf_size, nrt);
 	}
 
 	if ((ret == -EBADMSG) && retry) {

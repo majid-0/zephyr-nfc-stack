@@ -401,6 +401,22 @@ int st25r3916_field_off(const struct device *dev);
  */
 int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_frame *frame);
 
+/**
+ * @brief Check that the chip on the bus is the one devicetree describes.
+ *
+ * Reads the IC identity register and compares its type code with the one of
+ * the node's compatible. The revision code is not checked. Called first by
+ * the power-on action; works in every operation mode of the chip, so a user
+ * may call it to see that the chip answers. Thread only; one SPI transfer.
+ *
+ * @param dev Chip device.
+ *
+ * @retval 0 if the type code matches.
+ * @retval -ENODEV if the chip reports another type code.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_check_id(const struct device *dev);
+
 /*
  * One user at a time, and a way to cut a frame short.
  *

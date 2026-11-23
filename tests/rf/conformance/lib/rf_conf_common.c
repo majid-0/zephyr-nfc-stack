@@ -329,6 +329,7 @@ void rf_conf_before(void *fixture)
 	}
 	/* Runs in the test thread, the owner of every earlier case. */
 	(void)nfcs_rf_release(rf_conf_rf());
+	(void)nfcs_rf_detach(rf_conf_rf());
 	if (peer->reset != NULL) {
 		peer->reset();
 	}
