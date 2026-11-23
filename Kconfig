@@ -227,6 +227,23 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # NFC_STACK_DIGITAL
 
+config NFC_STACK_POLL_V
+	bool "NFC-V poll activities over the radio interface"
+	depends on NFC_STACK_RF
+	help
+	  INVENTORY_REQ and INVENTORY_RES, the NFC-V parts of Technology
+	  Detection and Collision Resolution, and the exchange function of
+	  the Type 5 tag layer with the error recovery of Digital Protocol
+	  2.3 section 18.6, run on the host over any radio that polls NFC-V
+	  at the RF tier (rf.h). A building block for a backend: no backend
+	  calls it yet. Needs the radio interface.
+
+if NFC_STACK_POLL_V
+module = NFC_STACK_POLL_V
+module-str = nfc_stack_poll_v
+source "subsys/logging/Kconfig.template.log_config"
+endif # NFC_STACK_POLL_V
+
 module = NFC_STACK
 module-str = nfc_stack
 source "subsys/logging/Kconfig.template.log_config"

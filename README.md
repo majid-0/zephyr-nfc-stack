@@ -200,6 +200,7 @@ Type 2 image are not read (`ce.h`).
 | `tests/ce/` | Tests of card emulation against the scripted fake radio: the Type 2 rules command by command, a reader (the stack's own Type 2 tag layer) writing and reading the emulated tag end to end, every listen state and radio error, the frame handler, stops during a wait, from the pump and from another thread, `NFCS_STACK_DT_DEFINE()` on nodes with a radio, a backend, both and neither, and a build without `CONFIG_NFC_STACK_CE`; for the Type 4 tag, a reader written in the test from the poll side of Digital 2.3 (`t4t_poller.c`) drives RATS, PPS, every block rule, DID, S(DESELECT), refusals, a vanishing reader and a stop mid-chain, and carries the stack's own Type 4 tag layer (`subsys/nfc_stack/tag/t4t.c`) reading and writing the emulated tag end to end; builds with small buffers and without `CONFIG_NFC_STACK_CE_T4T` |
 | `include/nfc_stack/rf.h` | Frame-level access to one radio: capability queries, claim and release, mode, field, one frame and its answer, low-power card detection, listening with an identity per technology, abort |
 | `subsys/nfc_stack/rf/` | The dispatch layer behind `rf.h` (`rf.c`): owner thread, state, frame options and capabilities checked before a radio provider is called; the internal provider interface (`rf_provider.h`); the radio provider for the ST25R3916 and ST25R3916B (`rf_st25r3916.c`), poll NFC-A and NFC-B at 106 kbit/s, NFC-F at 212 and 424 kbit/s and NFC-V over the chip layer |
+| `subsys/nfc_stack/backend/digital/activity_nfcv.*` | NFC-V poll on the host over any radio of `rf.h` that polls NFC-V at the RF tier (`CONFIG_NFC_STACK_POLL_V`, off by default): INVENTORY_REQ and INVENTORY_RES, the NFC-V Technology Detection and Collision Resolution of Activity 2.3, and the Type 5 exchange function with the resends of Digital Protocol 2.3 section 18.6. Not yet called by a backend |
 | `subsys/nfc_stack/backend/backend.h` | The internal interface a chip backend implements |
 | `subsys/nfc_stack/backend/digital/`, `subsys/nfc_stack/backend/digital_dt.c` | The host provider, over any radio of `rf.h` that polls NFC-A at the RF tier (`digital_dt.c` defines one per enabled ST25R3916 node): NFC-A discovery, collision resolution, activation, Type 2 exchange and ISO-DEP for Type 4A cards on the host; NFC-A, the activities and the Type 2 exchange from NFC Forum Digital Protocol 2.3 and Activity 2.3, ISO-DEP from Digital Protocol 2.3 with Activity 2.3 for its activation and release |
 | `subsys/nfc_stack/tag/` | Tag layers. `t2t`: the NDEF message of an NFC Forum Type 2 tag, detect, its length, read whole or a byte range of it, and write, from Type 2 Tag Operation 1.1 |
@@ -226,6 +227,8 @@ Type 2 image are not read (`ce.h`).
 | `tests/rf/nfct/` | The conformance suite of `rf.h` (`tests/rf/conformance/lib`) against the NFCT radio, the model as the far end, on `mps2/an385`; only the listen cases apply |
 | `tests/backend/digital/` | Tests of that backend through the ST25R3916 radio, the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
 | `tests/backend/digital_fake/` | The same backend over the fake radio provider in a build with no chip layer: a Type 2 tag played frame by frame, activated and read through the stack, the frames read back as `rf.h` carried them, direct claims kept out while the stack runs |
+| `tests/backend/digital/` | Tests of that backend through the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
+| `tests/backend/nfcv/` | The NFC-V poll over `rf.h` (`activity_nfcv.*`, `CONFIG_NFC_STACK_POLL_V`) on the ST25R3916B radio of the emulated chip with modelled NFC-V tags (`tests/support/nfcv_tag.*`): INVENTORY_REQ and INVENTORY_RES, detection, collision resolution over 1 and 16 slots, the exchange's resends, and the Type 5 tag layer reading and writing through it |
 | `tests/tag/t2t/` | Tests of the Type 2 tag layer against a model of a tag's memory (`tests/support/t2t_tag.c`), with no chip |
 | `tests/tag/t4t/` | Tests of the Type 4 tag layer against a model of a tag's files at command level (`tests/support/t4t_tag.c`) |
 | `tests/integration/t2t_ndef/` | The public NDEF calls through core, tag layer, backend and chip layer to the emulated chip, with a modelled NFC-A card whose memory is the Type 2 tag model: read, write and read back, two tags, refusals, a tag removed in mid-call, a chip failure and the recovery, a stop from another thread |
@@ -896,7 +899,9 @@ target of protocol `NFCS_PROTO_T5T` on NFC-V whose identifier is its 8-byte
 UID (least significant byte first, as INVENTORY_RES carries it) and whose
 `max_xfer` is at least 44 bytes; `nfcs_rw_ndef_len()` and
 `nfcs_rw_read_ndef_range()` return `-ENOTSUP` for it. No backend reports
-NFC-V targets yet. Its contract is `subsys/nfc_stack/tag/t5t.h`.
+NFC-V targets yet (the host-run NFC-V poll exists over `rf.h` but is not
+wired into the digital backend). Its contract is
+`subsys/nfc_stack/tag/t5t.h`.
 
 - **Mapping version 1.x**, block sizes of 4, 8, 16 and 32 bytes, a 4-byte
   and an 8-byte capability container, 1-byte and 2-byte block numbers

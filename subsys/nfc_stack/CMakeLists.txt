@@ -29,6 +29,7 @@ zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL
 )
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL_ISODEP backend/digital/digital_isodep.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE backend/digital/digital_trace.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_POLL_V backend/digital/activity_nfcv.c)
 
 if(CONFIG_NFC_STACK_NCI_BACKEND)
   zephyr_library_include_directories(nci)

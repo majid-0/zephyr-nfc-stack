@@ -172,6 +172,15 @@ none.
   ISO/IEC 15693-3:2019, then the contract header (`t5t.h`) with its open
   points settled, then the implementation on one side and a model of a tag
   with the tests on the other, neither seeing the other's files.
+- The NFC-B, NFC-F and NFC-V reader frames of the ST25R3916 chip layer
+  (`drivers/nfc/st25r3916/st25r3916_poll.c`), the cards of its emulated
+  chip (`st25r3916_emul_bfv.*`), and the NFC-V poll over `rf.h`
+  (`subsys/nfc_stack/backend/digital/activity_nfcv.*`) were written from
+  DS12484 and DS13541, NFC Forum Digital Protocol 2.3 chapters 7 to 9 and
+  18, Activity 2.3 section 9.3.7, Type 5 Tag 1.0 and ISO/IEC 15693-2 and -3
+  (2019), in one pass without a digest or separate halves. The chip layer
+  and the emulated chip share one reading of the datasheets' stream mode,
+  marked CHOSEN where the datasheets are silent; neither has run on a chip.
 - The NDEF record codec (`subsys/nfc_stack/ndef/ndef.c`) was written the
   same way from NFC Forum NDEF 1.0 and RTD 1.0: a cited digest of both,
   then the contract header (`include/nfc_stack/ndef.h`), then two halves
