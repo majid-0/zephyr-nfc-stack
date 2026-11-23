@@ -128,6 +128,11 @@ struct pn7160_emul_stats {
 	uint32_t spi_bad_config;
 	/** SPI read frames that ended inside a packet. */
 	uint32_t spi_read_cut;
+	/**
+	 * SPI transfers that held chip select without SPI_LOCK_ON, or that
+	 * continued a held frame with another configuration than its lock.
+	 */
+	uint32_t spi_hold_unlocked;
 	/** Bytes read beyond the end of a packet. */
 	uint32_t overreads;
 	/** NCI_PROPRIETARY_ACT_CMD received. */

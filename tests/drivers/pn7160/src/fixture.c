@@ -95,6 +95,8 @@ void chip_assert_clean(const struct chip *c)
 	zassert_equal(s.spi_bad_config, 0U, "%s: SPI configuration not the chip's", c->t.name);
 	zassert_equal(s.spi_discarded, 0U, "%s: SPI frames discarded", c->t.name);
 	zassert_equal(s.spi_read_cut, 0U, "%s: SPI read frames cut", c->t.name);
+	zassert_equal(s.spi_hold_unlocked, 0U, "%s: SPI chip select held without the bus lock",
+		      c->t.name);
 	zassert_equal(s.overreads, 0U, "%s: %u bytes read past a packet", c->t.name, s.overreads);
 }
 

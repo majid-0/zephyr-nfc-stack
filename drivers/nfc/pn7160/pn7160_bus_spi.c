@@ -88,7 +88,12 @@ int pn7160_spi_read(const struct device *dev, uint8_t *pkt, size_t *len)
 	size_t payload;
 	int ret;
 
-	/* Direction byte and header, chip select held low after it. */
+	/*
+	 * Direction byte and header, chip select held low after it and the bus
+	 * kept (SPI_LOCK_ON) until spi_release(), so that no other device's
+	 * transfer comes while the chip is selected; the payload is read with
+	 * the same configuration, which owns the lock.
+	 */
 	ret = spi_transceive(cfg->bus.spi.bus, &cfg->bus.spi_hold, &tx_set, &rx_hdr_set);
 	if (ret < 0) {
 		LOG_ERR("%s: SPI header read failed: %d", dev->name, ret);
@@ -111,8 +116,9 @@ int pn7160_spi_read(const struct device *dev, uint8_t *pkt, size_t *len)
 		const struct spi_buf_set rx_payload_set = {.buffers = rx_payload,
 							   .count = ARRAY_SIZE(rx_payload)};
 
-		/* Without the hold flag: chip select rises at its end. */
-		ret = spi_read_dt(&cfg->bus.spi, &rx_payload_set);
+		ret = spi_read(cfg->bus.spi.bus, &cfg->bus.spi_hold, &rx_payload_set);
+		/* Chip select rises and the bus is given back. */
+		(void)spi_release(cfg->bus.spi.bus, &cfg->bus.spi_hold);
 		if (ret < 0) {
 			LOG_ERR("%s: SPI payload read failed: %d", dev->name, ret);
 			return -EIO;

@@ -188,19 +188,32 @@ ZTEST(pn7160_emul, test_emul_vendor_commands)
 	zassert_equal(buf[0], 0x00U);
 }
 
+/* Chip select held and the bus kept, one configuration for the whole frame. */
+static struct spi_config spi_held;
+
 static int spi_xfer(const uint8_t *tx, uint8_t *rx, size_t len, bool hold)
 {
-	struct spi_dt_spec spec = spi;
 	struct spi_buf txb = {.buf = (void *)tx, .len = len};
 	struct spi_buf rxb = {.buf = rx, .len = len};
 	struct spi_buf_set txs = {.buffers = &txb, .count = 1};
 	struct spi_buf_set rxs = {.buffers = &rxb, .count = 1};
 
-	if (hold) {
-		spec.config.operation |= SPI_HOLD_ON_CS;
-	}
+	spi_held = spi.config;
+	spi_held.operation |= SPI_HOLD_ON_CS | SPI_LOCK_ON;
+	return spi_transceive(spi.bus, hold ? &spi_held : &spi.config, &txs, &rxs);
+}
 
-	return spi_transceive_dt(&spec, &txs, &rxs);
+/* The rest of a held frame, on the configuration that holds it, then the bus given back. */
+static int spi_xfer_held_end(const uint8_t *tx, uint8_t *rx, size_t len)
+{
+	struct spi_buf txb = {.buf = (void *)tx, .len = len};
+	struct spi_buf rxb = {.buf = rx, .len = len};
+	struct spi_buf_set txs = {.buffers = &txb, .count = 1};
+	struct spi_buf_set rxs = {.buffers = &rxb, .count = 1};
+	int ret = spi_transceive(spi.bus, &spi_held, &txs, &rxs);
+
+	(void)spi_release(spi.bus, &spi_held);
+	return ret;
 }
 
 /* UM11495 section 4.3: direction byte, MISO idle, not-ready, held split read, discard. */
@@ -231,7 +244,7 @@ ZTEST(pn7160_emul, test_emul_spi)
 	zassert_equal(rx[3], 0x01U);
 	zassert_equal(gpio_pin_get_dt(&c->irq), 1);
 	memset(tx, 0, sizeof(tx));
-	zassert_ok(spi_xfer(tx, rx, 1U, false));
+	zassert_ok(spi_xfer_held_end(tx, rx, 1U));
 	zassert_equal(rx[0], 0x00U, "Status byte");
 	/* The notification, read whole in one frame. Section 4.3.4. */
 	tx[0] = 0xFFU;

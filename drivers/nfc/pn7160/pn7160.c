@@ -350,7 +350,8 @@ static int pn7160_init(const struct device *dev)
 		    ({                                                                             \
 			    .spi = SPI_DT_SPEC_INST_GET(inst, PN7160_SPI_OPERATION),               \
 			    .spi_hold = SPI_CONFIG_DT_INST(inst,                                   \
-							   PN7160_SPI_OPERATION | SPI_HOLD_ON_CS), \
+							   PN7160_SPI_OPERATION | SPI_HOLD_ON_CS | \
+								   SPI_LOCK_ON),                   \
 		    }))
 
 #define PN7160_API(inst) COND_CODE_1(DT_INST_ON_BUS(inst, i2c), (&pn7160_api_i2c), (&pn7160_api_spi))

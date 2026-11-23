@@ -76,8 +76,9 @@ struct pn7160_bus_cfg {
 	/** SPI bus, chip select and mode. */
 	struct spi_dt_spec spi;
 	/**
-	 * The same configuration with SPI_HOLD_ON_CS, for the first part of a
-	 * read, after which chip select stays low.
+	 * The same configuration with SPI_HOLD_ON_CS and SPI_LOCK_ON, for both
+	 * parts of a read: chip select stays low and the bus is kept between
+	 * them, until spi_release() with this configuration.
 	 */
 	struct spi_config spi_hold;
 #endif

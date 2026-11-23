@@ -128,6 +128,8 @@ struct pn7160_emul_data {
 	bool frame_has_pkt;
 	bool frame_done;
 	uint8_t frame_xfers;
+	/* The configuration of the transfer that left chip select held, or NULL. */
+	const struct spi_config *held;
 	uint8_t wbuf[NFCS_NCI_EMUL_PKT_MAX];
 	size_t wlen;
 	uint8_t last_dir;
@@ -768,6 +770,21 @@ static int pn7160_emul_spi_io(const struct emul *target, const struct spi_config
 		nfcs_nci_emul_violate(&data->nci,
 				      "SPI mode, word, bit order or clock not the chip's");
 	}
+	/*
+	 * Chip select held between transfers is safe on a shared bus only with
+	 * the bus kept too (SPI_LOCK_ON), and the lock belongs to the
+	 * configuration that took it (Zephyr spi.h, SPI_LOCK_ON): otherwise
+	 * another device's transfer can come in while the chip is selected.
+	 */
+	if (hold && ((config->operation & SPI_LOCK_ON) == 0U)) {
+		data->stats.spi_hold_unlocked++;
+		nfcs_nci_emul_violate(&data->nci, "SPI chip select held without the bus lock");
+	}
+	if (data->in_frame && (data->held != NULL) && (config != data->held)) {
+		data->stats.spi_hold_unlocked++;
+		nfcs_nci_emul_violate(
+			&data->nci, "SPI frame continued with another configuration than its lock");
+	}
 	if (!traffic(data)) {
 		for (size_t i = 0; i < total; i++) {
 			uint8_t *rx = set_byte(rx_bufs, i);
@@ -850,6 +867,7 @@ static int pn7160_emul_spi_io(const struct emul *target, const struct spi_config
 	    data->dir == DIR_DISCARD) {
 		spi_frame_end(data);
 	}
+	data->held = data->in_frame ? config : NULL;
 
 	return 0;
 }
