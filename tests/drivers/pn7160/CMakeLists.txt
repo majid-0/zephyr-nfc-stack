@@ -30,6 +30,7 @@ if(CONFIG_NFC_STACK_PN7160_I2C AND CONFIG_NFC_STACK_PN7160_SPI)
     src/test_emul.c
     src/test_hook.c
     src/test_power.c
+    src/test_standby.c
     ${NCI_TESTS}/nci_test.c
     ${NCI_TESTS}/test_cmd.c
     ${NCI_TESTS}/test_data.c

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.3, 4.3.3, 5.3.1, 5.3.5, 5.4.5, 5.4.7, 5.4.9, 6.1-6.5,
- *          7.3.3, 10.7, 11 (preamble), 13.2.1, Tables 14, 19, 24, 25, 35-38, 73, 98;
+ *          7.3.3, 10.6.1, 10.7, 11 (preamble), 13.2.1, Tables 14, 19, 24, 25, 35-38, 73, 92-95, 98;
  *          NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.5.4, 15.2.1,
  *          Tables 36, 39; NFC Forum NCI 2.0 Tables 5, 11, 12
  */
@@ -107,6 +107,15 @@
 
 /** OID of NCI_PROPRIETARY_ACT_CMD/RSP, GID 1111b, no payload. UM11495 section 6.3.1, Table 36. */
 #define PN7160_OID_PROP_ACT 0x02U
+
+/**
+ * OID of CORE_SET_POWER_MODE_CMD/RSP, GID 1111b, one octet Mode; its response
+ * is one octet Status. UM11495 section 10.6.1, Tables 92 to 95.
+ */
+#define PN7160_OID_POWER_MODE 0x00U
+
+/** Mode 0x00 of CORE_SET_POWER_MODE_CMD: Standby mode disabled. UM11495 Table 93. */
+#define PN7160_POWER_MODE_STANDBY_OFF 0x00U
 
 /** OID of RF_PLL_UNLOCKED_NTF in the RF Management group. UM11495 Table 19, section 10.7. */
 #define PN7160_OID_RF_PLL_UNLOCKED_NTF 0x21U
@@ -273,6 +282,11 @@ int pn7160_hard_reset(const struct device *dev);
  *    CORE_RESET_CMD and CORE_INIT_CMD (UM11495 chapter 11 preamble).
  * Pass 1: steps 1 and 2 again, then reads what pass 0 wrote once more: it
  * must match.
+ * Last, on the pass that returns 0, with CONFIG_NFC_STACK_PN7160_STANDBY_OFF:
+ * CORE_SET_POWER_MODE_CMD with Mode 0x00, Standby mode disabled (UM11495
+ * section 10.6.1). The chip takes Standby mode as enabled after a reset, so
+ * the command is sent at every initialisation. A failure or a Status other
+ * than STATUS_OK is logged at warning level and is not an error.
  *
  * Tags of this chip's configuration are two octets (UM11495 section 5.4.7),
  * not the one octet of NCI 2.0 Tables 11 and 12; this step builds and parses

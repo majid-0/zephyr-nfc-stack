@@ -98,9 +98,13 @@ ZTEST(pn7160_chip, test_chip_init_sequence_and_version)
 			uint32_t n0 = nfcs_nci_emul_pkt_count(chip_nci(c));
 
 			zassert_ok(nci_test_try_init(&c->t, keep != 0, NULL), "%s", c->t.name);
-			zassert_equal(nfcs_nci_emul_pkt_count(chip_nci(c)), n0 + 3U,
-				      "%s: %u packets in init", c->t.name,
-				      nfcs_nci_emul_pkt_count(chip_nci(c)) - n0);
+			/* With CONFIG_NFC_STACK_PN7160_STANDBY_OFF one more, the last. */
+			zassert_equal(
+				nfcs_nci_emul_pkt_count(chip_nci(c)),
+				n0 + 3U +
+					(IS_ENABLED(CONFIG_NFC_STACK_PN7160_STANDBY_OFF) ? 1U : 0U),
+				"%s: %u packets in init", c->t.name,
+				nfcs_nci_emul_pkt_count(chip_nci(c)) - n0);
 			zassert_ok(nfcs_nci_emul_pkt_get(chip_nci(c), n0 + 2U, pkt, sizeof(pkt),
 							 &len, NULL));
 			zassert_equal(len, sizeof(prop_act_cmd));

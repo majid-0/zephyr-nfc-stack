@@ -1,6 +1,7 @@
 # Copyright (c) 2026 zephyr-nfc-stack contributors
 # SPDX-License-Identifier: Apache-2.0
-# Sources: NXP UM11495 Rev 1.8 sections 4.2, 4.3, 5.4.4, 7.1.3, 11 (preamble), Table 98
+# Sources: NXP UM11495 Rev 1.8 sections 4.2, 4.3, 5.4.4, 7.1.3, 10.6.1, 11 (preamble),
+#          Tables 92-95, 98; NXP PN7160/PN7161 data sheet Rev 4.2 Table 35
 
 config NFC_STACK_PN7160
 	bool "PN7160 and PN7161 chip part"
@@ -76,6 +77,29 @@ config NFC_STACK_PN7160_TAGCMD
 	  exchange, and nfcs_rw_vendor() its authenticate request.
 	  include/nfc_stack/drivers/pn7160.h states each. Off: the mapping
 	  is not sent and such a target is not reported.
+
+config NFC_STACK_PN7160_STANDBY_OFF
+	bool "Keep the controller out of Standby mode"
+	help
+	  At each initialisation the chip part sends CORE_SET_POWER_MODE_CMD
+	  with Mode 0x00, Standby mode disabled (UM11495 section 10.6.1,
+	  Tables 92 to 95). The chip then stays in its Idle power state while
+	  VEN is high, instead of entering Standby 1 s after the last host
+	  traffic (TO_BEFORE_STDBY_CFG, UM11495 Table 98) and between two
+	  polls of a discovery. The command is not a configuration parameter:
+	  nothing is written to the EEPROM. A chip that refuses it is logged
+	  and initialisation goes on.
+
+	  For a bench finding on firmware 12.50.05: a discovery started after
+	  the chip had been left idle for 5 s or more often did not report a
+	  tag lying on the antenna, and never did so after 0.8 s. Whether this
+	  option removes that is to be confirmed on the bench; it does not
+	  cover the first discovery after power-up, nor one after VEN was low
+	  (device power management).
+
+	  Cost: about 4.55 mA from VBAT whenever VEN is high and RF is off,
+	  instead of about 20 uA in Standby (data sheet Table 35). UM11495
+	  restricts disabling Standby to debug sessions for that reason.
 
 config NFC_STACK_PN7160_EMUL
 	bool "PN7160 emulator"

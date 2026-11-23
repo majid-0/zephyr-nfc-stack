@@ -2,8 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.4.1, 5.4.4, 5.4.7,
- *          5.4.9, 6.1-6.3, 7.1.3-7.1.9, 11.2.1, 13.2.1, Tables 5, 7, 10, 14, 15, 18, 35-38, 47, 50,
- *          51, 55-58, 73, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
+ *          5.4.9, 6.1-6.3, 7.1.3-7.1.9, 10.6.1, 11.2.1, 13.2.1, Tables 5, 7, 10, 14, 15, 18, 35-38,
+ *          47, 50, 51, 55-58, 73, 92-95, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
  *          sections 6.1, 11.1.2.1, 11.2, 11.5.4, 15.2.1, Tables 15, 36, 42
  */
 
@@ -132,6 +132,8 @@ struct pn7160_emul_stats {
 	uint32_t overreads;
 	/** NCI_PROPRIETARY_ACT_CMD received. */
 	uint32_t prop_acts;
+	/** CORE_SET_POWER_MODE_CMD received (UM11495 section 10.6.1). */
+	uint32_t power_modes;
 };
 
 /** Entries of the TAG-CMD model's table. Test sizing. */
@@ -226,6 +228,16 @@ void pn7160_emul_fail_read(const struct emul *target, uint32_t skip, uint32_t co
 void pn7160_emul_prop_act_status(const struct emul *target, uint8_t status);
 
 /** Whether VEN is high, as the emulator last saw it. */
+/**
+ * Standby mode as the chip holds it: enabled after every reset (UM11495
+ * section 10.6.1, note), then what the last CORE_SET_POWER_MODE_CMD answered
+ * with STATUS_OK set.
+ */
+bool pn7160_emul_standby(const struct emul *target);
+
+/** Status of the following CORE_SET_POWER_MODE_RSP; other than 0x00 the mode is not taken. */
+void pn7160_emul_power_mode_status(const struct emul *target, uint8_t status);
+
 bool pn7160_emul_ven(const struct emul *target);
 
 /** Whether the chip is in download mode (UM11495 section 13.2.1). */

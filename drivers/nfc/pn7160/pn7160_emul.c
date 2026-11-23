@@ -2,10 +2,10 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.3.5, 5.4.4,
- *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 11.2.1, 13.2.1, Tables 5, 7, 10, 13, 14, 18, 35-38,
- *          73, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.2.2.1,
- *          11.5.4, 15.2.1, Tables 15, 36, 42; NFC Forum NCI 2.0 sections 1.11, 3.4, 4.1,
- *          Tables 5, 8
+ *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 10.6.1, 11.2.1, 13.2.1, Tables 5, 7, 10, 13, 14, 18,
+ *          34-38, 73, 92-95, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1,
+ *          11.1.2.1, 11.2.2.1, 11.5.4, 15.2.1, Tables 15, 36, 42; NFC Forum NCI 2.0 sections
+ *          1.11, 3.4, 4.1, Tables 5, 8
  */
 
 #define DT_DRV_COMPAT nxp_pn7160
@@ -51,6 +51,10 @@
 /* Proprietary group and NCI_PROPRIETARY_ACT. UM11495 section 6.3.1, Table 36. */
 #define EMUL_GID_PROP       0xFU
 #define EMUL_OID_PROP_ACT   0x02U
+/* CORE_SET_POWER_MODE and its Mode values. UM11495 section 10.6.1, Tables 92 to 95. */
+#define EMUL_OID_POWER_MODE 0x00U
+#define EMUL_POWER_MODE_MAX 0x03U
+#define EMUL_STATUS_INVALID 0x09U
 /* Reset Trigger "assert" of the chip. UM11495 section 5.4.9, Table 24. */
 #define EMUL_TRIGGER_ASSERT 0xA0U
 /* First octet of a proprietary configuration tag. UM11495 section 5.4.7. */
@@ -112,6 +116,8 @@ struct pn7160_emul_data {
 	uint32_t ven_rise_cyc;
 	bool first_traffic_seen;
 	uint8_t prop_act_status;
+	uint8_t power_mode_status;
+	bool standby_off;
 	uint32_t fail_skip;
 	uint32_t fail_count;
 	/* Read cursor in the head packet. */
@@ -191,9 +197,6 @@ static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const u
 	const struct pn7160_emul_cfg *cfg = target->cfg;
 	struct pn7160_emul_data *data = target->data;
 
-	ARG_UNUSED(payload);
-	ARG_UNUSED(len);
-
 	if (data->download) {
 		/* Download mode: NCI is not answered. UM11495 section 13.2.1. */
 		return 0;
@@ -211,6 +214,23 @@ static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const u
 
 		data->stats.prop_acts++;
 		nfcs_nci_emul_reply(nci, gid, oid, rsp, sizeof(rsp));
+		return 0;
+	}
+	if (gid == 0x0U && oid == 0x00U) {
+		/* CORE_RESET_CMD reboots the chip (UM11495 Table 34): Standby mode as at boot. */
+		data->standby_off = false;
+	}
+	if (gid == EMUL_GID_PROP && oid == EMUL_OID_POWER_MODE) {
+		uint8_t st = data->power_mode_status;
+
+		data->stats.power_modes++;
+		if ((len != 1U) || (payload[0] > EMUL_POWER_MODE_MAX)) {
+			st = EMUL_STATUS_INVALID;
+		}
+		if (st == 0x00U) {
+			data->standby_off = payload[0] == 0x00U;
+		}
+		nfcs_nci_emul_reply(nci, gid, oid, &st, 1U);
 		return 0;
 	}
 
@@ -473,6 +493,7 @@ static void pins_changed(const struct device *port, struct gpio_callback *cb, ui
 		}
 	}
 	data->hpd = false;
+	data->standby_off = false;
 	data->ven_rise_cyc = now;
 	data->first_traffic_seen = false;
 	frame_reset(data);
@@ -908,6 +929,20 @@ void pn7160_emul_prop_act_status(const struct emul *target, uint8_t status)
 	struct pn7160_emul_data *data = target->data;
 
 	data->prop_act_status = status;
+}
+
+bool pn7160_emul_standby(const struct emul *target)
+{
+	const struct pn7160_emul_data *data = target->data;
+
+	return !data->standby_off;
+}
+
+void pn7160_emul_power_mode_status(const struct emul *target, uint8_t status)
+{
+	struct pn7160_emul_data *data = target->data;
+
+	data->power_mode_status = status;
 }
 
 bool pn7160_emul_ven(const struct emul *target)

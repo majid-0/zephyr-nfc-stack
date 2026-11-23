@@ -1,9 +1,9 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.4, 10.5.1, 11
- *          (preamble), 11.2.1, Tables 22, 34-38, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
- *          section 6.1; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11, 12, 46
+ * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.4, 10.5.1, 10.6.1, 11
+ *          (preamble), 11.2.1, Tables 22, 34-38, 92-95, 98, 99; NXP PN7160/PN7161 data sheet
+ *          Rev 4.2 section 6.1; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11, 12, 46
  */
 
 /*
@@ -419,6 +419,30 @@ static void poll_cfg_log(const struct device *dev)
 }
 #endif /* CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG */
 
+#if defined(CONFIG_NFC_STACK_PN7160_STANDBY_OFF)
+/*
+ * CORE_SET_POWER_MODE_CMD, Standby mode disabled. UM11495 section 10.6.1,
+ * Tables 92 to 95. Not a configuration parameter: nothing goes to the EEPROM.
+ * Never fatal: a chip that refuses it keeps its Standby mode and works on.
+ */
+static void standby_off(const struct device *dev)
+{
+	static const uint8_t mode[] = {PN7160_POWER_MODE_STANDBY_OFF};
+	struct pn7160_data *data = dev->data;
+	size_t len = 0U;
+	int ret;
+
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_PROPRIETARY, PN7160_OID_POWER_MODE, mode, sizeof(mode),
+			   data->rsp, sizeof(data->rsp), &len);
+	if ((ret < 0) || (len < 1U) || (data->rsp[0] != NFCS_NCI_STATUS_OK)) {
+		LOG_WRN("%s: Standby mode not switched off (%d, Status 0x%02x)", dev->name, ret,
+			((ret == 0) && (len > 0U)) ? data->rsp[0] : 0xFFU);
+		return;
+	}
+	LOG_DBG("%s: Standby mode off", dev->name);
+}
+#endif /* CONFIG_NFC_STACK_PN7160_STANDBY_OFF */
+
 int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *info,
 		       unsigned int pass)
 {
@@ -490,6 +514,9 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 
 #if defined(CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG)
 	poll_cfg_log(dev);
+#endif
+#if defined(CONFIG_NFC_STACK_PN7160_STANDBY_OFF)
+	standby_off(dev);
 #endif
 
 	data->version_valid = true;
