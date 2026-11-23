@@ -25,11 +25,11 @@
  * the frame ends with that answer, at the driver's own bound, or by an abort.
  *
  * The hooks the chip cannot give stay NULL, and the cases that need them are
- * skipped: listen steps and identities (no listen), lpcd_change (no LPCD),
- * external_field (the chip layer does no RF collision avoidance),
- * advance_us, hold and unhold. fail_next makes the next SPI transfer fail
+ * skipped: listen steps and identities (no listen), external_field (the chip layer does no RF
+ * collision avoidance), advance_us, hold and unhold. fail_next makes the next SPI transfer fail
  * with the error, which covers -EIO; calls counts SPI transfers, every one a
- * provider operation's.
+ * provider operation's. lpcd_change is the emulator's change near the
+ * antenna, which a wake-up measurement sees (st25r3916_emul_wake_up_change()).
  */
 
 #include <errno.h>
@@ -322,6 +322,11 @@ static bool peer_field_on(void)
 	return st25r3916_emul_field_is_on(target_emul);
 }
 
+static void peer_lpcd_change(void)
+{
+	st25r3916_emul_wake_up_change(target_emul);
+}
+
 static const struct rf_conf_peer peer = {
 	.reset = peer_reset,
 	.answer = peer_answer,
@@ -331,6 +336,7 @@ static const struct rf_conf_peer peer = {
 	.calls = peer_calls,
 	.violations = peer_violations,
 	.field_on = peer_field_on,
+	.lpcd_change = peer_lpcd_change,
 };
 
 const struct rf_conf_target rf_conf_target = {

@@ -870,6 +870,36 @@ uint32_t st25r3916_emul_mix_contested(const struct emul *target);
 void st25r3916_emul_listeners_run(const struct emul *target, void (*fn)(void *arg), void *arg);
 
 /**
+ * @brief Something comes near the antenna: the next wake-up measurement sees it.
+ *
+ * In Wake-up mode (wu set, en clear in Operation control, DS12484 section
+ * 4.2.5) every measurement the Wake-up timer control register enables
+ * reports the change at once with its interrupt: I_wam, I_wph and, on the
+ * ST25R3916, I_wcap (DS12484 Tables 103 and 64). Outside Wake-up mode, or
+ * with no measurement enabled, the change stays pending until Wake-up mode
+ * is entered with one. The measured values, the references and the
+ * auto-averaging are not modelled, nor the timeout between measurements.
+ * Any thread.
+ *
+ * @param target The emulator.
+ */
+void st25r3916_emul_wake_up_change(const struct emul *target);
+
+/**
+ * @brief Whether the chip is in Wake-up mode: wu set and en clear in Operation control.
+ *
+ * @param target The emulator.
+ */
+bool st25r3916_emul_wake_up_active(const struct emul *target);
+
+/**
+ * @brief How many times Wake-up mode was entered since the last reset.
+ *
+ * @param target The emulator.
+ */
+uint32_t st25r3916_emul_wake_up_entries(const struct emul *target);
+
+/**
  * @brief Whether the field is on: en and tx_en set in Operation control.
  *
  * @param target The emulator.

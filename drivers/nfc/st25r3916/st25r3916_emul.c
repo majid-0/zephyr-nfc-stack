@@ -39,7 +39,8 @@
  * detector and the NFC field on commands, the General purpose and PPON2
  * timers, the timer commands, the timer running flags of register 24h other
  * than nrt_on, rx_start_emv 1 (Table 38),
- * wake-up mode, measurements, direct command chaining other than the space-B
+ * the measurements (Wake-up mode itself is modelled only as far as
+ * st25r3916_emul_wake_up_change() says), direct command chaining other than the space-B
  * prefix and the Test access prefix in front of a register write, test
  * register reads, three-wire SPI and reading the passive target memory. Other
  * technologies and bit rates, target mode and the last four count as a
@@ -603,6 +604,12 @@ struct st25r3916_emul_data {
 
 	uint8_t test_regs[EMUL_TEST_REG_COUNT];
 	bool power_on_test_write_done;
+	/* Wake-up mode: wu set and en clear in Operation control (DS12484 4.2.5, Table 21). */
+	bool wu_active;
+	/* Times Wake-up mode was entered. */
+	uint32_t wu_entries;
+	/* A change near the antenna that the next wake-up measurement sees. */
+	bool wu_change;
 
 	enum emul_osc osc;
 	enum emul_reg_s_toggle reg_s_toggle;
@@ -1957,6 +1964,48 @@ static void rf_fifo_loaded(struct st25r3916_emul_data *data)
 	}
 }
 
+/* Registers 32h to 3Dh: Wake-up mode configuration and display (DS12484 section 4.2.5). */
+#define EMUL_WU_REG_FIRST ST25R3916_REG_WAKE_UP_TIMER_CONTROL
+#define EMUL_WU_REG_LAST  0x3D
+
+/*
+ * Wake-up mode, as far as it is modelled: the measurements the Wake-up timer
+ * control register enables (DS12484 Table 103) see a change scripted with
+ * st25r3916_emul_wake_up_change() at once, not at the next timeout, and
+ * report it with I_wam, I_wph and, on the ST25R3916, I_wcap (Table 64). The
+ * values the chip measures, its references and auto-averaging are not
+ * modelled. With no measurement enabled a change is not seen and stays
+ * pending.
+ */
+static void wake_up_sync(const struct st25r3916_emul_cfg *cfg, struct st25r3916_emul_data *data)
+{
+	uint8_t op = data->regs[0][ST25R3916_REG_OPERATION_CONTROL];
+	uint8_t ctrl = data->regs[0][ST25R3916_REG_WAKE_UP_TIMER_CONTROL];
+	bool in_wu = ((op & ST25R3916_BIT_WU) != 0) && ((op & ST25R3916_BIT_EN) == 0);
+	uint8_t irqs = 0;
+
+	if (in_wu && !data->wu_active) {
+		data->wu_entries++;
+	}
+	data->wu_active = in_wu;
+	if (!in_wu || !data->wu_change) {
+		return;
+	}
+	if ((ctrl & ST25R3916_BIT_WAM) != 0) {
+		irqs |= ST25R3916_BIT_I_WAM;
+	}
+	if ((ctrl & ST25R3916_BIT_WPH) != 0) {
+		irqs |= ST25R3916_BIT_I_WPH;
+	}
+	if ((ctrl & ST25R3916_BIT_WCAP) != 0 && cfg->chip == CMD_ON_ST25R3916) {
+		irqs |= ST25R3916_BIT_I_WCAP;
+	}
+	if (irqs != 0) {
+		data->regs[0][ST25R3916_REG_ERROR_AND_WAKE_UP_INTERRUPT] |= irqs;
+		data->wu_change = false;
+	}
+}
+
 /*
  * A register write over the bus. Writes to a register that is read-only or
  * missing are dropped (DS12484 section 4.3.3; DS13541 4.3.3). Setting en
@@ -1984,6 +2033,11 @@ static void bus_reg_write(const struct st25r3916_emul_cfg *cfg, struct st25r3916
 		return;
 	}
 	rf_reg_write_check(data, space, addr);
+	/* DS12484 section 4.2.5: configured before Wake-up mode is entered, never during it. */
+	if (space == 0 && data->wu_active && addr >= EMUL_WU_REG_FIRST &&
+	    addr <= EMUL_WU_REG_LAST) {
+		note_violation(data, NULL, "Wake-up mode configuration written in Wake-up mode");
+	}
 
 	old = data->regs[space][addr];
 	data->regs[space][addr] = val;
@@ -2022,6 +2076,7 @@ static void bus_reg_write(const struct st25r3916_emul_cfg *cfg, struct st25r3916
 		}
 		osc_sync_status(data);
 		field_sync(data);
+		wake_up_sync(cfg, data);
 	}
 }
 
@@ -3239,6 +3294,32 @@ void st25r3916_emul_listeners_run(const struct emul *target, void (*fn)(void *ar
 
 	fn(arg);
 	k_spin_unlock(&data->lock, key);
+}
+
+void st25r3916_emul_wake_up_change(const struct emul *target)
+{
+	const struct st25r3916_emul_cfg *cfg = target->cfg;
+	struct st25r3916_emul_data *data = target->data;
+	k_spinlock_key_t key = k_spin_lock(&data->lock);
+
+	data->wu_change = true;
+	wake_up_sync(cfg, data);
+	pin_update(cfg, data);
+	k_spin_unlock(&data->lock, key);
+}
+
+bool st25r3916_emul_wake_up_active(const struct emul *target)
+{
+	struct st25r3916_emul_data *data = target->data;
+
+	return data->wu_active;
+}
+
+uint32_t st25r3916_emul_wake_up_entries(const struct emul *target)
+{
+	struct st25r3916_emul_data *data = target->data;
+
+	return data->wu_entries;
 }
 
 bool st25r3916_emul_field_is_on(const struct emul *target)

@@ -1014,8 +1014,8 @@ the fake radio in a build with no chip layer).
 
 The ST25R3916 radio:
 
-- **Poll NFC-A at 106 kbit/s, at the RF tier, and nothing else**: no
-  listen, no low-power card detection, no caller parity, no session handle.
+- **Poll NFC-A at 106 kbit/s, at the RF tier**, and low-power card
+  detection; no listen, no caller parity, no session handle.
   It reports collision positions after an anticollision frame and allows a
   direct claim. Frames of up to 512 bytes either way (the FIFO), an answer
   checked with `NFCS_RF_RX_CRC` up to 510 (its CRC_A takes the FIFO too); waits up to 65535 x 4096/fc, the chip's longest.
@@ -1030,6 +1030,15 @@ The ST25R3916 radio:
 - **Departures from `rf.h`**: the field goes on without initial RF collision
   avoidance (`nfcs_rf_field()` never returns `-EAGAIN`); a first collision in
   a parity bit is reported as a parity error, not a collision.
+- **Low-power card detection** (`nfcs_rf_lpcd_wait()`,
+  `NFCS_RF_FEAT_LPCD`): the chip's Wake-up mode (DS12484 section 4.2.5,
+  `st25r3916_wake_up_wait()`), amplitude and phase measurement every 100 ms
+  against an auto-averaged reference, a difference of 2 (am_d, pm_d; chosen,
+  to be tuned on the bench), and back to Ready mode through a resume's whole
+  bring-up (Adjust regulators again). The ST25R3916B measures its reference anew at every
+  entry (DS13541 section 4.2.4), so a card already on the antenna when the
+  wait begins is not seen. The emulated chip reports a scripted change at
+  once; it models neither the measured values nor the timer.
 - **One user at a time**: while a stack is started on a chip (the digital
   backend attaches to the radio from its start to its stop),
   `nfcs_rf_claim()` on that chip's radio returns `-EBUSY`, and while the

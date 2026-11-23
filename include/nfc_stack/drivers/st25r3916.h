@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.2.1, 4.2.7 (B 4.2.6), 4.2.13, 4.4, 4.5,
+ * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.2.1, 4.2.5 (B 4.2.4), 4.2.7 (B 4.2.6),
+ *          4.2.13, 4.4, 4.5,
  *          Tables 38 and 72, DS13541 Tables 21 and 79; NFC Forum Digital Protocol 2.3 section 3.1;
  *          NFC Forum Activity 2.3 Req 7.1.1.4
  */
@@ -66,6 +67,7 @@
 #include <stdint.h>
 
 #include <zephyr/device.h>
+#include <zephyr/sys/clock.h>
 #include <zephyr/sys/util.h>
 
 /** FIFO depth in bytes. DS12484 section 4.3.1; DS13541 section 4.3.1. */
@@ -417,6 +419,62 @@ int st25r3916_nfca_transceive(const struct device *dev, struct st25r3916_nfca_fr
  */
 int st25r3916_check_id(const struct device *dev);
 
+/**
+ * @brief Low-power card detection: wait in Wake-up mode for a change near the antenna.
+ *
+ * DS12484 section 4.2.5 (DS13541 section 4.2.4). Configures the Wake-up timer
+ * control register for a measurement every 100 ms (wur 0, wut 000, Table 104,
+ * the default; the ST25R3916B has the same registers, DS13541 Tables 103,
+ * 105 and 115) with the amplitude and the phase measurement (wam, wph; Table
+ * 103), each against an auto-averaged reference (am_ae, pm_ae; weight 4,
+ * am_aew and pm_aew 00; the measurement that raises the interrupt left out
+ * of the average, am_aam and pm_aam 0; Tables 105 and 109) and a difference
+ * ST25R3916_WAKE_UP_DELTA that raises I_wam or I_wph (Table 64). Then enables
+ * those two interrupts only, forgets older ones, and writes
+ * Operation control with wu alone (Table 21; DS13541 Table 22): the chip leaves Ready mode, its
+ * oscillator and field off, and measures on its RC oscillator. It waits for
+ * I_wam or I_wph, @p timeout or the holder's abort mark (st25r3916_abort()),
+ * whichever comes first, and in every case leaves Wake-up mode through
+ * Power-down (Operation control 0) and the bring-up of a resume (reg_s toggled,
+ * the oscillator, Adjust regulators, on the ST25R3916B the RC calibration):
+ * the regulators were off, and the datasheet does not say that the
+ * adjustment outlives that (DS12484 sections 4.2.11, 4.4.10). The wake-up registers are
+ * written before Wake-up mode is entered and not during it (section 4.2.5).
+ *
+ * Before: the caller holds the chip, which is in Ready mode with its field
+ * off. After: Ready mode as a resume leaves it (field off, the oscillator and
+ * command interrupts the only ones enabled), so st25r3916_nfca_setup() must
+ * run before the next frame. The auto-averaged
+ * references: on the ST25R3916 they start from the first measurement after
+ * power-up or Set default and are kept from one call to the next (DS12484
+ * section 4.2.5); on the ST25R3916B they are measured anew at every entry, so
+ * no wake-up comes before the second measurement of a call, and a card that
+ * lies on the antenna when the call begins is not seen (DS13541 section
+ * 4.2.4, "Auto-averaging and initialization of reference value").
+ *
+ * Thread only, never from an interrupt. Blocks for up to @p timeout, then for
+ * the bring-up of a resume (its oscillator, Adjust regulators and RC
+ * calibration timeouts, 120 ms together), and a few SPI transfers.
+ *
+ * @param dev     Chip device, ready.
+ * @param timeout How long to wait in Wake-up mode; K_FOREVER allowed.
+ *
+ * @retval 0          A measurement differed from its reference: poll now.
+ * @retval -EAGAIN    Nothing within @p timeout.
+ * @retval -ECANCELED The abort mark was set, before or during the wait.
+ * @retval -EIO       A bus error, a stuck IRQ line, or the bring-up failed
+ *                    (the chip is then in Power-down); the chip may still be
+ *                    in Wake-up mode if the write that leaves it failed.
+ */
+int st25r3916_wake_up_wait(const struct device *dev, k_timeout_t timeout);
+
+/**
+ * CHOSEN, not from a document, to be tuned on the bench: the difference of a
+ * wake-up measurement from its reference that raises its interrupt, the
+ * 4-bit am_d and pm_d (DS12484 Tables 105 and 109, which give no unit).
+ */
+#define ST25R3916_WAKE_UP_DELTA 2U
+
 /*
  * One user at a time, and a way to cut a frame short.
  *
@@ -473,7 +531,8 @@ int st25r3916_take(const struct device *dev, void *who);
 void st25r3916_give(const struct device *dev, void *who);
 
 /**
- * @brief Make a blocked or later st25r3916_nfca_transceive() return -ECANCELED.
+ * @brief Make a blocked or later st25r3916_nfca_transceive() or
+ *        st25r3916_wake_up_wait() return -ECANCELED.
  *
  * Any thread or interrupt, once the device is initialised (device_is_ready());
  * does not block and makes no bus transfer. Sets the abort mark if @p who

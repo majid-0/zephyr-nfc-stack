@@ -2,7 +2,7 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.3.1 (FIFO), 4.4.2, Tables 48 to 51;
- *          DS12484 Table 68;
+ *          DS12484 section 4.2.5, DS13541 section 4.2.4 (Wake-up mode), DS12484 Table 68;
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.3.2 (Short Frame), 6.3.4 (Bit
  *          Oriented SDD Frame), 6.4 (CRC_A), Tables 7 and 8 (ALL_REQ, SENS_REQ), Tables 22 and 23
  *          (FDT_A,LISTEN,MIN)
@@ -15,8 +15,10 @@
  * file of the radio layer that knows the chip.
  *
  * What it advertises: the RF tier for poll NFC-A and nothing else, collision
- * positions after an SDD frame, direct claim. No caller parity, no listen,
- * no LPCD, no session handle.
+ * positions after an SDD frame, direct claim, low-power card detection
+ * (the chip's Wake-up mode, st25r3916_wake_up_wait(): amplitude and phase
+ * measurement every 100 ms against an auto-averaged reference). No caller
+ * parity, no listen, no session handle.
  *
  * Mapping of struct nfcs_rf_frame onto struct st25r3916_nfca_frame:
  * - NFCS_RF_SHORT_FRAME: only the 7-bit SENS_REQ (26h) and ALL_REQ (52h) of
@@ -66,13 +68,16 @@
  * Bounds (rf_provider.h asks for them): claim and chip_reset take at most one
  * resume of the chip layer (its oscillator, Adjust regulators and RC
  * calibration timeouts, 120 ms together) and two SPI transfers; release,
- * set_mode and reset a few SPI transfers.
+ * set_mode and reset a few SPI transfers. lpcd_wait returns after its timeout
+ * once the oscillator is back, normally within NFCS_RF_LIMIT_TRANSPORT_MS;
+ * the chip layer's bound for the oscillator is 100 ms (a KNOWN DEPARTURE from
+ * rf.h's bound should the oscillator be that slow).
  *
  * One user at a time: claim takes the chip in the chip layer
  * (st25r3916_take()). The digital backend reaches the chip through this
  * radio only; while a stack is started on it the radio refuses direct claims
  * (nfcs_rf_attach(), rf_provider.h). The abort mark of the chip layer is the
- * provider's wake object.
+ * provider's wake object, for frames and for the Wake-up mode wait.
  */
 
 #include <errno.h>
@@ -614,6 +619,39 @@ static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *fram
 	return 0;
 }
 
+/*
+ * Low-power card detection: the chip layer's Wake-up mode (DS12484 section
+ * 4.2.5, st25r3916_wake_up_wait()), then the poll mode set again, since
+ * leaving Wake-up mode leaves the NFC-A interrupts masked. The field is off
+ * before and after (rf.h, the dispatch layer checks it).
+ */
+static int rf_st_lpcd_wait(const struct nfcs_rf *rf, k_timeout_t timeout)
+{
+	const struct device *chip = chip_of(rf);
+	int ret = st25r3916_wake_up_wait(chip, timeout);
+	int err;
+
+	/* Wake-up mode switched the transmitter off with everything else (Table 21). */
+	data_of(rf)->field_maybe_on = false;
+	err = st25r3916_nfca_setup(chip);
+	if (err != 0) {
+		LOG_DBG("lpcd_wait: poll mode again: %d", err);
+		return -EIO;
+	}
+
+	switch (ret) {
+	case 0:
+		LOG_DBG("lpcd_wait: a change near the antenna");
+		return 0;
+	case -EAGAIN:
+	case -ECANCELED:
+		return ret;
+	default:
+		LOG_DBG("lpcd_wait: %d", ret);
+		return -EIO;
+	}
+}
+
 /* Any thread or interrupt: no logging, no bus access. */
 static void rf_st_abort(const struct nfcs_rf *rf)
 {
@@ -639,12 +677,14 @@ static const struct nfcs_rf_api rf_st_api = {
 	.chip_reset = rf_st_chip_reset,
 	.field = rf_st_field,
 	.transceive = rf_st_transceive,
+	.lpcd_wait = rf_st_lpcd_wait,
 	.abort = rf_st_abort,
 };
 
 static const struct nfcs_rf_caps rf_st_caps = {
 	.tiers = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = NFCS_TIER_RF}},
-	.features = BIT(NFCS_RF_FEAT_DIRECT_CLAIM) | BIT(NFCS_RF_FEAT_COLLISION_POS),
+	.features = BIT(NFCS_RF_FEAT_DIRECT_CLAIM) | BIT(NFCS_RF_FEAT_COLLISION_POS) |
+		    BIT(NFCS_RF_FEAT_LPCD),
 	.max_frame = {[NFCS_TECH_A] = RF_ST_MAX_FRAME},
 	.transport_ms = RF_ST_TRANSPORT_MS,
 	.fwt_fc_max = ST25R3916_NFCA_NO_RESPONSE_FC_MAX,

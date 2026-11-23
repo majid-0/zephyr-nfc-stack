@@ -182,8 +182,12 @@ ZTEST(rf_st25r3916, test_capabilities)
 	}
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_DIRECT_CLAIM));
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_COLLISION_POS));
+	/* Low-power card detection: the chip's Wake-up mode (DS12484 section 4.2.5). */
+	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_LPCD));
 	for (int f = NFCS_RF_FEAT_POLL_CALLER_PARITY; f <= NFCS_RF_FEAT_LISTEN_AUTO_SLEEP; f++) {
-		zassert_false(nfcs_rf_has(rf, f), "feature %d", f);
+		if (f != NFCS_RF_FEAT_LPCD) {
+			zassert_false(nfcs_rf_has(rf, f), "feature %d", f);
+		}
 	}
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A), DOC_MAX_FRAME);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_B), 0U);

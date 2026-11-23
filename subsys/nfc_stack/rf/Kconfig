@@ -25,7 +25,8 @@ config NFC_STACK_RF_ST25R3916
 	help
 	  Radio provider for the ST25R3916 and ST25R3916B: one radio per
 	  enabled st,st25r3916 or st,st25r3916b node, poll NFC-A at
-	  106 kbit/s at the RF tier, through the chip layer's calls. On whenever
+	  106 kbit/s at the RF tier and low-power card detection in the
+	  chip's Wake-up mode, through the chip layer's calls. On whenever
 	  the radio interface and the chip layer are both on. CRC for CRC_A
 	  on a frame whose answer alone is to be checked. The digital backend
 	  polls over this radio; a claim fails with -EBUSY while a stack is

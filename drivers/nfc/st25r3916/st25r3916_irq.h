@@ -61,6 +61,10 @@
 #define ST25R3916_IRQ_ERR2 ST25R3916_IRQ_ERROR_WUP(ST25R3916_BIT_I_ERR2)
 /** Framing error that damaged the data. */
 #define ST25R3916_IRQ_ERR1 ST25R3916_IRQ_ERROR_WUP(ST25R3916_BIT_I_ERR1)
+/** Wake-up mode: the amplitude measurement differs from its reference. DS12484 Table 64. */
+#define ST25R3916_IRQ_WAM  ST25R3916_IRQ_ERROR_WUP(ST25R3916_BIT_I_WAM)
+/** Wake-up mode: the phase measurement differs from its reference. DS12484 Table 64. */
+#define ST25R3916_IRQ_WPH  ST25R3916_IRQ_ERROR_WUP(ST25R3916_BIT_I_WPH)
 
 /**
  * @brief Set up the semaphore and the GPIO interrupt on the IRQ pin.
