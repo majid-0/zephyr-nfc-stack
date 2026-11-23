@@ -13,21 +13,50 @@
  * Who touches what. The interrupt handler reads the event registers whose
  * interrupt the driver enabled, writes 0 to every one it finds set, records
  * them in data->fired, notes the cycle count of an RXFRAMEEND and gives the
- * semaphore. Clearing is the one register write it makes, and it must make
- * it: an event register left at 1 keeps the interrupt line asserted and the
- * handler would be entered again at once (section 8.1.10.1). Everything else
+ * semaphore: an event register left at 1 keeps the interrupt line asserted
+ * and the handler would be entered again at once (section 8.1.10.1). It makes
+ * two more groups of register writes, both because the next frame cannot wait
+ * for the owner thread: the next frame may start 86 us after the end of the
+ * one before, and the receiver must be enabled by then (section 8.13.6).
+ * - At SELECTED it does what selection needs before the reader's first
+ *   command: automatic collision resolution off, the shortcuts of the
+ *   selected state, the frame delay timeout of collision resolution cleared
+ *   (section 8.13.8), and the receiver armed (PACKETPTR, MAXLEN,
+ *   ENABLERXDATA; section 8.13.6). No shortcut or PPI link goes from SELECTED
+ *   to ENABLERXDATA (section 8.13.14.47), so the handler is the earliest place.
+ * - At the STARTED of a transmission it sets MAXLEN back to the whole buffer
+ *   for the receive the TXFRAMEEND_ENABLERXDATA shortcut starts: MAXLEN may
+ *   change from STARTED on (section 8.13.4), and a 4-bit answer ends about
+ *   50 us later.
+ * - With CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON, at AUTOCOLRESSTARTED it
+ *   switches the TXFRAMEEND_ENABLERXDATA shortcut off: a damaged frame
+ *   restarts collision resolution from ACTIVE_A, during which no unwanted
+ *   shortcut may be on (section 8.13.8).
+ * Each is enabled by the owner thread through data->isr. SELECTED comes only
+ * during collision resolution, when the owner thread writes none of those
+ * registers, and the STARTED of a transmission only while the owner thread
+ * waits for it. Everything else
  * happens in the owner thread, inside nfct_wait(), nfct_send() and the other
  * calls.
  *
  * Collision resolution. The peripheral answers ALL_REQ, SENS_REQ, SDD_REQ and
- * SEL_REQ itself and reports SELECTED (section 8.13.8). After SELECTED the
- * driver switches automatic collision resolution off, because with it on a
- * frame received with a CRC or parity error restarts collision resolution
- * (section 8.13.8), which would drop a selected listener back to its idle
- * state for one damaged frame. With it off, SLP_REQ reaches the driver as a
- * frame; the driver puts the listener to sleep (TASKS_GOSLEEP) and reports
- * NFCT_EVT_SLEEP. Automatic collision resolution is switched on again before
- * every move to the idle or sleep state, so that the next ALL_REQ is answered.
+ * SEL_REQ itself and reports SELECTED (section 8.13.8). At SELECTED automatic
+ * collision resolution is switched off, which section 8.13.8 allows in
+ * ACTIVE_A, because with it on a frame received with a CRC or parity error
+ * restarts collision resolution, which would drop a selected listener back to
+ * its idle state for one damaged frame. With it off, SLP_REQ reaches the
+ * driver as a frame. The way back is through the state tasks: the setting may
+ * be made only while the peripheral is not activated (section 8.13.14.71),
+ * and with collision resolution off there is no IDLE or SLEEP_A state and no
+ * GOIDLE or GOSLEEP (section 8.13.2, Figure 70). So for every way back to
+ * idle or sleep (SLP_REQ, an answer with NFCT_SEND_THEN_*, nfct_skip()) the
+ * driver triggers TASKS_SENSE, writes the setting Enabled, triggers
+ * TASKS_ACTIVATE with the crystal oscillator still running (section 8.13.1)
+ * and then TASKS_GOIDLE or TASKS_GOSLEEP (Figure 69), from where the
+ * peripheral answers the next SENS_REQ or ALL_REQ itself.
+ * CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON keeps it on instead (Figure 69
+ * has the receive and transmit states with it on): no restart through
+ * TASKS_ACTIVATE, but a damaged frame then ends the selection.
  *
  * Field. Listening starts with TASKS_ACTIVATE, because the sense mode does not
  * report a field that is present when it starts (section 8.13.2). The
@@ -91,10 +120,18 @@ LOG_MODULE_REGISTER(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
 #define DISABLE_POLLS   100U
 #define DISABLE_POLL_US 10U
 
-/* The interrupts the driver uses. */
+/* data->isr: the handler's work at SELECTED, at the STARTED of a transmission, and done. */
+#define ISR_SELECT 0
+#define ISR_TX     1
+#define ISR_SEL_HW 2
+
+#define KEEP_AUTOCOLRES IS_ENABLED(CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON)
+
+/* The interrupts the driver uses; AUTOCOLRESSTARTED only with collision resolution kept on. */
 #define NFCT_INT_USED                                                                              \
 	(NFCT_INT_FIELDDETECTED | NFCT_INT_FIELDLOST | NFCT_INT_SELECTED | NFCT_INT_RXFRAMEEND |   \
-	 NFCT_INT_ERROR | NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND)
+	 NFCT_INT_ERROR | NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND |                                 \
+	 (KEEP_AUTOCOLRES ? NFCT_INT_AUTOCOLRESSTARTED : 0U))
 
 struct nfct_config {
 	struct nfct_hw hw;
@@ -110,6 +147,8 @@ struct nfct_data {
 	atomic_t rx_end;
 	/* The interrupts enabled; read by the handler. */
 	atomic_t inten;
+	/* ISR_* bits: what the handler may write, and what it did. */
+	atomic_t isr;
 	nfct_cancel_fn cancel;
 	const void *cancel_ctx;
 	/* Owner thread only from here on. */
@@ -167,6 +206,22 @@ static inline void wr(const struct device *dev, uint32_t off, uint32_t val)
 	nfct_hw_write(hw_of(dev), off, val);
 }
 
+static void autocolres(const struct device *dev, bool on);
+static void arm_rx_regs(const struct device *dev);
+
+/* Selection: what must be done before the reader's first command (8.13.6, 8.13.8). */
+static void selected_regs(const struct device *dev)
+{
+	if (!KEEP_AUTOCOLRES) {
+		autocolres(dev, false);
+	}
+	/* Only now: no shortcut may act during collision resolution (8.13.8). */
+	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE | NFCT_SHORTS_TXFRAMEEND_ENABLERXDATA);
+	/* The frame delay timeouts of collision resolution are cleared here (8.13.8). */
+	wr(dev, NFCT_ERRORSTATUS, NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT);
+	arm_rx_regs(dev);
+}
+
 static void nfct_isr(const struct device *dev)
 {
 	struct nfct_data *data = dev->data;
@@ -181,6 +236,18 @@ static void nfct_isr(const struct device *dev)
 	}
 	if ((seen & NFCT_INT_RXFRAMEEND) != 0U) {
 		(void)atomic_set(&data->rx_end, (atomic_val_t)k_cycle_get_32());
+	}
+	if (((seen & NFCT_INT_STARTED) != 0U) && atomic_test_and_clear_bit(&data->isr, ISR_TX)) {
+		/* For the receive the TXFRAMEEND_ENABLERXDATA shortcut starts (8.13.4). */
+		wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
+	}
+	if (KEEP_AUTOCOLRES && ((seen & NFCT_INT_AUTOCOLRESSTARTED) != 0U)) {
+		/* Restarted from ACTIVE_A (8.13.8): no shortcut during collision resolution. */
+		wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	}
+	if (((seen & NFCT_INT_SELECTED) != 0U) && atomic_test_bit(&data->isr, ISR_SELECT)) {
+		selected_regs(dev);
+		atomic_set_bit(&data->isr, ISR_SEL_HW);
 	}
 	(void)atomic_or(&data->fired, (atomic_val_t)seen);
 	k_sem_give(&data->wake);
@@ -248,6 +315,7 @@ static int quiet(const struct device *dev)
 	int ret = -EIO;
 
 	ints(dev, 0U);
+	(void)atomic_clear(&data->isr);
 	wr(dev, NFCT_SHORTS, 0U);
 	wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);
 	for (unsigned int i = 0U; i < DISABLE_POLLS; i++) {
@@ -280,8 +348,8 @@ static int quiet(const struct device *dev)
 	return ret;
 }
 
-/* Receive the next frame into the buffer (sections 8.13.4, 8.13.6). */
-static void arm_rx(const struct device *dev)
+/* The registers of a receive into the buffer (sections 8.13.4, 8.13.6). */
+static void arm_rx_regs(const struct device *dev)
 {
 	struct nfct_data *data = dev->data;
 
@@ -289,16 +357,65 @@ static void arm_rx(const struct device *dev)
 	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
 	wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
 	wr(dev, NFCT_TASKS_ENABLERXDATA, NFCT_TRIGGER);
+}
+
+/* Receive the next frame into the buffer. */
+static void arm_rx(const struct device *dev)
+{
+	struct nfct_data *data = dev->data;
+
+	arm_rx_regs(dev);
 	data->rx_armed = true;
 }
 
-/* To the idle or the sleep state; collision resolution answers again from there. */
+/* Poll NFCTAGSTATE (section 8.13.14.53) until it reads @p want; false after 1 ms. */
+static bool tag_state_is(const struct device *dev, uint32_t want)
+{
+	for (unsigned int i = 0U; i < DISABLE_POLLS; i++) {
+		if ((rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK) == want) {
+			return true;
+		}
+		k_busy_wait(DISABLE_POLL_US);
+	}
+	return false;
+}
+
+/*
+ * To the idle or the sleep state; collision resolution answers again from
+ * there. With collision resolution off since SELECTED, through TASKS_SENSE
+ * and TASKS_ACTIVATE: the setting is made only while not activated
+ * (section 8.13.14.71), and GOIDLE and GOSLEEP exist only with it on
+ * (section 8.13.2, Figures 69 and 70).
+ */
 static void go(const struct device *dev, uint32_t task)
 {
 	struct nfct_data *data = dev->data;
 
-	autocolres(dev, true);
+	(void)atomic_clear_bit(&data->isr, ISR_SELECT);
+	/* No shortcut during collision resolution (8.13.8); FIELDLOST_SENSE stays. */
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	if (!KEEP_AUTOCOLRES) {
+		/*
+		 * The sense mode, not disabled: section 8.13.2 says what the field
+		 * events do there (no FIELDLOST, no FIELDDETECTED for a field
+		 * present). NFCTAGSTATE reads Disabled for "disabled or sense".
+		 */
+		wr(dev, NFCT_TASKS_SENSE, NFCT_TRIGGER);
+		if (!tag_state_is(dev, NFCT_NFCTAGSTATE_DISABLED)) {
+			LOG_DBG("NFCTAGSTATE not Disabled after TASKS_SENSE");
+		}
+		autocolres(dev, true);
+		/* The oscillator still runs (8.13.1); FIELDDETECTED comes again (8.13.2). */
+		wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
+		if (!tag_state_is(dev, NFCT_NFCTAGSTATE_IDLE)) {
+			LOG_DBG("NFCTAGSTATE not Idle after TASKS_ACTIVATE");
+		}
+	}
+	/* A SELECTED from before the task is not this listener's: it is dropped. */
+	(void)atomic_and(&data->fired, ~(atomic_val_t)NFCT_INT_SELECTED);
+	data->todo &= ~NFCT_INT_SELECTED;
+	(void)atomic_clear_bit(&data->isr, ISR_SEL_HW);
+	atomic_set_bit(&data->isr, ISR_SELECT);
 	wr(dev, task, NFCT_TRIGGER);
 	data->selected = false;
 	data->rx_armed = false;
@@ -336,6 +453,8 @@ static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
 	data->frame_pending = false;
 	data->todo &= ~(NFCT_INT_SELECTED | NFCT_INT_RXFRAMEEND | NFCT_INT_ERROR |
 			NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
+	(void)atomic_clear_bit(&data->isr, ISR_SEL_HW);
+	/* In the sense mode now: not activated, so the setting may be made (8.13.14.71). */
 	autocolres(dev, true);
 	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
 	clock_off(dev);
@@ -376,19 +495,18 @@ static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
 	return 0;
 }
 
+/* The interrupt handler has done the registers (selected_regs()); the owner's part. */
 static void on_selected(const struct device *dev, struct nfct_evt *evt)
 {
 	struct nfct_data *data = dev->data;
 
 	data->selected = true;
-	autocolres(dev, false);
-	/* Only now: no shortcut may act during collision resolution (8.13.8). */
-	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE | NFCT_SHORTS_TXFRAMEEND_ENABLERXDATA);
-	/* The frame delay timeouts of collision resolution are cleared here (8.13.8). */
-	wr(dev, NFCT_ERRORSTATUS, NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT);
-	data->todo &= ~NFCT_INT_ERROR;
+	data->rx_armed = true;
+	/*
+	 * The handler cleared ERRORSTATUS at SELECTED; an ERROR recorded with it
+	 * then reads 0 in handle_error(), one that came later is kept.
+	 */
 	data->timeout_seen = false;
-	arm_rx(dev);
 	LOG_DBG("selected");
 	evt->type = NFCT_EVT_SELECTED;
 }
@@ -483,8 +601,21 @@ static int handle(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, s
 			evt->type = NFCT_EVT_FIELD_ON;
 			return 0;
 		}
+		if (data->selected) {
+			/*
+			 * Selected again without the driver seeing the way out:
+			 * collision resolution restarted (only when it stays on,
+			 * section 8.13.8). The way out first, SELECTED next.
+			 */
+			data->selected = false;
+			data->rx_armed = false;
+			data->frame_pending = false;
+			LOG_DBG("selected again");
+			evt->type = NFCT_EVT_SLEEP;
+			return 0;
+		}
 		data->todo &= ~NFCT_INT_SELECTED;
-		if (data->field && !data->selected) {
+		if (data->field && atomic_test_and_clear_bit(&data->isr, ISR_SEL_HW)) {
 			on_selected(dev, evt);
 			return 0;
 		}
@@ -502,8 +633,8 @@ static int handle(const struct device *dev, struct nfct_evt *evt, uint8_t *rx, s
 			}
 		}
 	}
-	/* Left over from a transmission or a receive armed: nothing to do. */
-	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
+	/* Left over from a transmission, a receive armed or collision resolution. */
+	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND | NFCT_INT_AUTOCOLRESSTARTED);
 	return 1;
 }
 
@@ -672,6 +803,7 @@ int nfct_listen_start(const struct device *dev, const struct nfct_id *id)
 		(void)quiet(dev);
 		return ret;
 	}
+	atomic_set_bit(&data->isr, ISR_SELECT);
 	ints(dev, NFCT_INT_USED);
 	wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
 	data->activated = true;
@@ -831,14 +963,21 @@ int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint3
 		   (crc ? NFCT_TXD_FRAMECONFIG_CRC16TX : 0U));
 	wr(dev, NFCT_TXD_AMOUNT, ((tx_bits / 8U) << NFCT_AMOUNT_DATABYTES_SHIFT) | (tx_bits % 8U));
 	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
-	wr(dev, NFCT_MAXLEN, DIV_ROUND_UP(tx_bits, 8U));
+	/* A STARTED of the receive armed before is not this transmission's. */
+	wr(dev, NFCT_EVENTS_STARTED, 0U);
+	(void)atomic_and(&data->fired, ~(atomic_val_t)(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND));
 	data->todo &= ~(NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
+	wr(dev, NFCT_MAXLEN, DIV_ROUND_UP(tx_bits, 8U));
+	/* From here the handler sets MAXLEN back at STARTED. */
+	atomic_set_bit(&data->isr, ISR_TX);
 	wr(dev, NFCT_TASKS_STARTTX, NFCT_TRIGGER);
 
 	ret = wait_tx(dev, NFCT_INT_STARTED, sys_timepoint_calc(K_MSEC(NFCT_TRANSPORT_MS)));
-	if (ret == 0) {
-		/* For the receive the TXFRAMEEND_ENABLERXDATA shortcut starts. */
+	if (atomic_test_and_clear_bit(&data->isr, ISR_TX) && (ret == 0)) {
+		/* Not done by the handler (cannot happen while it runs): done here. */
 		wr(dev, NFCT_MAXLEN, NFCT_MAXLEN_MAX);
+	}
+	if (ret == 0) {
 		ret = wait_tx(dev, NFCT_INT_TXFRAMEEND, tx_end_by(tx_bits, crc));
 	}
 	if (ret == -ECANCELED) {

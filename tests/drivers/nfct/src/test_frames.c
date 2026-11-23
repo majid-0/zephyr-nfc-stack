@@ -80,6 +80,18 @@ ZTEST(nfct, test_short_frames)
 ZTEST(nfct, test_damaged_frames_are_dropped)
 {
 	t_selected(&t_id4);
+	if (IS_ENABLED(CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON)) {
+		/* Collision resolution on: a damaged frame restarts it (8.13.8). */
+		t_send(read4, 16U, NFCT_MODEL_CRC | NFCT_MODEL_BAD_CRC);
+		zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
+		zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE);
+		/* Selected again: the way out first, then SELECTED, then frames. */
+		zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), 0);
+		t_expect(NFCT_EVT_SLEEP);
+		t_expect(NFCT_EVT_SELECTED);
+		t_frame(read4, sizeof(read4));
+		return;
+	}
 	t_send(read4, 16U, NFCT_MODEL_CRC | NFCT_MODEL_BAD_CRC);
 	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
 	t_send(read4, 16U, NFCT_MODEL_CRC | NFCT_MODEL_BAD_PARITY);

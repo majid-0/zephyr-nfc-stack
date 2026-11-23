@@ -20,9 +20,13 @@
  * nfct_wake(). Ownership may pass to another thread between two calls, never
  * during one: the radio interface lets another thread stop or release an
  * idle radio (rf.h); the driver records no thread. The interrupt handler
- * only clears and records the events that fired, notes the time of the end
- * of a received frame and wakes that thread; every register access for
- * frames happens in it.
+ * clears and records the events that fired, notes the time of the end of a
+ * received frame and wakes that thread. It also makes the register writes
+ * that cannot wait for the thread, because the reader's next frame may start
+ * 86 us after the one before (section 8.13.6): at SELECTED it arms the
+ * receiver for the reader's first command, and at the start of an answer it
+ * sets the receive length back for the frame after it. Every other register
+ * access for frames happens in the owner thread.
  *
  * The driver keeps one frame buffer of its own in RAM, which the peripheral's
  * EasyDMA reads and writes (section 8.13.4): the receiver has to be armed

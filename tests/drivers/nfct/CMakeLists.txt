@@ -18,6 +18,7 @@ if(CONFIG_NFC_STACK_NFCT)
     src/test_listen.c
     src/test_frames.c
     src/test_power.c
+    src/test_timing.c
   )
 else()
   target_sources(app PRIVATE src/test_off.c)

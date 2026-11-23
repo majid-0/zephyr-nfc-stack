@@ -11,8 +11,10 @@ common:
   integration_platforms:
     - mps2/an385
 tests:
-  # No device PM.
-  nfc_stack.drivers.nfct: {}
+  # No device PM; collision resolution off while selected (the default).
+  nfc_stack.drivers.nfct:
+    extra_configs:
+      - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n
   # Device PM: suspend refused while open, allowed when closed.
   nfc_stack.drivers.nfct.pm_device:
     extra_configs:
@@ -24,6 +26,10 @@ tests:
       - CONFIG_PM_DEVICE_RUNTIME=y
     extra_args:
       - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # Automatic collision resolution kept on while selected.
+  nfc_stack.drivers.nfct.autocolres_always_on:
+    extra_configs:
+      - CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=y
   # Build only: an NFCT node in the devicetree and the chip layer switched off.
   nfc_stack.drivers.nfct.off:
     build_only: true

@@ -177,6 +177,17 @@ bool nfct_model_sent(size_t i, struct nfct_model_frame *out);
 /** @return Frames the reader sent that the driver never got: receiver not armed. */
 unsigned int nfct_model_frames_lost(void);
 
+/**
+ * @brief Call @p hook whenever a transmission raises STARTED.
+ *
+ * It runs with the model's lock held, before the peripheral's interrupt
+ * handler, and may only give a semaphore or set a flag. NULL removes it.
+ * nfct_model_reset() removes it.
+ *
+ * @param hook The function, or NULL.
+ */
+void nfct_model_tx_started_hook(void (*hook)(void));
+
 /** Arm @p fault for once. */
 void nfct_model_fault(enum nfct_model_fault fault);
 

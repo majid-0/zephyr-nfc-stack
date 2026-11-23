@@ -80,6 +80,9 @@ static struct {
 	bool irq_known;
 	enum nfct_model_state state;
 	bool field;
+	/* Collision resolution as taken at ACTIVATE (8.13.14.71), off from ACTIVE_A (8.13.8). */
+	bool autocol;
+	void (*tx_started_hook)(void);
 	unsigned int clock_refs;
 	bool stuck;
 	uint8_t level;
@@ -219,6 +222,8 @@ static void task_activate(void)
 	m.level = 0U;
 	m.rx_armed = false;
 	m.fdt_running = false;
+	/* The setting is taken here; it must be made before activation (8.13.14.71). */
+	m.autocol = (*reg(NFCT_AUTOCOLRESCONFIG) & NFCT_AUTOCOLRESCONFIG_DISABLED) == 0U;
 	raise(NFCT_EVENTS_READY);
 	if (m.field) {
 		/* Section 8.13.2: FIELDDETECTED shows up after ACTIVATE with a field present. */
@@ -307,6 +312,9 @@ static void task_starttx(void)
 	m.fdt_running = false;
 	m.tx_busy = true;
 	raise(NFCT_EVENTS_STARTED);
+	if (m.tx_started_hook != NULL) {
+		m.tx_started_hook();
+	}
 	if (take_fault(NFCT_MODEL_FAULT_NO_TXEND)) {
 		return;
 	}
@@ -362,7 +370,10 @@ static void trigger(uint32_t off)
 		break;
 	case NFCT_TASKS_GOIDLE:
 	case NFCT_TASKS_GOSLEEP:
-		if (activated()) {
+		if (activated() && !m.autocol) {
+			/* Figure 70: without collision resolution there is no IDLE or SLEEP_A. */
+			violation("GOIDLE or GOSLEEP with collision resolution off (Figure 70)");
+		} else if (activated()) {
 			m.state = (off == NFCT_TASKS_GOIDLE) ? NFCT_MODEL_IDLE : NFCT_MODEL_SLEEP;
 			m.level = 0U;
 			m.rx_armed = false;
@@ -459,6 +470,15 @@ static void write_locked(uint32_t off, uint32_t val)
 			violation("AUTOCOLRESCONFIG written without bit 1 (8.13.14.71)");
 		}
 		*reg(off) = val;
+		if (activated() && (m.autocol != ((val & NFCT_AUTOCOLRESCONFIG_DISABLED) == 0U))) {
+			if ((m.state == NFCT_MODEL_ACTIVE) && m.autocol) {
+				/* Section 8.13.8: it can be disabled while in ACTIVE_A. */
+				m.autocol = false;
+			} else {
+				/* Section 8.13.14.71: set before activation; ignored here. */
+				violation("AUTOCOLRESCONFIG changed while activated (8.13.14.71)");
+			}
+		}
 		break;
 	case NFCT_SENSRES:
 		if ((val & (NFCT_SENSRES_RFU5 | NFCT_SENSRES_RFU74_MASK)) != 0U) {
@@ -755,7 +775,7 @@ int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uin
 	size_t n = DIV_ROUND_UP(bits, 8U);
 	size_t air_bits = bits;
 	bool crc_ok = (flags & NFCT_MODEL_BAD_CRC) == 0U;
-	bool autocol = (*reg(NFCT_AUTOCOLRESCONFIG) & NFCT_AUTOCOLRESCONFIG_DISABLED) == 0U;
+	bool autocol = m.autocol;
 	size_t ans = 0U;
 
 	*resp_bits = 0U;
@@ -784,10 +804,14 @@ int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uin
 		bool damaged = !crc_ok || ((flags & NFCT_MODEL_BAD_PARITY) != 0U);
 
 		if (autocol && damaged) {
-			/* Section 8.13.8: collision resolution restarts. */
+			/*
+			 * Section 8.13.8: collision resolution restarts. Model
+			 * choice: with AUTOCOLRESSTARTED, the event of its start.
+			 */
 			m.state = NFCT_MODEL_IDLE;
 			m.level = 0U;
 			m.rx_armed = false;
+			raise(NFCT_EVENTS_AUTOCOLRESSTARTED);
 		} else {
 			if (autocol && has_crc && (bits == 16U) && (data[0] == SLP_REQ_0) &&
 			    (data[1] == SLP_REQ_1)) {
@@ -944,6 +968,14 @@ bool nfct_model_sent(size_t i, struct nfct_model_frame *out)
 unsigned int nfct_model_frames_lost(void)
 {
 	return m.frames_lost;
+}
+
+void nfct_model_tx_started_hook(void (*hook)(void))
+{
+	k_spinlock_key_t key = k_spin_lock(&m.lock);
+
+	m.tx_started_hook = hook;
+	k_spin_unlock(&m.lock, key);
 }
 
 void nfct_model_fault(enum nfct_model_fault fault)

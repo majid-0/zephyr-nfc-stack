@@ -1059,8 +1059,18 @@ section 8.13.
   sent; later, `-ETIMEDOUT`. Whole bytes with or without CRC_A, and 4-bit
   ACK and NACK. Frames up to 255 bytes without CRC_A.
 - **One owner thread.** The interrupt handler clears and records the events,
-  notes the time of a received frame and wakes the thread; everything else
-  runs in the caller's thread. The driver keeps one 257-byte buffer for the
+  notes the time of a received frame and wakes the thread; it also arms the
+  receiver at selection and sets the receive length back when an answer
+  starts, since the next frame may follow within 86 us (datasheet section
+  8.13.6). Everything else runs in the caller's thread.
+- **Back to idle or sleep.** Automatic collision resolution is off while
+  selected (section 8.13.8), and that setting may change only while the
+  peripheral is not activated (section 8.13.14.71); so after SLP_REQ or an
+  answer or skip that ends in idle or sleep the driver puts the
+  peripheral in its sense mode and activates it again, then sends it to idle or sleep, where it
+  answers the next ALL_REQ or SENS_REQ itself.
+  `CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON` keeps it on instead (a
+  damaged frame then ends the selection). The driver keeps one 257-byte buffer for the
   peripheral's EasyDMA.
 - **Power.** The peripheral is disabled when nothing listens. Listening
   without a field it waits in its sense mode with the crystal oscillator

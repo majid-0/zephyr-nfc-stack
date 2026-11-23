@@ -40,6 +40,22 @@ config NFC_STACK_NFCT_INIT_PRIORITY
 	help
 	  Device init priority, in the POST_KERNEL level.
 
+config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
+	bool "Keep automatic collision resolution on while selected"
+	help
+	  Off (the default): automatic collision resolution is switched off
+	  at SELECTED, which the datasheet allows in ACTIVE_A (nRF54LM20
+	  datasheet section 8.13.8), so that a frame with a CRC or parity
+	  error is dropped and the listener stays selected. Every way back to
+	  idle or sleep then goes through TASKS_SENSE and TASKS_ACTIVATE,
+	  because the setting may be made only while the peripheral is not
+	  activated (section 8.13.14.71).
+	  On: it stays on (section 8.13.2, Figure 69); GOIDLE and GOSLEEP are
+	  triggered directly, but a damaged frame restarts collision
+	  resolution and ends the selection (section 8.13.8). An open point
+	  for the bench: choose it if the way back through TASKS_ACTIVATE
+	  turns out too slow for the reader's next ALL_REQ or SENS_REQ.
+
 module = NFC_STACK_NFCT
 module-str = nfct
 source "subsys/logging/Kconfig.template.log_config"
