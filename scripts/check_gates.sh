@@ -120,6 +120,8 @@ self_test() {
 		subsys/nfc_stack/backend/digital/digital_nfca.c '#include <nfc_stack/drivers/st25r3916.h>'
 	plant "families: a card-family word in the stack, its public headers or its tests" \
 		subsys/nfc_stack/core/selftest_family.c '/* Reads a DESFire card. */'
+	plant "layering: the ST25R3916 poll frames called outside its radio provider" \
+		subsys/nfc_stack/backend/digital/selftest_poll.c 'int f(void) { return st25r3916_poll_setup(0, 0); }'
 	plant "layering: the NCI core names a chip" \
 		subsys/nfc_stack/nci/selftest_chip.c '/* Written for an NXP controller. */'
 	printf 'config NFC_STACK_SELFTEST\n\tbool "Self-test option"\n' >"$tree/Kconfig.selftest"
@@ -241,6 +243,19 @@ done < <(grep -rnE --include='*.c' --include='*.h' \
 if [ -n "$chip_hdr" ]; then
 	echo "layering: code under subsys/nfc_stack includes a chip-specific public header" >&2
 	printf '%s' "$chip_hdr" | sed 's/^/  /' >&2
+	fail=1
+fi
+
+# The ST25R3916 chip layer's NFC-B, NFC-F and NFC-V reader frames are a
+# chip-layer API: only the chip's radio provider calls them, besides the
+# chip layer itself and its own tests.
+poll_api="$(grep -rnE --include='*.c' --include='*.h' \
+	'st25r3916_poll_(setup|transceive)[[:space:]]*\(' subsys samples tests drivers 2>/dev/null |
+	grep -vE '^(drivers/nfc/st25r3916/|subsys/nfc_stack/rf/rf_st25r3916\.c:|tests/drivers/st25r3916/)' ||
+	true)"
+if [ -n "$poll_api" ]; then
+	echo "layering: the ST25R3916 poll frames called outside its radio provider" >&2
+	echo "$poll_api" | sed 's/^/  /' >&2
 	fail=1
 fi
 
