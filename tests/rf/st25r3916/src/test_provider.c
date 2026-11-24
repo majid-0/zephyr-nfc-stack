@@ -32,6 +32,7 @@
 #include <nfc_stack/stack.h>
 
 #include "backend.h"
+#include "mutate.h"
 #include "nfca_card.h"
 #include "nfca_card_emul.h"
 #include "rf_provider.h"
@@ -85,6 +86,9 @@ static struct nfca_card cards[2];
 static struct nfca_card_config cfgs[2];
 static uint8_t memory[2][64];
 static uint8_t rx[600];
+
+/* Mutated NFC-F listen frames per run; each goes through the emulated air. */
+#define LEN_VARIANTS 200U
 
 static void provider_before(void *f)
 {
@@ -370,6 +374,69 @@ ZTEST(rf_st25r3916, test_listen_f_frame_with_bad_crc_f_is_dropped)
 	zassert_equal(evt.type, NFCS_RF_LISTEN_DATA);
 	zassert_equal(evt.rx_bits, 8U * sizeof(good));
 	zassert_mem_equal(rx, good, sizeof(good));
+	zassert_ok(nfcs_rf_release(rf));
+}
+
+/*
+ * A frame whose LEN byte differs from its length is refused (Digital 2.3 Req 8.4.1.6: LEN is the
+ * number of bytes of the frame, itself counted, CRC_F not): dropped, the receiver armed again.
+ * Mutated frames, fixed seed: those whose LEN still equals their length are delivered.
+ */
+ZTEST(rf_st25r3916, test_listen_f_frame_whose_len_differs_is_dropped)
+{
+	static const struct nfcs_listen_f id = {
+		.system_code = {0x12, 0xFC},
+		.nfcid2 = {0x02, 0xFE, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60},
+		.pad = {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
+	};
+	static const uint8_t sensf_req[6] = {0x06, 0x00, 0xFF, 0xFF, 0x00, 0x00};
+	static const uint8_t good[4] = {0x04, 0x06, 0xAA, 0xBB};
+	struct nfcs_rf_listen_evt evt = {.rx = rx, .rx_cap = sizeof(rx)};
+	uint8_t frame[sizeof(good)];
+	struct mutate m;
+	uint32_t delivered = 0U;
+	uint32_t dropped = 0U;
+
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_F, NFCS_BITRATE_212,
+				    NFCS_BITRATE_212));
+	zassert_ok(nfcs_rf_listen_start_f(rf, &id));
+	st25r3916_emul_reader_field(target_emul, true);
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_ok(st25r3916_emul_reader_send_f(target_emul, sensf_req, sizeof(sensf_req),
+						ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_equal(evt.type, NFCS_RF_LISTEN_ACTIVATED);
+
+	mutate_init(&m);
+	for (uint32_t n = 0U; n < LEN_VARIANTS; n++) {
+		const size_t len = mutate_variant(&m, good, sizeof(good), 0U, frame, n);
+		const bool ok = (len > 0U) && (frame[0] == len);
+
+		/* The emulated air takes a frame of LEN and one payload byte at least. */
+		if (len < 2U) {
+			continue;
+		}
+		zassert_ok(st25r3916_emul_reader_send_f(target_emul, frame, len,
+							ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
+		if (ok) {
+			zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)), "variant %u", n);
+			zassert_equal(evt.type, NFCS_RF_LISTEN_DATA, "variant %u", n);
+			zassert_equal(evt.rx_bits, 8U * len, "variant %u", n);
+			zassert_mem_equal(rx, frame, len, "variant %u", n);
+			/* Left unanswered, the listener waits for the next frame. */
+			zassert_ok(nfcs_rf_listen_skip(rf, NFCS_RF_LISTEN_KEEP), "variant %u", n);
+			delivered++;
+		} else {
+			zassert_equal(nfcs_rf_listen_wait(rf, &evt, K_MSEC(5)), -EAGAIN,
+				      "variant %u: LEN %u in a frame of %zu delivered", n, frame[0],
+				      len);
+			dropped++;
+		}
+	}
+	/* Both outcomes were exercised, the dropped ones the more. */
+	zassert_true(delivered > 0U);
+	zassert_true(dropped > delivered);
 	zassert_ok(nfcs_rf_release(rf));
 }
 #endif

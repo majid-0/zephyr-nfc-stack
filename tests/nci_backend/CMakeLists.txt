@@ -35,10 +35,12 @@ target_sources(app PRIVATE
   src/fixture.c
   src/test_conformance.c
   src/test_faults.c
+  src/test_mutate.c
   src/test_nci.c
   src/test_vendor.c
   src/test_listen.c
   src/test_session_power.c
+  ${NFC_STACK_ROOT}/tests/support/mutate.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
 )
 

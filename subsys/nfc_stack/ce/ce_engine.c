@@ -122,7 +122,9 @@ static int check_profile(const struct nfcs_ce_profile *p)
 	switch (p->kind) {
 	case NFCS_CE_T2T:
 		/* The image size is checked at build time (NFCS_CE_T2T_DEFINE()). */
-		return ((p->listen_a->sel_res & SEL_RES_PROTOCOL) != 0U) ? -EINVAL : 0;
+		return (((p->listen_a->sel_res & SEL_RES_PROTOCOL) != 0U) || (p->t2t == NULL))
+			       ? -EINVAL
+			       : 0;
 	case NFCS_CE_FRAME:
 		return (p->fn == NULL) ? -EINVAL : 0;
 	case NFCS_CE_APDU:
@@ -269,6 +271,10 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 		return ret;
 	}
 
+	if (p->kind == NFCS_CE_T2T) {
+		/* The lock layout of the image as it is now (ce.h, "Type 2 tag"). */
+		nfcs_ce_t2t_start(p);
+	}
 	stack->ce.profile = p;
 	stack->ce.asleep = false;
 	stack->ce.from_sleep = false;
@@ -292,6 +298,9 @@ int nfcs_listen_release(struct nfcs_stack *stack)
 		ret = stop_ret;
 	}
 	/* The radio is released all the same (rf.h): clear the claim, keep the failure. */
+	if ((stack->ce.profile != NULL) && (stack->ce.profile->kind == NFCS_CE_T2T)) {
+		nfcs_ce_t2t_stop(stack->ce.profile);
+	}
 	stack->ce.profile = NULL;
 	atomic_clear_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED);
 	if (ret != 0) {

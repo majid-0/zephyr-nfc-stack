@@ -28,7 +28,9 @@ if(CONFIG_NFC_STACK_TAG_T5T)
     src/common.c
     src/test_pure.c
     src/test_detect.c
+    src/test_mutate.c
     src/test_read.c
     src/test_write.c
+    ${NFC_STACK_ROOT}/tests/support/mutate.c
   )
 endif()

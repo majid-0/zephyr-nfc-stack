@@ -26,7 +26,9 @@ target_sources(app PRIVATE
   src/test_emul.c
   src/test_init.c
   src/test_msg.c
+  src/test_mutate.c
   src/test_state.c
   src/test_vendor.c
   ${NFC_STACK_ROOT}/tests/support/log_capture.c
+  ${NFC_STACK_ROOT}/tests/support/mutate.c
 )

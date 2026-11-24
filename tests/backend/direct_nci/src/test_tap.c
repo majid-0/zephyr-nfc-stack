@@ -72,8 +72,23 @@ ZTEST(direct_nci_tap, test_tap_damaged_and_silent)
 	(void)dn_find();
 	nfcs_nci_emul_rf_fault(dn_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_CORRUPT, 0U, 1U);
 	zassert_equal(dn_read(4, rx), -EBADMSG);
+	/*
+	 * Silence to a command that is no READ or WRITE: the backend does not send it again
+	 * (a READ would be, after a new activation: nci_backend.h, exchange()).
+	 */
 	nfcs_nci_emul_rf_fault(dn_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_SILENT, 0U, 1U);
-	zassert_equal(dn_read(4, rx), -ETIMEDOUT);
+	{
+		const uint8_t other[] = {0x60U};
+		struct nfcs_xfer xfer = {
+			.tx = other,
+			.tx_len = sizeof(other),
+			.rx = rx,
+			.rx_cap = sizeof(rx),
+			.timeout = K_MSEC(30),
+		};
+
+		zassert_equal(nfcs_rw_exchange(&dn_stack, &xfer), -ETIMEDOUT);
+	}
 	zassert_ok(nfcs_stop(&dn_stack));
 
 	zassert_equal(dn_tap_count, 3U, "%zu frames", dn_tap_count);

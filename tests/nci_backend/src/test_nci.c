@@ -649,6 +649,108 @@ ZTEST(nci_backend, test_late_frame_answer_dropped)
 	zassert_mem_equal(rx, &conf_t2t[0].mem[16], 16U, "the late answer was taken");
 }
 
+/* A Type 2 READ or WRITE of block 4 and the exchange it makes, with a timeout of 100 ms. */
+static int t2t_xchg(const uint8_t *tx, size_t n, uint8_t *rx, size_t cap, size_t *rx_len)
+{
+	struct nfcs_xfer x = {
+		.tx = tx,
+		.tx_len = n,
+		.rx = rx,
+		.rx_cap = cap,
+		.timeout = K_MSEC(100),
+	};
+	int ret = fx_be->api->exchange(fx_be, &x);
+
+	*rx_len = x.rx_len;
+
+	return ret;
+}
+
+/*
+ * Digital 2.3 Req 12.6.1.2: after a Timeout Error to a READ or WRITE the reader activates the tag
+ * again and sends the command once more, as the digital backend does (nci_backend.h, exchange()).
+ */
+ZTEST(nci_backend, test_t2t_timeout_activates_again_and_sends_once_more)
+{
+	static const uint8_t read4[] = {0x30, 0x04};
+	static const uint8_t write4[] = {0xA2, 0x04, 0x11, 0x22, 0x33, 0x44};
+	uint8_t rx[16];
+	size_t n;
+	struct nfcs_nci_emul_rf_stats before;
+	struct nfcs_nci_emul_rf_stats st;
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+
+	/* READ: no answer once; the tag is selected again and the READ answered. */
+	before = rf_stats();
+	nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_SILENT, 0U, 1U);
+	zassert_ok(t2t_xchg(read4, sizeof(read4), rx, sizeof(rx), &n));
+	zassert_equal(n, 16U);
+	zassert_mem_equal(rx, &conf_t2t[0].mem[16], 16U);
+	st = rf_stats();
+	zassert_equal(st.select_cmds - before.select_cmds, 1U, "activated again");
+	zassert_equal(st.deactivate_cmds[DOC_SLEEP] - before.deactivate_cmds[DOC_SLEEP], 1U);
+	/* The READ, the SLP_REQ of the new activation, the READ again. */
+	zassert_equal(st.exchanges - before.exchanges, 3U);
+	zassert_equal(st.slp_reqs - before.slp_reqs, 1U);
+
+	/* WRITE: the same; the block is written once, the answer is an ACK. */
+	before = rf_stats();
+	nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_SILENT, 0U, 1U);
+	zassert_ok(t2t_xchg(write4, sizeof(write4), rx, sizeof(rx), &n));
+	zassert_equal(n, 1U);
+	zassert_equal(rx[0] & 0x0FU, 0x0AU);
+	zassert_mem_equal(&conf_t2t[0].mem[16], &write4[2], 4U);
+	st = rf_stats();
+	zassert_equal(st.select_cmds - before.select_cmds, 1U);
+	zassert_equal(st.exchanges - before.exchanges, 3U);
+}
+
+/* Once only: a second timeout is the call's result, with the one activation behind it. */
+ZTEST(nci_backend, test_t2t_second_timeout_is_the_result)
+{
+	static const uint8_t read4[] = {0x30, 0x04};
+	uint8_t rx[16];
+	size_t n;
+	struct nfcs_nci_emul_rf_stats before;
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	before = rf_stats();
+	/* The READ, the SLP_REQ of the new activation, and the READ again are silent. */
+	nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_SILENT, 0U, 3U);
+	zassert_equal(t2t_xchg(read4, sizeof(read4), rx, sizeof(rx), &n), -ETIMEDOUT);
+	zassert_equal(rf_stats().select_cmds - before.select_cmds, 1U);
+	zassert_equal(rf_stats().exchanges - before.exchanges, 3U);
+}
+
+/*
+ * After a SECTOR SELECT packet the tag's sector is not known (the activation puts it in sector 0):
+ * a READ that times out is not activated again and not sent again.
+ */
+ZTEST(nci_backend, test_t2t_timeout_after_sector_select_is_not_repeated)
+{
+	static const uint8_t sector_select[] = {0xC2, 0xFF};
+	static const uint8_t read4[] = {0x30, 0x04};
+	uint8_t rx[16];
+	size_t n;
+	struct nfcs_nci_emul_rf_stats before;
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	/* The reply of the model to packet 1 does not matter here. */
+	(void)t2t_xchg(sector_select, sizeof(sector_select), rx, sizeof(rx), &n);
+	before = rf_stats();
+	nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_SILENT, 0U, 1U);
+	zassert_equal(t2t_xchg(read4, sizeof(read4), rx, sizeof(rx), &n), -ETIMEDOUT);
+	zassert_equal(rf_stats().select_cmds - before.select_cmds, 0U);
+	zassert_equal(rf_stats().exchanges - before.exchanges, 1U);
+}
+
 /*
  * The presence octet is the chip description's (nak_presence_ok): the
  * emulated PN7160 codes "present" as 0x01 (UM11495 Table 73). With the NCI

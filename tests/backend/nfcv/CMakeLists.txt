@@ -21,7 +21,9 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE src/main.c)
 if(CONFIG_NFC_STACK_POLL_V)
   target_sources(app PRIVATE
+    src/test_mutate.c
     src/test_nfcv.c
+    ${NFC_STACK_ROOT}/tests/support/mutate.c
     ${NFC_STACK_ROOT}/tests/support/nfcv_tag.c
     ${NFC_STACK_ROOT}/tests/support/t5t_tag.c
   )

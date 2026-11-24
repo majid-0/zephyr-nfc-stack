@@ -122,7 +122,13 @@ static void nci_fault(uint8_t slot, enum be_conf_fault fault)
 		[BE_CONF_FAULT_HANG] = NFCS_NCI_EMUL_RF_FAULT_NO_NTF,
 	};
 
-	nfcs_nci_emul_rf_fault(fx_nci(), slot, map[fault], 0U, 1U);
+	/*
+	 * A silent Type 2 tag stays silent through the backend's one new activation and
+	 * resend (nci_backend.h, exchange()): the READ, the SLP_REQ of that activation and
+	 * the READ again.
+	 */
+	nfcs_nci_emul_rf_fault(fx_nci(), slot, map[fault], 0U,
+			       (fault == BE_CONF_FAULT_SILENT) ? 3U : 1U);
 }
 
 /*

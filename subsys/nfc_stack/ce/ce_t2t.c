@@ -61,16 +61,14 @@ LOG_MODULE_DECLARE(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 #define BYTES_PER_DLBIT      8U
 #define T2T_BITS_PER_BYTE    8U
 
-/* The dynamic lock bits as the image now places them; count 0 when it has none. */
-struct dyn_lock {
-	size_t first;
-	size_t count;
-	size_t bits;
-};
-
-static struct dyn_lock dyn_lock_of(const struct nfcs_ce_profile *p)
+/*
+ * Read the dynamic lock layout from the image; count 0 when it has none. A real tag's lock bytes
+ * are fixed when it is made, so this runs once per start: a WRITE of the CC, which is OR-ed
+ * (T2TOP section 6.1), cannot move them.
+ */
+static struct nfcs_ce_t2t_data dyn_lock_of(const struct nfcs_ce_profile *p)
 {
-	struct dyn_lock dl = {0};
+	struct nfcs_ce_t2t_data dl = {0};
 	size_t data_size;
 
 	if ((p->mem_len <= STATIC_MEM_SIZE) || (p->mem[CC0] != CC_MAGIC)) {
@@ -91,12 +89,23 @@ static struct dyn_lock dyn_lock_of(const struct nfcs_ce_profile *p)
 	return dl;
 }
 
-static bool in_lock_bytes(const struct dyn_lock *dl, size_t addr)
+void nfcs_ce_t2t_start(const struct nfcs_ce_profile *p)
+{
+	*p->t2t = dyn_lock_of(p);
+}
+
+void nfcs_ce_t2t_stop(const struct nfcs_ce_profile *p)
+{
+	*p->t2t = (struct nfcs_ce_t2t_data){0};
+}
+
+static bool in_lock_bytes(const struct nfcs_ce_t2t_data *dl, size_t addr)
 {
 	return (dl->count > 0U) && (addr >= dl->first) && (addr < (dl->first + dl->count));
 }
 
-static bool dyn_locked(const struct nfcs_ce_profile *p, const struct dyn_lock *dl, size_t addr)
+static bool dyn_locked(const struct nfcs_ce_profile *p, const struct nfcs_ce_t2t_data *dl,
+		       size_t addr)
 {
 	size_t bit;
 
@@ -119,7 +128,7 @@ static bool static_locked(const struct nfcs_ce_profile *p)
 static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8_t *d)
 {
 	const size_t base = bno * BLOCK;
-	struct dyn_lock dl;
+	const struct nfcs_ce_t2t_data *dl = p->t2t;
 
 	if (p->read_only || (bno < FIRST_WRITABLE_BLOCK)) {
 		LOG_DBG("t2t: WRITE %zu refused (read only or internal)", bno);
@@ -142,15 +151,14 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 		}
 		return true;
 	}
-	dl = dyn_lock_of(p);
 	for (size_t i = 0U; i < BLOCK; i++) {
-		if (!in_lock_bytes(&dl, base + i) && dyn_locked(p, &dl, base + i)) {
+		if (!in_lock_bytes(dl, base + i) && dyn_locked(p, dl, base + i)) {
 			LOG_DBG("t2t: WRITE %zu refused (dynamic lock, byte %zu)", bno, base + i);
 			return false;
 		}
 	}
 	for (size_t i = 0U; i < BLOCK; i++) {
-		if (in_lock_bytes(&dl, base + i)) {
+		if (in_lock_bytes(dl, base + i)) {
 			/* Dynamic lock bits once set stay set. T2TOP section 2.2.2. */
 			p->mem[base + i] |= d[i];
 		} else {

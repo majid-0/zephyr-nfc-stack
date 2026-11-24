@@ -39,10 +39,12 @@ target_sources(app PRIVATE
   src/test_two_chips.c
   src/test_timing_power.c
   src/test_masks.c
+  src/test_mutate.c
   src/test_answer_times.c
   src/test_poll_flow.c
   src/test_t2t_errors.c
   src/test_hidden.c
+  ${NFC_STACK_ROOT}/tests/support/mutate.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
   src/isodep_fixture.c

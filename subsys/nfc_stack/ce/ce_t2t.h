@@ -44,6 +44,20 @@ enum nfcs_ce_t2t_result {
 };
 
 /**
+ * @brief Read the dynamic lock layout from the image (ce.h, "Type 2 tag").
+ *
+ * Called by nfcs_start() before the first command, and again for each start.
+ * The layout stays as read until nfcs_ce_t2t_stop(), whatever a reader writes
+ * to the CC. Before it, no dynamic lock bit locks anything.
+ *
+ * @param p A profile of kind @ref NFCS_CE_T2T.
+ */
+void nfcs_ce_t2t_start(const struct nfcs_ce_profile *p);
+
+/** Forget the layout; called by nfcs_stop(). @param p A profile of kind @ref NFCS_CE_T2T. */
+void nfcs_ce_t2t_stop(const struct nfcs_ce_profile *p);
+
+/**
  * @brief Answer one command of a reader.
  *
  * @param p        A profile of kind @ref NFCS_CE_T2T.

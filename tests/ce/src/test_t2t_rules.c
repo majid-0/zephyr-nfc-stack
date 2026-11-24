@@ -71,6 +71,13 @@ static void write4(const struct nfcs_ce_profile *p, uint8_t bno, uint8_t d0, uin
 	write_blk(p, bno, d, ok);
 }
 
+static void start_all(void)
+{
+	nfcs_ce_t2t_start(&tag64);
+	nfcs_ce_t2t_start(&tag128);
+	nfcs_ce_t2t_start(&tag_ro);
+}
+
 static void before(void *f)
 {
 	ARG_UNUSED(f);
@@ -85,6 +92,8 @@ static void before(void *f)
 	mem128[12] = 0xE1;
 	mem128[13] = 0x10;
 	mem128[14] = 0x0C;
+	/* The stack reads the lock layout from the image at its start (ce.h). */
+	start_all();
 }
 
 ZTEST(ce_t2t_rules, test_read_returns_16_bytes_from_the_block)
@@ -200,11 +209,53 @@ ZTEST(ce_t2t_rules, test_dynamic_lock_bits_lock_8_bytes_each)
 	write_blk(&tag128, 4U, d, false);
 }
 
+ZTEST(ce_t2t_rules, test_dynamic_lock_survives_a_write_to_cc0)
+{
+	const uint8_t d[4] = {9, 9, 9, 9};
+
+	/* Lock bit 1 set: bytes 72 to 79, blocks 18 and 19. T2TOP 2.2.2. */
+	write4(&tag128, 28U, 0x02, 0, 0, 0, true);
+	write_blk(&tag128, 18U, d, false);
+	/* The CC is OR-ed (T2TOP 6.1): E1h with 1Eh is FFh. The lock bytes stay where they were. */
+	write4(&tag128, 3U, 0x1E, 0, 0, 0, true);
+	zassert_equal(mem128[12], 0xFF);
+	write_blk(&tag128, 18U, d, false);
+	write_blk(&tag128, 19U, d, false);
+	write_blk(&tag128, 17U, d, true);
+	/* So does CC2: 0Ch with F0h is FCh; the lock bytes do not move past the image. */
+	write4(&tag128, 3U, 0, 0, 0xF0, 0, true);
+	zassert_equal(mem128[14], 0xFC);
+	write_blk(&tag128, 18U, d, false);
+	/* Lock bits once set stay set. */
+	write4(&tag128, 28U, 0x01, 0, 0, 0, true);
+	zassert_equal(mem128[112], 0x03);
+	write_blk(&tag128, 16U, d, false);
+}
+
 ZTEST(ce_t2t_rules, test_without_the_cc_magic_there_are_no_dynamic_lock_bits)
 {
 	mem128[12] = 0x00;
 	mem128[112] = 0xFF;
+	start_all();
 	write4(&tag128, 16U, 1, 2, 3, 4, true);
+}
+
+ZTEST(ce_t2t_rules, test_a_cc_written_after_the_start_gives_no_dynamic_lock_bits)
+{
+	const uint8_t d[4] = {9, 9, 9, 9};
+
+	/* A blank image at the start: the layout read then is none, a CC written later adds none.
+	 */
+	memset(mem128, 0, sizeof(mem128));
+	start_all();
+	write4(&tag128, 3U, 0xE1, 0x10, 0x0C, 0x00, true);
+	write4(&tag128, 28U, 0x02, 0, 0, 0, true);
+	write_blk(&tag128, 18U, d, true);
+	/* After a stop and a start the image is read again. */
+	nfcs_ce_t2t_stop(&tag128);
+	write_blk(&tag128, 18U, d, true);
+	nfcs_ce_t2t_start(&tag128);
+	write_blk(&tag128, 18U, d, false);
 }
 
 ZTEST(ce_t2t_rules, test_dynamic_lock_bits_need_a_data_area_past_48_bytes_and_room)
@@ -212,9 +263,11 @@ ZTEST(ce_t2t_rules, test_dynamic_lock_bits_need_a_data_area_past_48_bytes_and_ro
 	/* CC2 06h: 48 bytes, no dynamic lock bits; a set byte at 64 locks nothing. */
 	mem128[14] = 0x06;
 	mem128[64] = 0xFF;
+	start_all();
 	write4(&tag128, 16U, 1, 2, 3, 4, true);
 	/* CC2 FFh: the lock bytes would lie past the image; nothing is locked. */
 	mem128[14] = 0xFF;
+	start_all();
 	write4(&tag128, 16U, 1, 2, 3, 4, true);
 	write4(&tag128, 31U, 1, 2, 3, 4, true);
 }

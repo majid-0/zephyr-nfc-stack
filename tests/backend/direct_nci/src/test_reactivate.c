@@ -71,7 +71,8 @@ ZTEST(direct_nci_reactivate, test_silent_tag_woken_in_place)
 	t = dn_find();
 	zassert_ok(dn_read(4, rx));
 	zassert_equal(unknown_command(), -ETIMEDOUT);
-	zassert_equal(dn_read(4, rx), -ETIMEDOUT, "the tag did not fall silent");
+	/* Not a READ or WRITE: the backend does not activate the tag again by itself. */
+	zassert_equal(unknown_command(), -ETIMEDOUT, "the tag did not fall silent");
 
 	acts = dn_t2t_join.activations;
 	a = rf_stats();

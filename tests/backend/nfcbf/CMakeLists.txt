@@ -19,7 +19,9 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/common.c
   src/test_abort.c
+  src/test_mutate.c
   ${NFC_STACK_ROOT}/tests/support/bf_field.c
+  ${NFC_STACK_ROOT}/tests/support/mutate.c
   ${NFC_STACK_ROOT}/tests/support/nfcb_card.c
   ${NFC_STACK_ROOT}/tests/support/nfcf_card.c
 )

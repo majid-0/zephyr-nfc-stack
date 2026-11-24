@@ -25,6 +25,7 @@ target_sources(app PRIVATE
   src/target.c
   src/test_provider.c
   src/test_card_model.c
+  ${NFC_STACK_ROOT}/tests/support/mutate.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
 )

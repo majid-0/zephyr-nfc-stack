@@ -48,7 +48,9 @@
 static uint8_t rx[16];
 static uint8_t rx_par[4];
 static struct nfcs_rf_listen_evt evt;
-static const uint8_t cmd[3] = {0x30, 0x04, 0x26};
+/* The first byte is the LEN of an NFC-F frame, the number of its bytes (Digital 2.3 Req 8.4.1.6).
+ */
+static const uint8_t cmd[3] = {0x03, 0x04, 0x26};
 static const uint8_t reply[4] = {0x01, 0x02, 0x03, 0x04};
 
 static int wait_for(k_timeout_t timeout)

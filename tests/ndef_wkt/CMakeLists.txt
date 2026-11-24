@@ -10,9 +10,15 @@ list(APPEND ZEPHYR_EXTRA_MODULES ${NFC_STACK_ROOT})
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(nfc_stack_ndef_wkt_test)
 
+target_include_directories(app PRIVATE
+  ${NFC_STACK_ROOT}/tests/support
+)
+
 target_sources(app PRIVATE
   src/common.c
+  src/test_mutate.c
   src/test_text.c
   src/test_uri.c
   src/test_uri_utf8.c
+  ${NFC_STACK_ROOT}/tests/support/mutate.c
 )

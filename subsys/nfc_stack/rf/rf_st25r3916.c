@@ -1106,13 +1106,15 @@ static int listen_frame(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt
 	if (data->listen_tech == NFCS_TECH_F) {
 		/*
 		 * LEN, payload, CRC_F1 CRC_F2 (Digital 2.3 Req 8.4.1.6 to 8.4.1.8). LEN
-		 * is delivered as received, not compared with the length: the reader
-		 * side does (st25r3916_poll.c), the listen side leaves it to the
-		 * caller, and the conformance listen cases send frames of any content.
+		 * of a frame must be the number of its bytes, LEN counted, CRC_F not; else it is
+		 * damaged like a frame whose CRC_F fails, dropped, the receiver armed again: the
+		 * reader side does the same (st25r3916_poll.c); the listen cases of the conformance
+		 * suite send frames of the right LEN.
 		 */
-		if (ret == 0 && ((last != 0U) || (len <= RF_ST_CRC_LEN) ||
-				 (st25r3916_listen_crc_f(img, len - RF_ST_CRC_LEN) !=
-				  sys_get_be16(&img[len - RF_ST_CRC_LEN])))) {
+		if (ret == 0 &&
+		    ((last != 0U) || (len <= RF_ST_CRC_LEN) || (img[0] != (len - RF_ST_CRC_LEN)) ||
+		     (st25r3916_listen_crc_f(img, len - RF_ST_CRC_LEN) !=
+		      sys_get_be16(&img[len - RF_ST_CRC_LEN])))) {
 			ret = -EBADMSG;
 		}
 		last = 0U;

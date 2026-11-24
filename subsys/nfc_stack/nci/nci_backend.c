@@ -1060,6 +1060,7 @@ static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend
 	d->active = c;
 	d->isodep = c.protocol == PROTO_ISO_DEP;
 	d->isodep_broken = false;
+	d->t2t_ss_started = false;
 	d->vnd = vnd;
 	d->vnd_owed = false;
 	memset(&d->target, 0, sizeof(d->target));
@@ -2297,9 +2298,55 @@ static int vendor_xfer(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	return ret;
 }
 
+static int nci_reactivate(const struct nfcs_backend *be, struct nfcs_backend_event *evt);
+
+/* Type 2 commands (T2TOP Tables 3 to 5; Digital 1.0 Tables 51, 54, 56). */
+#define T2T_CMD_READ   0x30U
+#define T2T_READ_LEN   2U
+#define T2T_CMD_WRITE  0xA2U
+#define T2T_WRITE_LEN  6U
+#define T2T_CMD_SECSEL 0xC2U
+#define T2T_SECSEL_ARG 0xFFU
+#define T2T_SECSEL_LEN 2U
+
+/* Whether @p xfer is a Type 2 READ or WRITE; the others are not sent again. */
+static bool t2t_read_or_write(const struct nfcs_xfer *xfer)
+{
+	return ((xfer->tx_len == T2T_READ_LEN) && (xfer->tx[0] == T2T_CMD_READ)) ||
+	       ((xfer->tx_len == T2T_WRITE_LEN) && (xfer->tx[0] == T2T_CMD_WRITE));
+}
+
+/*
+ * Digital 2.3 Req 12.6.1.2, first option: after a Timeout Error to a READ or WRITE the reader
+ * activates the tag again and does the Data Exchange again, once. The tag is then in sector 0, so
+ * the command is sent again only while no SECTOR SELECT packet 1 was sent since the activation
+ * that gave the sector; otherwise the first error is the result and nothing more is sent: a WRITE
+ * sent again could land in another sector and succeed (as the digital backend, digital_backend.h).
+ * -EIO and -ECANCELED of the activation are returned as they are; a target that did not come back
+ * is released, -ENOTCONN.
+ */
+static int t2t_timeout_recover(const struct nfcs_backend *be, struct nfcs_xfer *xfer, int first)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	struct nfcs_backend_event evt = {0};
+	int ret;
+
+	if (d->t2t_ss_started || !t2t_read_or_write(xfer)) {
+		return first;
+	}
+	LOG_DBG("T2T: no answer, activating the tag again");
+	ret = nci_reactivate(be, &evt);
+	if (ret < 0) {
+		return ret;
+	}
+
+	return xfer_run(be, xfer);
+}
+
 static int nci_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 {
 	struct nfcs_nci_backend_data *d = be->data;
+	bool t2t;
 	int ret;
 
 	if (xfer == NULL) {
@@ -2326,7 +2373,16 @@ static int nci_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 		return -EPROTO;
 	}
 
+	t2t = (d->target.protocol == NFCS_PROTO_T2T) && (d->target.tech == NFCS_TECH_A) &&
+	      !d->isodep;
+	if (t2t && (xfer->tx_len == T2T_SECSEL_LEN) && (xfer->tx[0] == T2T_CMD_SECSEL) &&
+	    (xfer->tx[1] == T2T_SECSEL_ARG)) {
+		d->t2t_ss_started = true;
+	}
 	ret = (d->target.tech == NFCS_TECH_F) ? xfer_run_f(be, xfer) : xfer_run(be, xfer);
+	if (t2t && (ret == -ETIMEDOUT)) {
+		ret = t2t_timeout_recover(be, xfer, ret);
+	}
 	if (d->isodep && ((ret == -ETIMEDOUT) || (ret == -EBADMSG) || (ret == -EPROTO))) {
 		LOG_DBG("ISO-DEP session failed: %d", ret);
 		d->isodep_broken = true;
@@ -2747,6 +2803,7 @@ static int nci_stop(const struct nfcs_backend *be)
 	d->slept_count = 0U;
 	d->rf_idle = false;
 	d->isodep_broken = false;
+	d->t2t_ss_started = false;
 	d->vnd = NULL;
 	d->vnd_owed = false;
 	d->manual = false;

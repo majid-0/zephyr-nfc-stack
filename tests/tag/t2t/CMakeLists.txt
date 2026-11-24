@@ -21,10 +21,12 @@ target_sources(app PRIVATE
   src/test_args.c
   src/test_detect.c
   src/test_model.c
+  src/test_mutate.c
   src/test_pure.c
   src/test_range.c
   src/test_read.c
   src/test_sector.c
   src/test_write.c
+  ${NFC_STACK_ROOT}/tests/support/mutate.c
   ${NFC_STACK_ROOT}/tests/support/t2t_tag.c
 )

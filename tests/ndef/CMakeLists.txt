@@ -20,8 +20,10 @@ target_sources(app PRIVATE
   src/test_append.c
   src/test_check.c
   src/test_copy.c
+  src/test_mutate.c
   src/test_names.c
   src/test_raw.c
   src/test_walk.c
+  ${NFC_STACK_ROOT}/tests/support/mutate.c
   ${NFC_STACK_ROOT}/tests/support/ndef_raw.c
 )

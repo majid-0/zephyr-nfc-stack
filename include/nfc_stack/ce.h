@@ -179,13 +179,18 @@
  *   3, the CC: OR-ed with the data (section 6.1). While any static lock bit
  *   is set, blocks 3 to 15 are read only: NACK (section 2.1.2 defines only
  *   all bits clear and all bits set; a value with some bits set is taken as
- *   all set, chosen). In an image of more than 64 bytes whose CC0 is E1h,
- *   the dynamic lock bytes sit at their default place, after the data area of
- *   CC2 x 8 bytes, and dynamic lock bit n locks the 8 bytes from byte address
- *   64 + 8n (section 2.2.2; chosen reading of its formula); a WRITE that
- *   touches a locked byte is NACK, and the lock bytes are OR-ed. Lock Control
- *   and Memory Control TLVs in the image are not read: an image that places
- *   its dynamic lock bits elsewhere is not protected as it says.
+ *   all set, chosen). In an image of more than 64 bytes whose CC0 is E1h
+ *   when nfcs_start() reads it, the dynamic lock bytes sit at their default
+ *   place, after the data area of CC2 x 8 bytes, and dynamic lock bit n locks
+ *   the 8 bytes from byte address 64 + 8n (section 2.2.2; chosen reading of
+ *   its formula); a WRITE that touches a locked byte is NACK, and the lock
+ *   bytes are OR-ed. The layout is read from the image once, by nfcs_start(),
+ *   and kept until nfcs_stop(), as a real tag's is fixed when it is made: a
+ *   WRITE of the CC (OR-ed, section 6.1) cannot move or switch off the lock
+ *   bytes, and an image whose CC a reader writes after the start has no
+ *   dynamic lock bits for that run. Lock Control and Memory Control TLVs in
+ *   the image are not read: an image that places its dynamic lock bits
+ *   elsewhere is not protected as it says.
  * - With @p _read_only of NFCS_CE_T2T_DEFINE() true every WRITE is NACK.
  * - ACK is Ah (Digital 1.0 Table 55); every NACK is 0h, one of the values of
  *   Digital 1.0 Table 53 (chosen). After a NACK the card goes to the idle
@@ -588,6 +593,17 @@ struct nfcs_ce_latency {
 struct nfcs_ce_t4t_data;
 struct nfcs_ce_apdu_data;
 
+/*
+ * The dynamic lock bytes of a Type 2 profile as nfcs_start() found them in the image: where they
+ * start, how many bytes and how many lock bits (T2TOP section 2.2.2); count 0 when there are none.
+ * Written by nfcs_start() and nfcs_stop() only (ce/ce_t2t.c).
+ */
+struct nfcs_ce_t2t_data {
+	size_t first;
+	size_t count;
+	size_t bits;
+};
+
 #if defined(CONFIG_NFC_STACK_CE_ISODEP)
 /* The ISO-DEP session of a Type 4 or APDU profile, written by the pump only (ce/ce_isodep.c). */
 struct nfcs_ce_isodep_data {
@@ -667,14 +683,17 @@ struct nfcs_ce_profile {
 	size_t hist_len;
 	nfcs_ce_apdu_fn apdu_fn;
 	struct nfcs_ce_apdu_data *apdu;
+	/* Type 2 kind: the lock layout nfcs_start() read from the image. */
+	struct nfcs_ce_t2t_data *t2t;
 	/** @endcond */
 };
 
 /**
  * @brief Define a Type 2 tag profile.
  *
- * Defines `const struct nfcs_ce_profile _name`, not static; use it once, at
- * file scope. The image size is checked at build time.
+ * Defines `const struct nfcs_ce_profile _name`, not static, and the state of
+ * its session beside it (the lock layout nfcs_start() reads from the image);
+ * use it once, at file scope. The image size is checked at build time.
  *
  * @param _name      Name of the profile.
  * @param _listen_a  Pointer to the NFC-A identity, a `const struct
@@ -690,12 +709,14 @@ struct nfcs_ce_profile {
 	BUILD_ASSERT(((_mem_len) >= NFCS_CE_T2T_MEM_MIN) && ((_mem_len) <= NFCS_CE_T2T_MEM_MAX) && \
 			     (((_mem_len) % 4U) == 0U),                                            \
 		     "NFCS_CE_T2T_DEFINE: the image is 64 to 1024 bytes, a multiple of 4");        \
+	static struct nfcs_ce_t2t_data _name##_t2t_data;                                           \
 	const struct nfcs_ce_profile _name = {                                                     \
 		.kind = NFCS_CE_T2T,                                                               \
 		.listen_a = (_listen_a),                                                           \
 		.mem = (_mem),                                                                     \
 		.mem_len = (_mem_len),                                                             \
 		.read_only = (_read_only),                                                         \
+		.t2t = &_name##_t2t_data,                                                          \
 	}
 
 /** @cond INTERNAL_HIDDEN */

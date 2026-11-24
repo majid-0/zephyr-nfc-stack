@@ -381,6 +381,11 @@ struct nfcs_nci_backend_data {
 	 * since the target was activated (xfer.h).
 	 */
 	bool isodep_broken;
+	/**
+	 * T2T: a SECTOR SELECT packet 1 was sent since the target was activated, so its
+	 * sector is not known (the activation puts it in sector 0).
+	 */
+	bool t2t_ss_started;
 	/** Entries of the description's vendor_intfs that were mapped: BIT(index). */
 	uint8_t vnd_mapped;
 	/** The vendor interface the active target is on; NULL for none. */
@@ -660,6 +665,17 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *     them); other n: rx_len 1, rx_last_bits n. RF_FRAME_CORRUPTED:
  *     -EBADMSG. No answer within xfer->timeout: -ETIMEDOUT (the controller
  *     reports no error on this interface, section 8.2.3.4).
+ *     Digital 2.3 Req 12.6.1.2, first option: after that timeout to a READ
+ *     or WRITE the tag is activated again (reactivate() below) and the
+ *     command sent once more, its result the call's result (a second
+ *     timeout is -ETIMEDOUT); the tag is then in sector 0, so this is done
+ *     only while no SECTOR SELECT packet 1 (C2h FFh) was sent since the
+ *     target was activated: otherwise -ETIMEDOUT with nothing more sent,
+ *     the sector being unknown. A failure of the activation is that of
+ *     reactivate(): -EIO and -ECANCELED as they are, -ENOTCONN for a
+ *     target that did not come back (released, discovery on). Any other
+ *     command, and any other error, is not repeated. Bound: that of
+ *     exchange() plus reactivate()'s and one exchange more.
  *   - ISO-DEP RF Interface (section 8.3.1): one APDU each way. After a
  *     failure (below) every exchange is -EPROTO and sends nothing until the
  *     target is released (xfer.h). NFCS_XFER_NO_RX is -EINVAL: an APDU is
