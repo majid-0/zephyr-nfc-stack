@@ -31,6 +31,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 
+#include <nfc_stack/ce.h>
 #include <nfc_stack/rf.h>
 #include <nfc_stack/stack.h>
 
@@ -426,3 +427,13 @@ const struct nfcs_vendor_params *nfcs_target_vendor(const struct nfcs_target *t)
 
 	return &stack->vendor;
 }
+
+#if !defined(CONFIG_NFC_STACK_CE)
+int nfcs_ce_latency_attach(struct nfcs_stack *stack, struct nfcs_ce_latency *lat)
+{
+	ARG_UNUSED(stack);
+	ARG_UNUSED(lat);
+
+	return -ENOTSUP;
+}
+#endif

@@ -22,7 +22,7 @@ zephyr_library_sources_ifdef(CONFIG_NFC_STACK_CE core/listen_be.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_CE_T4T ce/ce_t4t.c)
 if(CONFIG_NFC_STACK_CE AND CONFIG_NFC_STACK_RF)
   zephyr_library_sources(core/listen.c ce/ce_t2t.c)
-  zephyr_library_sources_ifdef(CONFIG_NFC_STACK_CE_T4T ce/ce_isodep.c)
+  zephyr_library_sources_ifdef(CONFIG_NFC_STACK_CE_ISODEP ce/ce_isodep.c)
 endif()
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_DIGITAL
   backend/digital_dt.c

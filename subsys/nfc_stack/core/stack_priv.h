@@ -113,6 +113,16 @@ int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_ti
  */
 int nfcs_listen_release(struct nfcs_stack *stack);
 
+/**
+ * @brief Record an answer about to be sent, @p us after its frame (ce.h, Latency).
+ *
+ * Pump thread. Nothing when no record is attached.
+ */
+void nfcs_listen_latency_sent(struct nfcs_stack *stack, uint32_t us);
+
+/** @brief Count an answer not sent for being late. Pump thread. */
+void nfcs_listen_latency_missed(struct nfcs_stack *stack);
+
 #endif /* CONFIG_NFC_STACK_CE */
 
 #endif /* NFC_STACK_STACK_PRIV_H_ */

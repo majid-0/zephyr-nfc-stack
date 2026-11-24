@@ -1,0 +1,356 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 14.6 (RATS and ATS, Tables 54
+ *          to 63; at most 15 historical bytes, 14.6.2), 16.2 (blocks, chaining, Tables 74 to
+ *          77) and Table 20 (SEL_RES); ISO/IEC 7816-4:2020 section 5.6, Table 6 (6700h)
+ */
+
+/*
+ * The APDU handler kind on NFC-A, driven by the modelled reader of
+ * t4t_poller.c over the fake radio: what reaches the handler, what is sent,
+ * every action, chaining both ways and the ATS.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include "t4t_poller.h"
+
+#define RSP_MAX 300U
+
+static struct {
+	enum nfcs_ce_action action;
+	uint8_t rsp[RSP_MAX];
+	size_t rsp_len;
+	uint32_t advance_us;
+	unsigned int calls;
+	uint8_t cmd[RSP_MAX];
+	size_t cmd_len;
+	size_t rsp_cap;
+	void *user;
+} h;
+
+static int user_token;
+
+static enum nfcs_ce_action handler(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				   size_t rsp_cap, size_t *rsp_len)
+{
+	h.calls++;
+	h.user = user;
+	h.cmd_len = cmd_len;
+	h.rsp_cap = rsp_cap;
+	memcpy(h.cmd, cmd, MIN(cmd_len, sizeof(h.cmd)));
+	memcpy(rsp, h.rsp, MIN(MIN(rsp_cap, sizeof(h.rsp)), h.rsp_len));
+	*rsp_len = h.rsp_len;
+	if (h.advance_us != 0U) {
+		fake_rf_advance_us(&ce_fake, h.advance_us);
+	}
+	return h.action;
+}
+
+/* Historical bytes: any values do (the test's own choice). */
+static const uint8_t hist[4] = {0x80, 0x31, 0x80, 0x65};
+static const uint8_t hist15[15] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+
+NFCS_CE_APDU_A_DEFINE(apdu_card, &t4p_id, hist, sizeof(hist), handler, &user_token);
+NFCS_CE_APDU_A_DEFINE(apdu_card_bare, &t4p_id, NULL, 0U, handler, NULL);
+NFCS_CE_APDU_A_DEFINE(apdu_card15, &t4p_id, hist15, sizeof(hist15), handler, NULL);
+NFCS_CE_APDU_A_DEFINE(apdu_card_no_fn, &t4p_id, NULL, 0U, NULL, NULL);
+NFCS_CE_APDU_A_DEFINE(apdu_card_no_id, NULL, NULL, 0U, handler, NULL);
+NFCS_CE_APDU_A_DEFINE(apdu_card_null_hist, &t4p_id, NULL, 3U, handler, NULL);
+/* SEL_RES 00h: a Type 2 tag, not ISO-DEP (Digital 2.3 Table 20). */
+NFCS_CE_APDU_A_DEFINE(apdu_card_t2_sel, &ce_id_t2t, NULL, 0U, handler, NULL);
+
+/* SELECT by name, any AID (the test's own choice), and a status word. */
+static const uint8_t select_cmd[] = {0x00, 0xA4, 0x04, 0x00, 0x05, 0xA0, 0x00, 0x00, 0x00, 0x01};
+
+static void before(void *f)
+{
+	ce_before(f);
+	memset(&h, 0, sizeof(h));
+	h.action = NFCS_CE_SEND;
+	h.rsp[0] = 0x90;
+	h.rsp[1] = 0x00;
+	h.rsp_len = 2U;
+}
+
+/* RATS with @p param; the ATS is checked by the caller. FSC and FSD taken as t4p_rats() does. */
+static const struct fake_rf_sent *rats(struct t4p *r, uint8_t param)
+{
+	const uint8_t cmd[2] = {0xE0, param};
+	const struct fake_rf_sent *s = t4p_frame(r, cmd, sizeof(cmd));
+
+	zassert_not_null(s, "no ATS");
+	r->fsc = t4p_fs(s->tx[1] & 0x0FU);
+	r->fsd = t4p_fs(param >> 4);
+	r->did = param & 0x0FU;
+	r->bn = 0U;
+	return s;
+}
+
+static void start_4a(struct t4p *r, const struct nfcs_ce_profile *p)
+{
+	t4p_start(r, &ce_stack, p);
+	(void)rats(r, T4P_PARAM);
+}
+
+ZTEST(ce_apdu, test_kind_and_technology)
+{
+	zassert_equal(nfcs_ce_profile_kind(&apdu_card), NFCS_CE_APDU);
+	zassert_equal(nfcs_ce_profile_tech(&apdu_card), NFCS_TECH_A);
+}
+
+ZTEST(ce_apdu, test_malformed_profiles_are_refused_before_the_radio)
+{
+	const struct nfcs_discovery_cfg c1 = {.listen = &apdu_card_no_fn};
+	const struct nfcs_discovery_cfg c2 = {.listen = &apdu_card_no_id};
+	const struct nfcs_discovery_cfg c3 = {.listen = &apdu_card_t2_sel};
+	const struct nfcs_discovery_cfg c4 = {.listen = &apdu_card_null_hist};
+
+	zassert_equal(nfcs_start(&ce_stack, &c1), -EINVAL);
+	zassert_equal(nfcs_start(&ce_stack, &c2), -EINVAL);
+	zassert_equal(nfcs_start(&ce_stack, &c3), -EINVAL, "SEL_RES b7 b6 must be 01b");
+	zassert_equal(nfcs_start(&ce_stack, &c4), -EINVAL, "historical bytes at NULL");
+	zassert_equal(ce_fake.calls_total, 0U, "the radio was touched");
+}
+
+ZTEST(ce_apdu, test_the_ats_carries_the_historical_bytes)
+{
+	const struct fake_rf_sent *s;
+	struct t4p r;
+
+	t4p_start(&r, &ce_stack, &apdu_card);
+	s = rats(&r, T4P_PARAM);
+	zassert_equal(s->tx_bits, (5U + sizeof(hist)) * 8U, "ATS of %zu bits", s->tx_bits);
+	zassert_equal(s->tx[0], 5U + sizeof(hist), "TL");
+	zassert_equal(s->tx[1] & 0xF0U, 0x70U, "T0 %02x", s->tx[1]);
+	zassert_mem_equal(&s->tx[5], hist, sizeof(hist));
+}
+
+ZTEST(ce_apdu, test_without_historical_bytes_the_ats_is_five_bytes)
+{
+	struct t4p r;
+
+	t4p_start(&r, &ce_stack, &apdu_card_bare);
+	(void)t4p_rats(&r, T4P_PARAM);
+}
+
+ZTEST(ce_apdu, test_the_historical_bytes_are_cut_to_fsd)
+{
+	const struct fake_rf_sent *s;
+	struct t4p r;
+
+	/* FSDI 0h: FSD 16, so the ATS is at most 14 bytes without CRC_A (Table 56). */
+	t4p_start(&r, &ce_stack, &apdu_card15);
+	s = rats(&r, 0x00);
+	zassert_equal(s->tx_bits, 14U * 8U, "ATS of %zu bits", s->tx_bits);
+	zassert_equal(s->tx[0], 14U, "TL");
+	zassert_mem_equal(&s->tx[5], hist15, 9U);
+}
+
+ZTEST(ce_apdu, test_the_handler_gets_the_command_and_its_response_is_sent)
+{
+	uint8_t rsp[8];
+	size_t len;
+	struct t4p r;
+
+	h.rsp[0] = 0x6F;
+	h.rsp[1] = 0x00;
+	h.rsp[2] = 0x90;
+	h.rsp[3] = 0x00;
+	h.rsp_len = 4U;
+	start_4a(&r, &apdu_card);
+	zassert_equal(t4p_apdu(&r, select_cmd, sizeof(select_cmd), rsp, sizeof(rsp), &len), 0);
+	zassert_equal(h.calls, 1U);
+	zassert_equal_ptr(h.user, &user_token);
+	zassert_equal(h.cmd_len, sizeof(select_cmd));
+	zassert_mem_equal(h.cmd, select_cmd, sizeof(select_cmd));
+	zassert_equal(h.rsp_cap, CONFIG_NFC_STACK_CE_APDU_MAX);
+	zassert_equal(len, 4U);
+	zassert_mem_equal(rsp, h.rsp, 4U);
+}
+
+ZTEST(ce_apdu, test_a_chained_command_reaches_the_handler_whole)
+{
+	uint8_t cmd[CONFIG_NFC_STACK_CE_APDU_MAX];
+	uint8_t rsp[8];
+	size_t len;
+	struct t4p r;
+
+	for (size_t i = 0; i < sizeof(cmd); i++) {
+		cmd[i] = (uint8_t)(i * 7U);
+	}
+	start_4a(&r, &apdu_card);
+	zassert_equal(t4p_apdu(&r, cmd, sizeof(cmd), rsp, sizeof(rsp), &len), 0);
+	zassert_true(r.reader_chained > 0U, "the command was not chained");
+	zassert_equal(h.calls, 1U);
+	zassert_equal(h.cmd_len, sizeof(cmd));
+	zassert_mem_equal(h.cmd, cmd, MIN(sizeof(cmd), sizeof(h.cmd)));
+}
+
+ZTEST(ce_apdu, test_a_long_response_is_chained)
+{
+	uint8_t rsp[CONFIG_NFC_STACK_CE_APDU_MAX];
+	size_t len;
+	struct t4p r;
+
+	h.rsp_len = MIN(sizeof(h.rsp), (size_t)CONFIG_NFC_STACK_CE_APDU_MAX);
+	for (size_t i = 0; i < h.rsp_len; i++) {
+		h.rsp[i] = (uint8_t)(0xA5U ^ i);
+	}
+	start_4a(&r, &apdu_card);
+	zassert_equal(t4p_apdu(&r, select_cmd, sizeof(select_cmd), rsp, sizeof(rsp), &len), 0);
+	zassert_true(r.card_chained > 0U, "the response was not chained");
+	zassert_equal(len, h.rsp_len);
+	zassert_mem_equal(rsp, h.rsp, len);
+}
+
+ZTEST(ce_apdu, test_a_command_longer_than_the_buffer_is_6700_without_the_handler)
+{
+	static uint8_t cmd[CONFIG_NFC_STACK_CE_APDU_MAX + 1];
+	uint8_t rsp[8];
+	size_t len;
+	struct t4p r;
+
+	start_4a(&r, &apdu_card);
+	zassert_equal(t4p_apdu(&r, cmd, sizeof(cmd), rsp, sizeof(rsp), &len), 0);
+	zassert_equal(h.calls, 0U, "the handler was called");
+	zassert_equal(len, 2U);
+	zassert_equal(rsp[0], 0x67);
+	zassert_equal(rsp[1], 0x00);
+}
+
+ZTEST(ce_apdu, test_an_empty_i_block_is_answered_without_the_handler)
+{
+	uint8_t rsp[8];
+	size_t len;
+	struct t4p r;
+
+	start_4a(&r, &apdu_card);
+	zassert_equal(t4p_apdu(&r, NULL, 0U, rsp, sizeof(rsp), &len), 0);
+	zassert_equal(len, 0U);
+	zassert_equal(h.calls, 0U);
+}
+
+ZTEST(ce_apdu, test_silent_leaves_the_block_unanswered_and_it_comes_again)
+{
+	uint8_t blk[16];
+	const struct fake_rf_sent *s;
+	uint8_t rsp[8];
+	size_t len;
+	struct t4p r;
+
+	start_4a(&r, &apdu_card);
+	h.action = NFCS_CE_SILENT;
+	blk[0] = T4P_I | r.bn;
+	memcpy(&blk[1], select_cmd, sizeof(select_cmd));
+	zassert_is_null(t4p_frame(&r, blk, 1U + sizeof(select_cmd)), "an answer was sent");
+	zassert_equal(r.left, 0U, "the apdu_card left");
+	zassert_equal(h.calls, 1U);
+	/* The reader's R(NAK): the apdu_card has sent nothing for this block, so R(ACK) (rule 12).
+	 */
+	blk[0] = T4P_R_NAK | r.bn;
+	s = t4p_frame(&r, blk, 1U);
+	zassert_not_null(s);
+	zassert_equal(s->tx[0], T4P_R_ACK | (r.bn ^ 1U), "PCB %02x", s->tx[0]);
+	/* The reader sends its I-block again; now the handler answers. */
+	h.action = NFCS_CE_SEND;
+	zassert_equal(t4p_apdu(&r, select_cmd, sizeof(select_cmd), rsp, sizeof(rsp), &len), 0);
+	zassert_equal(h.calls, 2U);
+	zassert_equal(len, 2U);
+}
+
+static void expect_leaves(enum nfcs_ce_action action, enum fake_rf_listener listener)
+{
+	uint8_t blk[16];
+	struct t4p r;
+
+	start_4a(&r, &apdu_card);
+	h.action = action;
+	blk[0] = T4P_I | r.bn;
+	memcpy(&blk[1], select_cmd, sizeof(select_cmd));
+	zassert_is_null(t4p_frame(&r, blk, 1U + sizeof(select_cmd)), "an answer was sent");
+	zassert_equal(r.left, 1U, "no deactivation reported");
+	zassert_equal(ce_fake.listener, listener, "listener %d", ce_fake.listener);
+}
+
+ZTEST(ce_apdu, test_go_idle_sends_nothing_and_leaves)
+{
+	expect_leaves(NFCS_CE_GO_IDLE, FAKE_RF_LISTENER_IDLE);
+}
+
+ZTEST(ce_apdu, test_go_sleep_sends_nothing_and_sleeps)
+{
+	expect_leaves(NFCS_CE_GO_SLEEP, FAKE_RF_LISTENER_SLEEP);
+}
+
+ZTEST(ce_apdu, test_a_response_longer_than_the_buffer_is_not_sent)
+{
+	uint8_t blk[16];
+	struct t4p r;
+
+	start_4a(&r, &apdu_card);
+	h.rsp_len = CONFIG_NFC_STACK_CE_APDU_MAX + 1U;
+	blk[0] = T4P_I | r.bn;
+	memcpy(&blk[1], select_cmd, sizeof(select_cmd));
+	zassert_is_null(t4p_frame(&r, blk, 1U + sizeof(select_cmd)), "an answer was sent");
+	zassert_equal(r.left, 0U);
+}
+
+ZTEST(ce_apdu, test_a_late_handler_answer_is_not_sent)
+{
+	uint8_t blk[16];
+	struct t4p r;
+
+	start_4a(&r, &apdu_card);
+	/* Past the fake's reply time: the radio refuses to send (rf.h, -ETIMEDOUT). */
+	h.advance_us = CE_REPLY_US + 1U;
+	blk[0] = T4P_I | r.bn;
+	memcpy(&blk[1], select_cmd, sizeof(select_cmd));
+	zassert_is_null(t4p_frame(&r, blk, 1U + sizeof(select_cmd)), "a late answer was sent");
+	zassert_equal(h.calls, 1U);
+	zassert_equal(r.left, 0U, "the session ends on a late answer");
+}
+
+ZTEST(ce_apdu, test_s_deselect_sends_the_card_to_sleep)
+{
+	const uint8_t desel[1] = {T4P_S_DESL};
+	const struct fake_rf_sent *s;
+	struct t4p r;
+
+	start_4a(&r, &apdu_card);
+	s = t4p_frame(&r, desel, 1U);
+	zassert_not_null(s);
+	zassert_equal(s->tx[0], T4P_S_DESL);
+	zassert_equal(r.left, 1U);
+	zassert_equal(ce_fake.listener, FAKE_RF_LISTENER_SLEEP);
+}
+
+ZTEST(ce_apdu, test_a_new_activation_starts_from_rats)
+{
+	uint8_t rsp[8];
+	size_t len;
+	struct t4p r;
+
+	start_4a(&r, &apdu_card);
+	zassert_equal(t4p_apdu(&r, select_cmd, sizeof(select_cmd), rsp, sizeof(rsp), &len), 0);
+	ce_step(FAKE_RF_STEP_FIELD_OFF, NULL, 0U);
+	ce_expect_event(&ce_stack, NFCS_EVT_CE_DEACTIVATED);
+	ce_expect_event(&ce_stack, NFCS_EVT_FIELD);
+	ce_activate(&ce_stack);
+	(void)rats(&r, T4P_PARAM);
+	zassert_equal(t4p_apdu(&r, select_cmd, sizeof(select_cmd), rsp, sizeof(rsp), &len), 0);
+	zassert_equal(h.calls, 2U);
+}
+
+ZTEST(ce_apdu, test_frames_too_small_for_iso_dep_are_refused)
+{
+	const struct nfcs_discovery_cfg c = {.listen = &apdu_card};
+
+	zassert_equal(nfcs_start(&ce_small_stack, &c), -ENOTSUP);
+}
+
+ZTEST_SUITE(ce_apdu, NULL, NULL, before, ce_after, NULL);

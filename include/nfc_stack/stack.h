@@ -357,6 +357,8 @@ struct nfcs_stack_ce {
 	/* Parity bits of rx and tx for the raw kind: one per byte, laid out as in rf.h. */
 	uint8_t rx_par[(CONFIG_NFC_STACK_CE_FRAME_MAX + 7) / 8];
 	uint8_t tx_par[(CONFIG_NFC_STACK_CE_FRAME_MAX + 7) / 8];
+	/* Where answer times are recorded (ce.h, nfcs_ce_latency_attach()); NULL for nowhere. */
+	struct nfcs_ce_latency *latency;
 };
 #endif
 

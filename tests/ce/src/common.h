@@ -44,6 +44,12 @@ extern struct nfcs_stack ce_slow_stack;
 extern struct nfcs_stack ce_small_stack;
 /** On node ce_raw: as ce_radio, with caller parity in listen. */
 extern struct nfcs_stack ce_raw_stack;
+/** On node ce_bfv: the frame tier in listen NFC-A, NFC-B, NFC-F and NFC-V. */
+extern struct nfcs_stack ce_bfv_stack;
+/** On node ce_st25r: the listen side of rf_st25r3916 (NFC-A, RF tier, no reply time). */
+extern struct nfcs_stack ce_st25r_stack;
+/** On node ce_nfct: the listen side of rf_nfct (NFC-A, RF tier, caller parity, auto sleep). */
+extern struct nfcs_stack ce_nfct_stack;
 /** On node ce_bare: neither. */
 extern struct nfcs_stack ce_bare_stack;
 

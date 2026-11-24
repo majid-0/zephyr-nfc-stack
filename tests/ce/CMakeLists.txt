@@ -35,10 +35,20 @@ if(CONFIG_NFC_STACK_CE)
     src/test_frame.c
     src/test_raw.c
     src/test_stop.c
+    src/test_frame_bfv.c
+    src/test_refusals.c
+    src/test_latency.c
   )
+  if(CONFIG_NFC_STACK_CE_T4T OR CONFIG_NFC_STACK_CE_APDU)
+    target_sources(app PRIVATE src/t4t_poller.c)
+  endif()
+  if(CONFIG_NFC_STACK_CE_APDU)
+    target_sources(app PRIVATE src/test_apdu.c)
+  else()
+    target_sources(app PRIVATE src/test_no_apdu.c)
+  endif()
   if(CONFIG_NFC_STACK_CE_T4T)
     target_sources(app PRIVATE
-      src/t4t_poller.c
       src/test_t4t_isodep.c
       src/test_t4t_app.c
       src/test_t4t_reader.c

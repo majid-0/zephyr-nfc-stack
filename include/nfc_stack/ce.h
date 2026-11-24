@@ -17,19 +17,24 @@
  *          and 11.3.2 (Tables 6 and 7, status bytes);
  *          NFC Forum Digital Protocol 2.3 sections 6.3.2 and 6.3.3 (Short and Standard Frames,
  *          parity bits); NFC Forum NCI 2.0 section 8.3.3 (the ISO-DEP RF Interface in
- *          Listen Mode)
+ *          Listen Mode);
+ *          NFC Forum Digital Protocol 2.3 section 14.6.2 (at most 15 historical bytes in the
+ *          ATS), sections 7.6.2, 8.6.2 and 9.6.2 (the NFC-B, NFC-F and NFC-V identities a
+ *          radio answers from)
  */
 
 /**
  * @file
- * @brief Card emulation: the stack answers a reader as an NFC-A card.
+ * @brief Card emulation: the stack answers a reader as a card.
  *
  * A profile says which card to be. It is defined by a macro below, at file
  * scope, and its fields are private to the stack. It is given to
  * nfcs_start() in @c listen of struct nfcs_discovery_cfg instead of
- * @c poll_techs, and is borrowed from nfcs_start() until nfcs_stop().
+ * @c poll_techs, and is borrowed from nfcs_start() until nfcs_stop(). Its
+ * kind (enum nfcs_ce_kind) and technology are read with
+ * nfcs_ce_profile_kind() and nfcs_ce_profile_tech().
  *
- * Four kinds exist:
+ * These kinds exist:
  * - NFCS_CE_T2T_DEFINE(): a Type 2 tag. The stack answers READ, WRITE and
  *   SECTOR SELECT itself from a memory image the application owns, with the
  *   lock rules below. No application code runs between a command and its
@@ -47,6 +52,33 @@
  *   for cards whose frames do not follow the standard parity rule or carry
  *   no CRC_A. The stack adds, removes and checks nothing in these frames;
  *   all card logic is the handler's.
+ * - NFCS_CE_APDU_A_DEFINE(): an ISO-DEP card on NFC-A (Type 4A activation),
+ *   kind @ref NFCS_CE_APDU. The stack answers RATS, PPS and every ISO-DEP
+ *   block as for a Type 4 tag below, with the profile's historical bytes in
+ *   the ATS, and gives each whole command APDU, its chain assembled, to the
+ *   application's handler (nfcs_ce_apdu_fn); the response is sent chained as
+ *   the reader's FSD needs. See "APDU handler" below. Needs
+ *   CONFIG_NFC_STACK_CE_APDU. Also on a controller (below).
+ * - NFCS_CE_APDU_B_DEFINE(): the same kind on NFC-B (Type 4B). Defined so a
+ *   caller's card is written once; nfcs_start() returns @c -ENOTSUP for it
+ *   on every provider today: a radio of rf.h would need the stack to answer
+ *   ATTRIB, which it does not, and a controller an NFC-B identity of the
+ *   profile's, which the NCI backend does not configure yet.
+ * - NFCS_CE_FRAME_B_DEFINE(), NFCS_CE_FRAME_F_DEFINE(),
+ *   NFCS_CE_FRAME_V_DEFINE(): the frame kind on NFC-B, NFC-F and NFC-V. The
+ *   radio answers the technology's detection from the profile's identity
+ *   (rf.h, nfcs_rf_listen_start_b() and the two after it); from then on every
+ *   frame, its EoD checked and removed (for NFC-F the LEN byte first, rf.h),
+ *   goes to the handler, and its answer is sent with the EoD added.
+ *
+ * Technologies. nfcs_start() returns @c -ENOTSUP for a profile whose
+ * technology the radio does not listen on: its nfcs_rf_tiers(rf,
+ * @ref NFCS_RF_ROLE_LISTEN, tech) has neither @ref NFCS_TIER_RF nor
+ * @ref NFCS_TIER_FRAME, or its @ref NFCS_RF_LIMIT_LISTEN_BITRATES for the
+ * technology is empty. The stack listens at the lowest bit rate of that mask
+ * (chosen; on NFC-F that is 212 kbit/s where it is offered). Of
+ * the radios of this repository only NFC-A is listened on (rf_st25r3916,
+ * rf_nfct); the scripted fake radio of the tests listens on all four.
  *
  * Radio. A stack emulates on a radio of rf.h that answers NFC-A collision
  * resolution itself (@ref NFCS_RF_FEAT_LISTEN_AUTO_SDD), listens at
@@ -63,8 +95,15 @@
  *
  * Controller. A stack that runs on a backend whose controller answers the
  * reader itself, an NCI controller (NFC Forum NCI 2.0 section 8.3.3, the
- * ISO-DEP RF Interface in Listen Mode), emulates a Type 4 tag only; a Type 2
- * or frame profile is @c -ENOTSUP there. The controller answers collision
+ * ISO-DEP RF Interface in Listen Mode), emulates a Type 4 tag and an
+ * NFCS_CE_APDU_A_DEFINE() card only; a Type 2, frame, raw or NFC-B APDU
+ * profile is @c -ENOTSUP there. For the APDU card the controller's ISO-DEP
+ * hands the stack each whole command, which goes to the handler as above;
+ * the profile's historical bytes are not presented (the controller builds
+ * the ATS), and @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
+ * @ref NFCS_CE_GO_SLEEP all send nothing and leave the link to the
+ * controller (chosen: the backend has no listen-side deactivation). The
+ * controller answers collision
  * resolution, RATS (on NFC-A) or ATTRIB (on NFC-B) and every ISO-DEP block
  * with values of its own, and the stack the commands of the NDEF Tag
  * Application below, unchanged. It answers on NFC-A with the profile's
@@ -74,9 +113,10 @@
  * the blocks is then the controller's, not the stack's; an S(DESELECT) or
  * a field that goes reports @ref NFCS_EVT_CE_DEACTIVATED, as does a reader
  * that leaves before an answer is sent. @ref NFCS_EVT_FIELD is not
- * reported. A command longer than CONFIG_NFC_STACK_CE_T4T_APDU_MAX is
- * answered 6700h as below. The stack writes the controller's listen
- * configuration only where it differs from what the controller holds
+ * reported. A command longer than CONFIG_NFC_STACK_CE_T4T_APDU_MAX, or
+ * CONFIG_NFC_STACK_CE_APDU_MAX for an APDU card, is answered 6700h as
+ * below. The stack writes the controller's listen configuration only where
+ * it differs from what the controller holds
  * (subsys/nfc_stack/nci/nci_backend.h, Listen).
  *
  * Run context. Emulation runs in the thread that calls nfcs_start() and
@@ -112,6 +152,12 @@
  *   the handler's action moves the card (a radio with
  *   @ref NFCS_RF_FEAT_LISTEN_AUTO_SLEEP handles an SLP_REQ with valid parity
  *   bits and CRC_A itself, and @ref NFCS_EVT_CE_DEACTIVATED is reported).
+ *   These rules are those of NFC-A. The frame kind on NFC-B, NFC-F and
+ *   NFC-V applies none of them: every frame goes to the handler (on NFC-B
+ *   SLPB_REQ too, unless the radio has
+ *   @ref NFCS_RF_FEAT_LISTEN_AUTO_SLEEP), and NFCS_CE_GO_SLEEP is taken as
+ *   NFCS_CE_GO_IDLE on NFC-F and NFC-V, which have no sleep state in rf.h
+ *   (chosen). The APDU kind applies the rules of a Type 4 tag below.
  * A frame the radio received damaged never reaches the stack: the radio
  * drops it and goes on waiting (rf.h, nfcs_rf_listen_wait()). The listen
  * state rule for a damaged frame (a transmission error in ACTIVE_A sends the
@@ -245,6 +291,48 @@
  * state of its session (NFCS_CE_T4T_DEFINE() defines it beside the profile):
  * give it to one running stack at a time.
  *
+ * APDU handler (kind @ref NFCS_CE_APDU, on NFC-A). Activation, RATS, PPS,
+ * DID, block numbering, chaining both ways, R-blocks and S(DESELECT) are
+ * those of "Type 4 tag, activation and ISO-DEP" above, with these
+ * differences:
+ * - The ATS carries the profile's historical bytes after TC(1), at most 15
+ *   (Digital 2.3 section 14.6.2); when the ATS would be longer than the
+ *   reader's FSD less CRC_A, the historical bytes are cut to fit (chosen).
+ * - Each whole command, its chain assembled, goes to the handler in the
+ *   pump, inside nfcs_process(). A command longer than
+ *   CONFIG_NFC_STACK_CE_APDU_MAX does not: the stack answers it 6700h
+ *   (ISO/IEC 7816-4 section 5.6, Table 6; chosen). An empty I-block is
+ *   answered with an empty I-block without the handler.
+ * - The handler's time counts against the answer's latest start: the radio's
+ *   @ref NFCS_RF_LIMIT_REPLY_US and the frame waiting time of the ATS, FWI
+ *   chosen as above. S(WTX) is not sent: the handler runs in the pump, so
+ *   nothing can be sent while it runs. An answer the stack cannot start
+ *   in time is not sent; it is counted (Latency below) and the reader's
+ *   R(NAK) gets it again.
+ * - Its actions: @ref NFCS_CE_SEND sends @c *rsp_len bytes of @p rsp (0 to
+ *   @p rsp_cap; more sends nothing, as @ref NFCS_CE_SILENT). SILENT sends
+ *   nothing and leaves the block unanswered, as if it never came: the
+ *   reader's retransmission gives the handler the command again.
+ *   @ref NFCS_CE_GO_IDLE and @ref NFCS_CE_GO_SLEEP send nothing and move the
+ *   card to the idle or the sleep state; @ref NFCS_EVT_CE_DEACTIVATED
+ *   follows, and the next activation starts from RATS.
+ * - The profile holds the state of its session and its command and response
+ *   buffers (NFCS_CE_APDU_A_DEFINE() defines them beside it): give it to one
+ *   running stack at a time.
+ *
+ * Latency. For measuring how fast a radio and a handler answer, a stack
+ * records, per answer, the time from the moment the provider handed it the
+ * reader's frame (the return of nfcs_rf_listen_wait(), or of the backend's
+ * wait on a controller) to the moment it asks the provider to send the
+ * answer (the call of nfcs_rf_listen_send(), or of the backend's send). The
+ * handler's time is in it; the radio's own time from the frame's last bit to
+ * the return of its wait, and from the send call to the answer's first bit
+ * on air, are not: a bench adds them from what it sees on air. Attach a
+ * struct nfcs_ce_latency with nfcs_ce_latency_attach(); the stack writes it
+ * from the pump, and it is read between nfcs_process() calls or after
+ * nfcs_stop(). An optional buffer of the caller's keeps the last samples, so
+ * a median can be taken.
+ *
  * Usage, a Type 2 tag on the radio of node @c nfc_card:
  *
  * @code{.c}
@@ -324,12 +412,15 @@ extern "C" {
 enum nfcs_ce_kind {
 	/** A Type 2 tag memory image (NFC-A); the stack answers every command. */
 	NFCS_CE_T2T,
-	/** Each frame payload after activation goes to an application handler (NFC-A). */
+	/** Each frame payload after activation goes to an application handler (NFC-A, B, F or V).
+	 */
 	NFCS_CE_FRAME,
 	/** A Type 4A tag with one NDEF file; the stack answers every command. */
 	NFCS_CE_T4T,
 	/** Each frame after activation, with its parity bits, goes to an application handler. */
 	NFCS_CE_RAW_A,
+	/** An ISO-DEP card; each whole command APDU goes to an application handler. */
+	NFCS_CE_APDU,
 };
 
 /** What a frame handler tells the stack to do. */
@@ -412,6 +503,63 @@ typedef enum nfcs_ce_action (*nfcs_ce_raw_fn)(void *user, const uint8_t *cmd,
 					      const uint8_t *cmd_par, size_t cmd_bits, uint8_t *rsp,
 					      uint8_t *rsp_par, size_t rsp_cap, size_t *rsp_bits);
 
+/**
+ * @brief An APDU handler.
+ *
+ * Called in the pump thread, inside nfcs_process(), once per whole command
+ * APDU the reader sends (ce.h, APDU handler). Must not call the stack. Its
+ * time counts against the answer's latest start (the radio's
+ * @ref NFCS_RF_LIMIT_REPLY_US and the frame waiting time of the ATS); an
+ * answer ready later is not sent.
+ *
+ * @param user    The pointer given to NFCS_CE_APDU_A_DEFINE().
+ * @param cmd     The command APDU. Valid during the call.
+ * @param cmd_len Bytes at @p cmd, 1 to CONFIG_NFC_STACK_CE_APDU_MAX.
+ * @param rsp     Where to write the response APDU; the profile's buffer, not
+ *                the one at @p cmd.
+ * @param rsp_cap Bytes at @p rsp: CONFIG_NFC_STACK_CE_APDU_MAX.
+ * @param rsp_len Out, with @ref NFCS_CE_SEND: bytes of the response at
+ *                @p rsp, its status word last, 0 to @p rsp_cap. More than
+ *                @p rsp_cap sends nothing, as @ref NFCS_CE_SILENT does.
+ *
+ * @return What to do. A value outside enum nfcs_ce_action is taken as
+ *         @ref NFCS_CE_SILENT.
+ */
+typedef enum nfcs_ce_action (*nfcs_ce_apdu_fn)(void *user, const uint8_t *cmd, size_t cmd_len,
+					       uint8_t *rsp, size_t rsp_cap, size_t *rsp_len);
+
+/**
+ * @brief Answer times of a stack, recorded from the pump (ce.h, Latency).
+ *
+ * The caller owns it and sets @c samples and @c samples_cap; every other
+ * field is written by the stack. Times are in microseconds, from the
+ * system's cycle counter, rounded down.
+ */
+struct nfcs_ce_latency {
+	/** Answers sent. */
+	uint32_t count;
+	/**
+	 * Answers not sent because their latest start had passed: the stack's
+	 * own check, or the radio's -ETIMEDOUT.
+	 */
+	uint32_t missed;
+	/** Smallest and largest time of the answers sent; valid when @c count is above 0. */
+	uint32_t min_us;
+	uint32_t max_us;
+	/** Sum of the times of the answers sent. */
+	uint64_t sum_us;
+	/** Time of the last answer sent. */
+	uint32_t last_us;
+	/**
+	 * In: NULL, or a buffer of @c samples_cap times. Answer n (0 the first)
+	 * is written at samples[n % samples_cap], so the buffer holds the last
+	 * min(@c count, @c samples_cap) answers.
+	 */
+	uint32_t *samples;
+	/** In: entries at @c samples. */
+	size_t samples_cap;
+};
+
 /** @cond INTERNAL_HIDDEN */
 
 /* Smallest and largest Type 2 image: 16 blocks (T2TOP 2.1), one sector (T2TOP 2). */
@@ -430,16 +578,24 @@ typedef enum nfcs_ce_action (*nfcs_ce_raw_fn)(void *user, const uint8_t *cmd,
 /* Bytes of the CC file: CCLEN 000Fh (T4TOP Table 4). */
 #define NFCS_CE_T4T_CC_LEN  15U
 
-struct nfcs_ce_t4t_data;
+/* Most historical bytes of the ATS of an APDU profile. Digital 2.3 section 14.6.2. */
+#define NFCS_CE_HIST_MAX 15U
 
-#if defined(CONFIG_NFC_STACK_CE_T4T)
-/* The session of a Type 4 profile, written by the pump only (ce/ce_isodep.c, ce/ce_t4t.c). */
-struct nfcs_ce_t4t_data {
-	/* ISO-DEP, fixed at nfcs_start(): FSCI, FWI and the largest block to send. */
+struct nfcs_ce_t4t_data;
+struct nfcs_ce_apdu_data;
+
+#if defined(CONFIG_NFC_STACK_CE_ISODEP)
+/* The ISO-DEP session of a Type 4 or APDU profile, written by the pump only (ce/ce_isodep.c). */
+struct nfcs_ce_isodep_data {
+	/* Fixed at nfcs_start(): FSCI, FWI and the largest block to send. */
 	uint8_t fsci;
 	uint8_t fwi;
 	size_t frame_max;
-	/* ISO-DEP, per activation. */
+	/* The command buffer and its size, and where the response is taken from. */
+	uint8_t *cmd;
+	size_t cmd_cap;
+	const uint8_t *rsp;
+	/* Per activation. */
 	uint8_t state;
 	uint8_t bn;
 	uint8_t did;
@@ -453,6 +609,23 @@ struct nfcs_ce_t4t_data {
 	/* Command being received, then the response being sent. */
 	size_t apdu_len;
 	size_t rsp_off;
+};
+#endif
+
+#if defined(CONFIG_NFC_STACK_CE_APDU)
+/* The session and buffers of an APDU profile, written by the pump only. */
+struct nfcs_ce_apdu_data {
+	struct nfcs_ce_isodep_data iso;
+	uint8_t cmd[CONFIG_NFC_STACK_CE_APDU_MAX];
+	uint8_t rsp[CONFIG_NFC_STACK_CE_APDU_MAX];
+};
+#endif
+
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+/* The session of a Type 4 profile, written by the pump only (ce/ce_isodep.c, ce/ce_t4t.c). */
+struct nfcs_ce_t4t_data {
+	/* ISO-DEP; the response is written over the command, in @c apdu. */
+	struct nfcs_ce_isodep_data iso;
 	uint8_t apdu[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
 	/* The NDEF Tag Application. */
 	bool app_selected;
@@ -464,8 +637,7 @@ struct nfcs_ce_t4t_data {
 /** @endcond */
 
 /**
- * @brief A card to emulate. Define with NFCS_CE_T2T_DEFINE(), NFCS_CE_T4T_DEFINE(),
- *        NFCS_CE_FRAME_A_DEFINE() or NFCS_CE_RAW_A_DEFINE().
+ * @brief A card to emulate. Define with one of the NFCS_CE_*_DEFINE() macros below.
  *
  * The fields are private to the stack.
  */
@@ -481,6 +653,16 @@ struct nfcs_ce_profile {
 	void *user;
 	struct nfcs_ce_t4t_data *t4t;
 	nfcs_ce_raw_fn raw_fn;
+	/* Technology, an enum nfcs_tech; 0, NFC-A, for the kinds that have no other. */
+	uint8_t tech;
+	const struct nfcs_listen_b *listen_b;
+	const struct nfcs_listen_f *listen_f;
+	const struct nfcs_listen_v *listen_v;
+	/* APDU kind: ATS historical bytes, the handler and the session. */
+	const uint8_t *hist;
+	size_t hist_len;
+	nfcs_ce_apdu_fn apdu_fn;
+	struct nfcs_ce_apdu_data *apdu;
 	/** @endcond */
 };
 
@@ -604,6 +786,191 @@ struct nfcs_ce_profile {
 		.raw_fn = (_fn),                                                                   \
 		.user = (_user),                                                                   \
 	}
+
+/** @cond INTERNAL_HIDDEN */
+#if defined(CONFIG_NFC_STACK_CE_APDU)
+#define NFCS_CE_APDU_DATA_DEFINE(_name) static struct nfcs_ce_apdu_data _name##_apdu_data
+#define NFCS_CE_APDU_DATA(_name)        (&_name##_apdu_data)
+#else
+#define NFCS_CE_APDU_DATA_DEFINE(_name) struct nfcs_ce_apdu_data
+#define NFCS_CE_APDU_DATA(_name)        NULL
+#endif
+/** @endcond */
+
+/**
+ * @brief Define an ISO-DEP card on NFC-A whose command APDUs go to a handler.
+ *
+ * Defines `const struct nfcs_ce_profile _name`, not static, and the state and
+ * buffers of its session beside it; use it once, at file scope. The number of
+ * historical bytes is checked at build time. In a build without
+ * CONFIG_NFC_STACK_CE_APDU the profile is defined all the same and
+ * nfcs_start() returns @c -ENOTSUP for it.
+ *
+ * @param _name     Name of the profile.
+ * @param _listen_a Pointer to the NFC-A identity, a `const struct
+ *                  nfcs_listen_a` (rf.h) that outlives the profile. Its
+ *                  SEL_RES b7 and b6 must be 01b (Digital 2.3 Table 20);
+ *                  nfcs_start() returns @c -EINVAL otherwise.
+ * @param _hist     The historical bytes of the ATS, a `const uint8_t` array
+ *                  that outlives the profile; NULL with @p _hist_len 0.
+ * @param _hist_len Their number, 0 to 15 (Digital 2.3 section 14.6.2).
+ * @param _fn       The APDU handler, a nfcs_ce_apdu_fn; not NULL, or
+ *                  nfcs_start() returns @c -EINVAL.
+ * @param _user     Passed to @p _fn as is.
+ */
+#define NFCS_CE_APDU_A_DEFINE(_name, _listen_a, _hist, _hist_len, _fn, _user)                      \
+	BUILD_ASSERT((_hist_len) <= NFCS_CE_HIST_MAX,                                              \
+		     "NFCS_CE_APDU_A_DEFINE: at most 15 historical bytes");                        \
+	NFCS_CE_APDU_DATA_DEFINE(_name);                                                           \
+	const struct nfcs_ce_profile _name = {                                                     \
+		.kind = NFCS_CE_APDU,                                                              \
+		.tech = (uint8_t)NFCS_TECH_A,                                                      \
+		.listen_a = (_listen_a),                                                           \
+		.hist = (_hist),                                                                   \
+		.hist_len = (_hist_len),                                                           \
+		.apdu_fn = (_fn),                                                                  \
+		.user = (_user),                                                                   \
+		.apdu = NFCS_CE_APDU_DATA(_name),                                                  \
+	}
+
+/**
+ * @brief Define an ISO-DEP card on NFC-B whose command APDUs go to a handler.
+ *
+ * As NFCS_CE_APDU_A_DEFINE(), on NFC-B. No provider serves it yet:
+ * nfcs_start() checks the profile (@c -EINVAL as below) and returns
+ * @c -ENOTSUP (ce.h, kinds).
+ *
+ * @param _name     Name of the profile.
+ * @param _listen_b Pointer to the NFC-B identity, a `const struct
+ *                  nfcs_listen_b` (rf.h) that outlives the profile; not
+ *                  NULL, or nfcs_start() returns @c -EINVAL.
+ * @param _fn       The APDU handler; not NULL, or nfcs_start() returns
+ *                  @c -EINVAL.
+ * @param _user     Passed to @p _fn as is.
+ */
+#define NFCS_CE_APDU_B_DEFINE(_name, _listen_b, _fn, _user)                                        \
+	NFCS_CE_APDU_DATA_DEFINE(_name);                                                           \
+	const struct nfcs_ce_profile _name = {                                                     \
+		.kind = NFCS_CE_APDU,                                                              \
+		.tech = (uint8_t)NFCS_TECH_B,                                                      \
+		.listen_b = (_listen_b),                                                           \
+		.apdu_fn = (_fn),                                                                  \
+		.user = (_user),                                                                   \
+		.apdu = NFCS_CE_APDU_DATA(_name),                                                  \
+	}
+
+/**
+ * @brief Define a frame-level NFC-F card profile.
+ *
+ * As NFCS_CE_FRAME_A_DEFINE(), on NFC-F: the radio answers SENSF_REQ from
+ * @p _listen_f, and every frame after that goes to @p _fn, its LEN byte first
+ * and CRC_F removed; the answer, its LEN byte first, is sent with CRC_F
+ * added. An answer of fewer than 8 bits is not sent (no short frame on
+ * NFC-F).
+ *
+ * @param _name     Name of the profile.
+ * @param _listen_f Pointer to the NFC-F identity, a `const struct
+ *                  nfcs_listen_f` (rf.h) that outlives the profile; not
+ *                  NULL, or nfcs_start() returns @c -EINVAL.
+ * @param _fn       The frame handler; not NULL, or nfcs_start() returns
+ *                  @c -EINVAL.
+ * @param _user     Passed to @p _fn as is.
+ */
+#define NFCS_CE_FRAME_F_DEFINE(_name, _listen_f, _fn, _user)                                       \
+	const struct nfcs_ce_profile _name = {                                                     \
+		.kind = NFCS_CE_FRAME,                                                             \
+		.tech = (uint8_t)NFCS_TECH_F,                                                      \
+		.listen_f = (_listen_f),                                                           \
+		.fn = (_fn),                                                                       \
+		.user = (_user),                                                                   \
+	}
+
+/**
+ * @brief Define a frame-level NFC-B card profile.
+ *
+ * As NFCS_CE_FRAME_F_DEFINE(), on NFC-B with CRC_B: the radio answers
+ * ALLB_REQ and SENSB_REQ from @p _listen_b.
+ *
+ * @param _name     Name of the profile.
+ * @param _listen_b Pointer to the NFC-B identity, not NULL.
+ * @param _fn       The frame handler, not NULL.
+ * @param _user     Passed to @p _fn as is.
+ */
+#define NFCS_CE_FRAME_B_DEFINE(_name, _listen_b, _fn, _user)                                       \
+	const struct nfcs_ce_profile _name = {                                                     \
+		.kind = NFCS_CE_FRAME,                                                             \
+		.tech = (uint8_t)NFCS_TECH_B,                                                      \
+		.listen_b = (_listen_b),                                                           \
+		.fn = (_fn),                                                                       \
+		.user = (_user),                                                                   \
+	}
+
+/**
+ * @brief Define a frame-level NFC-V card profile.
+ *
+ * As NFCS_CE_FRAME_F_DEFINE(), on NFC-V with CRC_V: the radio answers
+ * INVENTORY_REQ from @p _listen_v.
+ *
+ * @param _name     Name of the profile.
+ * @param _listen_v Pointer to the NFC-V identity, not NULL.
+ * @param _fn       The frame handler, not NULL.
+ * @param _user     Passed to @p _fn as is.
+ */
+#define NFCS_CE_FRAME_V_DEFINE(_name, _listen_v, _fn, _user)                                       \
+	const struct nfcs_ce_profile _name = {                                                     \
+		.kind = NFCS_CE_FRAME,                                                             \
+		.tech = (uint8_t)NFCS_TECH_V,                                                      \
+		.listen_v = (_listen_v),                                                           \
+		.fn = (_fn),                                                                       \
+		.user = (_user),                                                                   \
+	}
+
+/**
+ * @brief The kind a profile was defined with.
+ *
+ * Any thread.
+ *
+ * @param p The profile; not NULL.
+ *
+ * @return Its kind.
+ */
+static inline enum nfcs_ce_kind nfcs_ce_profile_kind(const struct nfcs_ce_profile *p)
+{
+	return p->kind;
+}
+
+/**
+ * @brief The technology a profile listens on.
+ *
+ * Any thread. NFC-A for the kinds that exist on NFC-A only.
+ *
+ * @param p The profile; not NULL.
+ *
+ * @return Its technology.
+ */
+static inline enum nfcs_tech nfcs_ce_profile_tech(const struct nfcs_ce_profile *p)
+{
+	return (enum nfcs_tech)p->tech;
+}
+
+/**
+ * @brief Have the stack record its answer times into @p lat (ce.h, Latency).
+ *
+ * While the stack is stopped, or from the pump between nfcs_process()
+ * calls. Clears the counters of @p lat (count, missed, min, max, sum, last)
+ * and keeps its @c samples and @c samples_cap. The record goes on across
+ * nfcs_stop() and nfcs_start() until another call.
+ *
+ * @param stack The stack.
+ * @param lat   Where to record, owned by the caller and outliving the
+ *              record; NULL to stop recording.
+ *
+ * @retval 0        Recording (or stopped, with NULL).
+ * @retval -EINVAL  @p stack is NULL, or @c samples is NULL with
+ *                  @c samples_cap above 0.
+ * @retval -ENOTSUP Built without CONFIG_NFC_STACK_CE.
+ */
+int nfcs_ce_latency_attach(struct nfcs_stack *stack, struct nfcs_ce_latency *lat);
 
 #ifdef __cplusplus
 }

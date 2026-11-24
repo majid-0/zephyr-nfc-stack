@@ -11,7 +11,9 @@
 /*
  * End to end: the application defines a Type 4 tag with NFCS_CE_T4T_DEFINE()
  * and starts it on the emulated PN7160; a remote reader of the controller's
- * RF side (nci_emul_rf.h) runs the NDEF procedures of T4TOP against it.
+ * RF side (nci_emul_rf.h) runs the NDEF procedures of T4TOP against it. An
+ * ISO-DEP card whose APDUs go to a handler of the test is read the same
+ * way, and the kinds a controller does not emulate are refused.
  */
 
 #include <errno.h>
@@ -339,6 +341,103 @@ ZTEST(pn7160_ce, test_refusals)
 	if (IS_ENABLED(CONFIG_NFC_STACK_CE_T4T)) {
 		/* A message length above the buffer. ce.h, NFCS_CE_T4T_DEFINE(). */
 		zassert_equal(nfcs_start(&card, &listen_cfg), -EINVAL);
+	}
+}
+
+/* The APDU handler: the command's INS byte, then 9000h. */
+static unsigned int apdu_calls;
+
+static enum nfcs_ce_action echo_ins(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				    size_t rsp_cap, size_t *rsp_len)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(rsp_cap);
+	apdu_calls++;
+	rsp[0] = (cmd_len >= 2U) ? cmd[1] : 0x00U;
+	rsp[1] = 0x90U;
+	rsp[2] = 0x00U;
+	*rsp_len = 3U;
+	return NFCS_CE_SEND;
+}
+
+static enum nfcs_ce_action frame_fn(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				    size_t rsp_cap, size_t *rsp_bits)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(cmd_len);
+	ARG_UNUSED(rsp);
+	ARG_UNUSED(rsp_cap);
+	*rsp_bits = 0U;
+	return NFCS_CE_SILENT;
+}
+
+static enum nfcs_ce_action raw_fn(void *user, const uint8_t *cmd, const uint8_t *cmd_par,
+				  size_t cmd_bits, uint8_t *rsp, uint8_t *rsp_par, size_t rsp_cap,
+				  size_t *rsp_bits)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(cmd_par);
+	ARG_UNUSED(cmd_bits);
+	ARG_UNUSED(rsp);
+	ARG_UNUSED(rsp_par);
+	ARG_UNUSED(rsp_cap);
+	*rsp_bits = 0U;
+	return NFCS_CE_SILENT;
+}
+
+NFCS_CE_APDU_A_DEFINE(apdu_card, &id, NULL, 0U, echo_ins, NULL);
+
+/* ce.h, Controller: each command the controller hands over goes to the handler. */
+ZTEST(pn7160_ce, test_apdu_card_over_nfc_a)
+{
+	static const struct nfcs_nci_emul_rf_apdu cmds[] = {
+		{sel_app, sizeof(sel_app)},
+		{read_cc, sizeof(read_cc)},
+	};
+	const struct nfcs_discovery_cfg cfg = {.listen = &apdu_card};
+	struct nfcs_nci_emul_rf_reader_state st;
+	struct nfcs_ce_latency lat = {0};
+	static const uint8_t sel_ins[] = {INS_SELECT};
+	static const uint8_t read_ins[] = {INS_READ};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_CE_APDU);
+	apdu_calls = 0U;
+	zassert_ok(nfcs_ce_latency_attach(&card, &lat));
+	reader(0x00U, cmds, ARRAY_SIZE(cmds), NFCS_NCI_EMUL_RF_READER_DESELECT);
+	zassert_ok(nfcs_start(&card, &cfg));
+	expect_ce_evt(NFCS_EVT_CE_ACTIVATED);
+	expect_ce_evt(NFCS_EVT_CE_DEACTIVATED);
+	nfcs_nci_emul_rf_reader_state(nci(), &st);
+	zassert_true(st.done);
+	zassert_equal(apdu_calls, 2U);
+	expect_answer(0U, sel_ins, sizeof(sel_ins));
+	expect_answer(1U, read_ins, sizeof(read_ins));
+	zassert_equal(lat.count, 2U, "%u answers recorded", lat.count);
+	zassert_ok(nfcs_ce_latency_attach(&card, NULL));
+}
+
+static const struct nfcs_listen_b id_b = {.nfcid0 = {0x01U, 0x02U, 0x03U, 0x04U}};
+static const struct nfcs_listen_f id_f = {.system_code = {0x12U, 0xFCU}, .nfcid2 = {0x02U, 0xFEU}};
+static const struct nfcs_listen_v id_v = {.uid = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 0xE0U}};
+NFCS_CE_FRAME_A_DEFINE(frame_a, &id2, frame_fn, NULL);
+NFCS_CE_FRAME_B_DEFINE(frame_b, &id_b, frame_fn, NULL);
+NFCS_CE_FRAME_F_DEFINE(frame_f, &id_f, frame_fn, NULL);
+NFCS_CE_FRAME_V_DEFINE(frame_v, &id_v, frame_fn, NULL);
+NFCS_CE_RAW_A_DEFINE(raw_a, &id2, raw_fn, NULL);
+NFCS_CE_APDU_B_DEFINE(apdu_b, &id_b, echo_ins, NULL);
+
+/* ce.h, Controller: frame, raw and NFC-B APDU profiles are -ENOTSUP, before the chip. */
+ZTEST(pn7160_ce, test_refusals_of_the_handler_kinds)
+{
+	const struct nfcs_ce_profile *const refused[] = {&frame_a, &frame_b, &frame_f,
+							 &frame_v, &raw_a,   &apdu_b};
+
+	for (size_t i = 0; i < ARRAY_SIZE(refused); i++) {
+		const struct nfcs_discovery_cfg cfg = {.listen = refused[i]};
+
+		zassert_equal(nfcs_start(&card, &cfg), -ENOTSUP, "profile %zu", i);
 	}
 }
 

@@ -4,10 +4,13 @@
  * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 1.11, 6.9, 14.6, 14.8, 16.1 and
  *          16.2 and Appendix B.7, B.9 (Tables 54 to 63, 74 to 78, 114, 116);
  *          NFC Forum Activity 2.3 sections 6.6 and 6.10; ISO/IEC 14443-4:2018 sections 5.4,
- *          5.5, 5.6, 5.7, 7.2.2, 7.6 and 8.1
+ *          5.5, 5.6, 5.7, 7.2.2, 7.6 and 8.1; ISO/IEC 7816-4:2020 section 5.6 (Table 6, 6700h)
  */
 
-/* Listen-side ISO-DEP of the Type 4A tag of card emulation; see ce_isodep.h and ce.h. */
+/*
+ * Listen-side ISO-DEP of card emulation on NFC-A, for the Type 4A tag and the
+ * APDU handler; see ce_isodep.h and ce.h.
+ */
 
 #include <errno.h>
 #include <stdbool.h>
@@ -19,7 +22,9 @@
 #include <zephyr/sys/util.h>
 
 #include "ce_isodep.h"
+#if defined(CONFIG_NFC_STACK_CE_T4T)
 #include "ce_t4t.h"
+#endif
 
 LOG_MODULE_DECLARE(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
@@ -40,7 +45,7 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= NFCS_CE_ISODEP_FRAME_MIN,
 /* FSCI 8h, 256 bytes: the largest an 8-bit-sized frame buffer can need. Digital 2.3 Table 60. */
 #define FSCI_TOP  8U
 
-/* ATS: TL T0 TA(1) TB(1) TC(1), no historical bytes. Digital 2.3 Tables 58, 59. */
+/* ATS: TL T0 TA(1) TB(1) TC(1), then the historical bytes. Digital 2.3 Tables 58, 59. */
 #define ATS_LEN     5U
 #define T0_TA_TB_TC 0x70U
 /* TA(1) 00h: 106 kbit/s only, both ways. Digital 2.3 Table 61, Req 14.6.2.19. */
@@ -92,6 +97,10 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= NFCS_CE_ISODEP_FRAME_MIN,
 #define PPS0_PPS1    0x11U
 #define PPS1_D1      0x00U
 
+/* Wrong length: no further indication. ISO/IEC 7816-4 section 5.6, Table 6. */
+#define SW_WRONG_LENGTH_1 0x67U
+#define SW_WRONG_LENGTH_2 0x00U
+
 enum isodep_state {
 	/* ACTIVE_A: waiting for RATS. Activity 2.3 section 6.6. */
 	ST_ACTIVE_A,
@@ -112,16 +121,62 @@ static uint32_t fwt_us(uint8_t fwi)
 	return (uint32_t)(((uint64_t)FWT_UNIT_FC << fwi) * US_PER_MS / FC_KHZ);
 }
 
+/* The session of a Type 4 or APDU profile. */
+static struct nfcs_ce_isodep_data *iso_of(const struct nfcs_ce_profile *p)
+{
+	struct nfcs_ce_isodep_data *d = NULL;
+
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+	if (p->kind == NFCS_CE_T4T) {
+		d = &p->t4t->iso;
+	}
+#endif
+#if defined(CONFIG_NFC_STACK_CE_APDU)
+	if (p->kind == NFCS_CE_APDU) {
+		d = &p->apdu->iso;
+	}
+#endif
+	return d;
+}
+
+/* Where the command is assembled and the response taken from; the Type 4 tag's own start. */
+static int buffers_set(const struct nfcs_ce_profile *p, struct nfcs_ce_isodep_data *d)
+{
+	int ret = -EINVAL;
+
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+	if (p->kind == NFCS_CE_T4T) {
+		/* The response is written over the command (ce_t4t.h). */
+		d->cmd = p->t4t->apdu;
+		d->cmd_cap = sizeof(p->t4t->apdu);
+		d->rsp = p->t4t->apdu;
+		ret = nfcs_ce_t4t_start(p);
+	}
+#endif
+#if defined(CONFIG_NFC_STACK_CE_APDU)
+	if (p->kind == NFCS_CE_APDU) {
+		d->cmd = p->apdu->cmd;
+		d->cmd_cap = sizeof(p->apdu->cmd);
+		d->rsp = p->apdu->rsp;
+		ret = ((p->hist_len > NFCS_CE_HIST_MAX) ||
+		       ((p->hist_len != 0U) && (p->hist == NULL)))
+			      ? -EINVAL
+			      : 0;
+	}
+#endif
+	return ret;
+}
+
 int nfcs_ce_isodep_start(const struct nfcs_ce_profile *p, size_t frame_max, uint32_t reply_us)
 {
-	struct nfcs_ce_t4t_data *d = p->t4t;
+	struct nfcs_ce_isodep_data *d = iso_of(p);
 	int ret;
 
 	if (frame_max < NFCS_CE_ISODEP_FRAME_MIN) {
 		LOG_DBG("isodep: frames of %zu bytes cannot carry FSC 32", frame_max);
 		return -ENOTSUP;
 	}
-	ret = nfcs_ce_t4t_start(p);
+	ret = buffers_set(p, d);
 	if (ret != 0) {
 		return ret;
 	}
@@ -150,15 +205,20 @@ int nfcs_ce_isodep_start(const struct nfcs_ce_profile *p, size_t frame_max, uint
 
 void nfcs_ce_isodep_activated(const struct nfcs_ce_profile *p)
 {
-	p->t4t->state = ST_ACTIVE_A;
-	nfcs_ce_t4t_reset(p);
+	iso_of(p)->state = ST_ACTIVE_A;
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+	if (p->kind == NFCS_CE_T4T) {
+		nfcs_ce_t4t_reset(p);
+	}
+#endif
 }
 
 /* RATS in ACTIVE_A: the ATS, and CARD_EMULATOR_4A. Digital 2.3 section 14.6. */
 static enum nfcs_ce_isodep_result rats(const struct nfcs_ce_profile *p, uint8_t param, uint8_t *tx,
 				       struct nfcs_ce_isodep_out *out)
 {
-	struct nfcs_ce_t4t_data *d = p->t4t;
+	struct nfcs_ce_isodep_data *d = iso_of(p);
+	size_t hist = p->hist_len;
 
 	if ((param & DID_MASK) == DID_RFU) {
 		LOG_DBG("isodep: RATS with DID 15: OTHER");
@@ -174,12 +234,17 @@ static enum nfcs_ce_isodep_result rats(const struct nfcs_ce_profile *p, uint8_t 
 	d->tx_chain = false;
 	d->last_len = 0U;
 	d->apdu_len = 0U;
-	tx[0] = ATS_LEN;
+	/* The historical bytes, cut so that the ATS with CRC_A fits FSD (ce.h, chosen). */
+	hist = MIN(hist, (size_t)d->fsd - NFCS_CE_ISODEP_CRC_LEN - ATS_LEN);
+	tx[0] = (uint8_t)(ATS_LEN + hist);
 	tx[1] = T0_TA_TB_TC | d->fsci;
 	tx[2] = TA1_106;
 	tx[3] = (uint8_t)((d->fwi << 4) | SFGI);
 	tx[4] = TC1_DID;
-	out->len = ATS_LEN;
+	if (hist != 0U) {
+		memcpy(&tx[ATS_LEN], p->hist, hist);
+	}
+	out->len = ATS_LEN + hist;
 	out->fdt_us = FWT_ACT_FC * US_PER_MS / FC_KHZ;
 	LOG_DBG("isodep: RATS, FSD %u, DID %u", d->fsd, d->did);
 	return NFCS_CE_ISODEP_SEND;
@@ -189,7 +254,7 @@ static enum nfcs_ce_isodep_result rats(const struct nfcs_ce_profile *p, uint8_t 
 static enum nfcs_ce_isodep_result pps(const struct nfcs_ce_profile *p, const uint8_t *rx,
 				      size_t len, uint8_t *tx, struct nfcs_ce_isodep_out *out)
 {
-	const bool valid = ((rx[0] & DID_MASK) == p->t4t->did) &&
+	const bool valid = ((rx[0] & DID_MASK) == iso_of(p)->did) &&
 			   (((len == 2U) && (rx[1] == PPS0_NO_PPS1)) ||
 			    ((len == 3U) && (rx[1] == PPS0_PPS1) && (rx[2] == PPS1_D1)));
 
@@ -205,7 +270,7 @@ static enum nfcs_ce_isodep_result pps(const struct nfcs_ce_profile *p, const uin
 }
 
 /* The prologue of a block of the card: PCB, and the DID when the reader's block had one. */
-static size_t prologue(const struct nfcs_ce_t4t_data *d, uint8_t pcb, bool with_did, uint8_t *tx)
+static size_t prologue(const struct nfcs_ce_isodep_data *d, uint8_t pcb, bool with_did, uint8_t *tx)
 {
 	if (with_did) {
 		tx[0] = pcb | PCB_DID;
@@ -217,7 +282,7 @@ static size_t prologue(const struct nfcs_ce_t4t_data *d, uint8_t pcb, bool with_
 }
 
 /* Remember the block at tx as the last one sent. */
-static enum nfcs_ce_isodep_result send_block(struct nfcs_ce_t4t_data *d, size_t len,
+static enum nfcs_ce_isodep_result send_block(struct nfcs_ce_isodep_data *d, size_t len,
 					     struct nfcs_ce_isodep_out *out)
 {
 	d->last_len = len;
@@ -227,7 +292,7 @@ static enum nfcs_ce_isodep_result send_block(struct nfcs_ce_t4t_data *d, size_t 
 }
 
 /* The next block of the response, chained when it does not fit. Reqs 16.2.3.3, 14.6.1.5. */
-static enum nfcs_ce_isodep_result next_rsp_block(struct nfcs_ce_t4t_data *d, bool with_did,
+static enum nfcs_ce_isodep_result next_rsp_block(struct nfcs_ce_isodep_data *d, bool with_did,
 						 uint8_t *tx, struct nfcs_ce_isodep_out *out)
 {
 	const size_t room_all = MIN(d->frame_max, (size_t)d->fsd - NFCS_CE_ISODEP_CRC_LEN);
@@ -237,16 +302,75 @@ static enum nfcs_ce_isodep_result next_rsp_block(struct nfcs_ce_t4t_data *d, boo
 
 	d->tx_chain = n < left;
 	(void)prologue(d, I_BLOCK | d->bn | (d->tx_chain ? PCB_CHAIN : 0U), with_did, tx);
-	memcpy(&tx[pro], &d->apdu[d->rsp_off], n);
+	memcpy(&tx[pro], &d->rsp[d->rsp_off], n);
 	d->rsp_off += n;
 	return send_block(d, pro + n, out);
+}
+
+#if defined(CONFIG_NFC_STACK_CE_APDU)
+/* A whole command of an APDU profile to its handler (ce.h, APDU handler). */
+static enum nfcs_ce_isodep_result apdu_command(const struct nfcs_ce_profile *p,
+					       struct nfcs_ce_isodep_data *d, bool with_did,
+					       uint8_t *tx, struct nfcs_ce_isodep_out *out)
+{
+	uint8_t *rsp = p->apdu->rsp;
+	size_t n = 0U;
+	enum nfcs_ce_action action;
+
+	if (d->overflow) {
+		LOG_DBG("isodep: command longer than %zu bytes: 6700h", d->cmd_cap);
+		rsp[0] = SW_WRONG_LENGTH_1;
+		rsp[1] = SW_WRONG_LENGTH_2;
+		n = 2U;
+		action = NFCS_CE_SEND;
+	} else {
+		action = p->apdu_fn(p->user, d->cmd, d->apdu_len, rsp, sizeof(p->apdu->rsp), &n);
+	}
+	if ((action == NFCS_CE_SEND) && (n > sizeof(p->apdu->rsp))) {
+		LOG_ERR("handler response of %zu bytes too long: silent", n);
+		action = NFCS_CE_SILENT;
+	}
+	switch (action) {
+	case NFCS_CE_SEND:
+		d->apdu_len = n;
+		d->rsp_off = 0U;
+		return next_rsp_block(d, with_did, tx, out);
+	case NFCS_CE_GO_IDLE:
+		return NFCS_CE_ISODEP_IDLE;
+	case NFCS_CE_GO_SLEEP:
+		return NFCS_CE_ISODEP_SLEEP;
+	case NFCS_CE_SILENT:
+	default:
+		/* As if the block never came: the reader's recovery sends it again. */
+		LOG_DBG("isodep: handler action %d: block left unanswered", (int)action);
+		d->bn ^= 1U;
+		return NFCS_CE_ISODEP_IGNORE;
+	}
+}
+#endif
+
+/* A whole command, assembled at d->cmd: carried out, and the first block of its response. */
+static enum nfcs_ce_isodep_result command(const struct nfcs_ce_profile *p,
+					  struct nfcs_ce_isodep_data *d, bool with_did, uint8_t *tx,
+					  struct nfcs_ce_isodep_out *out)
+{
+#if defined(CONFIG_NFC_STACK_CE_APDU)
+	if (p->kind == NFCS_CE_APDU) {
+		return apdu_command(p, d, with_did, tx, out);
+	}
+#endif
+#if defined(CONFIG_NFC_STACK_CE_T4T)
+	d->apdu_len = nfcs_ce_t4t_apdu(p, d->apdu_len, d->overflow, &out->written);
+#endif
+	d->rsp_off = 0U;
+	return next_rsp_block(d, with_did, tx, out);
 }
 
 static enum nfcs_ce_isodep_result i_block(const struct nfcs_ce_profile *p, const uint8_t *rx,
 					  size_t len, size_t pro, bool with_did, uint8_t *tx,
 					  struct nfcs_ce_isodep_out *out)
 {
-	struct nfcs_ce_t4t_data *d = p->t4t;
+	struct nfcs_ce_isodep_data *d = iso_of(p);
 	const uint8_t pcb = rx[0];
 	const size_t inf = len - pro;
 	size_t room;
@@ -267,11 +391,11 @@ static enum nfcs_ce_isodep_result i_block(const struct nfcs_ce_profile *p, const
 		d->apdu_len = 0U;
 		d->overflow = false;
 	}
-	room = sizeof(d->apdu) - d->apdu_len;
+	room = d->cmd_cap - d->apdu_len;
 	if (inf > room) {
 		d->overflow = true;
 	}
-	memcpy(&d->apdu[d->apdu_len], &rx[pro], MIN(inf, room));
+	memcpy(&d->cmd[d->apdu_len], &rx[pro], MIN(inf, room));
 	d->apdu_len += MIN(inf, room);
 	if ((pcb & PCB_CHAIN) != 0U) {
 		/* Each chained block is acknowledged with R(ACK) (Req 16.2.3.1). */
@@ -284,12 +408,10 @@ static enum nfcs_ce_isodep_result i_block(const struct nfcs_ce_profile *p, const
 		d->rsp_off = 0U;
 		return next_rsp_block(d, with_did, tx, out);
 	}
-	d->apdu_len = nfcs_ce_t4t_apdu(p, d->apdu_len, d->overflow, &out->written);
-	d->rsp_off = 0U;
-	return next_rsp_block(d, with_did, tx, out);
+	return command(p, d, with_did, tx, out);
 }
 
-static enum nfcs_ce_isodep_result r_block(struct nfcs_ce_t4t_data *d, uint8_t pcb, size_t len,
+static enum nfcs_ce_isodep_result r_block(struct nfcs_ce_isodep_data *d, uint8_t pcb, size_t len,
 					  size_t pro, bool with_did, uint8_t *tx,
 					  struct nfcs_ce_isodep_out *out)
 {
@@ -322,7 +444,7 @@ static enum nfcs_ce_isodep_result r_block(struct nfcs_ce_t4t_data *d, uint8_t pc
 	return next_rsp_block(d, with_did, tx, out);
 }
 
-static enum nfcs_ce_isodep_result s_block(struct nfcs_ce_t4t_data *d, uint8_t pcb, size_t len,
+static enum nfcs_ce_isodep_result s_block(struct nfcs_ce_isodep_data *d, uint8_t pcb, size_t len,
 					  size_t pro, bool with_did, uint8_t *tx,
 					  struct nfcs_ce_isodep_out *out)
 {
@@ -349,7 +471,7 @@ static enum nfcs_ce_isodep_result s_block(struct nfcs_ce_t4t_data *d, uint8_t pc
 static enum nfcs_ce_isodep_result on_block(const struct nfcs_ce_profile *p, const uint8_t *rx,
 					   size_t len, uint8_t *tx, struct nfcs_ce_isodep_out *out)
 {
-	struct nfcs_ce_t4t_data *d = p->t4t;
+	struct nfcs_ce_isodep_data *d = iso_of(p);
 	const uint8_t pcb = rx[0];
 	bool with_did = false;
 	size_t pro = 1U;
@@ -386,7 +508,7 @@ enum nfcs_ce_isodep_result nfcs_ce_isodep_frame(const struct nfcs_ce_profile *p,
 						size_t rx_bits, uint8_t *tx,
 						struct nfcs_ce_isodep_out *out)
 {
-	struct nfcs_ce_t4t_data *d = p->t4t;
+	struct nfcs_ce_isodep_data *d = iso_of(p);
 	const size_t len = rx_bits / 8U;
 	bool pps_first;
 

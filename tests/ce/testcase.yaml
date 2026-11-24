@@ -29,6 +29,22 @@ tests:
     extra_configs:
       - CONFIG_NFC_STACK_CE_FRAME_MAX=32
       - CONFIG_NFC_STACK_CE_T4T=n
+  # Without the APDU handler kind: such a profile is -ENOTSUP; Type 4 tags still run ISO-DEP.
+  nfc_stack.ce.no_apdu:
+    extra_configs:
+      - CONFIG_NFC_STACK_CE_FRAME_MAX=32
+      - CONFIG_NFC_STACK_CE_APDU=n
+  # Without either ISO-DEP kind: the listen engine builds without ISO-DEP.
+  nfc_stack.ce.no_isodep:
+    extra_configs:
+      - CONFIG_NFC_STACK_CE_FRAME_MAX=32
+      - CONFIG_NFC_STACK_CE_T4T=n
+      - CONFIG_NFC_STACK_CE_APDU=n
+  # A small APDU buffer, so that a command longer than it is chained over few blocks.
+  nfc_stack.ce.apdu_small:
+    extra_configs:
+      - CONFIG_NFC_STACK_CE_FRAME_MAX=32
+      - CONFIG_NFC_STACK_CE_APDU_MAX=40
   # Without card emulation: a profile to emulate is -ENOTSUP, the stack still builds on a radio.
   nfc_stack.ce.no_ce:
     extra_configs:

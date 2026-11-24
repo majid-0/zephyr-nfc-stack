@@ -5,14 +5,16 @@
  *          20, SLP_REQ Table 21), 14.6 (RATS, Tables 54 to 56), 16.1 and 16.2 (I-blocks, Tables 74
  *          to 76); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) section 5.1 (READ); NFC Forum
  *          Type 4 Tag Operation 2.0 sections 5.4 (SELECT, READ BINARY), 6.4 (NDEF Tag Application
- *          name), 5.1 (CC file E103h)
+ *          name), 5.1 (CC file E103h); Digital 2.3 section 14.6.2 (historical bytes of the ATS)
  */
 
 /*
  * Card emulation on the ST25R3916B through the public API: one stack defined
  * on the chip's node (with the digital backend off, the node has its radio
  * only) emulates a Type 2 tag, then a Type 4 tag, and the emulator's reader
- * model reads each as a reader on air would.
+ * model reads each as a reader on air would. An ISO-DEP card whose APDUs go
+ * to a handler of the test is read the same way, and the kinds the chip
+ * cannot listen for are refused.
  */
 
 #include <errno.h>
@@ -284,6 +286,93 @@ ZTEST(st25r_ce, test_type_4_tag_read_by_a_reader)
 	zassert_ok(nfcs_stop(&card));
 	zassert_equal(st25r3916_emul_violations(emul), 0U, "%s",
 		      st25r3916_emul_violation_reason(emul));
+}
+
+/* The APDU handler: echoes the command's INS byte, then 9000h; counts calls. */
+static unsigned int apdu_calls;
+
+static enum nfcs_ce_action echo_ins(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				    size_t rsp_cap, size_t *rsp_len)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(rsp_cap);
+	apdu_calls++;
+	rsp[0] = (cmd_len >= 2U) ? cmd[1] : 0x00U;
+	rsp[1] = 0x90;
+	rsp[2] = 0x00;
+	*rsp_len = 3U;
+	return NFCS_CE_SEND;
+}
+
+/* Historical bytes: any values do (the test's own choice). */
+static const uint8_t hist[3] = {0x80, 0x73, 0x00};
+NFCS_CE_APDU_A_DEFINE(apdu_card, &id_t4t, hist, sizeof(hist), echo_ins, NULL);
+
+ZTEST(st25r_ce, test_apdu_card_read_by_a_reader)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &apdu_card};
+	struct st25r3916_emul_reader_frame f;
+	struct nfcs_ce_latency lat = {0};
+	uint8_t rsp[32];
+	size_t n;
+
+	zassert_ok(nfcs_ce_latency_attach(&card, &lat));
+	zassert_ok(nfcs_start(&card, &cfg));
+	st25r3916_emul_reader_field(emul, true);
+	reader_activates(&id_t4t, false);
+
+	exchange(rats, sizeof(rats), &f);
+	zassert_true(f.crc);
+	zassert_equal(f.data[0], 5U + sizeof(hist), "TL %u", f.data[0]);
+	zassert_mem_equal(&f.data[5], hist, sizeof(hist));
+
+	n = select_cmd(SELECT_BY_NAME, ndef_app, sizeof(ndef_app));
+	zassert_equal(apdu(0U, c_apdu, n, rsp), 1U);
+	zassert_equal(rsp[0], INS_SELECT);
+	n = read_binary(0U, 2U);
+	zassert_equal(apdu(1U, c_apdu, n, rsp), 1U);
+	zassert_equal(rsp[0], INS_READ_BINARY);
+	zassert_equal(apdu_calls, 2U);
+	/* ATS and two responses, each answered: one sample per answer. */
+	zassert_equal(lat.count, 3U, "%u answers recorded", lat.count);
+	zassert_equal(lat.missed, 0U);
+
+	zassert_ok(nfcs_stop(&card));
+	zassert_ok(nfcs_ce_latency_attach(&card, NULL));
+	zassert_equal(st25r3916_emul_violations(emul), 0U, "%s",
+		      st25r3916_emul_violation_reason(emul));
+}
+
+static enum nfcs_ce_action frame_fn(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				    size_t rsp_cap, size_t *rsp_bits)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(cmd_len);
+	ARG_UNUSED(rsp);
+	ARG_UNUSED(rsp_cap);
+	*rsp_bits = 0U;
+	return NFCS_CE_SILENT;
+}
+
+static const struct nfcs_listen_b id_b = {.nfcid0 = {0x01, 0x02, 0x03, 0x04}};
+static const struct nfcs_listen_f id_f = {.system_code = {0x12, 0xFC}, .nfcid2 = {0x02, 0xFE}};
+static const struct nfcs_listen_v id_v = {.uid = {1, 2, 3, 4, 5, 6, 7, 0xE0}};
+NFCS_CE_FRAME_B_DEFINE(frame_b, &id_b, frame_fn, NULL);
+NFCS_CE_FRAME_F_DEFINE(frame_f, &id_f, frame_fn, NULL);
+NFCS_CE_FRAME_V_DEFINE(frame_v, &id_v, frame_fn, NULL);
+NFCS_CE_APDU_B_DEFINE(apdu_b, &id_b, echo_ins, NULL);
+
+/* The chip listens on NFC-A only (its capability table): the other technologies are refused. */
+ZTEST(st25r_ce, test_kinds_on_other_technologies_are_refused)
+{
+	const struct nfcs_ce_profile *const refused[] = {&frame_b, &frame_f, &frame_v, &apdu_b};
+
+	for (size_t i = 0; i < ARRAY_SIZE(refused); i++) {
+		const struct nfcs_discovery_cfg cfg = {.listen = refused[i]};
+
+		zassert_equal(nfcs_start(&card, &cfg), -ENOTSUP, "profile %zu", i);
+	}
 }
 
 ZTEST_SUITE(st25r_ce, NULL, NULL, before, NULL, NULL);

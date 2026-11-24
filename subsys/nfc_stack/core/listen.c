@@ -35,6 +35,15 @@
  * The raw kind listens with NFCS_RF_CALLER_PARITY and takes every frame
  * after activation to its handler with its parity bits: the engine applies
  * no listen state rule to it and looks into no frame.
+ *
+ * An APDU profile on NFC-A takes every frame to ce/ce_isodep.c as a Type 4
+ * tag does; the ISO-DEP engine hands each whole command to the handler.
+ *
+ * A frame profile on NFC-B, NFC-F or NFC-V listens on that technology and
+ * takes every frame to its handler: none of the NFC-A rules above applies.
+ *
+ * Every answer the engine sends, or does not send for being late, is
+ * recorded in the stack's latency record when one is attached (ce.h).
  */
 
 #include <errno.h>
@@ -45,6 +54,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/math_extras.h>
 #include <zephyr/sys/util.h>
 
 #include <nfc_stack/ce.h>
@@ -53,7 +63,7 @@
 
 #include "ce_t2t.h"
 #include "stack_priv.h"
-#if defined(CONFIG_NFC_STACK_CE_T4T)
+#if defined(CONFIG_NFC_STACK_CE_ISODEP)
 #include "ce_isodep.h"
 #endif
 
@@ -76,9 +86,32 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= 16, "a Type 2 READ Response is 16 
 /* A Type 4 tag's NDEF file was written and the answer sent: report it. */
 #define WRITTEN 2
 
+/* The profile's technology. */
+static enum nfcs_tech tech_of(const struct nfcs_ce_profile *p)
+{
+	return (enum nfcs_tech)p->tech;
+}
+
+/* Whether the profile has the identity of its technology. */
+static bool has_identity(const struct nfcs_ce_profile *p)
+{
+	switch (tech_of(p)) {
+	case NFCS_TECH_A:
+		return p->listen_a != NULL;
+	case NFCS_TECH_B:
+		return p->listen_b != NULL;
+	case NFCS_TECH_F:
+		return p->listen_f != NULL;
+	case NFCS_TECH_V:
+		return p->listen_v != NULL;
+	default:
+		return false;
+	}
+}
+
 static int check_profile(const struct nfcs_ce_profile *p)
 {
-	if (p->listen_a == NULL) {
+	if (!has_identity(p)) {
 		return -EINVAL;
 	}
 	switch (p->kind) {
@@ -87,6 +120,20 @@ static int check_profile(const struct nfcs_ce_profile *p)
 		return ((p->listen_a->sel_res & SEL_RES_PROTOCOL) != 0U) ? -EINVAL : 0;
 	case NFCS_CE_FRAME:
 		return (p->fn == NULL) ? -EINVAL : 0;
+	case NFCS_CE_APDU:
+		if (p->apdu_fn == NULL) {
+			return -EINVAL;
+		}
+		if ((tech_of(p) == NFCS_TECH_A) &&
+		    ((p->listen_a->sel_res & SEL_RES_PROTOCOL) != SEL_RES_T4AT)) {
+			return -EINVAL;
+		}
+		/* NFC-B: ATTRIB is not answered by this engine (ce.h). */
+		if (!IS_ENABLED(CONFIG_NFC_STACK_CE_APDU) || (p->apdu == NULL) ||
+		    (tech_of(p) != NFCS_TECH_A)) {
+			return -ENOTSUP;
+		}
+		return 0;
 	case NFCS_CE_RAW_A:
 		return (p->raw_fn == NULL) ? -EINVAL : 0;
 	case NFCS_CE_T4T:
@@ -102,36 +149,89 @@ static int check_profile(const struct nfcs_ce_profile *p)
 	}
 }
 
+/* Whether the radio listens on the profile's technology as its kind needs. */
+static bool radio_can(const struct nfcs_rf *rf, const struct nfcs_ce_profile *p)
+{
+	const enum nfcs_tech tech = tech_of(p);
+	const uint8_t tiers = nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, tech);
+
+	if (((tiers & (NFCS_TIER_RF | NFCS_TIER_FRAME)) == 0U) ||
+	    (nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, tech) == 0U)) {
+		return false;
+	}
+	if (tech != NFCS_TECH_A) {
+		return true;
+	}
+	return nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_AUTO_SDD) &&
+	       !((p->kind == NFCS_CE_T2T) && ((tiers & NFCS_TIER_RF) == 0U)) &&
+	       !((p->kind == NFCS_CE_RAW_A) &&
+		 (((tiers & NFCS_TIER_RF) == 0U) ||
+		  !nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_CALLER_PARITY)));
+}
+
+/* The lowest bit rate the radio listens at on @p tech (ce.h, Technologies; chosen). */
+static enum nfcs_bitrate listen_rate(const struct nfcs_rf *rf, enum nfcs_tech tech)
+{
+	const uint32_t rates = nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, tech);
+
+	return (enum nfcs_bitrate)u32_count_trailing_zeros(rates);
+}
+
+/* Start the radio's listener with the profile's identity. */
+static int listen_begin(const struct nfcs_rf *rf, const struct nfcs_ce_profile *p)
+{
+	const enum nfcs_tech tech = tech_of(p);
+	const enum nfcs_bitrate rate = listen_rate(rf, tech);
+	int ret = nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, tech, rate, rate);
+
+	if (ret != 0) {
+		return ret;
+	}
+	switch (tech) {
+	case NFCS_TECH_B:
+		return nfcs_rf_listen_start_b(rf, p->listen_b);
+	case NFCS_TECH_F:
+		return nfcs_rf_listen_start_f(rf, p->listen_f);
+	case NFCS_TECH_V:
+		return nfcs_rf_listen_start_v(rf, p->listen_v);
+	case NFCS_TECH_A:
+	default:
+		return nfcs_rf_listen_start_a(
+			rf, p->listen_a, (p->kind == NFCS_CE_RAW_A) ? NFCS_RF_CALLER_PARITY : 0U);
+	}
+}
+
+/* True for the kinds that run ISO-DEP in this engine. */
+static __maybe_unused bool is_isodep(const struct nfcs_ce_profile *p)
+{
+	return (p->kind == NFCS_CE_T4T) || (p->kind == NFCS_CE_APDU);
+}
+
 int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 {
 	const struct nfcs_rf *rf = stack->rf;
-	uint8_t tiers;
 	int ret;
 
 	ret = check_profile(p);
 	if (ret != 0) {
-		LOG_DBG("start: malformed profile");
+		LOG_DBG("start: profile refused: %d", ret);
 		return ret;
 	}
-	tiers = nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A);
-	if (!nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_AUTO_SDD) ||
-	    ((tiers & (NFCS_TIER_RF | NFCS_TIER_FRAME)) == 0U) ||
-	    ((p->kind == NFCS_CE_T2T) && ((tiers & NFCS_TIER_RF) == 0U)) ||
-	    ((p->kind == NFCS_CE_RAW_A) && (((tiers & NFCS_TIER_RF) == 0U) ||
-					    !nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_CALLER_PARITY)))) {
-		LOG_DBG("start: radio cannot emulate kind %d (tiers 0x%x)", (int)p->kind, tiers);
+	if (!radio_can(rf, p)) {
+		LOG_DBG("start: radio cannot emulate kind %d on technology %u (tiers 0x%x)",
+			(int)p->kind, p->tech, nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, tech_of(p)));
 		return -ENOTSUP;
 	}
 
-#if defined(CONFIG_NFC_STACK_CE_T4T)
-	if (p->kind == NFCS_CE_T4T) {
+#if defined(CONFIG_NFC_STACK_CE_ISODEP)
+	if (is_isodep(p)) {
 		ret = nfcs_ce_isodep_start(
 			p,
 			MIN(sizeof(stack->ce.rx),
 			    nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A)),
 			nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A));
 		if (ret != 0) {
-			LOG_DBG("start: Type 4 tag %d", ret);
+			LOG_DBG("start: ISO-DEP %d", ret);
 			return ret;
 		}
 	}
@@ -148,12 +248,7 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 	/* A stop that began before the claim: its abort was cleared by it. */
 	ret = nfcs_is_running(stack) ? 0 : -ECANCELED;
 	if (ret == 0) {
-		ret = nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A, NFCS_BITRATE_106,
-				       NFCS_BITRATE_106);
-	}
-	if (ret == 0) {
-		ret = nfcs_rf_listen_start_a(
-			rf, p->listen_a, (p->kind == NFCS_CE_RAW_A) ? NFCS_RF_CALLER_PARITY : 0U);
+		ret = listen_begin(rf, p);
 	}
 	if (ret != 0) {
 		LOG_DBG("start: %d", ret);
@@ -223,6 +318,18 @@ static uint32_t elapsed_us(uint32_t since)
 	return k_cyc_to_us_floor32(k_cycle_get_32() - since);
 }
 
+/* On NFC-F and NFC-V there is no sleep state (rf.h): sleep is taken as idle (ce.h). */
+static enum nfcs_rf_listen_next next_of(const struct nfcs_stack *stack,
+					enum nfcs_rf_listen_next next)
+{
+	const enum nfcs_tech tech = (enum nfcs_tech)stack->ce.profile->tech;
+
+	if ((next == NFCS_RF_LISTEN_GO_SLEEP) && ((tech == NFCS_TECH_F) || (tech == NFCS_TECH_V))) {
+		return NFCS_RF_LISTEN_GO_IDLE;
+	}
+	return next;
+}
+
 /*
  * Send @p bits of the answer at the stack's tx buffer, then go to @p next.
  * An answer that can no longer start within the radio's reply time is not
@@ -232,7 +339,9 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 		     uint32_t t0, uint32_t fdt_us)
 {
 	const struct nfcs_rf *rf = stack->rf;
-	uint32_t reply_us = nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A);
+	const enum nfcs_tech tech = (enum nfcs_tech)stack->ce.profile->tech;
+	uint32_t reply_us = nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, tech);
+	uint32_t us;
 	struct nfcs_rf_frame frame = {
 		.flags = (bits < 8U) ? NFCS_RF_SHORT_FRAME : NFCS_RF_TX_CRC,
 		.tx = stack->ce.tx,
@@ -250,8 +359,10 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 		/* The protocol's own latest start is the earlier one. */
 		reply_us = fdt_us;
 	}
-	if ((reply_us != 0U) && (elapsed_us(t0) > reply_us)) {
+	us = elapsed_us(t0);
+	if ((reply_us != 0U) && (us > reply_us)) {
 		LOG_DBG("past the reply time of %u us, not sent", reply_us);
+		nfcs_listen_latency_missed(stack);
 		return skip(stack, next);
 	}
 	if (next == NFCS_RF_LISTEN_GO_SLEEP) {
@@ -263,9 +374,13 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 	}
 	ret = nfcs_rf_listen_send(rf, &frame);
 	LOG_HEXDUMP_DBG(stack->ce.tx, DIV_ROUND_UP(bits, 8U), "sent");
+	if (ret == 0) {
+		nfcs_listen_latency_sent(stack, us);
+	}
 	if (ret == -ETIMEDOUT) {
 		/* The radio's reply time had passed; nothing sent, the session goes on. */
 		LOG_DBG("radio reply time passed, not sent");
+		nfcs_listen_latency_missed(stack);
 		return 0;
 	}
 	if (ret == -EMSGSIZE) {
@@ -290,8 +405,8 @@ static int answer(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_nex
 	return answer_by(stack, bits, next, t0, 0U);
 }
 
-#if defined(CONFIG_NFC_STACK_CE_T4T)
-static int t4t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
+#if defined(CONFIG_NFC_STACK_CE_ISODEP)
+static int isodep_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 {
 	struct nfcs_ce_isodep_out out = {0};
 	int ret;
@@ -309,6 +424,9 @@ static int t4t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 		break;
 	case NFCS_CE_ISODEP_OTHER:
 		ret = skip(stack, leave_to(stack));
+		break;
+	case NFCS_CE_ISODEP_IDLE:
+		ret = skip(stack, NFCS_RF_LISTEN_GO_IDLE);
 		break;
 	case NFCS_CE_ISODEP_IGNORE:
 	default:
@@ -342,9 +460,11 @@ static int t2t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 static bool answer_bits_valid(const struct nfcs_stack *stack, size_t bits)
 {
 	if ((bits >= 1U) && (bits <= 7U)) {
-		/* A short frame needs the RF tier (rf.h, nfcs_rf_listen_send()). */
-		return (nfcs_rf_tiers(stack->rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A) &
-			NFCS_TIER_RF) != 0U;
+		/* A short frame: NFC-A only, and it needs the RF tier (rf.h,
+		 * nfcs_rf_listen_send()). */
+		return (stack->ce.profile->tech == (uint8_t)NFCS_TECH_A) &&
+		       ((nfcs_rf_tiers(stack->rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A) &
+			 NFCS_TIER_RF) != 0U);
 	}
 	return (bits >= 8U) && ((bits % 8U) == 0U) && ((bits / 8U) <= sizeof(stack->ce.tx));
 }
@@ -357,7 +477,8 @@ static int handler_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 
 	if ((rx_bits % 8U) != 0U) {
 		LOG_DBG("frame of %zu bits: OTHER", rx_bits);
-		return skip(stack, leave_to(stack));
+		return skip(stack, (p->tech == (uint8_t)NFCS_TECH_A) ? leave_to(stack)
+								     : NFCS_RF_LISTEN_KEEP);
 	}
 	action = p->fn(p->user, stack->ce.rx, rx_bits / 8U, stack->ce.tx, sizeof(stack->ce.tx),
 		       &bits);
@@ -371,7 +492,7 @@ static int handler_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 	case NFCS_CE_GO_IDLE:
 		return skip(stack, NFCS_RF_LISTEN_GO_IDLE);
 	case NFCS_CE_GO_SLEEP:
-		return skip(stack, NFCS_RF_LISTEN_GO_SLEEP);
+		return skip(stack, next_of(stack, NFCS_RF_LISTEN_GO_SLEEP));
 	case NFCS_CE_SILENT:
 		return skip(stack, NFCS_RF_LISTEN_KEEP);
 	default:
@@ -419,12 +540,17 @@ static int on_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 		return raw_frame(stack, rx_bits, t0);
 	}
 
-#if defined(CONFIG_NFC_STACK_CE_T4T)
-	if (stack->ce.profile->kind == NFCS_CE_T4T) {
+#if defined(CONFIG_NFC_STACK_CE_ISODEP)
+	if (is_isodep(stack->ce.profile)) {
 		LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
-		return t4t_frame(stack, rx_bits, t0);
+		return isodep_frame(stack, rx_bits, t0);
 	}
 #endif
+	if (stack->ce.profile->tech != (uint8_t)NFCS_TECH_A) {
+		/* NFC-B, NFC-F, NFC-V: every frame to the handler (ce.h, Listen states). */
+		LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
+		return handler_frame(stack, rx_bits, t0);
+	}
 	if ((rx_bits == SLP_REQ_BITS) && (rx[0] == SLP_REQ_0) && (rx[1] == SLP_REQ_1)) {
 		/* Activity 2.3 Req 6.6.1.1; Digital 2.3 Req 6.9.2.2: no answer. */
 		LOG_DBG("SLP_REQ");
@@ -477,8 +603,8 @@ int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_ti
 		case NFCS_RF_LISTEN_ACTIVATED:
 			stack->ce.from_sleep = stack->ce.asleep;
 			stack->ce.asleep = false;
-#if defined(CONFIG_NFC_STACK_CE_T4T)
-			if (stack->ce.profile->kind == NFCS_CE_T4T) {
+#if defined(CONFIG_NFC_STACK_CE_ISODEP)
+			if (is_isodep(stack->ce.profile)) {
 				nfcs_ce_isodep_activated(stack->ce.profile);
 			}
 #endif

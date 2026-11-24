@@ -9,12 +9,14 @@
 
 /**
  * @file
- * @brief Listen-side ISO-DEP of a Type 4A tag: RATS, PPS, blocks, S(DESELECT).
+ * @brief Listen-side ISO-DEP on NFC-A: RATS, PPS, blocks, S(DESELECT).
  *
  * Internal to the stack. Knows no radio: the listen engine (core/listen.c)
  * hands it each frame after activation and does what it returns. The
- * command it assembles goes to the Type 4 tag application (ce_t4t.h); the
- * rules it applies are those of ce.h, "Type 4 tag, activation and ISO-DEP".
+ * command it assembles goes to the Type 4 tag application (ce_t4t.h) of a
+ * Type 4 profile, or to the handler of an APDU profile; the rules it applies
+ * are those of ce.h, "Type 4 tag, activation and ISO-DEP" and "APDU
+ * handler".
  */
 
 #ifndef NFC_STACK_CE_ISODEP_H_
@@ -46,6 +48,8 @@ enum nfcs_ce_isodep_result {
 	/** OTHER before RATS: no answer; idle, or sleep when woken from it. Activity Req 6.6.1.5.
 	 */
 	NFCS_CE_ISODEP_OTHER,
+	/** No answer; the idle state (an APDU handler's NFCS_CE_GO_IDLE). */
+	NFCS_CE_ISODEP_IDLE,
 };
 
 /** The answer to one frame. */
@@ -63,28 +67,30 @@ struct nfcs_ce_isodep_out {
  *
  * Pump thread, at nfcs_start().
  *
- * @param p         A profile of kind @ref NFCS_CE_T4T with its data.
+ * @param p         A profile of kind @ref NFCS_CE_T4T or @ref NFCS_CE_APDU on
+ *                  NFC-A, with its data.
  * @param frame_max The largest frame, CRC_A not counted, that both the radio
  *                  and the stack's buffers carry.
  * @param reply_us  The radio's @ref NFCS_RF_LIMIT_REPLY_US; 0 for none.
  *
  * @retval 0        Set up.
  * @retval -ENOTSUP @p frame_max is below NFCS_CE_ISODEP_FRAME_MIN.
- * @retval -EINVAL  The message length at the profile is above its buffer.
+ * @retval -EINVAL  The message length at a Type 4 profile is above its
+ *                  buffer, or an APDU profile has historical bytes at NULL.
  */
 int nfcs_ce_isodep_start(const struct nfcs_ce_profile *p, size_t frame_max, uint32_t reply_us);
 
 /**
  * @brief The radio reported an activation: wait for RATS, nothing selected.
  *
- * @param p A profile of kind @ref NFCS_CE_T4T with its data.
+ * @param p A profile given to nfcs_ce_isodep_start().
  */
 void nfcs_ce_isodep_activated(const struct nfcs_ce_profile *p);
 
 /**
  * @brief Take one frame of the reader and say what to answer.
  *
- * @param p       A profile of kind @ref NFCS_CE_T4T, started.
+ * @param p       A profile given to nfcs_ce_isodep_start().
  * @param rx      The frame, CRC_A removed.
  * @param rx_bits Bits at @p rx.
  * @param tx      The stack's answer buffer, of at least the @p frame_max

@@ -45,6 +45,21 @@
 		status = "okay";
 	};
 
+	ce_bfv: ce-bfv {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
+	ce_st25r: ce-st25r {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
+	ce_nfct: ce-nfct {
+		compatible = "vnd,device";
+		status = "okay";
+	};
+
 	ce_bare: ce-bare {
 		compatible = "vnd,device";
 		status = "okay";

@@ -119,7 +119,7 @@ if NFC_STACK_CE
 config NFC_STACK_CE_FRAME_MAX
 	int "Largest emulated frame, in bytes"
 	default 64
-	range 30 256 if NFC_STACK_CE_T4T
+	range 30 256 if NFC_STACK_CE_ISODEP
 	range 16 256
 	help
 	  Size of each of the two frame buffers a stack keeps for card
@@ -154,6 +154,34 @@ config NFC_STACK_CE_T4T_APDU_MAX
 	  most 255. 260 holds an UpdateBinary of 255 bytes; 17 is the least
 	  for an MLe of 15, the smallest NFC Forum Type 4 Tag Operation 3.0
 	  Table 4 allows. A longer command is refused with 6700h.
+
+config NFC_STACK_CE_APDU
+	bool "ISO-DEP card emulation with an APDU handler"
+	default y
+	help
+	  An ISO-DEP card whose command APDUs go to a handler of the
+	  application, NFCS_CE_APDU_A_DEFINE() of include/nfc_stack/ce.h: the
+	  stack answers RATS and the ISO-DEP blocks itself (on a controller,
+	  the controller does) and hands each whole command to the handler.
+	  Without it nfcs_start() returns -ENOTSUP for such a profile.
+
+config NFC_STACK_CE_APDU_MAX
+	int "Largest command or response APDU of an APDU handler, in bytes"
+	default 261
+	range 5 4096
+	depends on NFC_STACK_CE_APDU
+	help
+	  Size of each of the two buffers an APDU profile keeps: the command
+	  APDU, its chain assembled, and the response the handler writes. A
+	  longer command is answered 6700h without the handler. 261 holds a
+	  command with short length fields, 255 bytes of data and Le: 4 header
+	  bytes, Lc, the data and Le. The default is chosen.
+
+config NFC_STACK_CE_ISODEP
+	bool
+	default y if NFC_STACK_CE_T4T || NFC_STACK_CE_APDU
+	help
+	  Listen-side ISO-DEP, for the Type 4 tag and the APDU handler.
 
 module = NFC_STACK_CE
 module-str = nfc_stack_ce
