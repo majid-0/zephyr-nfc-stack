@@ -90,6 +90,18 @@
 #define BFV_DELAY_V_FC 4320U
 
 /*
+ * Where an NFC-V answer starts against the chip's timers. A card's delay
+ * counts from the rising edge of the poller's EoF (Digital 2.3 Req 9.7.1.1;
+ * ISO/IEC 15693-3:2019 clause 9.1, t1), which is 1/4 bd = 128/fc before the
+ * end of the EoF and so before the end of the transmission (Req 9.1.1.11).
+ * The answer's SoF starts with 3/2 bd = 768/fc unloaded (Req 9.1.2.7), and
+ * the stream the chip stores starts at its first loaded period (assumptions
+ * above): that period comes 768/fc - 128/fc after the delay.
+ */
+#define BFV_V_EOF_TAIL_FC     128U
+#define BFV_V_SOF_UNLOADED_FC 768U
+
+/*
  * Air time of an answer (CHOSEN, for the emulated chip's timers only): NFC-B
  * 10 etu per byte (start bit, 8 bits, stop bit) plus 22 etu for SoF and EoF
  * at 128/fc; NFC-F
@@ -503,7 +515,9 @@ bool st25r3916_emul_bfv_frame(const struct emul *target, const uint8_t *regs, ui
 	}
 
 	memset(answer->data, 0, ST25R3916_FIFO_SIZE);
-	answer->delay_fc = first;
+	answer->delay_fc = (tech == ST25R3916_EMUL_CARD_V)
+				   ? first - MIN(first, BFV_V_EOF_TAIL_FC) + BFV_V_SOF_UNLOADED_FC
+				   : first;
 	answer->flags = 0;
 	answer->last_bits = 0;
 	if (tech == ST25R3916_EMUL_CARD_V) {

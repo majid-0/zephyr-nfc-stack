@@ -78,6 +78,8 @@ struct st25r3916_emul_card_tx {
 	/**
 	 * From the end of the frame received to the start of the answer, in
 	 * carrier periods; 0 for the technology's default (st25r3916_emul_bfv.c).
+	 * NFC-V: from the rising edge of the poller's EoF to the start of the
+	 * answer's SoF, its unloaded part included (t1).
 	 */
 	uint32_t delay_fc;
 	/** Send a wrong EoD. */

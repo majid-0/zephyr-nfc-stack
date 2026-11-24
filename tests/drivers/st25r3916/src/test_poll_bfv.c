@@ -475,3 +475,34 @@ ZTEST(st25r3916_poll_bfv, test_abort)
 		      -ECANCELED);
 	st25r3916_give(chip->dev, &who);
 }
+
+/*
+ * An answer at t1 max, 4384/fc after the rising edge of the EoF (ISO/IEC
+ * 15693-3:2019 clause 9.1), is received with the frame wait set to
+ * FDTV,LISTEN,MAX1, 4394/fc (Digital 2.3 Table 112): the wait covers the
+ * answer's unloaded SoF head and the chip's detection.
+ */
+ZTEST(st25r3916_poll_bfv, test_v_answer_at_t1_max)
+{
+	static const uint8_t req[] = {0x26, 0x01, 0x00};
+	static const uint8_t res[] = {0x00, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x04, 0xE0};
+	const struct test_chip *chip = &test_chip_b;
+	struct st25r3916_poll_frame f = {
+		.flags = ST25R3916_POLL_TX_CRC | ST25R3916_POLL_RX_CRC,
+		.tx = req,
+		.tx_len = sizeof(req),
+		.no_response_fc = 4394U,
+	};
+	uint8_t rx[16];
+
+	f.rx = rx;
+	f.rx_cap = sizeof(rx);
+	memcpy(cards[0].answer, res, sizeof(res));
+	cards[0].answer_len = sizeof(res);
+	cards[0].delay_fc = 4384U;
+	card_in(chip, ST25R3916_EMUL_CARD_V, 0);
+	reader(chip, ST25R3916_POLL_V);
+	zassert_ok(st25r3916_poll_transceive(chip->dev, &f));
+	zassert_equal(f.rx_len, sizeof(res));
+	zassert_mem_equal(rx, res, sizeof(res));
+}

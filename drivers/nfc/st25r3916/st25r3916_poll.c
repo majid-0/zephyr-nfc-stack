@@ -46,9 +46,9 @@
  *   before the SoF's loaded part; they are skipped.
  * - The chip ends the reception (I_rxe) once the sub-carrier stops; the
  *   EoF is found in the stream, not from the chip.
- * - The No-response timer stops at the first sub-carrier period, which
- *   comes 3/2 bd after the first edge of the SoF at the latest
- *   (ST_V_RX_START_DETECT_FC).
+ * - When the chip counts an answer as started, which stops the No-response
+ *   timer, is not stated for stream mode. The timer is given the whole SoF
+ *   of the answer on top of the frame wait (ST_V_RX_START_DETECT_FC).
  */
 
 #include <errno.h>
@@ -164,11 +164,17 @@ BUILD_ASSERT(DIV_ROUND_UP(ST_V_TX_BITS(ST_V_FRAME_MAX), 8U) <= ST25R3916_FIFO_SI
 static const uint8_t v_rx_eof[ST_V_RX_EOF_LEN] = {1, 0, 1, 1, 1, 0, 0, 0};
 
 /*
- * CHOSEN (header): the chip detects an NFC-V answer at its first loaded
- * report period, 3/2 bd = 768/fc after the SoF's first edge; that much is
- * added to the wait, as st25r3916_rf.c adds the NFC-A start detection.
+ * CHOSEN (header): what is added to the frame wait for the chip to detect an
+ * NFC-V answer: its whole SoF, 3/2 bd unloaded, 3/2 bd loaded and pattern G,
+ * 4 bd = 2048/fc (Digital 2.3 Req 9.1.2.7, bd = 512/fc Req 9.5.1.1). The
+ * first loaded period comes 768/fc after the frame wait at the latest,
+ * which leaves no room for a detection that needs whole report periods of
+ * 256/fc. With FDTV,LISTEN,MAX1 as the wait the sum is FDTV,INVENT_NORES
+ * (Table 112), the time a poller lets pass anyway before it takes an
+ * INVENTORY_REQ or Isolated EoF as unanswered (section 9.7.2), so the longer
+ * wait costs no time there.
  */
-#define ST_V_RX_START_DETECT_FC (3U * 256U)
+#define ST_V_RX_START_DETECT_FC (4U * 512U)
 
 /*
  * CHOSEN, a bench value: the start detection of NFC-B and NFC-F, as long
