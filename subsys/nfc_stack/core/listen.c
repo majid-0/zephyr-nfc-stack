@@ -460,8 +460,7 @@ static int t2t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 static bool answer_bits_valid(const struct nfcs_stack *stack, size_t bits)
 {
 	if ((bits >= 1U) && (bits <= 7U)) {
-		/* A short frame: NFC-A only, and it needs the RF tier (rf.h,
-		 * nfcs_rf_listen_send()). */
+		/* A short frame: NFC-A only, with the RF tier (rf.h, nfcs_rf_listen_send()). */
 		return (stack->ce.profile->tech == (uint8_t)NFCS_TECH_A) &&
 		       ((nfcs_rf_tiers(stack->rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A) &
 			 NFCS_TIER_RF) != 0U);
