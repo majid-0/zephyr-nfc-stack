@@ -319,15 +319,16 @@ int nfcs_listen_be_process(struct nfcs_stack *stack, struct nfcs_event *event, k
 			}
 			break;
 		default:
-			LOG_ERR("unexpected listen event %d", (int)evt.type);
+			LOG_DBG("unexpected listen event %d", (int)evt.type);
+			nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, (uint32_t)evt.type);
 			return -EIO;
 		}
 	}
 #else
-	ARG_UNUSED(stack);
 	ARG_UNUSED(event);
 	ARG_UNUSED(timeout);
 	/* No profile starts without an ISO-DEP kind built (nfcs_listen_be_start()). */
+	nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, 0U);
 	return -EIO;
 #endif
 }

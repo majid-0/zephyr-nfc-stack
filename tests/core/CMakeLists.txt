@@ -18,6 +18,7 @@ target_include_directories(app PRIVATE
 
 target_sources(app PRIVATE
   src/test_common.c
+  src/test_errors.c
   src/test_event_tap.c
   src/test_reactivate.c
   src/test_rw.c

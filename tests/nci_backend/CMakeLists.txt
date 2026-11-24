@@ -26,18 +26,20 @@ if(NOT CONFIG_NFC_STACK_NCI_BACKEND)
   return()
 endif()
 
+# The backend conformance cases, shared with every backend (the Type 2 and
+# Type 4 tag models come with them); src/test_conformance.c is this
+# backend's fixture for them.
+include(${NFC_STACK_ROOT}/tests/backend/conformance/lib/be_conf.cmake)
+
 target_sources(app PRIVATE
   src/fixture.c
   src/test_conformance.c
   src/test_faults.c
   src/test_nci.c
-  src/test_activation_data.c
   src/test_vendor.c
   src/test_listen.c
   src/test_session_power.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
-  ${NFC_STACK_ROOT}/tests/support/t2t_tag.c
-  ${NFC_STACK_ROOT}/tests/support/t4t_tag.c
 )
 
 if(CONFIG_NFC_STACK_TEST_CARD_MODEL)

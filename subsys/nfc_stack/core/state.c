@@ -74,7 +74,7 @@ static const uint8_t allowed_in[NFCS_CALL_COUNT] = {
 	[NFCS_CALL_START] = ST(STOPPED),
 	[NFCS_CALL_STOP] = ST(DISCOVERING) | ST(ACTIVE) | ST(LISTENING) | ST(CE_ACTIVE) | ST(FAULT),
 	[NFCS_CALL_PROCESS] = ST(DISCOVERING) | ST(LISTENING) | ST(CE_ACTIVE),
-	[NFCS_CALL_RW] = ST(ACTIVE),
+	[NFCS_CALL_RW] = ST(DISCOVERING) | ST(ACTIVE),
 	[NFCS_CALL_CONFIG] = ST(STOPPED),
 };
 
@@ -112,7 +112,7 @@ int nfcs_state_set(struct nfcs_stack *stack, enum nfcs_state to)
 	if (from_def->leave != NULL) {
 		from_def->leave(stack);
 	}
-	stack->state = (uint8_t)to;
+	stack->state = to;
 	if (to_def->entry != NULL) {
 		to_def->entry(stack);
 	}

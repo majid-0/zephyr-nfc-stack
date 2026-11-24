@@ -104,10 +104,10 @@ ZTEST(rw_ndef, test_calls_need_an_active_target)
 {
 	size_t len = 0U;
 
-	/* rw.h: -ENOTCONN without a target, in both builds. */
+	/* rw.h: -EBUSY before the start, -ENOTCONN without a target, in both builds. */
 	t2t_tag_load_b2(&tag, NULL);
-	zassert_equal(nfcs_rw_read_ndef(&test_stack, buf, sizeof(buf), &len), -ENOTCONN);
-	zassert_equal(nfcs_rw_write_ndef(&test_stack, buf, 3U), -ENOTCONN);
+	zassert_equal(nfcs_rw_read_ndef(&test_stack, buf, sizeof(buf), &len), -EBUSY);
+	zassert_equal(nfcs_rw_write_ndef(&test_stack, buf, 3U), -EBUSY);
 
 	zassert_equal(nfcs_start(&test_stack, &test_poll_a), 0);
 	zassert_equal(nfcs_rw_read_ndef(&test_stack, buf, sizeof(buf), &len), -ENOTCONN);

@@ -247,7 +247,6 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 		return ret;
 	}
 	atomic_set_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED);
-	stack->ce.pump = k_current_get();
 
 	/* A stop that began before the claim: its abort was cleared by it. */
 	ret = nfcs_is_running(stack) ? 0 : -ECANCELED;
@@ -255,8 +254,17 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 		ret = start_listener(rf, p);
 	}
 	if (ret != 0) {
+		int rel;
+
 		LOG_DBG("start: %d", ret);
-		(void)nfcs_listen_release(stack);
+		rel = nfcs_listen_release(stack);
+		/*
+		 * A release that fails as well is recorded, and the call says -EIO
+		 * for it; -EBUSY leaves the radio claimed for the pump's next call.
+		 */
+		if ((rel != 0) && (rel != -EBUSY)) {
+			ret = rel;
+		}
 		return ret;
 	}
 
@@ -270,22 +278,27 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 int nfcs_listen_release(struct nfcs_stack *stack)
 {
 	const struct nfcs_rf *rf = stack->rf;
-	int ret;
+	const int stop_ret = nfcs_rf_listen_stop(rf);
+	int ret = nfcs_rf_release(rf);
 
-	(void)nfcs_rf_listen_stop(rf);
-	ret = nfcs_rf_release(rf);
 	if (ret == -EBUSY) {
 		/* A call on the radio is in progress: still claimed, released later. */
 		LOG_DBG("radio release: a call is in progress");
 		return ret;
 	}
-	if (ret != 0) {
-		LOG_ERR("radio release failed (%d)", ret);
+	/* Not listening, or a call in progress (which the release then reports), is no failure. */
+	if ((ret == 0) && (stop_ret != 0) && (stop_ret != -EALREADY) && (stop_ret != -EBUSY)) {
+		ret = stop_ret;
 	}
+	/* The radio is released all the same (rf.h): clear the claim, keep the failure. */
 	stack->ce.profile = NULL;
 	atomic_clear_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED);
+	if (ret != 0) {
+		nfcs_fault_set(stack, NFCS_FAULT_CORE, ret, 0U);
+		return -EIO;
+	}
 	LOG_DBG("radio released");
-	return ret;
+	return 0;
 }
 
 /* The listener left the activated state, to sleep or to idle. */
@@ -650,7 +663,8 @@ int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_ti
 			}
 			break;
 		default:
-			LOG_ERR("unexpected listen event %d", (int)evt.type);
+			LOG_DBG("unexpected listen event %d", (int)evt.type);
+			nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, (uint32_t)evt.type);
 			return -EIO;
 		}
 	}

@@ -23,15 +23,24 @@
  * @file
  * @brief Reader/writer calls on the active target.
  *
- * Valid between @ref NFCS_EVT_TARGET_FOUND and nfcs_rw_release(). Call from the
- * thread that calls nfcs_process(). Error codes are listed in stack.h.
+ * Valid between @ref NFCS_EVT_TARGET_FOUND and nfcs_rw_release(). Every call
+ * is made from the pump, the thread that called nfcs_start() and calls
+ * nfcs_process(); from another thread, or from an interrupt, it returns
+ * @c -EPERM. Error codes are listed in errors.h.
+ *
+ * Every call checks, in this order: its arguments (@c -EINVAL), its calling
+ * context (@c -EPERM), the state of the stack (@c -EBUSY when it is not
+ * started, is in FAULT or emulates a card, nothing was done; @c -ECANCELED
+ * once a stop is under way), then the session (@c -ENOTCONN when the stack
+ * is polling and no target is active).
  *
  * A target that has left the field shows as @c -ETIMEDOUT or @c -ENOTCONN from
  * these calls. It stays the active target until it is released.
  *
  * NDEF calls. nfcs_rw_ndef_len(), nfcs_rw_read_ndef(), nfcs_rw_read_ndef_range()
  * and nfcs_rw_write_ndef() check, in this
- * order: their arguments (@c -EINVAL), then that a target is active
+ * order: their arguments (@c -EINVAL), the context and the state as above,
+ * then that a target is active
  * (@c -ENOTCONN), then that the target's protocol has a tag layer in this
  * build (@c -ENOTSUP), then, for an ISO-DEP target, that its @c max_xfer is
  * at least 260 bytes, the longest command of the Type 4 layer (@c -ENOTSUP).
@@ -389,9 +398,14 @@ extern "C" {
  *                     unanswered (nfcs_rw_vendor()).
  * @retval -EMSGSIZE   The command is longer than the target's @c max_xfer,
  *                     or the answer does not fit @c rx_cap.
- * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT or emulates a card. Nothing was
+ *                     done.
  * @retval -ECANCELED  nfcs_stop() was called.
- * @retval -EIO        The chip did not behave.
+ * @retval -EIO        The chip did not behave. The stack is in FAULT
+ *                     (stack.h, "After -EIO"); nfcs_last_fault() says why.
  */
 int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer);
 
@@ -433,9 +447,10 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer);
  *
  * @retval 0           @p msg holds the message, *len its length.
  * @retval -EINVAL     @p stack, @p msg or @p len is NULL, or @p cap is 0.
- * @retval -ENOTCONN   There was no active target when the call was made (a
- *                     stop that had finished before the call included), or
- *                     the backend lost the target during the call. The
+ * @retval -ENOTCONN   There was no active target when the call was made (the
+ *                     stack polls and has found none, or the target was
+ *                     released), or the backend lost the target during the
+ *                     call. The
  *                     backend's @c -ENOTCONN is returned as it is, also when
  *                     nfcs_stop() is called during that exchange.
  * @retval -ENOTSUP    The active target's protocol has no tag layer in this
@@ -477,7 +492,11 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer);
  * @retval -EBADMSG    An answer was damaged on air. Type 2: release the
  *                     target before the next NDEF call ("Sectors, on a Type
  *                     2 tag" above).
- * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT or emulates a card. Nothing was
+ *                     done.
  * @retval -ECANCELED  nfcs_stop() was called during the call, or was still
  *                     running when the call was made, and an exchange the
  *                     call still needed was therefore not sent (the stop is
@@ -495,7 +514,8 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer);
  *                     activation that would follow is not sent and the call
  *                     returns @c -ECANCELED. On a Type 4 tag whether a stop
  *                     ends the exchange under way is the backend's to say.
- * @retval -EIO        The chip did not behave.
+ * @retval -EIO        The chip did not behave. The stack is in FAULT
+ *                     (stack.h, "After -EIO"); nfcs_last_fault() says why.
  */
 int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t *len);
 
@@ -546,9 +566,14 @@ int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t
  * @retval -EBADMSG    An answer was damaged on air. Type 2: release the
  *                     target before the next NDEF call ("Sectors, on a Type
  *                     2 tag" above).
- * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT or emulates a card. Nothing was
+ *                     done.
  * @retval -ECANCELED  As for nfcs_rw_read_ndef().
- * @retval -EIO        The chip did not behave.
+ * @retval -EIO        The chip did not behave. The stack is in FAULT
+ *                     (stack.h, "After -EIO"); nfcs_last_fault() says why.
  */
 int nfcs_rw_ndef_len(struct nfcs_stack *stack, size_t *len);
 
@@ -633,9 +658,14 @@ int nfcs_rw_ndef_len(struct nfcs_stack *stack, size_t *len);
  * @retval -EBADMSG    An answer was damaged on air. Type 2: release the
  *                     target before the next NDEF call ("Sectors, on a Type
  *                     2 tag" above).
- * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT or emulates a card. Nothing was
+ *                     done.
  * @retval -ECANCELED  As for nfcs_rw_read_ndef().
- * @retval -EIO        The chip did not behave.
+ * @retval -EIO        The chip did not behave. The stack is in FAULT
+ *                     (stack.h, "After -EIO"); nfcs_last_fault() says why.
  */
 int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *buf, size_t cap,
 			    size_t *len, size_t *msg_len);
@@ -680,9 +710,9 @@ int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *bu
  * @retval 0           The tag holds the message.
  * @retval -EINVAL     @p stack or @p msg is NULL, or @p len is 0. The tag is
  *                     unchanged.
- * @retval -ENOTCONN   There was no active target when the call was made (a
- *                     stop that had finished before the call included): the
- *                     tag is unchanged. Or the backend lost the target during
+ * @retval -ENOTCONN   There was no active target when the call was made (the
+ *                     stack polls and has found none, or the target was
+ *                     released): the tag is unchanged. Or the backend lost the target during
  *                     the call, also when nfcs_stop() is called during that
  *                     exchange (the backend's code is returned as it is): the
  *                     tag may have been changed.
@@ -753,8 +783,11 @@ int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *bu
  * @retval -EBADMSG    An answer was damaged on air. The tag may have been
  *                     changed. Type 2: release the target before the next
  *                     NDEF call ("Sectors, on a Type 2 tag" above).
- * @retval -EBUSY      Another thread is inside the stack. The tag may have
- *                     been changed.
+ * @retval -EBUSY      The state does not allow the call (rw.h, top of file):
+ *                     the stack is not started, is in FAULT or emulates a
+ *                     card. Nothing was sent and the tag is unchanged.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump. Nothing was sent.
  * @retval -ECANCELED  nfcs_stop() was called during the call, or was still
  *                     running when the call was made, and an exchange the
  *                     call still needed was therefore not sent (the stop is
@@ -779,7 +812,9 @@ int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *bu
  *                     that can end a frame already sent may also return
  *                     -ECANCELED after the tag carried out the last WRITE or
  *                     UpdateBinary.
- * @retval -EIO        The chip did not behave. The tag may have been changed.
+ * @retval -EIO        The chip did not behave. The stack is in FAULT
+ *                     (stack.h, "After -EIO"); nfcs_last_fault() says why.
+ *                     The tag may have been changed.
  */
 int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len);
 
@@ -841,10 +876,15 @@ int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len)
  *                     earlier request is still unanswered.
  * @retval -EMSGSIZE   The request is too long for one data message, or the
  *                     answer does not fit @p out_cap.
- * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT or emulates a card. Nothing was
+ *                     done.
  * @retval -ECANCELED  nfcs_stop() was called.
  * @retval -EIO        The chip did not behave: an answer its driver header
- *                     does not define.
+ *                     does not define. The stack is in FAULT (stack.h, "After
+ *                     -EIO"); nfcs_last_fault() says why.
  */
 int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t in_len, void *out,
 		   size_t out_cap, size_t *out_len, k_timeout_t timeout);
@@ -858,7 +898,10 @@ int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t
  * @retval -ENOTCONN  There is no active target, or it is gone.
  * @retval -EAGAIN    The backend cannot tell without disturbing the session.
  * @retval -EINVAL    @p stack is NULL.
- * @retval -EBUSY     Another thread is inside the stack.
+ * @retval -EPERM     Called from an interrupt, or from a thread other than the
+ *                    pump.
+ * @retval -EBUSY     The state does not allow the call: the stack is not
+ *                    started, is in FAULT or emulates a card. Nothing was done.
  * @retval -ECANCELED nfcs_stop() was called.
  */
 int nfcs_rw_presence(struct nfcs_stack *stack);
@@ -900,9 +943,15 @@ int nfcs_rw_presence(struct nfcs_stack *stack);
  *                     @ref NFCS_RELEASE_DROP.
  * @retval -ENOTSUP    The target is not NFC-A, or the backend cannot
  *                     activate a target again.
- * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT or emulates a card. Nothing was
+ *                     done.
  * @retval -ECANCELED  nfcs_stop() was called.
- * @retval -EIO        The chip did not behave. The target stays active.
+ * @retval -EIO        The chip did not behave. The stack is in FAULT: only
+ *                     nfcs_stop() is legal, and it drops the target (stack.h,
+ *                     "After -EIO"). nfcs_last_fault() says why.
  */
 int nfcs_rw_reactivate(struct nfcs_stack *stack);
 
@@ -965,9 +1014,14 @@ int nfcs_rw_reactivate(struct nfcs_stack *stack);
  * @retval -ENOTCONN   There is no active target.
  * @retval -ENOTSUP    The active target is not an NFC-F Type 3 target, or
  *                     the backend has no Type 3 polling.
- * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT or emulates a card. Nothing was
+ *                     done.
  * @retval -ECANCELED  nfcs_stop() was called.
- * @retval -EIO        The chip did not behave.
+ * @retval -EIO        The chip did not behave. The stack is in FAULT
+ *                     (stack.h, "After -EIO"); nfcs_last_fault() says why.
  */
 int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t request_code,
 		     uint8_t time_slots, uint8_t *res, size_t res_cap, size_t *res_count);
@@ -981,9 +1035,15 @@ int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t req
  * @retval 0           The target is released and discovery has resumed.
  * @retval -EINVAL     An argument is wrong.
  * @retval -ENOTCONN   There is no active target.
- * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than the
+ *                     pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT or emulates a card. Nothing was
+ *                     done.
  * @retval -ECANCELED  nfcs_stop() was called.
- * @retval -EIO        The chip did not behave. The target stays active.
+ * @retval -EIO        The chip did not behave. The stack is in FAULT: only
+ *                     nfcs_stop() is legal, and it drops the target (stack.h,
+ *                     "After -EIO"). nfcs_last_fault() says why.
  */
 int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode);
 

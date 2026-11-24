@@ -279,6 +279,19 @@ struct nfcs_digital_data {
 	uint8_t active_tech;
 	/** A release of the radio failed and is owed (header, A failed release). */
 	bool release_owed;
+	/**
+	 * What showed an -EIO, noted where it was raised, until fault() hands it
+	 * on (backend.h); layer NFCS_FAULT_NONE when nothing is noted. Cleared by
+	 * fault() and at the start of stop().
+	 */
+	struct nfcs_fault fault;
+	/**
+	 * fault() was called since the last stop: the chip is not trusted, and
+	 * stop() resets it (nfcs_rf_chip_reset()). Set by fault() only; cleared
+	 * by stop(), and by discovery_start(), which begins a new session after a
+	 * start or a stop that failed.
+	 */
+	bool reset_owed;
 	/** The frame tap of set_tap(), put on the radio from attach to detach (header, Tap). */
 	nfcs_frame_tap tap;
 	void *tap_user;

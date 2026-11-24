@@ -112,6 +112,10 @@ ZTEST(nci_faults, test_start_failures)
 	struct nfcs_backend_event evt;
 
 	raw_answer(0x1U, OID_DISCOVER, p1, 1U);
+	/*
+	 * STATUS_REJECTED to a command the backend built: host and controller
+	 * disagree, a chip fault. NCI 2.0 Table 129.
+	 */
 	start_expect(-EIO);
 	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_NO_WAIT), -EBUSY, "not IDLE");
 	raw_answer(0x1U, OID_MAP, p2, 1U);
@@ -187,6 +191,172 @@ ZTEST(nci_faults, test_interface_error_codes)
 		zassert_equal(xchg(select_app, sizeof(select_app), K_MSEC(100)), cases[i].code);
 		zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_DROP));
 	}
+}
+
+/* STATUS_FAILED. NCI 2.0 Table 129. */
+#define ST_FAILED 0x03U
+
+/*
+ * A Status of the proprietary range (NCI 2.0 Table 129): E9h, which the PN7160
+ * sends when it retried the start of its crystal (PN7160 UM11495 Table 98,
+ * ENABLE_OTHER_NTF_CFG A06Fh).
+ */
+#define ST_XTAL_RETRIED 0xE9U
+
+static struct nfcs_nci_backend_data *be_data(void)
+{
+	return fx_be->data;
+}
+
+/* The backend's fault op (backend.h); 0 when it filled @p f. */
+static int read_fault(struct nfcs_fault *f)
+{
+	zassert_not_null(fx_be->api->fault, "the backend has no fault op");
+
+	return fx_be->api->fault(fx_be, f);
+}
+
+/* Queued @p delay_us after the host's next write, as the tests of this file do for an answer. */
+static void queue_error_ntf_in(uint8_t oid, const uint8_t *p, size_t n, uint32_t delay_us)
+{
+	zassert_ok(nfcs_nci_emul_queue_ntf(fx_nci(), 0x0U, oid, p, n, delay_us));
+}
+
+static void queue_error_ntf(uint8_t oid, const uint8_t *p, size_t n)
+{
+	queue_error_ntf_in(oid, p, n, 0U);
+}
+
+/*
+ * A CORE_GENERIC_ERROR_NTF or CORE_INTERFACE_ERROR_NTF that no operation waits
+ * for is logged with its Status and counted; the wait it came in goes on.
+ */
+ZTEST(nci_faults, test_stray_error_notifications_counted)
+{
+	static const uint8_t generic[] = {ST_FAILED};
+	static const uint8_t intf[] = {0xB3U, 0x00U};
+	struct nfcs_backend_event evt;
+	uint32_t before;
+
+	fx_start();
+	before = be_data()->unhandled_ntf;
+	queue_error_ntf(OID_GENERIC_ERROR, generic, sizeof(generic));
+	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_MSEC(50)), -EAGAIN);
+	zassert_equal(be_data()->unhandled_ntf, before + 1U);
+	zassert_equal(be_data()->unhandled_status, ST_FAILED);
+	queue_error_ntf(OID_INTF_ERROR, intf, sizeof(intf));
+	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_MSEC(50)), -EAGAIN);
+	zassert_equal(be_data()->unhandled_ntf, before + 2U);
+	zassert_equal(be_data()->unhandled_status, 0xB3U);
+}
+
+/*
+ * A proprietary Status, such as the PN7160's crystal retry E9h, is information:
+ * counted per session with its Status kept, not as a stray error.
+ */
+ZTEST(nci_faults, test_proprietary_status_counted_per_session)
+{
+	static const uint8_t xtal[] = {ST_XTAL_RETRIED};
+	struct nfcs_backend_event evt;
+	uint32_t before;
+
+	fx_start();
+	before = be_data()->unhandled_ntf;
+	zassert_equal(be_data()->vendor_ntf, 0U);
+	queue_error_ntf(OID_GENERIC_ERROR, xtal, sizeof(xtal));
+	queue_error_ntf(OID_GENERIC_ERROR, xtal, sizeof(xtal));
+	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_MSEC(50)), -EAGAIN);
+	zassert_equal(be_data()->vendor_ntf, 2U);
+	zassert_equal(be_data()->vendor_status, ST_XTAL_RETRIED);
+	zassert_equal(be_data()->unhandled_ntf, before, "E9h counted as an error");
+	zassert_ok(fx_be->api->stop(fx_be));
+	fx_start();
+	zassert_equal(be_data()->vendor_ntf, 0U, "a new session kept the old count");
+}
+
+/*
+ * NCI 2.0 Table 129 through nci_status_to_errno(): the Status of a response to
+ * RF_DISCOVER_CMD becomes the code of the table; only a chip fault is -EIO,
+ * and then the fault record holds the Status.
+ */
+ZTEST(nci_faults, test_status_maps_to_table_code)
+{
+	static const struct {
+		uint8_t st;
+		int code;
+	} cases[] = {
+		{0x01U, -EIO},      {0x03U, -EIO},       {0x04U, -EIO},
+		{0x05U, -EIO},      {0x06U, -EIO},       {0x09U, -EIO},
+		{0x0AU, -EMSGSIZE}, {0xB2U, -ETIMEDOUT}, {0xE0U, -EIO},
+	};
+
+	ARRAY_FOR_EACH(cases, i) {
+		const uint8_t rsp[] = {RSP_RF, OID_DISCOVER, 1U, cases[i].st};
+		const struct nfcs_nci_emul_pkt pkt[] = {{rsp, sizeof(rsp)}};
+		struct nfcs_fault f = {0};
+
+		raw_answer(0x1U, OID_DISCOVER, pkt, 1U);
+		start_expect(cases[i].code);
+		if (cases[i].code == -EIO) {
+			zassert_ok(read_fault(&f), "case %zu", i);
+			zassert_equal(f.layer, NFCS_FAULT_NCI);
+			zassert_equal(f.cause, -EIO);
+			zassert_equal(f.detail, cases[i].st);
+		}
+	}
+}
+
+/* A failure with no Status of its own is -EIO with the NCI layer and detail 0. */
+ZTEST(nci_faults, test_core_failure_is_fault_record)
+{
+	const struct nfcs_nci_emul_script silent = {
+		.gid = 0x0U,
+		.oid = OID_RESET,
+		.mode = NFCS_NCI_EMUL_SILENT,
+	};
+	struct nfcs_fault f = {0};
+
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &silent));
+	start_expect(-EIO);
+	zassert_ok(read_fault(&f));
+	zassert_equal(f.layer, NFCS_FAULT_NCI);
+	zassert_equal(f.cause, -EIO);
+	zassert_equal(f.detail, 0U);
+}
+
+/*
+ * A CORE_INTERFACE_ERROR_NTF during an exchange takes the code of the table
+ * for its Status; one the table calls a chip fault is -EIO with the Status in
+ * the fault record. None of them is a stray notification.
+ */
+ZTEST(nci_faults, test_interface_error_maps_and_records)
+{
+	static const struct {
+		uint8_t st;
+		int code;
+	} cases[] = {{0xB0U, -EBADMSG}, {0xB1U, -EPROTO}, {0xB2U, -ETIMEDOUT}, {0xE0U, -EIO}};
+	uint32_t before;
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	before = be_data()->unhandled_ntf;
+	ARRAY_FOR_EACH(cases, i) {
+		uint8_t p[2] = {cases[i].st, 0x00U};
+		struct nfcs_fault f = {0};
+
+		(void)fx_find();
+		nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_NO_NTF, 0U, 1U);
+		queue_error_ntf_in(OID_INTF_ERROR, p, sizeof(p), 2000U);
+		zassert_equal(xchg(select_app, sizeof(select_app), K_MSEC(100)), cases[i].code,
+			      "case %zu", i);
+		if (cases[i].code == -EIO) {
+			zassert_ok(read_fault(&f));
+			zassert_equal(f.layer, NFCS_FAULT_NCI);
+			zassert_equal(f.detail, cases[i].st);
+		}
+		zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_DROP));
+	}
+	zassert_equal(be_data()->unhandled_ntf, before);
 }
 
 /*
@@ -321,6 +491,7 @@ ZTEST(nci_faults, test_presence_failures)
 	fx_start();
 	(void)fx_find();
 	raw_answer(0x1U, OID_PRESENCE, refused, 1U);
+	/* STATUS_SEMANTIC_ERROR to a command the backend built: a chip fault. NCI 2.0 Table 129. */
 	zassert_equal(fx_be->api->presence(fx_be), -EIO);
 	raw_answer(0x1U, OID_PRESENCE, none, 1U);
 	zassert_equal(fx_be->api->presence(fx_be), -EIO);

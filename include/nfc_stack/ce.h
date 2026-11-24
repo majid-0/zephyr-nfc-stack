@@ -131,7 +131,8 @@
  * (@ref NFCS_RF_LIMIT_REPLY_US): call nfcs_process() again at once. An
  * answer the stack cannot start within that time is not sent. A frame
  * handler runs in the pump, inside nfcs_process(); it must not call the
- * stack, and its time counts against the reply time too. A thread of the
+ * stack (nfcs_stop() from a handler returns @c -EPERM, errors.h), and its
+ * time counts against the reply time too. A thread of the
  * stack's own for emulation is a possible later addition; there is none.
  *
  * Listen states (Activity 2.3 sections 6.6 and 6.7; Type 2 Tag Operation

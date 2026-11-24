@@ -33,7 +33,7 @@ static const uint32_t expected_in[NFCS_CALL_COUNT] = {
 	[NFCS_CALL_START] = S(STOPPED),
 	[NFCS_CALL_STOP] = S(DISCOVERING) | S(ACTIVE) | S(LISTENING) | S(CE_ACTIVE) | S(FAULT),
 	[NFCS_CALL_PROCESS] = S(DISCOVERING) | S(LISTENING) | S(CE_ACTIVE),
-	[NFCS_CALL_RW] = S(ACTIVE),
+	[NFCS_CALL_RW] = S(DISCOVERING) | S(ACTIVE),
 	[NFCS_CALL_CONFIG] = S(STOPPED),
 };
 
@@ -135,9 +135,9 @@ static void expect_fault_then_restart(void)
 
 	zassert_equal(nfcs_state_get(&test_stack), NFCS_STATE_FAULT);
 	zassert_equal(nfcs_process(&test_stack, &event, K_NO_WAIT), -EBUSY);
-	zassert_equal(nfcs_rw_exchange(&test_stack, &xfer), -ENOTCONN);
-	zassert_equal(nfcs_rw_presence(&test_stack), -ENOTCONN);
-	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -ENOTCONN);
+	zassert_equal(nfcs_rw_exchange(&test_stack, &xfer), -EBUSY);
+	zassert_equal(nfcs_rw_presence(&test_stack), -EBUSY);
+	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -EBUSY);
 	zassert_is_null(nfcs_target_nfca(&test_stack.target));
 	zassert_equal(nfcs_start(&test_stack, &test_poll_a), -EALREADY);
 	zassert_equal(test_fake->exchanges, 0U, "nothing reached the backend in FAULT");

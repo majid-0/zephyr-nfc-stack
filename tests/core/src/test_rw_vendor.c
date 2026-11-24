@@ -58,9 +58,8 @@ ZTEST(rw_vendor, test_arguments_are_checked_first)
 	zassert_equal(
 		nfcs_rw_vendor(&test_stack, 1U, in, sizeof(in), out, sizeof(out), &n, K_FOREVER),
 		-EINVAL);
-	/* NULL buffers without a length are allowed: then the target is checked. */
-	zassert_equal(nfcs_rw_vendor(&test_stack, 1U, NULL, 0U, NULL, 0U, &n, K_MSEC(10)),
-		      -ENOTCONN);
+	/* NULL buffers without a length are allowed: then the state is checked (not started). */
+	zassert_equal(nfcs_rw_vendor(&test_stack, 1U, NULL, 0U, NULL, 0U, &n, K_MSEC(10)), -EBUSY);
 }
 
 ZTEST(rw_vendor, test_no_target_is_enotconn)

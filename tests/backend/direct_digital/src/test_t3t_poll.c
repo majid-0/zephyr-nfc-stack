@@ -194,7 +194,7 @@ ZTEST(direct_t3t_poll, test_arguments_and_targets)
 	/* RC 03h and TSN 02h are RFU. Tables 43, 44. */
 	zassert_equal(nfcs_rw_t3t_poll(&dd_stack, SC1, 0x03U, 0U, res, 1U, &n), -EINVAL);
 	zassert_equal(nfcs_rw_t3t_poll(&dd_stack, SC1, 0U, 0x02U, res, 1U, &n), -EINVAL);
-	zassert_equal(nfcs_rw_t3t_poll(&dd_stack, SC1, 0U, 0U, res, 1U, &n), -ENOTCONN);
+	zassert_equal(nfcs_rw_t3t_poll(&dd_stack, SC1, 0U, 0U, res, 1U, &n), -EBUSY);
 
 	(void)card_found();
 	/* Not NFC-A: no reactivation. */

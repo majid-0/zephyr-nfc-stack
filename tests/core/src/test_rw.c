@@ -34,12 +34,12 @@ ZTEST(rw, test_calls_need_an_active_target)
 	uint8_t rx[8];
 	struct nfcs_xfer xfer = make_xfer(rx, sizeof(rx));
 
-	/* Not started. */
-	zassert_equal(nfcs_rw_exchange(&test_stack, &xfer), -ENOTCONN);
-	zassert_equal(nfcs_rw_presence(&test_stack), -ENOTCONN);
-	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -ENOTCONN);
+	/* Not started: the state does not allow the call (errors.h). */
+	zassert_equal(nfcs_rw_exchange(&test_stack, &xfer), -EBUSY);
+	zassert_equal(nfcs_rw_presence(&test_stack), -EBUSY);
+	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -EBUSY);
 
-	/* Started, nothing found yet. */
+	/* Started, nothing found yet: no session. */
 	zassert_equal(nfcs_start(&test_stack, &test_poll_a), 0);
 	zassert_equal(nfcs_rw_exchange(&test_stack, &xfer), -ENOTCONN);
 	zassert_equal(nfcs_rw_presence(&test_stack), -ENOTCONN);
@@ -159,8 +159,8 @@ ZTEST(rw, test_a_release_that_fails_with_eio_leaves_only_stop)
 	test_fake->deactivate_ret = -EIO;
 	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -EIO);
 	zassert_equal(test_fake->deactivates, 1U);
-	zassert_equal(nfcs_rw_presence(&test_stack), -ENOTCONN);
-	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -ENOTCONN);
+	zassert_equal(nfcs_rw_presence(&test_stack), -EBUSY);
+	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -EBUSY);
 	zassert_equal(test_fake->deactivates, 1U, "refused before the backend");
 	zassert_equal(nfcs_process(&test_stack, &event, K_NO_WAIT), -EBUSY);
 

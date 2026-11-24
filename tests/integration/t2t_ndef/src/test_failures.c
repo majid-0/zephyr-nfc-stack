@@ -328,7 +328,7 @@ ZTEST(it_fail, test_not_formatted)
 
 /*
  * The chip fails on the command that would send the second WRITE: -EIO.
- * stack.h "After -EIO": the target stays active, the stack started; stop,
+ * stack.h "After -EIO": the stack is in FAULT and the target is dropped; stop,
  * then start. The first WRITE was carried out, so the tag reads as holding
  * no message; a new write and a read then work.
  */

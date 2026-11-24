@@ -19,7 +19,7 @@ ZTEST_SUITE(reactivate, NULL, NULL, test_before, NULL, NULL);
 ZTEST(reactivate, test_reactivate_needs_the_op)
 {
 	zassert_equal(nfcs_rw_reactivate(NULL), -EINVAL);
-	zassert_equal(nfcs_rw_reactivate(&test_stack), -ENOTCONN);
+	zassert_equal(nfcs_rw_reactivate(&test_stack), -EBUSY);
 	test_start_with_target();
 	zassert_equal(nfcs_rw_reactivate(&test_stack), -ENOTSUP);
 	zassert_equal(nfcs_rw_presence(&test_stack), test_fake->presence_ret);

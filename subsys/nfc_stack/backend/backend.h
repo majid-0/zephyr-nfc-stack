@@ -53,10 +53,6 @@ enum nfcs_backend_event_type {
 	NFCS_BE_EVT_ACTIVATED,
 	/** The active target, or the reader, is gone. */
 	NFCS_BE_EVT_DEACTIVATED,
-	/** An external field appeared. */
-	NFCS_BE_EVT_FIELD_ON,
-	/** The external field went away. */
-	NFCS_BE_EVT_FIELD_OFF,
 	/** A reader activated the emulated card. */
 	NFCS_BE_EVT_LISTEN_ACTIVATED,
 	/** A command for the emulated card is in the caller's buffer. */
@@ -200,6 +196,25 @@ struct nfcs_backend_api {
 	 */
 	int (*t3t_poll)(const struct nfcs_backend *be, uint16_t sc, uint8_t rc, uint8_t tsn,
 			uint8_t *res, size_t res_cap, size_t *res_count);
+
+	/**
+	 * Take the record of an op's @c -EIO. The caller calls it after every op
+	 * that returned @c -EIO, before any other op, and after a stop() that
+	 * failed: the core inside the bracket of the op (nfcs_backend_leave()),
+	 * so that no stop() runs at the same time. From this call on the
+	 * backend owes the chip a reset, which the next stop() makes (section
+	 * 11 of the stack's architecture: a stop after a fault resets the chip).
+	 * It fills @p out with what the backend noted when it raised the
+	 * @c -EIO: the layer that first saw it, the code or status that showed
+	 * it and, when there is one, the NCI status or chip register value
+	 * (errors.h, struct nfcs_fault), or, when it noted no cause, its own
+	 * layer with cause @c -EIO; and clears the note. It must not touch the
+	 * chip. Returns 0 when @p out is filled; any other value means the
+	 * backend has no record, and the core records layer
+	 * @ref NFCS_FAULT_BACKEND with the op's code. Optional: NULL records the
+	 * same and owes nothing.
+	 */
+	int (*fault)(const struct nfcs_backend *be, struct nfcs_fault *out);
 };
 
 /**

@@ -23,22 +23,30 @@
 LOG_MODULE_DECLARE(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);
 
 /*
- * 0 when a polled target is active on a started stack; -ECANCELED when a stop
- * has begun (nfcs_backend_enter() says so too); else -ENOTCONN.
+ * The checks every reader/writer call makes after its arguments, in the order
+ * of errors.h: the context (-EPERM); the state, one table lookup (-EBUSY for
+ * a stack that is stopped, in FAULT or on a listen side; -ECANCELED once a stop
+ * has begun); then the session (-ENOTCONN: a poll stack that has no active
+ * target). 0 when a polled target is active on a started stack.
  */
 static int rw_allowed(struct nfcs_stack *stack)
 {
-	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
-		return -ENOTCONN;
+	int ret = nfcs_check_context(stack, true);
+
+	if (ret != 0) {
+		return ret;
 	}
-	if (nfcs_state_allows(stack, NFCS_CALL_RW)) {
-		return 0;
+	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+		return -EBUSY;
 	}
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
 		return -ECANCELED;
 	}
+	if (!nfcs_state_allows(stack, NFCS_CALL_RW)) {
+		return -EBUSY;
+	}
 
-	return -ENOTCONN;
+	return (nfcs_state_get(stack) == NFCS_STATE_ACTIVE) ? 0 : -ENOTCONN;
 }
 
 int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
@@ -68,7 +76,7 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
 	be = stack->backend;
 	ret = be->api->exchange(be, xfer);
 
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 
 	return nfcs_fault_on_eio(stack, ret);
 }
@@ -124,7 +132,7 @@ static int tag_xfer(void *ctx, struct nfcs_xfer *xfer)
 		LOG_DBG("NDEF: exchange refused by its check, %d", ret);
 	}
 
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 
 	return ret;
 }
@@ -375,7 +383,7 @@ int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t
 
 	ret = be->api->vendor(be, op, in, in_len, out, out_cap, out_len, timeout);
 
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 
 	return nfcs_fault_on_eio(stack, ret);
 }
@@ -402,7 +410,7 @@ int nfcs_rw_presence(struct nfcs_stack *stack)
 	be = stack->backend;
 	ret = be->api->presence(be);
 
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 
 	return nfcs_fault_on_eio(stack, ret);
 }
@@ -435,7 +443,7 @@ int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode)
 		ret = nfcs_pump_set(stack, NFCS_STATE_DISCOVERING);
 	}
 
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 
 	if (ret != 0) {
 		return nfcs_fault_on_eio(stack, ret);
@@ -479,12 +487,12 @@ int nfcs_rw_reactivate(struct nfcs_stack *stack)
 		if (nfcs_pump_set(stack, NFCS_STATE_DISCOVERING) != 0) {
 			ret = -ECANCELED;
 		}
-		nfcs_backend_leave(stack);
+		nfcs_backend_leave(stack, ret);
 		LOG_DBG("reactivate: the target did not come back, released");
 		return ret;
 	}
 
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 
 	if (ret != 0) {
 		return nfcs_fault_on_eio(stack, ret);
@@ -540,7 +548,7 @@ int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t req
 
 	ret = be->api->t3t_poll(be, system_code, request_code, time_slots, res, res_cap, res_count);
 
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 
 	return nfcs_fault_on_eio(stack, ret);
 }

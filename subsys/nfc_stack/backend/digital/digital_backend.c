@@ -76,6 +76,46 @@ static void set_state(struct nfcs_digital_data *data, enum nfcs_digital_state st
 }
 
 /*
+ * Remember what showed an -EIO, for fault() (backend.h) to hand on. The radio
+ * gives no register value, so there is no detail.
+ */
+static void fault_note(struct nfcs_digital_data *data, int cause)
+{
+	data->fault = (struct nfcs_fault){.layer = NFCS_FAULT_RADIO, .cause = cause, .detail = 0U};
+}
+
+/*
+ * The one place a result of the radio interface (rf.h) becomes a code of the
+ * table (errors.h). The radio's own codes keep the meaning the table gives
+ * them: an abort, nothing within the time, a radio held by another user or a
+ * call out of its state (-EBUSY), a damaged or missing answer, a frame that
+ * does not fit, a missing session or feature, a device not ready. Anything
+ * else it returns (rf.h gives it -EIO for a chip that did not behave; any
+ * other code means the call or the radio's contract was broken) is a chip
+ * fault, -EIO, with the fault record.
+ */
+static int radio_to_errno(struct nfcs_digital_data *data, int err)
+{
+	switch (err) {
+	case 0:
+	case -ECANCELED:
+	case -EAGAIN:
+	case -EBUSY:
+	case -ETIMEDOUT:
+	case -EBADMSG:
+	case -EMSGSIZE:
+	case -ENOTCONN:
+	case -ENOTSUP:
+	case -ENODEV:
+	case -EPROTO:
+		return err;
+	default:
+		fault_note(data, err);
+		return -EIO;
+	}
+}
+
+/*
  * The time point at least @p us from now. A time point counts whole ticks
  * from the tick now running, which may have begun up to one tick ago; one
  * tick more keeps the whole wait, as tFIELD_OFF and GT_A need.
@@ -133,6 +173,7 @@ static int give_radio(const struct nfcs_digital_config *cfg, struct nfcs_digital
 	data->release_owed = (err != 0);
 	if (err != 0) {
 		LOG_DBG("release failed (%d), owed", err);
+		fault_note(data, err);
 		return -EIO;
 	}
 	LOG_DBG("radio given back");
@@ -144,12 +185,15 @@ static int give_radio(const struct nfcs_digital_config *cfg, struct nfcs_digital
 static int release_radio(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data)
 {
 	int ret = 0;
+	int err;
 
 	if (!data->held) {
 		return 0;
 	}
 
-	if (field_off(cfg, data) != 0) {
+	err = field_off(cfg, data);
+	if (err != 0) {
+		fault_note(data, err);
 		ret = -EIO;
 	}
 
@@ -192,15 +236,20 @@ static int no_event(const struct nfcs_digital_config *cfg, struct nfcs_digital_d
 	return (found_nothing(cfg, data, why) == 0) ? -EAGAIN : -EIO;
 }
 
-/* The radio misbehaved: release what can be released; POLLING; -EIO. */
+/*
+ * The radio failed a call: release what can be released; POLLING; the code of
+ * the table for @p err (radio_to_errno()), -EIO only for a chip fault.
+ */
 static int radio_error(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
 		       const char *what, int err)
 {
+	int code = radio_to_errno(data, err);
+
 	LOG_DBG("%s failed (%d): radio error", what, err);
 	(void)release_radio(cfg, data);
 	to_polling(data, "radio error", NFCS_ACT_FIELD_OFF_US);
 
-	return -EIO;
+	return (code == 0) ? -EIO : code;
 }
 
 /*
@@ -742,6 +791,11 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		LOG_DBG("discovery_start: cancelled");
 		return -ECANCELED;
 	}
+	/*
+	 * A new session: a reset owed by a start that failed, or by a stop that
+	 * failed, is no longer owed, since no stop() followed to make it.
+	 */
+	data->reset_owed = false;
 
 	if (cfg == NULL) {
 		LOG_DBG("discovery_start: no configuration");
@@ -1481,11 +1535,45 @@ static void dig_abort(const struct nfcs_backend *be)
 	k_sem_give(cfg->wake);
 }
 
+/*
+ * After a fault: the radio is taken for this call alone (the stop may come
+ * from a thread other than the one that owned it), its chip reset
+ * (nfcs_rf_chip_reset(), which brings it back as after a claim) and the radio
+ * given back, which leaves it in its lowest-power state. 0 or -EIO, the fault
+ * record holding the cause.
+ */
+static int chip_reset(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data)
+{
+	int err = data->attached ? nfcs_rf_claim_attached(cfg->rf) : nfcs_rf_claim(cfg->rf);
+
+	if (err == 0) {
+		data->held = true;
+		data->release_owed = false;
+		err = nfcs_rf_chip_reset(cfg->rf);
+		if ((give_radio(cfg, data) != 0) && (err == 0)) {
+			err = -EIO;
+		}
+	}
+	if (err != 0) {
+		LOG_DBG("stop: the chip did not reset (%d)", err);
+		fault_note(data, err);
+		return -EIO;
+	}
+	LOG_DBG("stop: the chip reset after a fault");
+
+	return 0;
+}
+
 static int dig_stop(const struct nfcs_backend *be)
 {
 	const struct nfcs_digital_config *cfg = be->config;
 	struct nfcs_digital_data *data = be->data;
+	/* A fault before the stop: not the failure of a step of the stop itself. */
+	bool reset = data->reset_owed;
 	int ret = 0;
+
+	/* A note no fault() took is not this stop's: only the stop's own failures count. */
+	data->fault = (struct nfcs_fault){.layer = NFCS_FAULT_NONE};
 
 	/*
 	 * Touch the radio only if it is the backend's to touch: a radio claimed
@@ -1513,6 +1601,11 @@ static int dig_stop(const struct nfcs_backend *be)
 	} else {
 		LOG_DBG("stop: the radio is not held");
 	}
+	if (reset && (chip_reset(cfg, data) != 0)) {
+		ret = -EIO;
+	}
+	/* The one place the reset is no longer owed. */
+	data->reset_owed = false;
 	/* A new discovery polls at once, once tFIELD_OFF since the last field-off has passed. */
 	data->next_poll = data->field_on_ok;
 
@@ -1551,6 +1644,25 @@ static int dig_set_tap(const struct nfcs_backend *be, nfcs_frame_tap tap, void *
 	return 0;
 }
 
+/*
+ * backend.h, fault(): hand on and clear what showed the -EIO an op just
+ * returned (the radio's own -EIO when no place noted a cause), and owe the chip
+ * the reset that the next stop makes.
+ */
+static int dig_fault(const struct nfcs_backend *be, struct nfcs_fault *out)
+{
+	struct nfcs_digital_data *data = be->data;
+
+	data->reset_owed = true;
+	if (data->fault.layer == NFCS_FAULT_NONE) {
+		fault_note(data, -EIO);
+	}
+	*out = data->fault;
+	data->fault = (struct nfcs_fault){.layer = NFCS_FAULT_NONE};
+
+	return 0;
+}
+
 const struct nfcs_backend_api nfcs_digital_api = {
 	.get_caps = dig_get_caps,
 	.discovery_start = dig_discovery_start,
@@ -1567,4 +1679,5 @@ const struct nfcs_backend_api nfcs_digital_api = {
 #ifdef CONFIG_NFC_STACK_POLL_F
 	.t3t_poll = dig_t3t_poll,
 #endif
+	.fault = dig_fault,
 };

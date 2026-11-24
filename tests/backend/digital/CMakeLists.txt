@@ -19,8 +19,14 @@ target_include_directories(app PRIVATE
   ${NFC_STACK_ROOT}/tests/support
 )
 
+# The backend conformance cases, shared with every backend (the Type 2 and
+# Type 4 tag models come with them); src/test_conformance.c is this
+# backend's fixture for them.
+include(${NFC_STACK_ROOT}/tests/backend/conformance/lib/be_conf.cmake)
+
 target_sources(app PRIVATE
   src/common.c
+  src/test_conformance.c
   src/test_abort.c
   src/test_direct.c
   src/test_faults.c
@@ -43,6 +49,8 @@ target_sources(app PRIVATE
   src/test_isodep_card.c
   ${NFC_STACK_ROOT}/tests/support/isodep_card.c
   ${NFC_STACK_ROOT}/tests/support/isodep_card_emul.c
+  ${NFC_STACK_ROOT}/tests/support/t2t_card.c
+  ${NFC_STACK_ROOT}/tests/support/t4t_isodep_app.c
 )
 
 # The ISO-DEP suites call digital_isodep.h, which is built only with
@@ -67,7 +75,6 @@ if(CONFIG_NFC_STACK_DIGITAL_ISODEP)
     src/test_isodep_stack.c
     src/test_isodep_session.c
     src/test_isodep_counters.c
-    src/test_activation_data.c
   )
 else()
   target_sources(app PRIVATE src/test_isodep_off.c)

@@ -6,7 +6,9 @@
  *          Digital Protocol 2.3 (2021-08-03) section 6.9 (Table 21), Table 17, Reqs 12.3.1.1
  *          and 12.4.1.1 (4-bit ACK); NFC Forum Digital Protocol 1.0 (2010-11-17) Table 55
  *          (ACK value); NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3.2, 8.3.3,
- *          Tables 10-12, 33-36, 42, 43, 49-55, 59, 98, 99, 116, 130, 138 (listen side)
+ *          Tables 10-12, 33-36, 42, 43, 49-55, 59, 98, 99, 116, 130, 138 (listen side); NCI 2.0
+ *          sections 4.1, 8.3.2.4, Table 129 (the Status codes of nci_status_to_errno() and
+ *          the proprietary range)
  */
 
 /* The NCI backend; see nci_backend.h. */
@@ -56,16 +58,24 @@ LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVE
 #define OID_RF_NAK_PRESENCE    0x10U
 
 /* Status codes. NCI 2.0 Table 129. */
-#define ST_OK                0x00U
-#define ST_FRAME_CORRUPTED   0x02U
-#define ST_OK_1_BIT          0x11U
-#define ST_OK_7_BIT          0x17U
-#define ST_ALREADY_STARTED   0xA0U
-#define ST_ACTIVATION_FAILED 0xA1U
-#define ST_TRANSMISSION_EXC  0xB0U
-#define ST_PROTOCOL_EXC      0xB1U
-#define ST_TIMEOUT_EXC       0xB2U
-#define ST_UNEXPECTED_DATA   0xB3U
+#define ST_OK                    0x00U
+#define ST_REJECTED              0x01U
+#define ST_FRAME_CORRUPTED       0x02U
+#define ST_SYNTAX_ERROR          0x05U
+#define ST_SEMANTIC_ERROR        0x06U
+#define ST_INVALID_PARAM         0x09U
+#define ST_MESSAGE_SIZE_EXCEEDED 0x0AU
+#define ST_OK_1_BIT              0x11U
+#define ST_OK_7_BIT              0x17U
+#define ST_ALREADY_STARTED       0xA0U
+#define ST_ACTIVATION_FAILED     0xA1U
+#define ST_TRANSMISSION_EXC      0xB0U
+#define ST_PROTOCOL_EXC          0xB1U
+#define ST_TIMEOUT_EXC           0xB2U
+#define ST_UNEXPECTED_DATA       0xB3U
+
+/* First Status of the range left to proprietary use, E0h to FFh. NCI 2.0 Table 129. */
+#define ST_PROPRIETARY_FIRST 0xE0U
 
 /* RF Protocols. NCI 2.0 Table 133. */
 #define PROTO_T2T 0x02U
@@ -187,10 +197,88 @@ static void set_state(struct nfcs_nci_backend_data *d, enum nfcs_nci_backend_sta
 	d->state = (uint8_t)s;
 }
 
-/* The NCI core's codes, as this backend returns them (nci_backend.h). */
-static int core_err(int ret)
+/* Remember what showed an -EIO, for fault() (backend.h) to hand on. */
+static void fault_note(struct nfcs_nci_backend_data *d, int cause, uint32_t detail)
 {
-	return (ret == -ECANCELED) ? -ECANCELED : -EIO;
+	d->fault = (struct nfcs_fault){.layer = NFCS_FAULT_NCI, .cause = cause, .detail = detail};
+}
+
+/*
+ * The one place an NCI Status becomes a code of the table (errors.h). NCI 2.0
+ * Table 129. STATUS_OK and STATUS_OK_n_BIT are 0. A Status of a failure of the
+ * RF link is the code of the link failure (NCI 2.0 section 8.3.2.4); a message
+ * too long for the controller is -EMSGSIZE; a discovery already running is
+ * -EALREADY; a target whose activation failed is -ENOTCONN. Every other Status
+ * is a chip fault, -EIO: that includes STATUS_REJECTED, SYNTAX_ERROR,
+ * SEMANTIC_ERROR and INVALID_PARAM, since this backend builds every command
+ * from arguments the core has checked, so a refusal means host and controller
+ * disagree and the caller can change nothing; and an RFU or proprietary Status
+ * (E0h to FFh).
+ */
+static int nci_status_to_errno(uint8_t st)
+{
+	if ((st == ST_OK) || ((st >= ST_OK_1_BIT) && (st <= ST_OK_7_BIT))) {
+		return 0;
+	}
+	switch (st) {
+	case ST_MESSAGE_SIZE_EXCEEDED:
+		return -EMSGSIZE;
+	case ST_ALREADY_STARTED:
+		return -EALREADY;
+	case ST_ACTIVATION_FAILED:
+		return -ENOTCONN;
+	case ST_FRAME_CORRUPTED:
+	case ST_TRANSMISSION_EXC:
+		return -EBADMSG;
+	case ST_PROTOCOL_EXC:
+	case ST_UNEXPECTED_DATA:
+		return -EPROTO;
+	case ST_TIMEOUT_EXC:
+		return -ETIMEDOUT;
+	default:
+		/*
+		 * REJECTED, SYNTAX_ERROR, SEMANTIC_ERROR, INVALID_PARAM, FAILED,
+		 * NOT_INITIALIZED, DISCOVERY_TEAR_DOWN, NFCEE, RFU, proprietary.
+		 */
+		return -EIO;
+	}
+}
+
+/*
+ * A Status that is not STATUS_OK where the call expects it: its code, and for
+ * -EIO the fault record. A STATUS_OK_n_BIT there is not an answer of the
+ * command: -EIO.
+ */
+static int status_fail(struct nfcs_nci_backend_data *d, uint8_t st)
+{
+	int code = nci_status_to_errno(st);
+
+	if (code == 0) {
+		code = -EIO;
+	}
+	if (code == -EIO) {
+		fault_note(d, -EIO, st);
+	}
+
+	return code;
+}
+
+/*
+ * A code of the NCI core, as this backend returns it (nci_backend.h): the ones
+ * the table has for the call keep their meaning, the rest is a chip fault.
+ */
+static int core_err(struct nfcs_nci_backend_data *d, int ret)
+{
+	switch (ret) {
+	case -ECANCELED:
+	case -ETIMEDOUT:
+	case -EMSGSIZE:
+	case -EAGAIN:
+		return ret;
+	default:
+		fault_note(d, ret, 0U);
+		return -EIO;
+	}
 }
 
 /*
@@ -206,10 +294,11 @@ static int rf_cmd_status(const struct nfcs_backend *be, uint8_t oid, const uint8
 	ret = nfcs_nci_cmd(dev_of(be), GID_RF, oid, p, len, d->rsp, sizeof(d->rsp), &rlen);
 	if (ret < 0) {
 		LOG_DBG("RF command 0x%02x: %d", oid, ret);
-		return core_err(ret);
+		return core_err(d, ret);
 	}
 	if (rlen < 1U) {
 		LOG_DBG("RF command 0x%02x: response without a Status", oid);
+		fault_note(d, -EIO, 0U);
 		return -EIO;
 	}
 
@@ -226,7 +315,7 @@ static int rf_cmd(const struct nfcs_backend *be, uint8_t oid, const uint8_t *p, 
 	}
 	if (st != ST_OK) {
 		LOG_DBG("RF command 0x%02x: Status 0x%02x", oid, st);
-		return -EIO;
+		return status_fail(be->data, (uint8_t)st);
 	}
 
 	return 0;
@@ -263,7 +352,7 @@ static int discover(const struct nfcs_backend *be)
 	}
 	if ((st != ST_OK) && (st != ST_ALREADY_STARTED)) {
 		LOG_DBG("RF_DISCOVER_RSP Status 0x%02x", st);
-		return -EIO;
+		return status_fail(d, (uint8_t)st);
 	}
 	d->rf_idle = false;
 	set_state(d, NFCS_NCI_BE_DISCOVERY);
@@ -317,9 +406,11 @@ static int session_take(struct nfcs_nci_backend_data *d, const struct device *de
 	if (d->pm_held) {
 		return 0;
 	}
+	d->vendor_ntf = 0U;
 	ret = pm_device_runtime_get(dev);
 	if (ret < 0) {
 		LOG_DBG("%s: runtime PM get: %d", what, ret);
+		fault_note(d, ret, 0U);
 		return -EIO;
 	}
 	d->pm_held = true;
@@ -352,6 +443,7 @@ static int session_give(struct nfcs_nci_backend_data *d, const struct device *de
 			pm_state_name(dev));
 	if (ret < 0) {
 		LOG_DBG("%s: runtime PM put: %d", what, ret);
+		fault_note(d, ret, 0U);
 		return -EIO;
 	}
 	return 0;
@@ -377,7 +469,54 @@ static int restart(const struct nfcs_backend *be, const char *why)
 	return discover(be);
 }
 
-/* Next message from the controller. -EAGAIN, -ECANCELED, -EMSGSIZE or -EIO otherwise. */
+/*
+ * A CORE_GENERIC_ERROR_NTF or CORE_INTERFACE_ERROR_NTF @p m, as it is read.
+ * What the callers give a meaning is left to them: a generic error with a
+ * proprietary Status (E0h to FFh, NCI 2.0 Table 129) is information whose
+ * meaning only the controller's documentation gives, so it is counted per
+ * session with its Status kept and logged at debug level; an activation that
+ * failed is the state machine's (NCI 2.0 sections 5.2.2, 5.2.4), and an
+ * interface error while an answer is awaited is that exchange's error. Any
+ * other is logged once with its Status and counted, and the caller goes on.
+ */
+static void note_error_ntf(struct nfcs_nci_backend_data *d, const struct nfcs_nci_msg *m)
+{
+	uint8_t st;
+
+	if ((m->mt != NFCS_NCI_MT_NTF) || (m->gid != GID_CORE)) {
+		return;
+	}
+	st = (m->len >= 1U) ? m->payload[0] : 0U;
+	if (m->oid == OID_CORE_GENERIC_ERROR) {
+		if (st >= ST_PROPRIETARY_FIRST) {
+			d->vendor_ntf++;
+			d->vendor_status = st;
+			LOG_DBG("generic error notification, proprietary Status %02xh", st);
+			return;
+		}
+		if (st == ST_ACTIVATION_FAILED) {
+			return;
+		}
+	} else if (m->oid == OID_CORE_INTERFACE_ERROR) {
+		if (d->awaiting) {
+			return;
+		}
+	} else {
+		return;
+	}
+	d->unhandled_ntf++;
+	d->unhandled_status = st;
+	LOG_WRN("%s, Status 0x%02x, not handled",
+		(m->oid == OID_CORE_GENERIC_ERROR) ? "CORE_GENERIC_ERROR_NTF"
+						   : "CORE_INTERFACE_ERROR_NTF",
+		st);
+}
+
+/*
+ * Next message from the controller. -EAGAIN, -ECANCELED or -EMSGSIZE as the
+ * NCI core gave them; any other failure, and a controller that reset itself,
+ * is -EIO with the fault record.
+ */
 static int next_msg(const struct nfcs_backend *be, struct nfcs_nci_msg *m, k_timeout_t timeout)
 {
 	struct nfcs_nci_backend_data *d = be->data;
@@ -386,17 +525,21 @@ static int next_msg(const struct nfcs_backend *be, struct nfcs_nci_msg *m, k_tim
 	m->payload = d->rx;
 	m->cap = sizeof(d->rx);
 	ret = nfcs_nci_wait_msg(dev_of(be), m, timeout);
-	if ((ret == 0) || (ret == -EAGAIN) || (ret == -ECANCELED) || (ret == -EMSGSIZE)) {
-		if ((ret == 0) && (m->mt == NFCS_NCI_MT_NTF) && (m->gid == GID_CORE) &&
+	if (ret == 0) {
+		if ((m->mt == NFCS_NCI_MT_NTF) && (m->gid == GID_CORE) &&
 		    (m->oid == OID_CORE_RESET)) {
 			LOG_DBG("the controller reset itself");
+			fault_note(d, -EIO, 0U);
 			return -EIO;
 		}
-		return ret;
+		note_error_ntf(d, m);
+		return 0;
 	}
-	LOG_DBG("wait for a message: %d", ret);
+	if (ret != -EAGAIN) {
+		LOG_DBG("wait for a message: %d", ret);
+	}
 
-	return -EIO;
+	return core_err(d, ret);
 }
 
 /*
@@ -1037,10 +1180,7 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 #define TC1_DID       0x02U
 
 /* Status and Number of Parameters of CORE_GET_CONFIG_RSP. NCI 2.0 Table 12. */
-#define CFG_RSP_HDR      2U
-/* STATUS_INVALID_PARAM. NCI 2.0 Table 129. */
-#define ST_INVALID_PARAM 0x09U
-
+#define CFG_RSP_HDR   2U
 /* The listen parameters: 6, one of them an NFCID1 of up to 10 octets. */
 #define LISTEN_PARAMS 6U
 
@@ -1113,7 +1253,7 @@ static int listen_cfg_get(const struct nfcs_backend *be, struct listen_param *p,
 			   d->rsp, sizeof(d->rsp), &rlen);
 	if (ret < 0) {
 		LOG_DBG("listen: CORE_GET_CONFIG: %d", ret);
-		return core_err(ret);
+		return core_err(d, ret);
 	}
 	if (rlen < CFG_RSP_HDR) {
 		LOG_DBG("listen: CORE_GET_CONFIG_RSP of %zu bytes", rlen);
@@ -1174,7 +1314,7 @@ static int listen_cfg_read(const struct nfcs_backend *be, struct listen_param *p
 	}
 	if (st != ST_OK) {
 		LOG_DBG("listen: CORE_GET_CONFIG_RSP Status 0x%02x", st);
-		return -EIO;
+		return status_fail(be->data, (uint8_t)st);
 	}
 
 	return 0;
@@ -1228,12 +1368,16 @@ static int listen_cfg(const struct nfcs_backend *be, const struct nfcs_listen_a 
 			   sizeof(d->rsp), &rlen);
 	if (ret < 0) {
 		LOG_DBG("listen: CORE_SET_CONFIG: %d", ret);
-		return core_err(ret);
+		return core_err(d, ret);
 	}
-	if ((rlen < 1U) || (d->rsp[0] != ST_OK)) {
-		LOG_DBG("listen: CORE_SET_CONFIG_RSP Status 0x%02x",
-			(rlen > 0U) ? d->rsp[0] : 0xFFU);
+	if (rlen < 1U) {
+		LOG_DBG("listen: CORE_SET_CONFIG_RSP without a Status");
+		fault_note(d, -EIO, 0U);
 		return -EIO;
+	}
+	if (d->rsp[0] != ST_OK) {
+		LOG_DBG("listen: CORE_SET_CONFIG_RSP Status 0x%02x", d->rsp[0]);
+		return status_fail(d, d->rsp[0]);
 	}
 
 	return count;
@@ -1345,7 +1489,7 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	}
 	if (ret < 0) {
 		LOG_DBG("listen: initialisation or configuration: %d", ret);
-		ret = (ret == -ENOTSUP) ? ret : core_err(ret);
+		ret = (ret == -ENOTSUP) ? ret : core_err(d, ret);
 		goto fail;
 	}
 	ret = rf_cmd(be, OID_RF_DISCOVER_MAP, map, sizeof(map));
@@ -1478,7 +1622,7 @@ static int listen_send(const struct nfcs_backend *be, const uint8_t *tx, size_t 
 		return -ENOTCONN;
 	}
 
-	return (ret < 0) ? core_err(ret) : 0;
+	return (ret < 0) ? core_err(d, ret) : 0;
 }
 
 /* ---- Ops ---- */
@@ -1531,6 +1675,12 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	if (cfg == NULL) {
 		return -EINVAL;
 	}
+	/*
+	 * A new session: a reset owed by a start that failed, or by a stop that
+	 * failed, is no longer owed, since no stop() followed to make it and this
+	 * start initialises the controller anyway.
+	 */
+	d->reset_owed = false;
 	if (cfg->listen != NULL) {
 		return listen_start(be, cfg);
 	}
@@ -1562,7 +1712,7 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	ret = nfcs_nci_init(dev, true, &info);
 	if (ret < 0) {
 		LOG_DBG("start: initialisation: %d", ret);
-		ret = core_err(ret);
+		ret = core_err(d, ret);
 		goto fail;
 	}
 	d->isodep_intf = false;
@@ -1749,7 +1899,7 @@ static int frame_answer(struct nfcs_nci_backend_data *d, const struct nfcs_nci_m
 	}
 	if (st != ST_OK) {
 		LOG_DBG("Frame answer with Status 0x%02x", st);
-		return -EIO;
+		return status_fail(d, st);
 	}
 	if (n > xfer->rx_cap) {
 		LOG_DBG("answer of %zu bytes, room for %zu", n, xfer->rx_cap);
@@ -1763,22 +1913,13 @@ static int frame_answer(struct nfcs_nci_backend_data *d, const struct nfcs_nci_m
 }
 
 /* CORE_INTERFACE_ERROR_NTF on the Static RF Connection. NCI 2.0 Table 20, section 8.3.2.4. */
-static int interface_error(const struct nfcs_nci_msg *m)
+static int interface_error(struct nfcs_nci_backend_data *d, const struct nfcs_nci_msg *m)
 {
 	uint8_t st = (m->len >= 1U) ? m->payload[0] : 0U;
 
 	LOG_DBG("interface error, Status 0x%02x", st);
-	switch (st) {
-	case ST_TIMEOUT_EXC:
-		return -ETIMEDOUT;
-	case ST_TRANSMISSION_EXC:
-		return -EBADMSG;
-	case ST_PROTOCOL_EXC:
-	case ST_UNEXPECTED_DATA:
-		return -EPROTO;
-	default:
-		return -EIO;
-	}
+
+	return status_fail(d, st);
 }
 
 /* The frame tap, when one is set (nci_backend.h, Tap). */
@@ -1815,12 +1956,14 @@ static void tap_frame_answer(const struct nfcs_nci_backend_data *d, const struct
  * (an answer too long for d->rx, dropped), the code of a
  * CORE_INTERFACE_ERROR_NTF, or an error of the core.
  */
+static int roundtrip_wait(const struct nfcs_backend *be, k_timepoint_t end, struct nfcs_nci_msg *m,
+			  bool *silent);
+
 static int roundtrip(const struct nfcs_backend *be, const uint8_t *tx, size_t tx_len, bool no_rx,
 		     k_timeout_t timeout, struct nfcs_nci_msg *m, bool *silent)
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	k_timepoint_t end;
-	bool again = false;
 	int ret;
 
 	ret = drain(be);
@@ -1836,7 +1979,7 @@ static int roundtrip(const struct nfcs_backend *be, const uint8_t *tx, size_t tx
 		return (ret < 0) && (ret != -ENOTCONN) ? ret : -ENOTCONN;
 	}
 	if (ret < 0) {
-		return core_err(ret);
+		return core_err(d, ret);
 	}
 	tap(d, true, tx, tx_len, 0U);
 	if (no_rx) {
@@ -1844,6 +1987,21 @@ static int roundtrip(const struct nfcs_backend *be, const uint8_t *tx, size_t tx
 	}
 
 	end = sys_timepoint_calc(timeout);
+	d->awaiting = true;
+	ret = roundtrip_wait(be, end, m, silent);
+	d->awaiting = false;
+
+	return ret;
+}
+
+/* The wait of roundtrip() for the answer, until @p end. */
+static int roundtrip_wait(const struct nfcs_backend *be, k_timepoint_t end, struct nfcs_nci_msg *m,
+			  bool *silent)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	bool again = false;
+	int ret;
+
 	for (;;) {
 		ret = next_msg_until(be, m, end, &again);
 		if (ret == -EAGAIN) {
@@ -1871,7 +2029,7 @@ static int roundtrip(const struct nfcs_backend *be, const uint8_t *tx, size_t tx
 			return -ENOTCONN;
 		}
 		if (is_ntf(m, GID_CORE, OID_CORE_INTERFACE_ERROR)) {
-			return interface_error(m);
+			return interface_error(d, m);
 		}
 		LOG_DBG("dropped: MT %u GID %u OID 0x%02x, %zu bytes", m->mt, m->gid, m->oid,
 			m->len);
@@ -2117,7 +2275,7 @@ static int sleep_active(const struct nfcs_backend *be)
 		/* The host deactivates the tag on the Frame RF Interface. NCI 2.0 8.2.3.3. */
 		ret = nfcs_nci_data_send(dev_of(be), slp_req, sizeof(slp_req));
 		if ((ret < 0) && (ret != -ENOTCONN)) {
-			return core_err(ret);
+			return core_err(d, ret);
 		}
 		if (ret == 0) {
 			tap(d, true, slp_req, sizeof(slp_req), 0U);
@@ -2380,6 +2538,40 @@ static void nci_abort(const struct nfcs_backend *be)
 	nfcs_nci_abort(dev_of(be));
 }
 
+/*
+ * Resets the controller: nfcs_nci_init() resets it by hardware and runs
+ * CORE_RESET (with Keep Configuration, as every start does), which leaves it
+ * initialised in RFST_IDLE with its field off (NCI 2.0 sections 4.1, 5.2.1).
+ * The reference it needs is taken if the backend holds none. 0, or -EIO.
+ */
+static int chip_reset(const struct nfcs_backend *be)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	const struct device *dev = dev_of(be);
+	struct nfcs_nci_info info;
+	bool took = !d->pm_held;
+	int ret = 0;
+
+	if (took) {
+		ret = session_take(d, dev, "reset");
+		if (ret < 0) {
+			return ret;
+		}
+	}
+	ret = nfcs_nci_init(dev, true, &info);
+	if (ret < 0) {
+		LOG_DBG("stop: reset: %d", ret);
+		fault_note(d, ret, 0U);
+		ret = -EIO;
+	}
+	if (took && (session_give(d, dev, "reset") < 0)) {
+		ret = -EIO;
+	}
+	nfcs_nci_tracef("backend: the controller reset after a fault: %d", ret);
+
+	return ret;
+}
+
 static int nci_stop(const struct nfcs_backend *be)
 {
 	static const uint8_t idle[] = {DEACT_IDLE};
@@ -2390,7 +2582,10 @@ static int nci_stop(const struct nfcs_backend *be)
 	int r;
 
 	nfcs_nci_abort_clear(dev);
-	if ((d->state != NFCS_NCI_BE_IDLE) && !d->rf_idle) {
+	/* A note no fault() took is not this stop's: only the stop's own failures count. */
+	d->fault = (struct nfcs_fault){.layer = NFCS_FAULT_NONE};
+	/* After a fault the controller is not asked to deactivate: it is reset. */
+	if ((d->state != NFCS_NCI_BE_IDLE) && !d->rf_idle && !d->reset_owed) {
 		r = rf_cmd(be, OID_RF_DEACTIVATE, idle, sizeof(idle));
 		if ((r == 0) &&
 		    ((d->state == NFCS_NCI_BE_ACTIVE) || (d->state == NFCS_NCI_BE_LISTEN_ACTIVE))) {
@@ -2399,12 +2594,20 @@ static int nci_stop(const struct nfcs_backend *be)
 		}
 		if (r < 0) {
 			LOG_DBG("stop: deactivation: %d", r);
+			if (d->fault.layer == NFCS_FAULT_NONE) {
+				fault_note(d, r, 0U);
+			}
 			ret = -EIO;
 		}
+	}
+	if (d->reset_owed && (chip_reset(be) < 0)) {
+		ret = -EIO;
 	}
 	if (session_give(d, dev, "stop") < 0) {
 		ret = -EIO;
 	}
+	/* The one place the reset is no longer owed. */
+	d->reset_owed = false;
 	nfcs_nci_tracef("backend: stop in state %u: %d; sleep list of %u emptied", d->state, ret,
 			d->slept_count);
 	d->cand_count = 0U;
@@ -2434,8 +2637,8 @@ static void tap_sensf_res(const struct nfcs_nci_backend_data *d, const uint8_t *
 }
 
 /* RF_T3T_POLLING_NTF @p m into @p res (nci_backend.h, t3t_poll()). */
-static int t3t_poll_ntf(const struct nfcs_nci_backend_data *d, const struct nfcs_nci_msg *m,
-			uint8_t *res, size_t res_cap, size_t *res_count)
+static int t3t_poll_ntf(struct nfcs_nci_backend_data *d, const struct nfcs_nci_msg *m, uint8_t *res,
+			size_t res_cap, size_t *res_count)
 {
 	const uint8_t *p = m->payload;
 	size_t at = 2U;
@@ -2446,7 +2649,7 @@ static int t3t_poll_ntf(const struct nfcs_nci_backend_data *d, const struct nfcs
 	if ((m->len < 2U) || (p[0] != ST_OK)) {
 		LOG_DBG("RF_T3T_POLLING_NTF of %zu bytes, Status 0x%02x", m->len,
 			(m->len > 0U) ? p[0] : 0U);
-		return -EIO;
+		return (m->len > 0U) && (p[0] != ST_OK) ? status_fail(d, p[0]) : -EIO;
 	}
 	for (uint8_t i = 0U; i < p[1]; i++) {
 		uint8_t len;
@@ -2542,6 +2745,25 @@ static int nci_set_tap(const struct nfcs_backend *be, nfcs_frame_tap tap_fn, voi
 	return 0;
 }
 
+/*
+ * backend.h, fault(): hand on and clear what showed the -EIO an op just
+ * returned (the controller's own -EIO, no Status, when no place noted a
+ * cause), and owe the controller the reset that the next stop makes.
+ */
+static int nci_fault(const struct nfcs_backend *be, struct nfcs_fault *out)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+
+	d->reset_owed = true;
+	if (d->fault.layer == NFCS_FAULT_NONE) {
+		fault_note(d, -EIO, 0U);
+	}
+	*out = d->fault;
+	d->fault = (struct nfcs_fault){.layer = NFCS_FAULT_NONE};
+
+	return 0;
+}
+
 const struct nfcs_backend_api nfcs_nci_backend_api = {
 	.get_caps = nci_get_caps,
 	.discovery_start = nci_discovery_start,
@@ -2557,4 +2779,5 @@ const struct nfcs_backend_api nfcs_nci_backend_api = {
 	.set_tap = nci_set_tap,
 	.reactivate = nci_reactivate,
 	.t3t_poll = nci_t3t_poll,
+	.fault = nci_fault,
 };

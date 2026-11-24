@@ -20,9 +20,15 @@
  * @brief Stack instance, discovery and events.
  *
  * Run context. The stack has no thread of its own. It runs in whichever
- * thread calls nfcs_process(); that thread is the pump. Every call in this
- * header and in rw.h must come from the pump thread, except nfcs_stop(),
- * which may come from any thread. No call may come from an interrupt.
+ * thread calls nfcs_process(); that thread is the pump, the thread that
+ * called nfcs_start() (nfcs_start() records it). Every call of this header
+ * and of rw.h comes from the pump thread, from another thread it returns
+ * @c -EPERM, except nfcs_stop(), nfcs_last_fault() and the calls that are
+ * legal while the stack is stopped: nfcs_start(), nfcs_set_event_cb() and
+ * nfcs_set_frame_tap(). Those have no pump yet and may come from any
+ * thread. No call may come from an interrupt: each returns @c -EPERM from one.
+ * nfcs_stop() from the pump while it is inside the backend (in a
+ * card-emulation handler or the frame tap) also returns @c -EPERM.
  *
  * Memory. A stack instance is one statically allocated object, defined with
  * NFCS_STACK_DT_DEFINE() or NFCS_STACK_DEFINE(). The stack allocates nothing
@@ -43,50 +49,13 @@
  * backend (it polls) or a radio of rf.h (it emulates a card, ce.h). The
  * README lists which nodes have which.
  *
- * Error codes have one meaning across the stack:
- *
- * - @c -EINVAL: an argument is wrong (for the NDEF codec: also a record to
- *   add that NDEF 1.0 does not allow, or a Text or URI payload to build that
- *   Text RTD 1.0 or URI RTD 1.0 does not allow, or that is longer than one
- *   record's PAYLOAD_LENGTH in NDEF 1.0 holds).
- * - @c -ENOTSUP: this backend or build does not do that, or the tag uses
- *   something the stack does not implement (for a Type 2 tag: a mapping
- *   major version other than 1, or more than four lock or reserved areas;
- *   for a Type 4 tag: a mapping major
- *   version other than 2, mapping 3.x included, an MLc of 1, or a message,
- *   or a range of one read with nfcs_rw_read_ndef_range(), whose bytes
- *   file offsets up to 7FFFh do not reach in pieces of at most 255 bytes;
- *   rw.h states these limits; for a Type 5 tag: a mapping major version
- *   other than 1, or a write to a tag that needs the Special Frame), or the
- *   target takes commands too short for its tag layer (an ISO-DEP target
- *   whose max_xfer is below 260 bytes; an NFC-V target whose identifier is
- *   not 8 bytes or whose max_xfer is below 44 bytes).
- * - @c -EALREADY: start when started, or stop when stopped.
- * - @c -EBUSY: the stack is in a state that does not allow the call, or a
- *   second thread entered it.
- * - @c -ENOTCONN: there is no active target, or the backend lost it.
- * - @c -ENOENT: the tag holds no NDEF data, or no NDEF message.
- * - @c -ENOSPC: the message does not fit the tag.
- * - @c -EACCES: the tag does not grant write access, or refused a write
- *   of nfcs_rw_write_ndef(); or the controller refused a vendor primitive
- *   of nfcs_rw_vendor() (rw.h).
- * - @c -EAGAIN: a wait ended with nothing to report; state is unchanged.
- * - @c -ETIMEDOUT: the target did not answer in time.
- * - @c -EBADMSG: the answer was damaged on air.
- * - @c -EPROTO: the answer breaks the protocol, the tag refused a command
- *   (any command of nfcs_rw_exchange(); a READ, a file select or a
- *   ReadBinary of the NDEF calls), or the tag's memory structure breaks its
- *   mapping, or a message given to the NDEF codec breaks NFC Forum NDEF 1.0
- *   (ndef.h), or a Text or URI payload given to ndef_wkt.h breaks Text RTD
- *   1.0 or URI RTD 1.0. A refused WRITE or UpdateBinary of nfcs_rw_write_ndef() is
- *   @c -EACCES instead. On an ISO-DEP target it also means that an earlier
- *   exchange failed and the target has not been released since. On a
- *   target on a vendor interface (@ref NFCS_PROTO_VENDOR) it also means
- *   that an earlier request is still unanswered (rw.h, nfcs_rw_vendor()).
- * - @c -EMSGSIZE: a command, an answer, a message or a payload does not fit.
- * - @c -ECANCELED: nfcs_stop() interrupted the call.
- * - @c -EIO: the chip did not behave; stop the stack and start it again.
- * - @c -ENODEV: the device is not ready.
+ * Error codes. errors.h holds the table: one meaning for each code across
+ * the stack, and what the caller does. The notes on a code that go beyond the
+ * table (tag layers, the NDEF codec, vendor primitives) are in errors.h too;
+ * each function says below which codes it returns and when. In every call the
+ * checks run in one order: arguments (@c -EINVAL), calling context
+ * (@c -EPERM), state (@c -EBUSY, @c -EALREADY, @c -ECANCELED), session
+ * (@c -ENOTCONN).
  *
  * ISO-DEP targets. After an exchange with an ISO-DEP target has returned
  * @c -ETIMEDOUT, @c -EBADMSG or @c -EPROTO, directly or inside an NDEF call,
@@ -97,18 +66,18 @@
  * After -EIO, per call:
  *
  * - nfcs_process() and every nfcs_rw_*() call: the stack is in FAULT, and
- *   only nfcs_stop() is legal. Every other call is refused and reaches no
- *   chip: nfcs_process() with @c -EBUSY, the reader/writer calls with
- *   @c -ENOTCONN, nfcs_start() with @c -EALREADY. Call nfcs_stop(), which
- *   drops any target, then nfcs_start(). This holds on the listen side
- *   (card emulation) too.
+ *   only nfcs_stop() is legal. Every other call is refused with @c -EBUSY
+ *   (the state does not allow it) and reaches no chip; nfcs_start() is
+ *   refused with @c -EALREADY. Call nfcs_stop(), which drops any target,
+ *   then nfcs_start(). This holds on the listen side (card emulation) too.
+ *   nfcs_last_fault() says what showed the fault.
  * - nfcs_start(): the stack is not started. Call nfcs_start() again; there
  *   is nothing to stop.
  * - nfcs_stop(): the stack is stopped all the same, but the chip may not be
  *   idle: its field may still be on, or it may not have been put into its
- *   low-power state. nfcs_start() may be called again; the next stop, and
- *   the end of the next poll that finds nothing, try again to bring the
- *   chip to idle.
+ *   low-power state. The failed step is in nfcs_last_fault(). nfcs_start()
+ *   may be called again; the next stop, and the end of the next poll that
+ *   finds nothing, try again to bring the chip to idle.
  */
 
 #ifndef NFC_STACK_STACK_H_
@@ -122,6 +91,8 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/toolchain.h>
+
+#include <nfc_stack/errors.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -414,11 +385,29 @@ struct nfcs_rf;
 
 /** @cond INTERNAL_HIDDEN */
 
+/* Internal: core state. Written only by nfcs_state_set() (core/state.c). */
+enum nfcs_state {
+	/* Not started (zero: a defined stack starts here). */
+	NFCS_STATE_STOPPED,
+	/* Polling for targets. */
+	NFCS_STATE_DISCOVERING,
+	/* One polled target is activated; exchanges are allowed. */
+	NFCS_STATE_ACTIVE,
+	/* A card is presented; no reader has activated it. */
+	NFCS_STATE_LISTENING,
+	/* A reader has activated the emulated card. */
+	NFCS_STATE_CE_ACTIVE,
+	/* The chip misbehaved (-EIO); only nfcs_stop() is legal. */
+	NFCS_STATE_FAULT,
+	/* nfcs_stop() is bringing the stack down. */
+	NFCS_STATE_STOPPING,
+	NFCS_STATE_COUNT,
+};
+
 #if defined(CONFIG_NFC_STACK_CE)
 /* Internal: the card emulation state of a stack (ce.h). Written by the pump only. */
 struct nfcs_stack_ce {
 	const struct nfcs_ce_profile *profile;
-	k_tid_t pump;
 	bool asleep;
 	bool from_sleep;
 	uint8_t rx[CONFIG_NFC_STACK_CE_FRAME_MAX];
@@ -445,7 +434,11 @@ struct nfcs_stack {
 	struct k_sem *idle;
 	atomic_t flags;
 	atomic_t in_backend;
-	uint8_t state;
+	enum nfcs_state state;
+	/* The pump thread, recorded by nfcs_start(); read while the stack is started. */
+	k_tid_t pump;
+	/* The first fault since nfcs_start(); written under a lock (core/stack.c). */
+	struct nfcs_fault fault;
 	struct nfcs_target target;
 	struct nfcs_nfca_params nfca;
 	struct nfcs_iso_dep_params iso_dep;
@@ -553,9 +546,11 @@ struct nfcs_stack {
  * the reader itself it has the controller listen (ce.h, Controller), and the
  * calling thread is the pump. The arguments are checked in this order: NULL
  * pointers, a mask bit outside @ref NFCS_TECH_MASK, nothing asked for
- * (@c -EINVAL); both asked for (@c -ENOTSUP); a started stack
- * (@c -EALREADY); a stack with neither backend nor radio (@c -ENODEV);
- * then the role and the profile.
+ * (@c -EINVAL); both asked for (@c -ENOTSUP); an interrupt (@c -EPERM); a
+ * started stack (@c -EALREADY); a stack with neither backend nor radio
+ * (@c -ENODEV); then the role and the profile. A call that gets past the
+ * check for a started stack records the calling thread as the pump and clears
+ * the fault record of the earlier run (nfcs_last_fault()).
  *
  * @param stack The stack.
  * @param cfg   What to discover. Read during the call only; its profile is
@@ -571,10 +566,14 @@ struct nfcs_stack {
  *                    there, or on a radio that cannot emulate the profile
  *                    (ce.h); or it asks to poll on a stack that runs on a
  *                    radio.
- * @retval -EALREADY  The stack is already started.
+ * @retval -EPERM     Called from an interrupt.
+ * @retval -EALREADY  The stack is already started, FAULT and a stop under way
+ *                    included.
  * @retval -ECANCELED nfcs_stop() was called during the start.
  * @retval -EBUSY     Card emulation: another thread holds the radio.
- * @retval -EIO       The chip did not behave.
+ * @retval -EIO       The chip did not behave; the cause is in
+ *                    nfcs_last_fault(). Or, on a radio, the release that a
+ *                    stop left owed failed (nothing was started).
  * @retval -ENODEV    The device is not ready, or the build defines neither a
  *                    backend nor a radio for the stack's node.
  */
@@ -583,7 +582,9 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg);
 /**
  * @brief Stop the stack.
  *
- * May be called from any thread, not from an interrupt. A call blocked in
+ * May be called from any thread, not from an interrupt, and not from the
+ * pump while it is inside the backend (a card-emulation handler, the frame
+ * tap: the stop would wait for the pump to leave it). A call blocked in
  * nfcs_process() or in a reader/writer function returns @c -ECANCELED,
  * unless the backend ends the exchange under way with a result of its own
  * (such as @c -ENOTCONN for a target that is gone), which is returned
@@ -604,8 +605,12 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg);
  *
  * @retval 0          The stack is stopped and the chip is idle.
  * @retval -EINVAL    @p stack is NULL.
+ * @retval -EPERM     Called from an interrupt, or from the pump while it is
+ *                    inside the backend. Nothing was done.
  * @retval -EALREADY  The stack is not started, or is already being stopped.
- * @retval -EIO       The chip did not behave. The stack is stopped all the
+ * @retval -EIO       A clean-up step failed: the backend's stop, or the
+ *                    release of the radio. The step and its cause are in
+ *                    nfcs_last_fault(). The stack is stopped all the
  *                    same, but the chip may not be idle: its field may still
  *                    be on, or it may not be in its low-power state.
  *                    nfcs_start() may be called again; the next stop, and the
@@ -623,7 +628,7 @@ int nfcs_stop(struct nfcs_stack *stack);
  * and on how strongly each couples to the antenna, not on the order in which
  * they were placed; the others are reported by later polls.
  *
- * Thread only; it blocks. A poll that has started runs to its end, so the
+ * Pump thread only, not an interrupt; it blocks. A poll that has started runs to its end, so the
  * call can return after @p timeout by up to the length of one poll. The
  * backend bounds that length, and its documentation states the bound (for
  * the digital backend: subsys/nfc_stack/backend/digital/digital_backend.h,
@@ -644,12 +649,18 @@ int nfcs_stop(struct nfcs_stack *stack);
  *
  * @retval 0           @p event holds one event.
  * @retval -EINVAL     An argument is wrong.
- * @retval -EBUSY      The stack is not started, a target is active and has
- *                     not been released, or another thread is inside the
- *                     stack.
+ * @retval -EPERM      Called from an interrupt, or from a thread other than
+ *                     the pump.
+ * @retval -EBUSY      The state does not allow the call: the stack is not
+ *                     started, is in FAULT, or has a target that has not
+ *                     been released; or, on a backend that polls through a
+ *                     radio of rf.h, another user holds the radio. Nothing
+ *                     was done.
  * @retval -EAGAIN     Nothing happened within @p timeout. State is unchanged.
  * @retval -ECANCELED  nfcs_stop() was called.
- * @retval -EIO        The chip did not behave.
+ * @retval -EIO        The chip did not behave; the stack is in FAULT and the
+ *                     cause is in nfcs_last_fault(). Or, on a radio, the
+ *                     release that a stop left owed failed.
  */
 int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout);
 
@@ -665,6 +676,7 @@ int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t
  *
  * @retval 0       Set.
  * @retval -EINVAL @p stack is NULL.
+ * @retval -EPERM  Called from an interrupt.
  * @retval -EBUSY  The stack is started.
  */
 int nfcs_set_event_cb(struct nfcs_stack *stack, nfcs_event_cb cb, void *user);
@@ -683,6 +695,7 @@ int nfcs_set_event_cb(struct nfcs_stack *stack, nfcs_event_cb cb, void *user);
  *
  * @retval 0        Set.
  * @retval -EINVAL  @p stack is NULL.
+ * @retval -EPERM   Called from an interrupt.
  * @retval -EBUSY   The stack is started.
  * @retval -ENOTSUP The stack runs on no backend, or on one that has no tap
  *                  (clearing it is 0 all the same).

@@ -75,7 +75,7 @@ ZTEST(stop, test_stop_drops_an_active_target)
 	test_start_with_target();
 
 	zassert_equal(nfcs_stop(&test_stack), 0);
-	zassert_equal(nfcs_rw_presence(&test_stack), -ENOTCONN);
+	zassert_equal(nfcs_rw_presence(&test_stack), -EBUSY);
 }
 
 ZTEST(stop, test_the_stack_can_be_started_again_after_a_stop)
@@ -147,7 +147,7 @@ ZTEST(stop, test_a_second_thread_in_the_stack_is_refused)
 	zassert_equal(nfcs_process(&test_stack, &event, K_MSEC(100)), -EAGAIN);
 
 	zassert_equal(k_thread_join(&helper, K_SECONDS(1)), 0);
-	zassert_equal(helper_ret, -EBUSY);
+	zassert_equal(helper_ret, -EPERM);
 	zassert_equal(atomic_get(&test_stack.in_backend), 0);
 }
 

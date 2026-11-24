@@ -189,7 +189,8 @@ ZTEST(rw_range, test_the_order_of_the_checks)
 	load_b2_with_message();
 	t4t_tag_load_b(&t4);
 	expect_einval_all();
-	expect_all(-ENOTCONN);
+	/* Not started: the state does not allow the call (errors.h). */
+	expect_all(-EBUSY);
 
 	zassert_equal(nfcs_start(&test_stack, &test_poll_a), 0);
 	expect_einval_all();
@@ -222,11 +223,11 @@ ZTEST(rw_range, test_the_order_of_the_checks)
 	expect_einval_all();
 	expect_all(-ENOTCONN);
 
-	/* A stop that had finished before the call: -ENOTCONN (rw.h, as nfcs_rw_read_ndef()). */
+	/* A stop that had finished before the call: -EBUSY, the stack is not started (rw.h). */
 	test_before(NULL);
 	start_with(NFCS_PROTO_T2T, 64U);
 	zassert_ok(nfcs_stop(&test_stack));
-	expect_all(-ENOTCONN);
+	expect_all(-EBUSY);
 }
 
 #ifdef CONFIG_NFC_STACK_TAG_T2T

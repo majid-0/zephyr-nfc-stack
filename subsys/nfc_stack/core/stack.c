@@ -32,6 +32,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/spinlock.h>
 #include <zephyr/sys/atomic.h>
 
 #include <nfc_stack/ce.h>
@@ -45,24 +46,126 @@ LOG_MODULE_REGISTER(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);
 /* How often nfcs_stop() re-reads `in_backend` if a wake-up is missed. */
 #define NFCS_STOP_POLL K_MSEC(10)
 
+/* Serialises the writers and the readers of the fault record of every stack. */
+static struct k_spinlock fault_lock;
+
+void nfcs_fault_set(struct nfcs_stack *stack, enum nfcs_fault_layer layer, int cause,
+		    uint32_t detail)
+{
+	k_spinlock_key_t key = k_spin_lock(&fault_lock);
+	const bool first = (stack->fault.layer == NFCS_FAULT_NONE);
+
+	if (first) {
+		stack->fault.layer = layer;
+		stack->fault.cause = cause;
+		stack->fault.detail = detail;
+	}
+	k_spin_unlock(&fault_lock, key);
+
+	if (first) {
+		LOG_ERR("fault: layer %d, cause %d, detail 0x%x", (int)layer, cause,
+			(unsigned int)detail);
+	} else {
+		LOG_DBG("fault: layer %d, cause %d, detail 0x%x, after the first of this run",
+			(int)layer, cause, (unsigned int)detail);
+	}
+}
+
+void nfcs_fault_clear(struct nfcs_stack *stack)
+{
+	k_spinlock_key_t key = k_spin_lock(&fault_lock);
+
+	stack->fault = (struct nfcs_fault){.layer = NFCS_FAULT_NONE};
+	k_spin_unlock(&fault_lock, key);
+}
+
+void nfcs_fault_from_backend(struct nfcs_stack *stack, int ret)
+{
+	const struct nfcs_backend *be = stack->backend;
+	struct nfcs_fault rec = {.layer = NFCS_FAULT_CORE, .cause = ret, .detail = 0U};
+
+	if (be != NULL) {
+		rec.layer = NFCS_FAULT_BACKEND;
+		/* Asked every time: the call is what makes the backend owe a reset (backend.h). */
+		if (be->api->fault != NULL) {
+			struct nfcs_fault own = {.layer = NFCS_FAULT_NONE};
+
+			if ((be->api->fault(be, &own) == 0) && (own.layer != NFCS_FAULT_NONE)) {
+				rec = own;
+			}
+		}
+	}
+	nfcs_fault_set(stack, rec.layer, rec.cause, rec.detail);
+}
+
+int nfcs_fault_on_eio(struct nfcs_stack *stack, int ret)
+{
+	if (ret == -EIO) {
+		/* Kept only when nfcs_backend_leave() took no record of the backend's. */
+		nfcs_fault_set(stack,
+			       (stack->backend != NULL) ? NFCS_FAULT_BACKEND : NFCS_FAULT_CORE, ret,
+			       0U);
+		(void)nfcs_state_set(stack, NFCS_STATE_FAULT);
+	}
+	return ret;
+}
+
+int nfcs_check_context(const struct nfcs_stack *stack, bool pump_only)
+{
+	if (k_is_in_isr()) {
+		/* No logging where an interrupt can run. */
+		return -EPERM;
+	}
+	if (pump_only && atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) &&
+	    (stack->pump != k_current_get())) {
+		LOG_DBG("refused: not the pump thread");
+		return -EPERM;
+	}
+
+	return 0;
+}
+
+int nfcs_last_fault(const struct nfcs_stack *stack, struct nfcs_fault *out)
+{
+	k_spinlock_key_t key;
+
+	if ((stack == NULL) || (out == NULL)) {
+		return -EINVAL;
+	}
+	if (k_is_in_isr()) {
+		return -EPERM;
+	}
+
+	key = k_spin_lock(&fault_lock);
+	*out = stack->fault;
+	k_spin_unlock(&fault_lock, key);
+
+	return 0;
+}
+
 int nfcs_backend_enter(struct nfcs_stack *stack)
 {
 	if (atomic_inc(&stack->in_backend) != 0) {
 		(void)atomic_dec(&stack->in_backend);
-		LOG_ERR("a second thread entered the stack");
-		return -EBUSY;
+		LOG_DBG("a second thread entered the stack");
+		return -EPERM;
 	}
 
 	if (!nfcs_is_running(stack)) {
-		nfcs_backend_leave(stack);
+		nfcs_backend_leave(stack, 0);
 		return -ECANCELED;
 	}
 
 	return 0;
 }
 
-void nfcs_backend_leave(struct nfcs_stack *stack)
+void nfcs_backend_leave(struct nfcs_stack *stack, int ret)
 {
+	if (ret == -EIO) {
+		/* Still inside: no stop() of the backend can run with its fault() op. */
+		nfcs_fault_from_backend(stack, ret);
+	}
+
 	(void)atomic_dec(&stack->in_backend);
 
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
@@ -78,17 +181,35 @@ void nfcs_backend_leave(struct nfcs_stack *stack)
 
 /*
  * A stop that could not release the radio (the release found a call in
- * progress on it, which the stop protocol rules out) left it claimed:
- * release it now, from the pump. Only while the stack is not started.
+ * progress on it, which the stop protocol rules out, and the stop returned
+ * -EIO) left it claimed: release it now, from the pump. Only while the stack
+ * is not started.
+ *
+ * 0 when the radio is released, or still held for a call in progress (tried
+ * again at the next call); -EIO when the release failed, which is recorded.
  */
-static void release_owed(struct nfcs_stack *stack)
+static int release_owed(struct nfcs_stack *stack)
 {
+	int ret = 0;
+
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED) &&
 	    !atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) &&
-	    (stack->ce.pump == k_current_get())) {
+	    (stack->pump == k_current_get())) {
 		LOG_DBG("releasing the radio a stop left claimed");
-		(void)nfcs_listen_release(stack);
+		ret = nfcs_listen_release(stack);
+		if (ret == -EBUSY) {
+			ret = 0;
+		}
 	}
+
+	return ret;
+}
+#else
+static inline int release_owed(struct nfcs_stack *stack)
+{
+	ARG_UNUSED(stack);
+
+	return 0;
 }
 #endif
 
@@ -164,9 +285,16 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 		return -ENOTSUP;
 	}
 
-#if defined(NFCS_CE_RADIO)
-	release_owed(stack);
-#endif
+	/* No pump yet: any thread, not an interrupt. */
+	ret = nfcs_check_context(stack, false);
+	if (ret != 0) {
+		return ret;
+	}
+
+	ret = release_owed(stack);
+	if (ret != 0) {
+		return ret;
+	}
 
 	/* FAULT and STOPPING are started states: the call is -EALREADY there. */
 	if (!nfcs_state_allows(stack, NFCS_CALL_START)) {
@@ -176,6 +304,9 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 	if (atomic_test_and_set_bit(&stack->flags, NFCS_FLAG_STARTED)) {
 		return -EALREADY;
 	}
+	/* The calling thread is the pump, and the record of an earlier run is over. */
+	stack->pump = k_current_get();
+	nfcs_fault_clear(stack);
 
 	if ((stack->backend == NULL) && (stack->rf == NULL)) {
 		LOG_DBG("start: the node has neither a backend nor a radio");
@@ -194,8 +325,10 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 		ret = start_poll(stack, cfg);
 	}
 
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 
+	/* The stack is not started, so this records the fault and leaves the state alone. */
+	ret = nfcs_fault_on_eio(stack, ret);
 	if (ret != 0) {
 		goto fail;
 	}
@@ -223,6 +356,12 @@ static void abort_all(struct nfcs_stack *stack)
 	}
 }
 
+/*
+ * Bring the chip to idle. 0, or the code of the step that failed: the
+ * backend's stop op, or the radio's release (-EBUSY when a call on the radio
+ * is in progress, which the stop protocol rules out; the radio stays claimed
+ * and the pump releases it at its next call, release_owed()).
+ */
 static int stop_idle(struct nfcs_stack *stack)
 {
 	if (stack->backend != NULL) {
@@ -231,13 +370,7 @@ static int stop_idle(struct nfcs_stack *stack)
 #if defined(NFCS_CE_RADIO)
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED)) {
 		/* No thread is inside the stack: any thread may release (rf.h). */
-		int ret = nfcs_listen_release(stack);
-
-		if (ret == -EBUSY) {
-			LOG_DBG("stop: the pump releases the radio at its next call");
-			ret = 0;
-		}
-		return ret;
+		return nfcs_listen_release(stack);
 	}
 #endif
 	return 0;
@@ -249,6 +382,20 @@ int nfcs_stop(struct nfcs_stack *stack)
 
 	if (stack == NULL) {
 		return -EINVAL;
+	}
+
+	ret = nfcs_check_context(stack, false);
+	if (ret != 0) {
+		return ret;
+	}
+
+	/*
+	 * The pump inside the backend (a card-emulation handler, the frame tap)
+	 * would wait below for itself to leave it.
+	 */
+	if ((stack->pump == k_current_get()) && (atomic_get(&stack->in_backend) != 0)) {
+		LOG_DBG("stop: refused, the pump is inside the backend");
+		return -EPERM;
 	}
 
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
@@ -277,7 +424,10 @@ int nfcs_stop(struct nfcs_stack *stack)
 
 	ret = stop_idle(stack);
 	if (ret != 0) {
-		LOG_ERR("backend stop failed (%d)", ret);
+		/* The step that failed goes in the record; the call says -EIO. */
+		LOG_DBG("stop: clean-up failed (%d)", ret);
+		nfcs_fault_from_backend(stack, ret);
+		ret = -EIO;
 	}
 
 	/* From STOPPING; a no-op when the state is STOPPED. */
@@ -304,25 +454,37 @@ static int process_listen(struct nfcs_stack *stack, struct nfcs_event *event, k_
 	}
 	if (stack->backend != NULL) {
 		ret = nfcs_listen_be_process(stack, event, timeout);
-		nfcs_backend_leave(stack);
+		nfcs_backend_leave(stack, ret);
 		return ret;
 	}
 #if defined(NFCS_CE_RADIO)
 	ret = nfcs_listen_process(stack, event, timeout);
 	if ((ret == -ECANCELED) && atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
 		/* Released here, by the pump, before nfcs_stop() can go on. */
-		(void)nfcs_listen_release(stack);
+		const int rel = nfcs_listen_release(stack);
+
+		/* -EBUSY: still claimed; the stop's own release takes over. */
+		if ((rel != 0) && (rel != -EBUSY)) {
+			ret = rel;
+		}
 	}
 #endif
-	nfcs_backend_leave(stack);
+	nfcs_backend_leave(stack, ret);
 	return ret;
 }
 #endif
 
 int nfcs_set_event_cb(struct nfcs_stack *stack, nfcs_event_cb cb, void *user)
 {
+	int ret;
+
 	if (stack == NULL) {
 		return -EINVAL;
+	}
+	/* Legal while stopped: no pump yet, any thread, not an interrupt. */
+	ret = nfcs_check_context(stack, false);
+	if (ret != 0) {
+		return ret;
 	}
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
 	    !nfcs_state_allows(stack, NFCS_CALL_CONFIG)) {
@@ -341,6 +503,11 @@ int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user)
 
 	if (stack == NULL) {
 		return -EINVAL;
+	}
+	/* Legal while stopped: no pump yet, any thread, not an interrupt. */
+	ret = nfcs_check_context(stack, false);
+	if (ret != 0) {
+		return ret;
 	}
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
 	    !nfcs_state_allows(stack, NFCS_CALL_CONFIG)) {
@@ -388,9 +555,15 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 		return -EINVAL;
 	}
 
-#if defined(NFCS_CE_RADIO)
-	release_owed(stack);
-#endif
+	ret = nfcs_check_context(stack, true);
+	if (ret != 0) {
+		return ret;
+	}
+
+	ret = release_owed(stack);
+	if (ret != 0) {
+		return ret;
+	}
 
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
 		return -EBUSY;
@@ -428,7 +601,12 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 
 		if ((ret == 0) && (be_evt.type == NFCS_BE_EVT_DISCOVERED)) {
 			/* Several targets answered: take the first. */
-			ret = (be_evt.count > 0U) ? be->api->select(be, 0U) : -EIO;
+			if (be_evt.count > 0U) {
+				ret = be->api->select(be, 0U);
+			} else {
+				nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, (uint32_t)be_evt.type);
+				ret = -EIO;
+			}
 		}
 
 		if ((ret == 0) && (be_evt.type == NFCS_BE_EVT_ACTIVATED)) {
@@ -442,7 +620,7 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 			}
 		}
 
-		nfcs_backend_leave(stack);
+		nfcs_backend_leave(stack, ret);
 
 		if (ret != 0) {
 			return ret;
@@ -460,7 +638,8 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 			/* Nothing to report yet; keep waiting. */
 			break;
 		default:
-			LOG_ERR("unexpected backend event %d", be_evt.type);
+			LOG_DBG("unexpected backend event %d", be_evt.type);
+			nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, (uint32_t)be_evt.type);
 			return -EIO;
 		}
 	}
@@ -476,8 +655,9 @@ static const struct nfcs_stack *stack_of_target(const struct nfcs_target *t)
 	}
 	/* The target of an event is the stack's own (nfcs_process()); stack.h says so. */
 	stack = CONTAINER_OF(t, struct nfcs_stack, target);
+	/* The data is the active target's: legal in ACTIVE only (DISCOVERING has none). */
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
-	    !nfcs_state_allows(stack, NFCS_CALL_RW)) {
+	    (nfcs_state_get(stack) != NFCS_STATE_ACTIVE)) {
 		return NULL;
 	}
 

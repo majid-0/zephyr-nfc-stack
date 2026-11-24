@@ -333,6 +333,40 @@ struct nfcs_nci_backend_data {
 	 * owed; nothing more is sent until the target is released.
 	 */
 	bool vnd_owed;
+	/**
+	 * What showed an -EIO, noted where it was raised, until fault() hands it
+	 * on (backend.h); layer NFCS_FAULT_NONE when nothing is noted. Cleared by
+	 * fault() and at the start of stop().
+	 */
+	struct nfcs_fault fault;
+	/**
+	 * fault() was called since the last stop: the controller is not
+	 * trusted, and stop() resets it instead of deactivating RF. Set by
+	 * fault() only; cleared by stop(), and by discovery_start(), which begins
+	 * a new session after a start or a stop that failed.
+	 */
+	bool reset_owed;
+	/**
+	 * A data message awaits its answer: a CORE_INTERFACE_ERROR_NTF then is that
+	 * exchange's error, not an unhandled notification.
+	 */
+	bool awaiting;
+	/**
+	 * CORE_GENERIC_ERROR_NTF and CORE_INTERFACE_ERROR_NTF that no op gave a
+	 * meaning: each logged once, with its Status, and counted here.
+	 */
+	uint32_t unhandled_ntf;
+	/** The Status of the last of them. */
+	uint8_t unhandled_status;
+	/**
+	 * CORE_GENERIC_ERROR_NTF with a Status of the proprietary range (E0h to
+	 * FFh, NCI 2.0 Table 129) in this session: information, whose meaning
+	 * the controller's own documentation gives (its driver header). Reset at
+	 * every session start.
+	 */
+	uint32_t vendor_ntf;
+	/** The Status of the last of them. */
+	uint8_t vendor_status;
 	/** The frame tap of set_tap() (stack.h, nfcs_frame_tap); NULL for none. */
 	nfcs_frame_tap tap;
 	void *tap_user;
@@ -406,9 +440,19 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  * called from an interrupt except abort(). "rsp" below is the response time
  * of the description, rsp_timeout_ms; every command waits at most that for
  * its response (nfcs_nci_cmd()), and the bound of a data message is that of
- * nfcs_nci_data_send(). Codes of the NCI core: -ECANCELED is returned as it
- * is; -EIO, -EBUSY, -EMSGSIZE of a command and an unexpected Status of a
- * response become -EIO (the controller did not behave; stack.h).
+ * nfcs_nci_data_send(). Codes of the NCI core: -ECANCELED, -ETIMEDOUT,
+ * -EMSGSIZE and -EAGAIN are returned as they are; any other failure of a
+ * command or a read is -EIO (the controller did not behave; errors.h). A
+ * Status of a response or of a CORE_INTERFACE_ERROR_NTF becomes the code of
+ * nci_status_to_errno() (nci_backend.c, NCI 2.0 Table 129); only a Status the
+ * table calls a chip fault is -EIO. Where an -EIO is raised with a cause, the
+ * cause is noted (layer NFCS_FAULT_NCI, the cause, the Status as detail) for
+ * fault() to hand on, and once fault() was called the stop that follows resets
+ * the controller (hard reset, CORE_RESET) in place of deactivating RF. CORE_GENERIC_ERROR_NTF and
+ * CORE_INTERFACE_ERROR_NTF that no op gives a meaning are logged once with
+ * their Status and counted (unhandled_ntf); a CORE_GENERIC_ERROR_NTF with a
+ * proprietary Status is counted per session instead, its last Status kept
+ * (vendor_ntf, vendor_status).
  *
  * get_caps(be, caps)
  *   poll_techs NFCS_TECH_BIT(NFCS_TECH_A), listen_techs NFCS_TECH_BIT(NFCS_TECH_A)

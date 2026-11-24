@@ -183,7 +183,7 @@ ZTEST(direct_reactivate, test_gone_card_released)
 ZTEST(direct_reactivate, test_reactivate_arguments)
 {
 	zassert_equal(nfcs_rw_reactivate(NULL), -EINVAL);
-	zassert_equal(nfcs_rw_reactivate(&dd_stack), -ENOTCONN);
+	zassert_equal(nfcs_rw_reactivate(&dd_stack), -EBUSY);
 	dd_start(NFCS_TECH_BIT(NFCS_TECH_A));
 	zassert_equal(nfcs_rw_reactivate(&dd_stack), -ENOTCONN);
 }

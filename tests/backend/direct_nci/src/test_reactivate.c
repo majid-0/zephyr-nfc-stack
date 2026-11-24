@@ -144,7 +144,7 @@ ZTEST(direct_nci_reactivate, test_gone_tag_released)
 ZTEST(direct_nci_reactivate, test_reactivate_arguments)
 {
 	zassert_equal(nfcs_rw_reactivate(NULL), -EINVAL);
-	zassert_equal(nfcs_rw_reactivate(&dn_stack), -ENOTCONN);
+	zassert_equal(nfcs_rw_reactivate(&dn_stack), -EBUSY);
 	dn_start(NFCS_TECH_BIT(NFCS_TECH_A));
 	zassert_equal(nfcs_rw_reactivate(&dn_stack), -ENOTCONN);
 }
