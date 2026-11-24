@@ -1309,7 +1309,7 @@ DTEST(digital_t2t_errors, test_recovery_from_active_star)
 	test_start();
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-	zassert_ok(BE_API->select(&test_be, 0));
+	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, a, 4);
 	zassert_true(nfca_card_starred(&test_cards[0]));

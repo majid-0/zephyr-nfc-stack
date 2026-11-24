@@ -407,7 +407,7 @@ DTEST(digital_isodep_activation, test_mixed_antenna)
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 		zassert_equal(evt.count, 2);
-		zassert_ok(BE_API->select(&test_be, pick));
+		zassert_ok(BE_API->select(&test_be, pick, test_proto_of(pick)));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 		iso = memcmp(evt.target.id, id4, 4) == 0;
@@ -443,7 +443,7 @@ DTEST(digital_isodep_activation, test_two_isodep_cards)
 		test_start();
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-		zassert_ok(BE_API->select(&test_be, pick));
+		zassert_ok(BE_API->select(&test_be, pick, test_proto_of(pick)));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.target.protocol, NFCS_PROTO_ISO_DEP);
 		zassert_ok(iso_xchg((const uint8_t[]){0x44}, 1, rx, 1, NULL, K_MSEC(100)));
@@ -462,8 +462,8 @@ DTEST(digital_isodep_activation, test_two_isodep_cards)
  * 20, b7 b6 00b). The device was kept as ISO-DEP, so its last SEL_RES must
  * name ISO-DEP (activity_nfca.h, nfcs_act_nfca_activate(): -EPROTO for the
  * wrong platform): the activation fails on air, no RATS is sent, the poll
- * found nothing (digital_backend.h, wait_event() in SELECTED): the field
- * off, -EAGAIN at the end of a timeout shorter than the poll period.
+ * is gone (digital_backend.h, wait_event() in SELECTED): the field off, and
+ * DEACTIVATED.
  * Catches RATS sent to a device that no longer says ISO-DEP.
  */
 DTEST(digital_isodep_activation, test_candidate_sel_res_changes)
@@ -487,9 +487,10 @@ DTEST(digital_isodep_activation, test_candidate_sel_res_changes)
 	zassert_not_equal(pick, UINT8_MAX, "no candidate asleep");
 	iso_ncfg[memcmp(d->devs[pick].nfcid1, id4, sizeof(id4)) == 0 ? 0 : 1].sel_res =
 		NFCA_CARD_SEL_RES_T2T;
-	zassert_ok(BE_API->select(&test_be, pick));
+	zassert_ok(BE_API->select(&test_be, pick, test_proto_of(pick)));
 	mark = test_air_count();
-	test_wait(K_MSEC(TEST_PERIOD_MS / 2), -EAGAIN);
+	evt = test_wait(K_MSEC(TEST_PERIOD_MS / 2), 0);
+	zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED);
 	zassert_equal(test_air_frames(mark, TEST_CMD_ALL_REQ), 1, "no Device Activation");
 	zassert_equal(iso_rats_on_air(mark, false), 0, "RATS to a Type 2 SEL_RES");
 	zassert_equal(iso_stats(0)->rats + iso_stats(1)->rats, 0);

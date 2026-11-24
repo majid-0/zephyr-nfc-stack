@@ -11,9 +11,17 @@
 
 #include "fake_backend.h"
 
+/* What a reset lists: one Type 2 target, so a core that picks candidate 0 has one. */
+static const struct nfcs_candidate default_cand = {
+	.tech = NFCS_TECH_A,
+	.protocols = (uint8_t)BIT(NFCS_PROTO_T2T),
+};
+
 void fake_backend_reset(struct fake_backend *fake)
 {
 	memset(fake, 0, sizeof(*fake));
+	fake->cands = &default_cand;
+	fake->cand_count = 1U;
 	fake->caps.poll_techs = NFCS_TECH_MASK;
 	fake->caps.max_xfer = 256U;
 	fake->caps.max_targets = 2U;
@@ -35,6 +43,7 @@ static int fake_discovery_start(const struct nfcs_backend *be, const struct nfcs
 
 	fake->discovery_starts++;
 	fake->last_poll_techs = cfg->poll_techs;
+	fake->discovery_flags = cfg->flags;
 
 	return fake->discovery_start_ret;
 }
@@ -70,14 +79,41 @@ static int fake_wait_event(const struct nfcs_backend *be, struct nfcs_backend_ev
 	return ret;
 }
 
-static int fake_select(const struct nfcs_backend *be, uint8_t index)
+static int fake_candidates(const struct nfcs_backend *be, struct nfcs_candidate *out, uint8_t cap,
+			   uint8_t *count)
+{
+	const struct fake_backend *fake = be->data;
+
+	if ((fake->cands == NULL) || (fake->cand_count == 0U)) {
+		return -EBUSY;
+	}
+
+	for (uint8_t i = 0U; (i < cap) && (i < fake->cand_count); i++) {
+		out[i] = fake->cands[i];
+	}
+	*count = fake->cand_count;
+
+	return 0;
+}
+
+static int fake_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_protocol protocol)
 {
 	struct fake_backend *fake = be->data;
 
 	fake->selects++;
 	fake->last_select = index;
+	fake->last_select_protocol = protocol;
 
-	return fake->select_ret;
+	if (fake->select_ret != 0) {
+		return fake->select_ret;
+	}
+	/* Like a backend: a candidate that is not listed, or a protocol it does not offer. */
+	if ((index >= fake->cand_count) ||
+	    ((fake->cands[index].protocols & (uint8_t)BIT(protocol)) == 0U)) {
+		return -EINVAL;
+	}
+
+	return 0;
 }
 
 static int fake_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
@@ -157,6 +193,7 @@ const struct nfcs_backend_api fake_backend_api = {
 	.discovery_start = fake_discovery_start,
 	.wait_event = fake_wait_event,
 	.select = fake_select,
+	.candidates = fake_candidates,
 	.exchange = fake_exchange,
 	.send = fake_send,
 	.deactivate = fake_deactivate,

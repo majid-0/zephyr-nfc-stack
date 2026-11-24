@@ -155,6 +155,53 @@ ZTEST(bfv_poll, test_type_5_through_the_stack)
 	zassert_ok(nfcs_stop(&bfv_stack));
 }
 
+/* Manual selection: an NFC-V tag is the one candidate, chosen with its protocol and read. */
+ZTEST(bfv_poll, test_type_5_manual_selection)
+{
+	static const uint8_t tlvs[] = {0x03, 0x05, 0xD1, 0x01, 0x01, 0x54, 0x00, 0xFE};
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_V),
+					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+	const struct nfcs_target *t = NULL;
+	struct nfcs_candidate cand[2];
+	struct nfcs_event ev;
+	uint8_t buf[32];
+	size_t count = 0U;
+	size_t len = 0U;
+	int ret = -EAGAIN;
+
+	t5t_tag_init(&mem, 64U, 4U, uid);
+	t5t_tag_cc4(&mem, 0xE1, 0x40, 0x10, 0x00);
+	t5t_tag_put(&mem, 4U, tlvs, sizeof(tlvs));
+	nfcv_tag_init(&vtag, uid, &mem);
+	zassert_ok(nfcv_tag_add(chip, &vtag));
+
+	zassert_ok(nfcs_start(&bfv_stack, &cfg));
+	for (int i = 0; (i < 20) && (ret != 0); i++) {
+		ret = nfcs_process(&bfv_stack, &ev, K_MSEC(200));
+	}
+	zassert_ok(ret);
+	zassert_equal(ev.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(ev.count, 1U);
+
+	zassert_ok(nfcs_targets(&bfv_stack, cand, ARRAY_SIZE(cand), &count));
+	zassert_equal(count, 1U);
+	zassert_equal(cand[0].tech, NFCS_TECH_V);
+	zassert_equal(cand[0].id_len, 8U);
+	zassert_mem_equal(cand[0].id, uid, 8U);
+	zassert_equal(cand[0].protocols, BIT(NFCS_PROTO_T5T));
+
+	zassert_equal(nfcs_select(&bfv_stack, 0U, NFCS_PROTO_T2T, K_MSEC(200), &t), -EINVAL);
+	zassert_ok(nfcs_select(&bfv_stack, 0U, NFCS_PROTO_T5T, K_MSEC(200), &t));
+	zassert_equal(t->tech, NFCS_TECH_V);
+	zassert_equal(t->protocol, NFCS_PROTO_T5T);
+	zassert_mem_equal(t->id, uid, 8U);
+
+	zassert_ok(nfcs_rw_read_ndef(&bfv_stack, buf, sizeof(buf), &len));
+	zassert_equal(len, 5U);
+	zassert_ok(nfcs_rw_release(&bfv_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&bfv_stack));
+}
+
 /* A Type 4B card: found as an ISO-DEP target of NFC-B after ATTRIB, its NFCID0 as the identifier.
  */
 ZTEST(bfv_poll, test_type_4b_found)

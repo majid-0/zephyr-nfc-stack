@@ -101,6 +101,22 @@ void test_start(void)
 	zassert_ok(BE_API->discovery_start(&test_be, &cfg));
 }
 
+enum nfcs_protocol test_proto_of(uint8_t index)
+{
+	struct nfcs_candidate cands[NFCS_ACT_NFCA_DEVICES_LIMIT] = {0};
+	uint8_t n = 0U;
+	uint8_t p = 0U;
+
+	zassert_ok(BE_API->candidates(&test_be, cands, ARRAY_SIZE(cands), &n));
+	zassert_true(index < n, "candidate %u of %u", index, n);
+	zassert_not_equal(cands[index].protocols, 0U, "candidate %u offers no protocol", index);
+	while ((cands[index].protocols & BIT(p)) == 0U) {
+		p++;
+	}
+
+	return (enum nfcs_protocol)p;
+}
+
 struct nfcs_backend_event test_wait(k_timeout_t timeout, int expect)
 {
 	struct nfcs_backend_event evt = {0};

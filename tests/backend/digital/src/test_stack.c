@@ -101,6 +101,99 @@ ZTEST(digital_stack, test_stack_two_tags)
 	test_check_violations();
 }
 
+static const struct nfcs_discovery_cfg cfg_manual = {
+	.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+	.flags = NFCS_DISCOVERY_SELECT_MANUAL,
+};
+
+/* The index of the card whose NFCID1 is @p id (4 bytes) among the first @p n. */
+static size_t card_of(const uint8_t *id, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (memcmp(test_cfgs[i].nfcid1, id, 4) == 0) {
+			return i;
+		}
+	}
+	zassert_unreachable("no card with id %02x%02x%02x%02x", id[0], id[1], id[2], id[3]);
+
+	return 0;
+}
+
+/*
+ * Manual discovery, three tags: TARGETS_FOUND with 3, nfcs_targets() lists them
+ * (stack.h), the third is chosen with its protocol and read, released with SLEEP;
+ * the next poll lists the other two.
+ */
+ZTEST(digital_stack, test_stack_manual_three_tags)
+{
+	struct nfcs_candidate cands[3] = {0};
+	const struct nfcs_target *target = NULL;
+	struct nfcs_event event;
+	uint8_t chosen_id[4];
+	size_t count = 0U;
+	uint8_t rx[16];
+	size_t card;
+
+	test_card_add(0, (const uint8_t[]){0x11, 0x22, 0x33, 0x44}, 4, NFCA_CARD_SEL_RES_T2T);
+	test_card_add(1, (const uint8_t[]){0x11, 0x22, 0x33, 0x45}, 4, NFCA_CARD_SEL_RES_T2T);
+	test_card_add(2, (const uint8_t[]){0x11, 0x22, 0x33, 0x47}, 4, NFCA_CARD_SEL_RES_T2T);
+	zassert_ok(nfcs_start(&stack, &cfg_manual));
+	zassert_ok(nfcs_process(&stack, &event, TEST_EVENT_TIMEOUT));
+	zassert_equal(event.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(event.count, 3);
+	zassert_ok(nfcs_targets(&stack, cands, ARRAY_SIZE(cands), &count));
+	zassert_equal(count, 3);
+	for (size_t i = 0; i < count; i++) {
+		zassert_equal(cands[i].tech, NFCS_TECH_A);
+		zassert_equal(cands[i].id_len, 4);
+		zassert_equal(cands[i].protocols, BIT(NFCS_PROTO_T2T));
+		zassert_equal(cands[i].nfca.sel_res, NFCA_CARD_SEL_RES_T2T);
+		(void)card_of(cands[i].id, ARRAY_SIZE(cands));
+	}
+
+	memcpy(chosen_id, cands[2].id, sizeof(chosen_id));
+	card = card_of(chosen_id, ARRAY_SIZE(cands));
+	zassert_ok(nfcs_select(&stack, 2, NFCS_PROTO_T2T, TEST_EVENT_TIMEOUT, &target));
+	zassert_mem_equal(target->id, chosen_id, sizeof(chosen_id));
+	zassert_ok(read_block(0, rx));
+	zassert_mem_equal(rx, test_memory[card], 16);
+	zassert_ok(nfcs_rw_release(&stack, NFCS_RELEASE_SLEEP));
+
+	zassert_ok(nfcs_process(&stack, &event, TEST_EVENT_TIMEOUT));
+	zassert_equal(event.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(event.count, 2, "the released tag is not listed");
+	zassert_ok(nfcs_targets(&stack, cands, ARRAY_SIZE(cands), &count));
+	zassert_equal(count, 2);
+	for (size_t i = 0; i < count; i++) {
+		zassert_not_equal(memcmp(cands[i].id, chosen_id, sizeof(chosen_id)), 0,
+				  "candidate %u is the released tag", i);
+	}
+	zassert_ok(nfcs_stop(&stack));
+	test_expect_idle_power();
+	test_check_violations();
+}
+
+/* Manual discovery, one tag: TARGETS_FOUND with 1, not TARGET_FOUND; selecting it activates it. */
+ZTEST(digital_stack, test_stack_manual_one_tag)
+{
+	static const uint8_t id[] = {0x12, 0x34, 0x56, 0x78};
+	const struct nfcs_target *target = NULL;
+	struct nfcs_event event;
+	uint8_t rx[16];
+
+	test_card_add(0, id, 4, NFCA_CARD_SEL_RES_T2T);
+	zassert_ok(nfcs_start(&stack, &cfg_manual));
+	zassert_ok(nfcs_process(&stack, &event, TEST_EVENT_TIMEOUT));
+	zassert_equal(event.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(event.count, 1);
+	zassert_ok(nfcs_select(&stack, 0, NFCS_PROTO_T2T, TEST_EVENT_TIMEOUT, &target));
+	zassert_mem_equal(target->id, id, sizeof(id));
+	zassert_ok(read_block(0, rx));
+	zassert_mem_equal(rx, test_memory[0], 16);
+	zassert_ok(nfcs_stop(&stack));
+	test_check_violations();
+}
+
 /*
  * The public path end to end, and stack.h's promise that bytes of id after
  * id_len are 0: a triple-size tag, then a single-size one, through the

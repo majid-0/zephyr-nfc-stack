@@ -149,7 +149,7 @@ ZTEST(nci_backend, test_select_command)
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 2U);
-	zassert_ok(fx_be->api->select(fx_be, 1U));
+	zassert_ok(fx_be->api->select(fx_be, 1U, fx_proto_of(1U)));
 	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 	zassert_equal(n, 3U);
 	zassert_equal(buf[0], 2U, "RF Discovery ID %u", buf[0]);
@@ -164,7 +164,7 @@ ZTEST(nci_backend, test_select_command)
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 1U);
-	zassert_ok(fx_be->api->select(fx_be, 0U));
+	zassert_ok(fx_be->api->select(fx_be, 0U, fx_proto_of(0U)));
 	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 	zassert_equal(buf[0], 1U);
 	zassert_equal(buf[1], DOC_PROTO_T2T);
@@ -172,6 +172,64 @@ ZTEST(nci_backend, test_select_command)
 	zassert_equal(rf_stats().discover_ntfs, 2U);
 	zassert_equal(rf_stats().select_cmds, 2U);
 	zassert_equal(fx_t4t_join[1].activations, 1U);
+}
+
+/* NCI 2.0 Tables 68, 133: the candidates of a series, with NFCID1, SENS_RES, SEL_RES, protocol. */
+ZTEST(nci_backend, test_candidates_listed)
+{
+	struct nfcs_candidate c[4] = {0};
+	struct nfcs_backend_event evt = {0};
+	uint8_t n = 0U;
+
+	zassert_equal(fx_be->api->candidates(fx_be, c, ARRAY_SIZE(c), &n), -EBUSY);
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 1, &fx_t4t_join[1], &conf_t4t[1], conf_id7, 7));
+	fx_start();
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.count, 2U);
+	zassert_ok(fx_be->api->candidates(fx_be, c, ARRAY_SIZE(c), &n));
+	zassert_equal(n, 2U);
+	zassert_equal(c[0].tech, NFCS_TECH_A);
+	zassert_equal(c[0].id_len, 4U);
+	zassert_mem_equal(c[0].id, conf_id4, 4U);
+	zassert_equal(c[0].nfca.sens_res[0], 0x01U);
+	zassert_equal(c[0].nfca.sel_res, 0x00U);
+	zassert_equal(c[0].protocols, BIT(NFCS_PROTO_T2T));
+	zassert_equal(c[1].id_len, 7U);
+	zassert_mem_equal(c[1].id, conf_id7, 7U);
+	zassert_equal(c[1].nfca.sel_res, 0x20U);
+	zassert_equal(c[1].protocols, BIT(NFCS_PROTO_ISO_DEP));
+	/* A smaller array gets the first; the count is the total. */
+	n = 0U;
+	zassert_ok(fx_be->api->candidates(fx_be, c, 1U, &n));
+	zassert_equal(n, 2U);
+}
+
+/* A protocol the candidate does not offer is refused, without a command; its own works. */
+ZTEST(nci_backend, test_select_protocol_checked)
+{
+	struct nfcs_backend_event evt = {0};
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 1, &fx_t4t_join[1], &conf_t4t[1], conf_id7, 7));
+	fx_start();
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(fx_be->api->select(fx_be, 0U, NFCS_PROTO_ISO_DEP), -EINVAL);
+	zassert_equal(fx_rf_cmds(DOC_OID_SELECT), 0U);
+	zassert_ok(fx_be->api->select(fx_be, 0U, NFCS_PROTO_T2T));
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.protocol, NFCS_PROTO_T2T);
+}
+
+/* Manual selection is not built on NCI yet: -ENOTSUP, and nothing is sent. */
+ZTEST(nci_backend, test_manual_select_unsupported)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+
+	zassert_equal(fx_be->api->discovery_start(fx_be, &cfg), -ENOTSUP);
+	zassert_equal(fx_rf_cmds(DOC_OID_DISCOVER), 0U);
 }
 
 /*
@@ -192,7 +250,7 @@ ZTEST(nci_backend, test_drop_two_targets_rounds)
 		zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "round %u", round);
 		zassert_equal(evt.count, 2U, "round %u: %u candidates", round, evt.count);
-		zassert_ok(fx_be->api->select(fx_be, round % 2U));
+		zassert_ok(fx_be->api->select(fx_be, round % 2U, fx_proto_of(round % 2U)));
 		fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 		zassert_true(buf[0] == 1U || buf[0] == 2U, "RF Discovery ID %u", buf[0]);
 		zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
@@ -533,7 +591,7 @@ ZTEST(nci_backend, test_activation_failed)
 	fx_start();
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-	zassert_ok(fx_be->api->select(fx_be, 0U));
+	zassert_ok(fx_be->api->select(fx_be, 0U, fx_proto_of(0U)));
 	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 	idx = buf[0] - 1U;
 	zassert_ok(fx_be->api->stop(fx_be));
@@ -542,7 +600,7 @@ ZTEST(nci_backend, test_activation_failed)
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	nfcs_nci_emul_rf_remove(fx_nci(), idx);
-	zassert_ok(fx_be->api->select(fx_be, 0U));
+	zassert_ok(fx_be->api->select(fx_be, 0U, fx_proto_of(0U)));
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 	zassert_equal(evt.target.id_len, (idx == 0U) ? 7U : 4U);

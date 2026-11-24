@@ -581,6 +581,10 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 	static const uint8_t td_fallback[] = {0x50U};
 	/* 0x21C4, 5.1 ms. */
 	static const uint8_t gt_a[] = {0xC4U, 0x21U};
+	/* TO_BEFORE_STDBY_CFG 0x03E8, 1 s, little endian. UM11495 Table 98. */
+	static const uint8_t to_before_stdby[] = {0xE8U, 0x03U};
+	/* XTAL_SETTINGS_CFG: kick 20 us, start 0 us (LSB, MSB), stop 20 us. UM11495 Table 98. */
+	static const uint8_t xtal_settings[] = {0x14U, 0x00U, 0x00U, 0x14U};
 	struct nfcs_nci_emul_reset_info ri;
 	struct nfcs_nci_emul_init_info ii;
 
@@ -628,6 +632,11 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA061U, zero, 1U, true);
 	/* ENABLE_OTHER_NTF_CFG, default 0x00. UM11495 Table 98. */
 	(void)nfcs_nci_emul_cfg_define(&data->nci, EMUL_TAG_OTHER_NTF, zero, 1U, true);
+	/* Read by the poll configuration log; defaults of UM11495 Table 98. */
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA009U, to_before_stdby,
+				       sizeof(to_before_stdby), true);
+	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA0A7U, xtal_settings, sizeof(xtal_settings),
+				       true);
 	load_listen_state(data);
 }
 

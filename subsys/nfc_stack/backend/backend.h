@@ -47,7 +47,10 @@ struct nfcs_backend_caps {
 
 /** Event kinds a backend reports. */
 enum nfcs_backend_event_type {
-	/** Several targets answered; @c count candidates wait for select(). */
+	/**
+	 * Targets answered; @c count candidates wait for select(). In manual
+	 * discovery (@ref NFCS_DISCOVERY_SELECT_MANUAL) also for one target.
+	 */
 	NFCS_BE_EVT_DISCOVERED,
 	/** One target is active; @c target is filled in. */
 	NFCS_BE_EVT_ACTIVATED,
@@ -119,10 +122,22 @@ struct nfcs_backend_api {
 			  k_timeout_t timeout);
 
 	/**
-	 * Choose candidate @p index after @ref NFCS_BE_EVT_DISCOVERED. An
-	 * @ref NFCS_BE_EVT_ACTIVATED event follows.
+	 * Choose candidate @p index after @ref NFCS_BE_EVT_DISCOVERED, to be
+	 * activated with @p protocol, one the candidate offers. An
+	 * @ref NFCS_BE_EVT_ACTIVATED event follows. Returns -EINVAL when
+	 * @p index is not a candidate or the candidate does not offer
+	 * @p protocol; the candidates stay.
 	 */
-	int (*select)(const struct nfcs_backend *be, uint8_t index);
+	int (*select)(const struct nfcs_backend *be, uint8_t index, enum nfcs_protocol protocol);
+
+	/**
+	 * Copy out the candidates of the last @ref NFCS_BE_EVT_DISCOVERED:
+	 * min(@p cap, n) of them to @p out, and n to @p count. Valid after that
+	 * event until select(), the next wait_event() or stop(). Returns -EBUSY
+	 * when there are no candidates.
+	 */
+	int (*candidates)(const struct nfcs_backend *be, struct nfcs_candidate *out, uint8_t cap,
+			  uint8_t *count);
 
 	/** Exchange one command with the active target; see struct nfcs_xfer. */
 	int (*exchange)(const struct nfcs_backend *be, struct nfcs_xfer *xfer);

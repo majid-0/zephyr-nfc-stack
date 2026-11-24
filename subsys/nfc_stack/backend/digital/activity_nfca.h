@@ -57,12 +57,13 @@ extern "C" {
 /**
  * CON_DEVICES_LIMIT_A: devices resolved in one Collision Resolution, after
  * which it ends although collisions may be pending (Activity 2.3 Table 11,
- * an integer with no value given; Req 9.3.4.20). CHOSEN: 4. Activity 2.3 has
- * no profiles; the value is the one the NDEF Poll Profile of Activity 1.0 set,
- * and the Profiles specification that replaces it is not on hand. It is also
- * the backend's caps.max_targets.
+ * an integer with no value given; Req 9.3.4.20). CHOSEN: CONFIG_NFC_STACK_TARGETS_MAX,
+ * 1 to 4, default 4. Activity 2.3 has no profiles; the default is the value the
+ * NDEF Poll Profile of Activity 1.0 set, and the Profiles specification that
+ * replaces it is not on hand. It is also the backend's caps.max_targets and
+ * sizes its device list and sleep list.
  */
-#define NFCS_ACT_NFCA_DEVICES_LIMIT 4U
+#define NFCS_ACT_NFCA_DEVICES_LIMIT ((unsigned int)CONFIG_NFC_STACK_TARGETS_MAX)
 
 /**
  * GT_A, Poll Mode: unmodulated carrier before the first poll command after

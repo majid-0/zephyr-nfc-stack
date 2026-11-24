@@ -16,6 +16,19 @@ config NFC_STACK_RW
 	help
 	  Calls that exchange commands with an activated tag and release it.
 
+config NFC_STACK_TARGETS_MAX
+	int "Targets one discovery holds as candidates"
+	default 4
+	range 1 4
+	help
+	  How many targets one discovery resolves and holds as candidates, for
+	  nfcs_targets() and nfcs_select(), or for the automatic choice of the
+	  first. With 1 the collision resolution (NFC Forum Activity 2.3,
+	  section 9.3) keeps only one device per poll. A device released to
+	  sleep that wins the resolution again then hides the others until
+	  it leaves the field, as stack.h says of NFCS_RELEASE_SLEEP for a
+	  backend that bounds how many targets one poll looks at.
+
 config NFC_STACK_TAG_T2T
 	bool "NDEF read and write on Type 2 tags"
 	default y

@@ -196,13 +196,16 @@ extern "C" {
 #define NFCS_NCI_BACKEND_RX_MAX CONFIG_NFC_STACK_NCI_BACKEND_RX_BUF_SIZE
 
 /**
- * Candidates one discovery holds. CHOSEN: room for more than the
- * PA_DEVICES_LIMIT of the controllers the stack has (2 or more); a
- * controller's further RF_DISCOVER_NTFs of one series are dropped.
+ * Candidates one discovery holds: CONFIG_NFC_STACK_TARGETS_MAX (1 to 4, 4 by
+ * default); a controller's further RF_DISCOVER_NTFs of one series are dropped.
  */
-#define NFCS_NCI_BACKEND_CANDIDATES_MAX 4U
+#define NFCS_NCI_BACKEND_CANDIDATES_MAX ((uint8_t)CONFIG_NFC_STACK_TARGETS_MAX)
 
-/** NFCID1s the sleep list holds. CHOSEN, as NFCS_NCI_BACKEND_CANDIDATES_MAX. */
+/**
+ * NFCID1s the sleep list holds. CHOSEN: room for more than the PA_DEVICES_LIMIT
+ * of the controllers the stack has (2 or more), and not smaller whatever
+ * CONFIG_NFC_STACK_TARGETS_MAX is, since NFCS_RELEASE_SLEEP needs it.
+ */
 #define NFCS_NCI_BACKEND_SLEPT_MAX 4U
 
 /**
@@ -474,7 +477,8 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   Bound: that of nfcs_nci_init() and two waits of rsp.
  *   0          started.
  *   -EINVAL    @p cfg is NULL.
- *   -ENOTSUP   cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A).
+ *   -ENOTSUP   cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A);
+ *              cfg->flags has NFCS_DISCOVERY_SELECT_MANUAL (not built on NCI).
  *   -ENODEV    the controller's device is not ready.
  *   -EBUSY     not IDLE.
  *   -ECANCELED cancelled.
@@ -559,15 +563,26 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   -ECANCELED cancelled.
  *   -EIO       the controller did not behave, or reset itself.
  *
- * select(be, index)
- *   CANDIDATES only, @p index below the count reported. RF_DISCOVER_SELECT_CMD
- *   with the candidate's RF Discovery ID, its protocol and its interface
- *   (Frame for T2T, ISO-DEP for ISO-DEP, its vendor interface for a vendor
- *   protocol; NCI 2.0 section 7.2, Table 77).
+ * candidates(be, out, cap, count)
+ *   CANDIDATES only. The candidates reported, in the reported order: tech
+ *   NFCS_TECH_A, or NFCS_TECH_F for one found with NFC-F; id the NFCID1 (the
+ *   NFCID2 of an NFC-F target), nfca its SENS_RES and SEL_RES (NFC-A only;
+ *   NCI 2.0 Table 68), protocols the one bit of the protocol its RF Protocol
+ *   maps to, as in ACTIVATED (NCI 2.0 Table 133). Only protocols the backend
+ *   reports are listed, so none has no bit. At most @p cap are copied;
+ *   *count is the number of candidates. Nothing is sent.
+ *   0, -EBUSY (state).
+ *
+ * select(be, index, protocol)
+ *   CANDIDATES only, @p index below the count reported, @p protocol the one
+ *   that candidates() gives. RF_DISCOVER_SELECT_CMD with the candidate's RF
+ *   Discovery ID, its protocol and its interface (Frame for T2T, ISO-DEP for
+ *   ISO-DEP, its vendor interface for a vendor protocol; NCI 2.0 section 7.2,
+ *   Table 77).
  *   -> SELECTING; the ACTIVATED event comes from wait_event(). Bound: one
  *   wait of rsp.
- *   0, -EINVAL (@p index), -EBUSY (state), -ECANCELED, -EIO (a Status other
- *   than STATUS_OK).
+ *   0, -EINVAL (@p index, or @p protocol is not the candidate's; nothing is
+ *   sent), -EBUSY (state), -ECANCELED, -EIO (a Status other than STATUS_OK).
  *
  * exchange(be, xfer)
  *   ACTIVE only; -ENOTCONN otherwise (also for a target the controller

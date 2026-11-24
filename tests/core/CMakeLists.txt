@@ -27,6 +27,7 @@ target_sources(app PRIVATE
   src/test_rw_ndef_t5t.c
   src/test_rw_range.c
   src/test_rw_vendor.c
+  src/test_select.c
   src/test_stack.c
   src/test_state.c
   src/test_stop.c

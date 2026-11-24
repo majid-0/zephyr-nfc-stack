@@ -30,6 +30,22 @@ void be_conf_start(void)
 	zassert_ok(BE_CONF_API->discovery_start(BE_CONF_BE, &cfg));
 }
 
+enum nfcs_protocol be_conf_proto_of(uint8_t index)
+{
+	struct nfcs_candidate cands[4] = {0};
+	uint8_t n = 0U;
+	uint8_t p = 0U;
+
+	zassert_ok(BE_CONF_API->candidates(BE_CONF_BE, cands, ARRAY_SIZE(cands), &n));
+	zassert_true(index < n, "candidate %u of %u", index, n);
+	zassert_not_equal(cands[index].protocols, 0U, "candidate %u offers no protocol", index);
+	while ((cands[index].protocols & BIT(p)) == 0U) {
+		p++;
+	}
+
+	return (enum nfcs_protocol)p;
+}
+
 struct nfcs_target be_conf_find_index(uint8_t index)
 {
 	struct nfcs_backend_event evt = {0};
@@ -41,7 +57,7 @@ struct nfcs_target be_conf_find_index(uint8_t index)
 		zassert_ok(ret, "%s: wait_event %d", be_conf_target.name, ret);
 		if (evt.type == NFCS_BE_EVT_DISCOVERED) {
 			zassert_true(evt.count > index, "%u candidates", evt.count);
-			zassert_ok(BE_CONF_API->select(BE_CONF_BE, index));
+			zassert_ok(BE_CONF_API->select(BE_CONF_BE, index, be_conf_proto_of(index)));
 			continue;
 		}
 		zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED, "event %d", evt.type);

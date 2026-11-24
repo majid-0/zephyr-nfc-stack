@@ -114,7 +114,7 @@ DTEST(digital_discovery, test_no_card)
 	test_check_timing(0);
 
 	/* State unchanged: still POLLING (select() is -EBUSY, a second wait is allowed). */
-	zassert_equal(BE_API->select(&test_be, 0), -EBUSY);
+	zassert_equal(BE_API->select(&test_be, 0, NFCS_PROTO_T2T), -EBUSY);
 	zassert_equal(BE_API->presence(&test_be), -ENOTCONN);
 	zassert_equal(BE_API->wait_event(&test_be, &evt, K_NO_WAIT), -EAGAIN);
 }
@@ -308,10 +308,11 @@ static void discover_all(size_t n, size_t expect_count)
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "event %d", evt.type);
 		zassert_equal(evt.count, expect_count, "count %u", evt.count);
 		zassert_true(st25r3916_emul_field_is_on(test_emul), "CANDIDATES: field on");
-		zassert_equal(BE_API->select(&test_be, expect_count), -EINVAL);
+		zassert_equal(BE_API->select(&test_be, expect_count, NFCS_PROTO_T2T), -EINVAL);
 		zassert_equal(BE_API->exchange(&test_be, &(struct nfcs_xfer){0}), -ENOTCONN);
-		zassert_ok(BE_API->select(&test_be, idx));
-		zassert_equal(BE_API->select(&test_be, idx), -EBUSY, "not CANDIDATES");
+		zassert_ok(BE_API->select(&test_be, idx, test_proto_of(idx)));
+		zassert_equal(BE_API->select(&test_be, idx, NFCS_PROTO_T2T), -EBUSY,
+			      "not CANDIDATES");
 
 		mark = test_air_count();
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
@@ -501,15 +502,19 @@ DTEST(digital_discovery, test_type2_among_others)
 		zassert_equal(evt.count, 2);
 		zassert_equal(iso_rats_on_air(0, false), 0, "RATS before a select");
 		mark = test_air_count();
-		zassert_ok(BE_API->select(&test_be, iso_candidate(true)));
+		zassert_ok(BE_API->select(&test_be, iso_candidate(true),
+					  test_proto_of(iso_candidate(true))));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
-		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "the Type 4A card reported");
+		zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED, "the Type 4A card reported");
+		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 		zassert_equal(evt.count, 2);
 		zassert_equal(iso_rats_on_air(mark, true), 1, "one RATS, no answer");
 		zassert_equal(iso_rats_on_air(mark, false), 1);
 		zassert_true(test_air_events(mark, ST25R3916_EMUL_AIR_FIELD_OFF) >= 1,
 			     "no field-off after the failed activation");
-		zassert_ok(BE_API->select(&test_be, iso_candidate(false)));
+		zassert_ok(BE_API->select(&test_be, iso_candidate(false),
+					  test_proto_of(iso_candidate(false))));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		test_expect_activated(&evt, id7, 7);
 		zassert_equal(nfca_card_state(&test_cards[1]), NFCA_CARD_ACTIVE);
@@ -598,10 +603,72 @@ DTEST(digital_discovery, test_candidates_dropped)
 	/* Within half a period no poll is due: -EAGAIN, field off, POLLING. */
 	test_wait(K_MSEC(TEST_PERIOD_MS / 2), -EAGAIN);
 	test_expect_idle_power();
-	zassert_equal(BE_API->select(&test_be, 0), -EBUSY);
+	zassert_equal(BE_API->select(&test_be, 0, NFCS_PROTO_T2T), -EBUSY);
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "found again at the next poll");
 	test_check_timing(0);
+}
+
+/*
+ * digital_backend.h, candidates() and select(): the devices of the poll as
+ * candidates (NFCID1, SENS_RES, SEL_RES, protocols); -EBUSY outside CANDIDATES;
+ * min(cap, n) copied with n reported; a protocol the candidate does not offer is
+ * -EINVAL and the candidates stay.
+ */
+DTEST(digital_discovery, test_candidates_export)
+{
+	static const uint8_t a[] = {0x11, 0x22, 0x33, 0x45};
+	struct nfcs_candidate cands[NFCS_ACT_NFCA_DEVICES_LIMIT] = {0};
+	struct nfcs_backend_event evt;
+	uint8_t n = 0U;
+
+	test_card_add(0, (const uint8_t[]){0x11, 0x22, 0x33, 0x44}, 4, NFCA_CARD_SEL_RES_T2T);
+	test_card_add(1, a, 4, NFCA_CARD_SEL_RES_T2T);
+	zassert_equal(BE_API->candidates(&test_be, cands, ARRAY_SIZE(cands), &n), -EBUSY, "IDLE");
+	test_start();
+	zassert_equal(BE_API->candidates(&test_be, cands, ARRAY_SIZE(cands), &n), -EBUSY,
+		      "POLLING");
+	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(evt.count, 2);
+
+	zassert_ok(BE_API->candidates(&test_be, cands, 1, &n));
+	zassert_equal(n, 2, "count is the number of candidates, not of copies");
+	zassert_equal(cands[0].tech, NFCS_TECH_A);
+	zassert_equal(cands[0].id_len, sizeof(a));
+	zassert_mem_equal(cands[0].id, a, sizeof(a));
+	zassert_equal(cands[0].nfca.sel_res, NFCA_CARD_SEL_RES_T2T);
+	zassert_mem_equal(cands[0].nfca.sens_res, test_cfgs[1].sens_res, 2);
+	zassert_equal(cands[0].protocols, BIT(NFCS_PROTO_T2T));
+	zassert_equal(cands[1].id_len, 0, "only cap candidates copied");
+
+	zassert_equal(BE_API->select(&test_be, 0, NFCS_PROTO_ISO_DEP), -EINVAL);
+	zassert_equal(BE_API->select(&test_be, 2, NFCS_PROTO_T2T), -EINVAL);
+	zassert_ok(BE_API->select(&test_be, 0, NFCS_PROTO_T2T));
+	zassert_equal(BE_API->candidates(&test_be, cands, ARRAY_SIZE(cands), &n), -EBUSY,
+		      "SELECTED");
+}
+
+/* digital_backend.h, discovery_start(), NFCS_DISCOVERY_SELECT_MANUAL: one device is a candidate. */
+DTEST(digital_discovery, test_manual_one_device)
+{
+	const struct nfcs_discovery_cfg manual = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+						  .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+	struct nfcs_candidate cand = {0};
+	struct nfcs_backend_event evt;
+	uint8_t n = 0U;
+
+	test_card_add(0, id4, 4, NFCA_CARD_SEL_RES_T2T);
+	zassert_ok(BE_API->discovery_start(&test_be, &manual));
+	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(evt.count, 1);
+	zassert_not_equal(nfca_card_state(&test_cards[0]), NFCA_CARD_ACTIVE, "activated unasked");
+	zassert_ok(BE_API->candidates(&test_be, &cand, 1, &n));
+	zassert_equal(n, 1);
+	zassert_ok(BE_API->select(&test_be, 0, NFCS_PROTO_T2T));
+	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+	test_expect_activated(&evt, id4, 4);
 }
 
 /* wait_event() while ACTIVE is -EBUSY. */
@@ -615,7 +682,7 @@ DTEST(digital_discovery, test_wait_when_active)
 	test_expect_activated(&evt, id4, 4);
 	zassert_equal(BE_API->wait_event(&test_be, &evt, K_NO_WAIT), -EBUSY);
 	zassert_equal(BE_API->discovery_start(&test_be, &cfg_a), -EBUSY);
-	zassert_equal(BE_API->select(&test_be, 0), -EBUSY);
+	zassert_equal(BE_API->select(&test_be, 0, NFCS_PROTO_T2T), -EBUSY);
 }
 
 /*
@@ -656,7 +723,7 @@ DTEST(digital_discovery, test_read_in_active_a_star)
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	/* Index 0, a, was put to sleep during Collision Resolution. */
-	zassert_ok(BE_API->select(&test_be, 0));
+	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, a, 4);
 	zassert_equal(nfca_card_state(&test_cards[0]), NFCA_CARD_ACTIVE);

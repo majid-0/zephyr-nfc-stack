@@ -143,4 +143,67 @@ ZTEST(it_two_tags, test_hidden_tag_each_once)
 	it_stop_idle();
 }
 
+/*
+ * stack.h, NFCS_DISCOVERY_SELECT_MANUAL: both tags are listed, the application
+ * chooses the second, reads its message, writes a new one and releases it with
+ * SLEEP; the next poll lists the first alone (one candidate is listed too), which
+ * is chosen and read.
+ */
+ZTEST(it_two_tags, test_manual_choose_second_then_first)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+	static struct img im;
+	struct nfcs_candidate cands[2] = {0};
+	const struct nfcs_target *t = NULL;
+	struct nfcs_event evt = {0};
+	uint8_t msg0[25];
+	uint8_t msg1[70];
+	uint8_t fresh[40];
+	size_t count = 0;
+	size_t second = 0;
+
+	it_msg_fill(10, msg0, sizeof(msg0));
+	it_msg_fill(11, msg1, sizeof(msg1));
+	it_msg_fill(13, fresh, sizeof(fresh));
+	it_img_b2(&im, 0x0CU, msg1, sizeof(msg1));
+	it_tag2 = tag;
+	it_img_b1(&im, msg0, sizeof(msg0));
+	it_card_add(0, it_id0, sizeof(it_id0), &tag);
+	it_card_add(1, it_id1, sizeof(it_id1), &it_tag2);
+
+	zassert_ok(nfcs_start(&it_stack, &cfg));
+	zassert_ok(nfcs_process(&it_stack, &evt, IT_FIND_TIMEOUT));
+	zassert_equal(evt.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(evt.count, 2);
+	zassert_ok(nfcs_targets(&it_stack, cands, ARRAY_SIZE(cands), &count));
+	zassert_equal(count, 2);
+	for (size_t i = 0; i < count; i++) {
+		zassert_equal(cands[i].protocols, BIT(NFCS_PROTO_T2T));
+		if (cands[i].id_len == sizeof(it_id1)) {
+			second = i;
+		}
+	}
+	zassert_mem_equal(cands[second].id, it_id1, sizeof(it_id1), "tag 1 not listed");
+
+	zassert_ok(nfcs_select(&it_stack, (uint8_t)second, NFCS_PROTO_T2T, IT_FIND_TIMEOUT, &t));
+	zassert_mem_equal(t->id, it_id1, sizeof(it_id1));
+	it_read_expect(msg1, sizeof(msg1));
+	zassert_ok(nfcs_rw_write_ndef(&it_stack, fresh, sizeof(fresh)));
+	it_read_expect(fresh, sizeof(fresh));
+	zassert_equal(it_cards[0].count, 0, "tag 0 received a command");
+	zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_SLEEP));
+
+	zassert_ok(nfcs_process(&it_stack, &evt, IT_FIND_TIMEOUT));
+	zassert_equal(evt.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(evt.count, 1, "the released tag is listed again");
+	zassert_ok(nfcs_targets(&it_stack, cands, ARRAY_SIZE(cands), &count));
+	zassert_equal(count, 1);
+	zassert_mem_equal(cands[0].id, it_id0, sizeof(it_id0));
+	zassert_ok(nfcs_select(&it_stack, 0, NFCS_PROTO_T2T, IT_FIND_TIMEOUT, &t));
+	zassert_mem_equal(t->id, it_id0, sizeof(it_id0));
+	it_read_expect(msg0, sizeof(msg0));
+	it_stop_idle();
+}
+
 ZTEST_SUITE(it_two_tags, NULL, NULL, it_before, it_after, NULL);

@@ -147,7 +147,7 @@ static void run_polls(struct tally *t, uint32_t polls, size_t cards, poll_check_
 		if (ret == 0 && evt.type == NFCS_BE_EVT_DISCOVERED) {
 			t->discovered++;
 			t->discovered_devices += evt.count;
-			zassert_ok(BE_API->select(&test_be, 0));
+			zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 			ret = BE_API->wait_event(&test_be, &evt, TEST_EVENT_TIMEOUT);
 			zassert_ok(ret, "activation of index 0: %d", ret);
 		}
@@ -440,7 +440,7 @@ DTEST(digital_hidden, test_bcc_collision_sel_req)
 		expect_bytes(frame_at(0, 4), sel, sizeof(sel));
 		zassert_equal(test_air(frame_at(0, 4)).outcome, ST25R3916_EMUL_AIR_RX);
 		expect_no_long_sdd_req();
-		zassert_ok(BE_API->select(&test_be, 0));
+		zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		test_expect_activated(&evt, id_a, 7);
 		zassert_ok(BE_API->deactivate(&test_be, NFCS_RELEASE_SLEEP));
@@ -1055,7 +1055,7 @@ DTEST(digital_hidden, test_discovered_two_new)
 	zassert_equal(nfca_card_state(&test_cards[0]), NFCA_CARD_SLEEP);
 	zassert_equal(nfca_card_state(&test_cards[1]), NFCA_CARD_SLEEP);
 	mark = test_air_count();
-	zassert_ok(BE_API->select(&test_be, 0));
+	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, a4, 4);
 	test_expect_frames(mark, (const enum test_cmd[]){ALL, SEL}, 2);
@@ -1217,7 +1217,7 @@ DTEST(digital_hidden, test_slp_req_ignored_once)
 	zassert_equal(test_air_frames(0, SLP), 4);
 	zassert_true(stored_once(test_data()->devs, test_data()->count, id_a), "A not once");
 	zassert_true(stored_once(test_data()->devs, test_data()->count, id_b), "B not once");
-	zassert_ok(BE_API->select(&test_be, 0));
+	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, id_a, 7);
 }
@@ -1385,7 +1385,7 @@ DTEST(digital_hidden, test_activation_other_back_to_sleep_cl2)
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "event %d", evt.type);
 	zassert_equal(evt.count, 2);
 	other = memcmp(test_data()->devs[0].nfcid1, id_a, 7) == 0 ? 1 : 0;
-	zassert_ok(BE_API->select(&test_be, 0));
+	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED, "event %d", evt.type);
 	zassert_equal(nfca_card_state(&test_cards[1 - other]), NFCA_CARD_ACTIVE);

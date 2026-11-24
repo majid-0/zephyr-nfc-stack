@@ -271,9 +271,9 @@ DTEST(digital_errors, test_error_at_second_device)
 }
 
 /*
- * Errors in Device Activation (SELECTED): the poll found nothing, field off,
- * POLLING, and the loop goes on in the same wait_event(): the next poll gives
- * DISCOVERED again. digital_backend.h, wait_event() in SELECTED. After a
+ * Errors in Device Activation (SELECTED): field off, POLLING, and that
+ * wait_event() gives DEACTIVATED, without polling on; the next wait_event()
+ * polls and gives DISCOVERED again. digital_backend.h, wait_event() in SELECTED. After a
  * Collision Resolution that did not end at the limit both cards are asleep
  * (activity_nfca.h, nfcs_act_nfca_resolve(), the states the devices are left
  * in), so the activation's ALL_REQ wakes both (Activity 2.3 Req 6.7.1.1,
@@ -299,12 +299,16 @@ static void activation_error(const struct nfca_card_fault *f, bool both, const c
 	if (both) {
 		test_card_fault(1, f);
 	}
-	zassert_ok(BE_API->select(&test_be, 0));
+	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 	mark = test_air_count();
+	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+	zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED, "%s: event %d", what, evt.type);
+	zassert_equal(test_air_events(mark, ST25R3916_EMUL_AIR_FIELD_OFF), 1, "%s", what);
+	zassert_equal(test_air_events(mark, ST25R3916_EMUL_AIR_FIELD_ON), 0, "%s: polled on", what);
+	/* Discovery resumes at the next wait_event(). */
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "%s: event %d", what, evt.type);
 	zassert_equal(evt.count, 2);
-	zassert_equal(test_air_events(mark, ST25R3916_EMUL_AIR_FIELD_OFF), 1, "%s", what);
 	zassert_equal(test_air_events(mark, ST25R3916_EMUL_AIR_FIELD_ON), 1, "%s", what);
 	test_check_timing(0);
 	test_stop();
@@ -353,7 +357,7 @@ DTEST(digital_errors, test_activation_after_colliding_sens_res)
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 3);
 	mark = test_air_count();
-	zassert_ok(BE_API->select(&test_be, 0));
+	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 	for (size_t i = 0; i < 3; i++) {
@@ -387,7 +391,7 @@ DTEST(digital_errors, test_chip_fails_in_poll)
 					      &(struct nfcs_discovery_cfg){
 						      .poll_techs = NFCS_TECH_BIT(NFCS_TECH_A)}),
 		      -EBUSY);
-	zassert_equal(BE_API->select(&test_be, 0), -EBUSY);
+	zassert_equal(BE_API->select(&test_be, 0, NFCS_PROTO_T2T), -EBUSY);
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, id7, 7);
 }
@@ -455,7 +459,7 @@ static void chip_fails_at_resolution(uint8_t cmd, uint32_t skip, uint32_t slp_re
 	zassert_equal(test_air_frames(0, TEST_CMD_SEL_REQ), 1, "not in the second round");
 	zassert_equal(test_air_frames(0, TEST_CMD_SLP_REQ), slp_req);
 	zassert_equal(test_air_frames(0, TEST_CMD_SENS_REQ), 1, "a frame after the failure");
-	zassert_equal(BE_API->select(&test_be, 0), -EBUSY, "not POLLING");
+	zassert_equal(BE_API->select(&test_be, 0, NFCS_PROTO_T2T), -EBUSY, "not POLLING");
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 2);
@@ -619,10 +623,10 @@ DTEST(digital_errors, test_activation_lies)
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 		test_card_fault(0, &lies[i]);
-		zassert_ok(BE_API->select(&test_be, 0));
+		zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 		mark = test_air_count();
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
-		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "lie %u: event %d", i, evt.type);
+		zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED, "lie %u: event %d", i, evt.type);
 		zassert_equal(test_air_events(mark, ST25R3916_EMUL_AIR_FIELD_OFF), 1, "lie %u", i);
 		/* A device kept as Type 2 is not sent RATS (E0h, Digital 2.3 Table 54; ISO-DEP). */
 		for (uint32_t k = mark; k < test_air_count(); k++) {
@@ -632,6 +636,8 @@ DTEST(digital_errors, test_activation_lies)
 					      ev.len == 2 && ev.bytes[0] == 0xE0,
 				      "lie %u: RATS to a device found as Type 2", i);
 		}
+		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "lie %u: next poll", i);
 		test_stop();
 		test_settle();
 	}

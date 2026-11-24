@@ -276,6 +276,27 @@ struct nfcs_vendor_params {
 	uint8_t intf;
 };
 
+/**
+ * @brief A target a poll found, before it is activated.
+ *
+ * Read with nfcs_targets() after @ref NFCS_EVT_TARGETS_FOUND.
+ */
+struct nfcs_candidate {
+	/** Technology the target answered on. */
+	enum nfcs_tech tech;
+	/** Its identifier, as @c id of struct nfcs_target says. */
+	uint8_t id[NFCS_TARGET_ID_MAX];
+	/** Number of bytes at @c id; 0 when the backend has none. */
+	uint8_t id_len;
+	/** SENS_RES and SEL_RES, as struct nfcs_nfca_params says; NFC-A only, else zero. */
+	struct nfcs_nfca_params nfca;
+	/**
+	 * The protocols the target offers: a mask of BIT() of enum nfcs_protocol
+	 * values. nfcs_select() takes one of them.
+	 */
+	uint8_t protocols;
+};
+
 /** Event kinds returned by nfcs_process(). */
 enum nfcs_event_type {
 	/** A target was activated; @c target is valid. */
@@ -298,6 +319,12 @@ enum nfcs_event_type {
 	 * left it above 0; the message buffer holds the new message (ce.h).
 	 */
 	NFCS_EVT_CE_NDEF_WRITTEN,
+	/**
+	 * A poll found one or more targets and the discovery is manual
+	 * (@ref NFCS_DISCOVERY_SELECT_MANUAL); @c count says how many. Read them
+	 * with nfcs_targets() and choose one with nfcs_select().
+	 */
+	NFCS_EVT_TARGETS_FOUND,
 };
 
 /** One event. */
@@ -308,6 +335,8 @@ struct nfcs_event {
 	const struct nfcs_target *target;
 	/** A field is present; @ref NFCS_EVT_FIELD only. */
 	bool field_present;
+	/** Number of candidates; @ref NFCS_EVT_TARGETS_FOUND only. */
+	uint8_t count;
 };
 
 /**
@@ -369,10 +398,19 @@ typedef void (*nfcs_frame_tap)(void *user, bool tx, const uint8_t *data, size_t 
 
 struct nfcs_ce_profile;
 
+/**
+ * Discovery flag: do not activate a target on one's own. A poll that finds
+ * targets reports @ref NFCS_EVT_TARGETS_FOUND, also for one target, and the
+ * application chooses with nfcs_select(). Polling only.
+ */
+#define NFCS_DISCOVERY_SELECT_MANUAL BIT(0)
+
 /** What to discover: either technologies to poll for, or one card to emulate. */
 struct nfcs_discovery_cfg {
 	/** Technologies to poll for; a mask of NFCS_TECH_BIT() values. */
 	uint32_t poll_techs;
+	/** Flags: @ref NFCS_DISCOVERY_SELECT_MANUAL, or 0. Must be 0 with @c listen. */
+	uint32_t flags;
 	/**
 	 * A card to emulate instead (ce.h); NULL to poll. With it,
 	 * @c poll_techs must be 0. Borrowed until nfcs_stop().
@@ -391,6 +429,8 @@ enum nfcs_state {
 	NFCS_STATE_STOPPED,
 	/* Polling for targets. */
 	NFCS_STATE_DISCOVERING,
+	/* A poll found targets and the application chooses (manual discovery). */
+	NFCS_STATE_CANDIDATES,
 	/* One polled target is activated; exchanges are allowed. */
 	NFCS_STATE_ACTIVE,
 	/* A card is presented; no reader has activated it. */
@@ -439,6 +479,8 @@ struct nfcs_stack {
 	k_tid_t pump;
 	/* The first fault since nfcs_start(); written under a lock (core/stack.c). */
 	struct nfcs_fault fault;
+	/* Candidates the last poll resolved, while the state is CANDIDATES. */
+	uint8_t cand_count;
 	struct nfcs_target target;
 	struct nfcs_nfca_params nfca;
 	struct nfcs_iso_dep_params iso_dep;
@@ -545,9 +587,9 @@ struct nfcs_stack {
  * presents the profile's identity; on a backend whose controller answers
  * the reader itself it has the controller listen (ce.h, Controller), and the
  * calling thread is the pump. The arguments are checked in this order: NULL
- * pointers, a mask bit outside @ref NFCS_TECH_MASK, nothing asked for
- * (@c -EINVAL); both asked for (@c -ENOTSUP); an interrupt (@c -EPERM); a
- * started stack (@c -EALREADY); a stack with neither backend nor radio
+ * pointers, a mask bit outside @ref NFCS_TECH_MASK, nothing asked for, a flag
+ * that is unknown or given with @c listen (@c -EINVAL); both asked for (@c -ENOTSUP); an interrupt
+ * (@c -EPERM); a started stack (@c -EALREADY); a stack with neither backend nor radio
  * (@c -ENODEV); then the role and the profile. A call that gets past the
  * check for a started stack records the calling thread as the pump and clears
  * the fault record of the earlier run (nfcs_last_fault()).
@@ -565,7 +607,8 @@ struct nfcs_stack {
  *                    does not listen or a profile other than a Type 4 tag
  *                    there, or on a radio that cannot emulate the profile
  *                    (ce.h); or it asks to poll on a stack that runs on a
- *                    radio.
+ *                    radio; or it asks for @ref NFCS_DISCOVERY_SELECT_MANUAL
+ *                    on a backend that does not offer manual selection.
  * @retval -EPERM     Called from an interrupt.
  * @retval -EALREADY  The stack is already started, FAULT and a stop under way
  *                    included.
@@ -626,7 +669,11 @@ int nfcs_stop(struct nfcs_stack *stack);
  * When several targets answer at once the stack activates the first one the
  * backend resolves. Which one that is depends on the targets' identifiers
  * and on how strongly each couples to the antenna, not on the order in which
- * they were placed; the others are reported by later polls.
+ * they were placed; the others are reported by later polls. With
+ * @ref NFCS_DISCOVERY_SELECT_MANUAL it activates none: it returns
+ * @ref NFCS_EVT_TARGETS_FOUND and the state is CANDIDATES, where only
+ * nfcs_targets(), nfcs_select() and nfcs_stop() are legal. A call of this
+ * function in that state drops the candidates and polls again.
  *
  * Pump thread only, not an interrupt; it blocks. A poll that has started runs to its end, so the
  * call can return after @p timeout by up to the length of one poll. The
@@ -663,6 +710,58 @@ int nfcs_stop(struct nfcs_stack *stack);
  *                     release that a stop left owed failed.
  */
 int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout);
+
+/**
+ * @brief Copy out the candidates of @ref NFCS_EVT_TARGETS_FOUND.
+ *
+ * Pump thread only, not an interrupt; does not block. Legal in the state the
+ * event leaves, until nfcs_select(), the next nfcs_process() or nfcs_stop().
+ *
+ * @param stack The stack.
+ * @param out   Where to copy the candidates; the index of one is the index
+ *              nfcs_select() takes.
+ * @param cap   Number of candidates @p out holds; at least 1.
+ * @param count Out: how many candidates there are, also when @p out is too small.
+ *
+ * @retval 0          All candidates are copied.
+ * @retval -EINVAL    An argument is NULL, or @p cap is 0.
+ * @retval -EPERM     Called from an interrupt, or from a thread other than the pump.
+ * @retval -EBUSY     The stack is not holding candidates. Nothing was done.
+ * @retval -EMSGSIZE  @p cap is below @p count; the first @p cap are copied.
+ * @retval -ECANCELED nfcs_stop() was called.
+ * @retval -EIO       The chip did not behave; the stack is in FAULT and the
+ *                    cause is in nfcs_last_fault().
+ */
+int nfcs_targets(struct nfcs_stack *stack, struct nfcs_candidate *out, size_t cap, size_t *count);
+
+/**
+ * @brief Activate one of the candidates.
+ *
+ * Pump thread only, not an interrupt; it blocks for at most @p timeout, plus
+ * the backend's own bound. On 0 the session is as after
+ * @ref NFCS_EVT_TARGET_FOUND: the state is ACTIVE and the exchanges of rw.h
+ * are legal.
+ *
+ * @param stack    The stack.
+ * @param index    Candidate to activate, below the count of the event.
+ * @param protocol Protocol to activate it with; one the candidate offers.
+ * @param timeout  How long to wait for the activation. K_FOREVER is allowed;
+ *                 nfcs_stop() ends the wait.
+ * @param target   Out: the activated target, valid as struct nfcs_target says.
+ *
+ * @retval 0          The target is active.
+ * @retval -EINVAL    An argument is wrong, @p index is not a candidate, or the
+ *                    backend refuses @p protocol for it. The candidates stay.
+ * @retval -EPERM     Called from an interrupt, or from a thread other than the pump.
+ * @retval -EBUSY     The stack is not holding candidates. Nothing was done.
+ * @retval -ECANCELED nfcs_stop() was called.
+ * @retval -ENOTCONN  The target left before it was active; discovery resumed.
+ * @retval -ETIMEDOUT The activation did not finish within @p timeout; discovery resumed.
+ * @retval -EIO       The chip did not behave; the stack is in FAULT and the
+ *                    cause is in nfcs_last_fault().
+ */
+int nfcs_select(struct nfcs_stack *stack, uint8_t index, enum nfcs_protocol protocol,
+		k_timeout_t timeout, const struct nfcs_target **target);
 
 /**
  * @brief Set or clear the listener of the stack's events.

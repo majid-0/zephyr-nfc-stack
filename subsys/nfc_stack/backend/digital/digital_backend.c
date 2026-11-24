@@ -286,19 +286,42 @@ static void fill_activated(struct nfcs_backend_event *evt, const struct nfcs_act
 	evt->target.id_len = dev->nfcid1_len;
 }
 
+/* The protocols a device offers: its SEL_RES names one (Digital 2.3 Table 20). */
+static uint8_t protocols_of(const struct nfcs_act_nfca_device *dev)
+{
+	uint8_t mask = 0U;
+
+	if (nfcs_dig_nfca_sel_res_t2t(dev->sel_res)) {
+		mask |= (uint8_t)BIT(NFCS_PROTO_T2T);
+	}
+	if (IS_ISODEP(dev)) {
+		mask |= (uint8_t)BIT(NFCS_PROTO_ISO_DEP);
+	}
+
+	return mask;
+}
+
+/* The protocol an automatic choice activates a device with. */
+static enum nfcs_protocol auto_protocol(const struct nfcs_act_nfca_device *dev)
+{
+	return IS_ISODEP(dev) ? NFCS_PROTO_ISO_DEP : NFCS_PROTO_T2T;
+}
+
 /*
- * Activate devs[@p i], and for an ISO-DEP device send RATS; on 0 it becomes
+ * Activate devs[@p i] with @p proto, and for ISO-DEP send RATS; on 0 it becomes
  * devs[0], the only device, and the backend ACTIVE with an ACTIVATED event.
  * An air error in either is a poll that found nothing (-EAGAIN). 0, -EAGAIN,
  * -EIO or -ECANCELED.
  */
 static int activate(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
-		    uint8_t i, struct nfcs_backend_event *evt, const char *why)
+		    uint8_t i, enum nfcs_protocol proto, struct nfcs_backend_event *evt,
+		    const char *why)
 {
 	int ret;
 
 	ret = nfcs_act_nfca_activate(cfg->rf, &data->cancelled, &data->devs[i]);
-	if (IS_ISODEP(&data->devs[i]) && (ret == 0)) {
+	if (IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP) && (proto == NFCS_PROTO_ISO_DEP) &&
+	    (ret == 0)) {
 		/* Activity 2.3 Req 9.4.4.13, Symbol 12. */
 		ret = nfcs_dig_isodep_activate(cfg->rf, &data->cancelled, cfg->wake, &data->isodep,
 					       data->buf, sizeof(data->buf));
@@ -533,16 +556,17 @@ static int poll_a(const struct nfcs_digital_config *cfg, struct nfcs_digital_dat
 		return no_event(cfg, data, "no device to report");
 	}
 
-	if (kept > 1U) {
+	if ((kept > 1U) || data->manual) {
 		data->count = kept;
 		data->index = 0U;
-		set_state(data, NFCS_DIGITAL_CANDIDATES, "several devices");
+		set_state(data, NFCS_DIGITAL_CANDIDATES,
+			  (kept > 1U) ? "several devices" : "one device, manual choice");
 		evt->type = NFCS_BE_EVT_DISCOVERED;
 		evt->count = kept;
 		return 0;
 	}
 
-	return activate(cfg, data, 0U, evt, "one device activated");
+	return activate(cfg, data, 0U, auto_protocol(&devs[0]), evt, "one device activated");
 }
 
 /*
@@ -733,6 +757,13 @@ static int poll_one_tech(const struct nfcs_digital_config *cfg, struct nfcs_digi
 		data->active_tech = (uint8_t)tech;
 		data->count = 1U;
 		data->index = 0U;
+		if (data->manual) {
+			data->other = evt->target;
+			set_state(data, NFCS_DIGITAL_CANDIDATES, "one device, manual choice");
+			evt->type = NFCS_BE_EVT_DISCOVERED;
+			evt->count = 1U;
+			return 0;
+		}
 		set_state(data, NFCS_DIGITAL_ACTIVE, "device of another technology activated");
 		return 0;
 	}
@@ -833,6 +864,7 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	}
 	data->attached = true;
 	data->poll_techs = (uint8_t)cfg->poll_techs;
+	data->manual = (cfg->flags & NFCS_DISCOVERY_SELECT_MANUAL) != 0U;
 	nfcs_rf_tap_set(config->rf, data->tap, data->tap_user);
 
 	set_state(data, NFCS_DIGITAL_POLLING, "discovery started");
@@ -861,11 +893,23 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 		}
 		break;
 	case NFCS_DIGITAL_SELECTED:
-		ret = activate(cfg, data, data->index, evt, "chosen device activated");
-		if (ret != -EAGAIN) {
-			return ret;
+		if (data->active_tech != NFCS_TECH_A) {
+			/* Activated by the poll; nothing goes on air. */
+			evt->type = NFCS_BE_EVT_ACTIVATED;
+			evt->target = data->other;
+			memset(&evt->iso_dep, 0, sizeof(evt->iso_dep));
+			set_state(data, NFCS_DIGITAL_ACTIVE, "chosen device reported");
+			return 0;
 		}
-		break;
+		ret = activate(cfg, data, data->index, (enum nfcs_protocol)data->proto, evt,
+			       "chosen device activated");
+		if (ret == -EAGAIN) {
+			/* Failed on air: field off, POLLING; polling on could pick another card. */
+			LOG_DBG("wait_event: chosen device gone, DEACTIVATED");
+			evt->type = NFCS_BE_EVT_DEACTIVATED;
+			return 0;
+		}
+		return ret;
 	case NFCS_DIGITAL_POLLING:
 		break;
 	default:
@@ -896,7 +940,43 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 	}
 }
 
-static int dig_select(const struct nfcs_backend *be, uint8_t index)
+static int dig_candidates(const struct nfcs_backend *be, struct nfcs_candidate *out, uint8_t cap,
+			  uint8_t *count)
+{
+	const struct nfcs_digital_data *data = be->data;
+	uint8_t n;
+
+	if (data->state != NFCS_DIGITAL_CANDIDATES) {
+		LOG_DBG("candidates: in %s", state_name[data->state]);
+		return -EBUSY;
+	}
+
+	n = MIN(cap, data->count);
+	if ((data->active_tech != NFCS_TECH_A) && (n > 0U)) {
+		memset(&out[0], 0, sizeof(out[0]));
+		out[0].tech = data->other.tech;
+		memcpy(out[0].id, data->other.id, data->other.id_len);
+		out[0].id_len = data->other.id_len;
+		out[0].protocols = (uint8_t)BIT(data->other.protocol);
+		n = 0U;
+	}
+	for (uint8_t i = 0U; i < n; i++) {
+		const struct nfcs_act_nfca_device *dev = &data->devs[i];
+
+		memset(&out[i], 0, sizeof(out[i]));
+		out[i].tech = NFCS_TECH_A;
+		memcpy(out[i].id, dev->nfcid1, dev->nfcid1_len);
+		out[i].id_len = dev->nfcid1_len;
+		memcpy(out[i].nfca.sens_res, dev->sens_res, sizeof(out[i].nfca.sens_res));
+		out[i].nfca.sel_res = dev->sel_res;
+		out[i].protocols = protocols_of(dev);
+	}
+	*count = data->count;
+
+	return 0;
+}
+
+static int dig_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_protocol protocol)
 {
 	struct nfcs_digital_data *data = be->data;
 
@@ -915,8 +995,21 @@ static int dig_select(const struct nfcs_backend *be, uint8_t index)
 		return -EINVAL;
 	}
 
+	if (data->active_tech != NFCS_TECH_A) {
+		if (protocol != data->other.protocol) {
+			LOG_DBG("select: the device offers protocol %d, not %d",
+				(int)data->other.protocol, (int)protocol);
+			return -EINVAL;
+		}
+	} else if (((unsigned int)protocol >= BITS_PER_BYTE) ||
+		   ((protocols_of(&data->devs[index]) & BIT(protocol)) == 0U)) {
+		LOG_DBG("select: candidate %u does not offer protocol %d", index, (int)protocol);
+		return -EINVAL;
+	}
+
 	data->index = index;
-	LOG_DBG("select: candidate %u", index);
+	data->proto = (uint8_t)protocol;
+	LOG_DBG("select: candidate %u, protocol %d", index, (int)protocol);
 	set_state(data, NFCS_DIGITAL_SELECTED, "candidate chosen");
 
 	return 0;
@@ -1668,6 +1761,7 @@ const struct nfcs_backend_api nfcs_digital_api = {
 	.discovery_start = dig_discovery_start,
 	.wait_event = dig_wait_event,
 	.select = dig_select,
+	.candidates = dig_candidates,
 	.exchange = dig_exchange,
 	.send = dig_send,
 	.deactivate = dig_deactivate,

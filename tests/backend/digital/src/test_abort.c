@@ -173,7 +173,7 @@ static void expect_cancelled(bool active)
 
 	zassert_equal(BE_API->wait_event(&test_be, &evt, K_SECONDS(2)), -ECANCELED);
 	zassert_equal(BE_API->discovery_start(&test_be, &cfg), -ECANCELED);
-	zassert_equal(BE_API->select(&test_be, 0), -ECANCELED);
+	zassert_equal(BE_API->select(&test_be, 0, NFCS_PROTO_T2T), -ECANCELED);
 	zassert_equal(BE_API->exchange(&test_be, &xfer), -ECANCELED);
 	zassert_equal(BE_API->deactivate(&test_be, NFCS_RELEASE_SLEEP), -ECANCELED);
 	zassert_equal(BE_API->deactivate(&test_be, NFCS_RELEASE_DROP), -ECANCELED);

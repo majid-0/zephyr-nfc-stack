@@ -34,12 +34,15 @@ enum nfcs_call {
 	/** nfcs_process(). */
 	NFCS_CALL_PROCESS,
 	/**
-	 * Every nfcs_rw_*() call: legal in ACTIVE, and in DISCOVERING, where
-	 * the call fails for want of a session (-ENOTCONN, not -EBUSY).
+	 * Every nfcs_rw_*() call: legal in ACTIVE, and in DISCOVERING and
+	 * CANDIDATES, where the call fails for want of a session (-ENOTCONN,
+	 * not -EBUSY).
 	 */
 	NFCS_CALL_RW,
 	/** nfcs_set_event_cb(), nfcs_set_frame_tap(). */
 	NFCS_CALL_CONFIG,
+	/** nfcs_targets(), nfcs_select(): legal in CANDIDATES only. */
+	NFCS_CALL_SELECT,
 	NFCS_CALL_COUNT,
 };
 
@@ -77,6 +80,8 @@ enum nfcs_flag {
 	 * inside the stack.
 	 */
 	NFCS_FLAG_RF_CLAIMED,
+	/** The run polls in manual mode (NFCS_DISCOVERY_SELECT_MANUAL); set by nfcs_start(). */
+	NFCS_FLAG_MANUAL,
 };
 
 /**

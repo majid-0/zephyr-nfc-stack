@@ -280,6 +280,13 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 		return -EINVAL;
 	}
 
+	if (((cfg->flags & ~NFCS_DISCOVERY_SELECT_MANUAL) != 0U) ||
+	    ((cfg->flags != 0U) && (cfg->listen != NULL))) {
+		LOG_DBG("start: unknown flags 0x%x, or flags with listen",
+			(unsigned int)cfg->flags);
+		return -EINVAL;
+	}
+
 	if ((cfg->poll_techs != 0U) && (cfg->listen != NULL)) {
 		LOG_DBG("start: poll and listen at once is not built");
 		return -ENOTSUP;
@@ -306,6 +313,8 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 	}
 	/* The calling thread is the pump, and the record of an earlier run is over. */
 	stack->pump = k_current_get();
+	atomic_set_bit_to(&stack->flags, NFCS_FLAG_MANUAL,
+			  (cfg->flags & NFCS_DISCOVERY_SELECT_MANUAL) != 0U);
 	nfcs_fault_clear(stack);
 
 	if ((stack->backend == NULL) && (stack->rf == NULL)) {
@@ -530,6 +539,174 @@ int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user)
 
 static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout);
 
+/* Enter ACTIVE with the target of @p evt. Inside the backend: no stop can finish before. */
+static int set_active(struct nfcs_stack *stack, const struct nfcs_backend_event *evt)
+{
+	int ret = nfcs_pump_set(stack, NFCS_STATE_ACTIVE);
+
+	if (ret == 0) {
+		stack->target = evt->target;
+		stack->nfca = evt->nfca;
+		stack->iso_dep = evt->iso_dep;
+		stack->vendor = evt->vendor;
+	} else {
+		LOG_DBG("activation dropped: a stop has begun");
+	}
+
+	return ret;
+}
+
+/*
+ * Automatic mode: choose candidate 0, with the lowest-numbered protocol it
+ * offers. Inside the backend. The activation arrives with a later event.
+ */
+static int select_first(struct nfcs_stack *stack, const struct nfcs_backend *be)
+{
+	struct nfcs_candidate cand = {0};
+	uint8_t count = 0U;
+	uint8_t proto = 0U;
+	int ret = be->api->candidates(be, &cand, 1U, &count);
+
+	if (ret != 0) {
+		LOG_DBG("candidates: %d", ret);
+		return ret;
+	}
+	if (cand.protocols == 0U) {
+		LOG_DBG("candidate 0 offers no protocol");
+		nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, 0U);
+		return -EIO;
+	}
+	while ((cand.protocols & BIT(proto)) == 0U) {
+		proto++;
+	}
+
+	return be->api->select(be, 0U, (enum nfcs_protocol)proto);
+}
+
+/* Back to DISCOVERING after a selection that came to nothing; @p err, or the stop's code. */
+static int back_to_discovery(struct nfcs_stack *stack, int err)
+{
+	const int ret = nfcs_pump_set(stack, NFCS_STATE_DISCOVERING);
+
+	LOG_DBG("selection ended (%d), back to discovery", err);
+
+	return (ret == 0) ? err : ret;
+}
+
+int nfcs_targets(struct nfcs_stack *stack, struct nfcs_candidate *out, size_t cap, size_t *count)
+{
+	uint8_t n = 0U;
+	int ret;
+
+	if ((stack == NULL) || (out == NULL) || (cap == 0U) || (count == NULL)) {
+		return -EINVAL;
+	}
+	ret = nfcs_check_context(stack, true);
+	if (ret != 0) {
+		return ret;
+	}
+	if (!nfcs_is_running(stack)) {
+		return atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ? -ECANCELED : -EBUSY;
+	}
+	if (!nfcs_state_allows(stack, NFCS_CALL_SELECT)) {
+		LOG_DBG("targets: no candidates in state %d", (int)nfcs_state_get(stack));
+		return -EBUSY;
+	}
+
+	ret = nfcs_backend_enter(stack);
+	if (ret != 0) {
+		return ret;
+	}
+	ret = stack->backend->api->candidates(stack->backend, out,
+					      (uint8_t)MIN(cap, (size_t)UINT8_MAX), &n);
+	nfcs_backend_leave(stack, ret);
+	ret = nfcs_fault_on_eio(stack, ret);
+	if (ret != 0) {
+		LOG_DBG("targets: backend returned %d", ret);
+		return ret;
+	}
+
+	*count = n;
+	if (cap < (size_t)n) {
+		LOG_DBG("targets: %u candidates, room for %zu", (unsigned int)n, cap);
+		return -EMSGSIZE;
+	}
+
+	return 0;
+}
+
+int nfcs_select(struct nfcs_stack *stack, uint8_t index, enum nfcs_protocol protocol,
+		k_timeout_t timeout, const struct nfcs_target **target)
+{
+	struct nfcs_backend_event be_evt = {0};
+	const struct nfcs_backend *be;
+	int ret;
+
+	if ((stack == NULL) || (target == NULL)) {
+		return -EINVAL;
+	}
+	ret = nfcs_check_context(stack, true);
+	if (ret != 0) {
+		return ret;
+	}
+	if (!nfcs_is_running(stack)) {
+		return atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ? -ECANCELED : -EBUSY;
+	}
+	if (!nfcs_state_allows(stack, NFCS_CALL_SELECT)) {
+		LOG_DBG("select: no candidates in state %d", (int)nfcs_state_get(stack));
+		return -EBUSY;
+	}
+	if (index >= stack->cand_count) {
+		LOG_DBG("select: index %u of %u candidates", (unsigned int)index,
+			(unsigned int)stack->cand_count);
+		return -EINVAL;
+	}
+
+	ret = nfcs_backend_enter(stack);
+	if (ret != 0) {
+		return ret;
+	}
+	be = stack->backend;
+
+	ret = be->api->select(be, index, protocol);
+	if (ret != 0) {
+		/* A protocol the backend refuses (-EINVAL) leaves the candidates as they are. */
+		LOG_DBG("select: backend returned %d", ret);
+	} else {
+		ret = be->api->wait_event(be, &be_evt, timeout);
+		if (ret == -EAGAIN) {
+			ret = back_to_discovery(stack, -ETIMEDOUT);
+		} else if (ret == 0) {
+			switch (be_evt.type) {
+			case NFCS_BE_EVT_ACTIVATED:
+				ret = set_active(stack, &be_evt);
+				break;
+			case NFCS_BE_EVT_DEACTIVATED:
+			case NFCS_BE_EVT_DISCOVERED:
+				ret = back_to_discovery(stack, -ENOTCONN);
+				break;
+			default:
+				LOG_DBG("unexpected backend event %d", be_evt.type);
+				nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, (uint32_t)be_evt.type);
+				ret = -EIO;
+				break;
+			}
+		} else {
+			LOG_DBG("select: wait returned %d", ret);
+		}
+	}
+	nfcs_backend_leave(stack, ret);
+
+	ret = nfcs_fault_on_eio(stack, ret);
+	if (ret == 0) {
+		*target = &stack->target;
+		LOG_DBG("target selected, tech %d protocol %d", stack->target.tech,
+			stack->target.protocol);
+	}
+
+	return ret;
+}
+
 int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout)
 {
 	int ret = nfcs_fault_on_eio(stack, process_one(stack, event, timeout));
@@ -549,6 +726,7 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 	k_timepoint_t end;
 	/* Read only where card emulation is built. */
 	__maybe_unused enum nfcs_state state;
+	bool manual;
 	int ret;
 
 	if ((stack == NULL) || (event == NULL)) {
@@ -590,6 +768,7 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 
 	be = stack->backend;
 	end = sys_timepoint_calc(timeout);
+	manual = atomic_test_bit(&stack->flags, NFCS_FLAG_MANUAL);
 
 	while (true) {
 		ret = nfcs_backend_enter(stack);
@@ -597,26 +776,37 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 			return ret;
 		}
 
-		ret = be->api->wait_event(be, &be_evt, sys_timepoint_timeout(end));
-
-		if ((ret == 0) && (be_evt.type == NFCS_BE_EVT_DISCOVERED)) {
-			/* Several targets answered: take the first. */
-			if (be_evt.count > 0U) {
-				ret = be->api->select(be, 0U);
-			} else {
-				nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, (uint32_t)be_evt.type);
-				ret = -EIO;
+		if (nfcs_state_get(stack) == NFCS_STATE_CANDIDATES) {
+			/* The choice was not made: the backend drops the candidates below. */
+			ret = nfcs_pump_set(stack, NFCS_STATE_DISCOVERING);
+			if (ret != 0) {
+				nfcs_backend_leave(stack, ret);
+				return ret;
 			}
 		}
 
-		if ((ret == 0) && (be_evt.type == NFCS_BE_EVT_ACTIVATED)) {
-			/* Inside the backend: no stop can finish before ACTIVE is set. */
-			ret = nfcs_pump_set(stack, NFCS_STATE_ACTIVE);
-			if (ret == 0) {
-				stack->target = be_evt.target;
-				stack->nfca = be_evt.nfca;
-				stack->iso_dep = be_evt.iso_dep;
-				stack->vendor = be_evt.vendor;
+		ret = be->api->wait_event(be, &be_evt, sys_timepoint_timeout(end));
+
+		if ((ret == 0) && (be_evt.type == NFCS_BE_EVT_DISCOVERED)) {
+			if (be_evt.count == 0U) {
+				LOG_DBG("discovered no candidates");
+				nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, (uint32_t)be_evt.type);
+				ret = -EIO;
+			} else if (manual) {
+				/* Inside the backend: no stop can finish before CANDIDATES is set.
+				 */
+				stack->cand_count = be_evt.count;
+				ret = nfcs_pump_set(stack, NFCS_STATE_CANDIDATES);
+			} else {
+				ret = select_first(stack, be);
+			}
+		} else if ((ret == 0) && (be_evt.type == NFCS_BE_EVT_ACTIVATED)) {
+			if (manual) {
+				LOG_DBG("a target activated on its own in manual discovery");
+				nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, (uint32_t)be_evt.type);
+				ret = -EIO;
+			} else {
+				ret = set_active(stack, &be_evt);
 			}
 		}
 
@@ -634,6 +824,14 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 				stack->target.protocol);
 			return 0;
 		case NFCS_BE_EVT_DISCOVERED:
+			if (manual) {
+				event->type = NFCS_EVT_TARGETS_FOUND;
+				event->count = be_evt.count;
+				LOG_DBG("%u targets found", (unsigned int)be_evt.count);
+				return 0;
+			}
+			/* The first was selected; keep waiting for its activation. */
+			break;
 		case NFCS_BE_EVT_DEACTIVATED:
 			/* Nothing to report yet; keep waiting. */
 			break;

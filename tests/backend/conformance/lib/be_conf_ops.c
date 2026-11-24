@@ -152,8 +152,8 @@ ZTEST(be_conf, test_two_targets)
 	zassert_ok(ret);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 2U);
-	zassert_equal(api()->select(BE_CONF_BE, 2U), -EINVAL);
-	zassert_ok(api()->select(BE_CONF_BE, 1U));
+	zassert_equal(api()->select(BE_CONF_BE, 2U, NFCS_PROTO_T2T), -EINVAL);
+	zassert_ok(api()->select(BE_CONF_BE, 1U, be_conf_proto_of(1U)));
 	zassert_ok(api()->wait_event(BE_CONF_BE, &evt, be_conf_target.find_timeout));
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 	t = evt.target;
@@ -172,7 +172,7 @@ ZTEST(be_conf, test_two_targets)
 		}
 		zassert_ok(be_conf_t2t_read(0U, rx));
 	}
-	zassert_equal(api()->select(BE_CONF_BE, 0U), -EBUSY);
+	zassert_equal(api()->select(BE_CONF_BE, 0U, NFCS_PROTO_T2T), -EBUSY);
 }
 
 /*

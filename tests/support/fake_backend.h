@@ -33,6 +33,9 @@ struct fake_backend {
 	const struct nfcs_backend_event *events;
 	size_t event_count;
 	struct nfcs_script *script;
+	/* The candidates candidates() lists, and how many; none: -EBUSY. A reset lists one. */
+	const struct nfcs_candidate *cands;
+	uint8_t cand_count;
 	/* When set, exchange() calls this instead of playing the script. */
 	nfcs_exchange_fn exchange_fn;
 	void *exchange_ctx;
@@ -53,8 +56,10 @@ struct fake_backend {
 	unsigned int aborts;
 	unsigned int stops;
 	uint8_t last_select;
+	enum nfcs_protocol last_select_protocol;
 	enum nfcs_release last_release;
 	uint32_t last_poll_techs;
+	uint32_t discovery_flags;
 	/* Times stop() ran while another call was still inside the backend. */
 	unsigned int stops_while_busy;
 

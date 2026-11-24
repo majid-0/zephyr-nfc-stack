@@ -975,6 +975,23 @@ static uint8_t intf_for(const struct nfcs_backend *be, uint8_t proto)
 	return (proto == PROTO_ISO_DEP) ? NFCS_NCI_RF_INTF_ISO_DEP : NFCS_NCI_RF_INTF_FRAME;
 }
 
+/*
+ * The protocol the stack reports for @p c: a T3T for an NFC-F target, the vendor
+ * protocol for a mapped vendor RF Protocol, else ISO-DEP or T2T. NCI 2.0 Table 133.
+ */
+static enum nfcs_protocol proto_of(const struct nfcs_backend *be,
+				   const struct nfcs_nci_backend_cand *c)
+{
+	if (c->nfcf) {
+		return NFCS_PROTO_T3T;
+	}
+	if (vendor_of(be, c->protocol) != NULL) {
+		return NFCS_PROTO_VENDOR;
+	}
+
+	return (c->protocol == PROTO_ISO_DEP) ? NFCS_PROTO_ISO_DEP : NFCS_PROTO_T2T;
+}
+
 /* ---- Events ---- */
 
 /* The open candidates not remembered as DISCOVERED; 0 when there are none. */
@@ -1049,15 +1066,13 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	d->vnd_owed = false;
 	memset(&d->target, 0, sizeof(d->target));
 	d->target.tech = c.nfcf ? NFCS_TECH_F : NFCS_TECH_A;
+	d->target.protocol = proto_of(be, &c);
 	if (c.nfcf) {
 		/* The data messages carry LEN, which an exchange does not (header, Scope). */
-		d->target.protocol = NFCS_PROTO_T3T;
 		d->target.max_xfer = (uint16_t)(MIN(max_payload, NFCF_LEN_MAX) - 1U);
 	} else if (vnd != NULL) {
-		d->target.protocol = NFCS_PROTO_VENDOR;
 		d->target.max_xfer = (uint16_t)(max_payload - overhead);
 	} else {
-		d->target.protocol = d->isodep ? NFCS_PROTO_ISO_DEP : NFCS_PROTO_T2T;
 		d->target.max_xfer = d->isodep ? NFCS_NCI_BACKEND_APDU_MAX : max_payload;
 	}
 	memcpy(d->target.id, c.nfcid1, c.nfcid1_len);
@@ -1675,6 +1690,10 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	if (cfg == NULL) {
 		return -EINVAL;
 	}
+	if ((cfg->flags & NFCS_DISCOVERY_SELECT_MANUAL) != 0U) {
+		LOG_DBG("start: manual selection is not built on NCI");
+		return -ENOTSUP;
+	}
 	/*
 	 * A new session: a reset owed by a start that failed, or by a stop that
 	 * failed, is no longer owed, since no stop() followed to make it and this
@@ -1832,7 +1851,35 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 	}
 }
 
-static int nci_select(const struct nfcs_backend *be, uint8_t index)
+static int nci_candidates(const struct nfcs_backend *be, struct nfcs_candidate *out, uint8_t cap,
+			  uint8_t *count)
+{
+	const struct nfcs_nci_backend_data *d = be->data;
+
+	if (d->state != NFCS_NCI_BE_CANDIDATES) {
+		LOG_DBG("candidates: state %d is not CANDIDATES", d->state);
+		return -EBUSY;
+	}
+	for (uint8_t i = 0U; i < MIN(cap, d->report_count); i++) {
+		const struct nfcs_nci_backend_cand *c = &d->cands[d->report[i]];
+
+		out[i] = (struct nfcs_candidate){
+			.tech = c->nfcf ? NFCS_TECH_F : NFCS_TECH_A,
+			.id_len = c->nfcid1_len,
+			.protocols = (uint8_t)BIT(proto_of(be, c)),
+		};
+		memcpy(out[i].id, c->nfcid1, c->nfcid1_len);
+		if (!c->nfcf) {
+			memcpy(out[i].nfca.sens_res, c->sens_res, sizeof(out[i].nfca.sens_res));
+			out[i].nfca.sel_res = c->sel_res;
+		}
+	}
+	*count = d->report_count;
+
+	return 0;
+}
+
+static int nci_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_protocol protocol)
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	struct nfcs_nci_backend_cand *c;
@@ -1840,12 +1887,19 @@ static int nci_select(const struct nfcs_backend *be, uint8_t index)
 	int ret;
 
 	if (d->state != NFCS_NCI_BE_CANDIDATES) {
+		LOG_DBG("select: state %d is not CANDIDATES", d->state);
 		return -EBUSY;
 	}
 	if (index >= d->report_count) {
+		LOG_DBG("select: index %u of %u candidates", index, d->report_count);
 		return -EINVAL;
 	}
 	c = &d->cands[d->report[index]];
+	if (proto_of(be, c) != protocol) {
+		LOG_DBG("select: candidate %u is protocol %d, not %d", index, proto_of(be, c),
+			protocol);
+		return -EINVAL;
+	}
 	/* RF Discovery ID, RF Protocol, RF Interface. NCI 2.0 Table 77. */
 	cmd[0] = c->disc_id;
 	cmd[1] = c->protocol;
@@ -2769,6 +2823,7 @@ const struct nfcs_backend_api nfcs_nci_backend_api = {
 	.discovery_start = nci_discovery_start,
 	.wait_event = nci_wait_event,
 	.select = nci_select,
+	.candidates = nci_candidates,
 	.exchange = nci_exchange,
 	.send = nci_send,
 	.deactivate = nci_deactivate,

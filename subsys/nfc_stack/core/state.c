@@ -15,7 +15,7 @@
  * one, and logs old and new, all in one place. No other code writes `state`.
  *
  * Why not SMF itself: the stack is driven by blocking calls on the caller's
- * thread and has no run-to-completion loop for SMF to run; it has seven
+ * thread and has no run-to-completion loop for SMF to run; it has eight
  * states and no hierarchy; and a constant table costs no RAM.
  *
  * nfcs_stop() writes the state from another thread than the pump, so one
@@ -59,7 +59,9 @@ struct state_def {
 static const struct state_def states[NFCS_STATE_COUNT] = {
 	[NFCS_STATE_STOPPED] = {.name = "STOPPED", .to = ST(DISCOVERING) | ST(LISTENING)},
 	[NFCS_STATE_DISCOVERING] = {.name = "DISCOVERING",
-				    .to = ST(ACTIVE) | ST(FAULT) | ST(STOPPING)},
+				    .to = ST(CANDIDATES) | ST(ACTIVE) | ST(FAULT) | ST(STOPPING)},
+	[NFCS_STATE_CANDIDATES] = {.name = "CANDIDATES",
+				   .to = ST(ACTIVE) | ST(DISCOVERING) | ST(FAULT) | ST(STOPPING)},
 	[NFCS_STATE_ACTIVE] = {.name = "ACTIVE", .to = ST(DISCOVERING) | ST(FAULT) | ST(STOPPING)},
 	[NFCS_STATE_LISTENING] = {.name = "LISTENING",
 				  .to = ST(CE_ACTIVE) | ST(FAULT) | ST(STOPPING)},
@@ -72,9 +74,11 @@ static const struct state_def states[NFCS_STATE_COUNT] = {
 /* The states each public call is legal in. */
 static const uint8_t allowed_in[NFCS_CALL_COUNT] = {
 	[NFCS_CALL_START] = ST(STOPPED),
-	[NFCS_CALL_STOP] = ST(DISCOVERING) | ST(ACTIVE) | ST(LISTENING) | ST(CE_ACTIVE) | ST(FAULT),
-	[NFCS_CALL_PROCESS] = ST(DISCOVERING) | ST(LISTENING) | ST(CE_ACTIVE),
-	[NFCS_CALL_RW] = ST(DISCOVERING) | ST(ACTIVE),
+	[NFCS_CALL_STOP] = ST(DISCOVERING) | ST(CANDIDATES) | ST(ACTIVE) | ST(LISTENING) |
+			   ST(CE_ACTIVE) | ST(FAULT),
+	[NFCS_CALL_PROCESS] = ST(DISCOVERING) | ST(CANDIDATES) | ST(LISTENING) | ST(CE_ACTIVE),
+	[NFCS_CALL_SELECT] = ST(CANDIDATES),
+	[NFCS_CALL_RW] = ST(DISCOVERING) | ST(CANDIDATES) | ST(ACTIVE),
 	[NFCS_CALL_CONFIG] = ST(STOPPED),
 };
 

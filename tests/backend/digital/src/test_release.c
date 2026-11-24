@@ -198,7 +198,7 @@ DTEST(digital_release, test_slept_tag_and_another)
 	test_start();
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-	zassert_ok(BE_API->select(&test_be, 0));
+	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, a, 4);
 	zassert_ok(BE_API->deactivate(&test_be, NFCS_RELEASE_SLEEP));
@@ -261,7 +261,7 @@ static struct nfcs_backend_event take_first(void)
 	struct nfcs_backend_event evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 
 	if (evt.type == NFCS_BE_EVT_DISCOVERED) {
-		zassert_ok(BE_API->select(&test_be, 0));
+		zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	}
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
@@ -339,12 +339,12 @@ DTEST(digital_release, test_stop_every_state)
 	}
 	test_stop();
 	test_expect_idle_power();
-	zassert_equal(BE_API->select(&test_be, 0), -EBUSY, "candidates dropped");
+	zassert_equal(BE_API->select(&test_be, 0, NFCS_PROTO_T2T), -EBUSY, "candidates dropped");
 
 	test_start();
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-	zassert_ok(BE_API->select(&test_be, 1));
+	zassert_ok(BE_API->select(&test_be, 1, test_proto_of(1)));
 	test_stop();
 	test_expect_idle_power();
 

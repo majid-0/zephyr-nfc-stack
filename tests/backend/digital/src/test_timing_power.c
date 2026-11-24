@@ -83,7 +83,8 @@ DTEST(digital_timing, test_timing_session)
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, iso ? 4 : 3);
-	zassert_ok(BE_API->select(&test_be, iso ? iso_candidate(false) : 0));
+	zassert_ok(BE_API->select(&test_be, iso ? iso_candidate(false) : 0,
+				  test_proto_of(iso ? iso_candidate(false) : 0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 	for (int i = 0; i < 3; i++) {
@@ -95,13 +96,17 @@ DTEST(digital_timing, test_timing_session)
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, iso ? 3 : 2);
 	if (iso) {
-		zassert_ok(BE_API->select(&test_be, iso_candidate(true)));
+		zassert_ok(BE_API->select(&test_be, iso_candidate(true),
+					  test_proto_of(iso_candidate(true))));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
-		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "the Type 4A card reported");
+		zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED, "the Type 4A card reported");
+		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 		zassert_equal(evt.count, 3);
 		zassert_equal(iso_rats_on_air(0, true), 1);
 	}
-	zassert_ok(BE_API->select(&test_be, iso ? iso_candidate(false) : 1));
+	zassert_ok(BE_API->select(&test_be, iso ? iso_candidate(false) : 1,
+				  test_proto_of(iso ? iso_candidate(false) : 1)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 	zassert_ok(BE_API->deactivate(&test_be, NFCS_RELEASE_DROP));

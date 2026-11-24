@@ -331,7 +331,7 @@ ZTEST(nci_vendor, test_select_names_the_vendor_interface)
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, fx_conf.find_timeout));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 2U);
-	zassert_ok(fx_be->api->select(fx_be, 0U));
+	zassert_ok(fx_be->api->select(fx_be, 0U, fx_proto_of(0U)));
 	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 	zassert_equal(n, 3U);
 	zassert_equal(buf[1], PN7160_TAGCMD_RF_PROTOCOL);

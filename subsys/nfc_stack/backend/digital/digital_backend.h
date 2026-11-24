@@ -299,6 +299,19 @@ struct nfcs_digital_data {
 	uint8_t count;
 	/** Index in @c devs of the device chosen by select() or active. */
 	uint8_t index;
+	/** An enum nfcs_protocol: the one select() chose, which the activation uses. */
+	uint8_t proto;
+	/**
+	 * discovery_start() was given NFCS_DISCOVERY_SELECT_MANUAL: a poll that
+	 * keeps one device reports it as a candidate too.
+	 */
+	bool manual;
+	/**
+	 * The device of NFC-B, NFC-F or NFC-V held in CANDIDATES and SELECTED
+	 * (manual mode): the target a poll_one_tech() poll activated, which
+	 * select() hands on without a frame.
+	 */
+	struct nfcs_target other;
 	/**
 	 * Type 2: a SECTOR SELECT packet 1 has been started since the last
 	 * successful activation, whatever came back, so the backend does not
@@ -507,10 +520,11 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *   if it gives an event, return it; else sleep until the earlier of
  *   @c next_poll and the end of @p timeout; at the end of @p timeout return
  *   -EAGAIN }. With K_NO_WAIT one poll runs if it is due.
- *   In SELECTED: nfcs_act_nfca_activate() on the chosen device, for an
- *   ISO-DEP device then nfcs_dig_isodep_activate(); on 0 -> ACTIVE and
- *   ACTIVATED; on an air error from either the poll found nothing (field off,
- *   put, POLLING) and the loop above goes on within the same @p timeout.
+ *   In SELECTED: nfcs_act_nfca_activate() on the chosen device, for the
+ *   protocol NFCS_PROTO_ISO_DEP then nfcs_dig_isodep_activate(); on 0 -> ACTIVE and
+ *   ACTIVATED; on an air error from either the device is gone (field off,
+ *   put, POLLING) and the call returns DEACTIVATED at once, without polling
+ *   on: the loop above, and discovery, resume at the next wait_event().
  *   In CANDIDATES (select() was not called): the candidates are dropped as
  *   after a poll that found nothing, and the loop above goes on.
  *   Events:
@@ -523,7 +537,10 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *     least NFCS_DIG_NFCA_NFCID1_MAX; the implementation asserts it at build
  *     time.
  *   - NFCS_BE_EVT_DISCOVERED (POLLING -> CANDIDATES), count = devices kept,
- *     2 to NFCS_ACT_NFCA_DEVICES_LIMIT.
+ *     2 to NFCS_ACT_NFCA_DEVICES_LIMIT; 1 to the limit with
+ *     NFCS_DISCOVERY_SELECT_MANUAL.
+ *   - NFCS_BE_EVT_DEACTIVATED (SELECTED -> POLLING): the chosen device's
+ *     activation failed on air.
  *   No other event.
  *   0          @p evt holds the event.
  *   -EAGAIN    @p timeout ended with nothing to report; still POLLING, field
@@ -539,13 +556,36 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *   -ECANCELED cancelled. Field and radio stay as they were for stop().
  *   -EBUSY     IDLE or ACTIVE.
  *
- * select(be, index)
- *   CANDIDATES -> SELECTED with @c index = @p index. No frame, does not
- *   block; the activation runs in the next wait_event(), which reports it.
+ * select(be, index, protocol)
+ *   CANDIDATES -> SELECTED with @c index = @p index and @c proto = @p protocol.
+ *   No frame, does not block; the activation runs in the next wait_event(),
+ *   which reports it, and sends RATS only when @p protocol is NFCS_PROTO_ISO_DEP.
  *   0          chosen.
- *   -EINVAL    @p index >= the count reported.
+ *   -EINVAL    @p index >= the count reported, or the device does not offer
+ *              @p protocol (candidates() gives what it offers); the
+ *              candidates stay.
  *   -EBUSY     not CANDIDATES.
  *   -ECANCELED cancelled.
+ *
+ * candidates(be, out, cap, count)
+ *   In CANDIDATES: devs[0..count) as struct nfcs_candidate, min(@p cap, count)
+ *   of them to @p out and count to @p count: tech NFCS_TECH_A, id = NFCID1
+ *   with its length, nfca.sens_res and nfca.sel_res as the ACTIVATED event
+ *   gives them, protocols = BIT(NFCS_PROTO_T2T) for a Type 2 SEL_RES,
+ *   BIT(NFCS_PROTO_ISO_DEP) for an ISO-DEP one (never both, Digital 2.3
+ *   Table 20). No frame, does not block.
+ *   0          copied.
+ *   -EBUSY     not CANDIDATES.
+ *
+ * NFCS_DISCOVERY_SELECT_MANUAL in the configuration of discovery_start(): a
+ * poll that keeps one device reports it as DISCOVERED with count 1 and
+ * enters CANDIDATES, instead of activating it. For NFC-B, NFC-F and NFC-V the
+ * device is activated by the poll already (one protocol, no choice to make):
+ * candidates() gives it with tech, id, id_len, a zero nfca and protocols =
+ * BIT(its protocol); select(0, that protocol) goes to SELECTED, -EINVAL for any
+ * other; the next wait_event() reports ACTIVATED with that target and sends no
+ * frame. Not selected, the device is dropped as above: field off, radio given
+ * back.
  *
  * exchange(be, xfer)
  *   By the protocol of the active target.
