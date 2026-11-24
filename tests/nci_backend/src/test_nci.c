@@ -853,6 +853,12 @@ ZTEST(nci_backend, test_activation_failed)
 	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 	idx = buf[0] - 1U;
 	zassert_ok(fx_be->api->stop(fx_be));
+	/*
+	 * The emulated tags are in the field again only after a reset of the
+	 * controller (the model does not return a selected tag when RF goes idle),
+	 * so this start is made a full one.
+	 */
+	nfcs_nci_power_lost(fx_dev);
 	/* Again, with the one to be selected gone between the series and the select. */
 	fx_start();
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));

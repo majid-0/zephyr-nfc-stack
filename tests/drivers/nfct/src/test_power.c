@@ -32,17 +32,25 @@ ZTEST(nfct, test_power_device_pm)
 	enum pm_device_state state;
 
 	t_open();
-	if (!IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
+	if (IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
+		/* nfct_open() takes no runtime PM reference: its holder does. */
+		zassert_equal(pm_device_state_get(t_dev, &state), 0);
+		zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
+	} else {
 		zassert_equal(pm_device_action_run(t_dev, PM_DEVICE_ACTION_SUSPEND), -EBUSY);
 	}
 	zassert_equal(nfct_close(t_dev), 0);
 	zassert_equal(pm_device_state_get(t_dev, &state), 0);
 	if (IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
-		/* The reference of nfct_open() is given back: suspended again. */
 		zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
-		t_open();
+		/* A reference counted: resumed, and a suspend is refused until it is given back. */
+		zassert_equal(pm_device_runtime_get(t_dev), 0);
 		zassert_equal(pm_device_state_get(t_dev, &state), 0);
 		zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
+		zassert_equal(pm_device_action_run(t_dev, PM_DEVICE_ACTION_SUSPEND), -EBUSY);
+		zassert_equal(pm_device_runtime_put(t_dev), 0);
+		zassert_equal(pm_device_state_get(t_dev, &state), 0);
+		zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
 	} else {
 		zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
 		zassert_equal(pm_device_action_run(t_dev, PM_DEVICE_ACTION_SUSPEND), 0);

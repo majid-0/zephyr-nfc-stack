@@ -73,6 +73,19 @@ properties:
       transmitter voltage follows nxp,vdd-up-microvolt. When both are left
       out, the driver does not touch the power configuration.
 
+  nxp,standby-timeout-ms:
+    type: int
+    default: 1000
+    description: |
+      How long the chip waits after the last host communication before it
+      goes into Standby, in milliseconds: its TO_BEFORE_STDBY_CFG setting
+      (UM11495 Table 98), from 50 ms to 65.535 s in steps of 1 ms. The
+      chip's own value is 1000. It applies only while discovery is stopped
+      and Standby is enabled. The driver reads the chip's setting at
+      initialisation and writes it only if it differs, an EEPROM cycle,
+      logged, and then resets and initialises the chip again. The build
+      fails for a value outside the range.
+
   nxp,vdd-up-microvolt:
     type: int
     description: |

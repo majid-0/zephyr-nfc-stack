@@ -593,6 +593,10 @@ int nfcs_rf_detach(const struct nfcs_rf *rf)
 		}
 	} while (!atomic_cas(&rf->state->flags, old, flags_with(old, 0UL, RF_ATTACHED_MASK)));
 	LOG_DBG("detached");
+	if ((rf->api->detach != NULL) && (rf->api->detach(rf) != 0)) {
+		LOG_DBG("detach: the provider's clean-up failed");
+		return -EIO;
+	}
 	return 0;
 }
 
@@ -621,6 +625,17 @@ int nfcs_rf_release(const struct nfcs_rf *rf)
 	ret = rf->api->release(rf);
 	if (ret != 0) {
 		LOG_DBG("release: provider %d, released all the same", ret);
+	}
+	/*
+	 * A claim of no attached stack (a direct claim, or a card-emulation session) ends here:
+	 * the provider's clean-up of a detach runs too, so that a suspend the release delayed is
+	 * done when the call returns. An attached stack's claim ends between two polls; its
+	 * detach does that at the stop.
+	 */
+	if (!flag_test(rf, RF_ATTACHED) && (rf->api->detach != NULL) &&
+	    (rf->api->detach(rf) != 0)) {
+		LOG_DBG("release: the provider's clean-up failed");
+		ret = -EIO;
 	}
 	record_as_claimed(rf);
 	claim_end(rf);

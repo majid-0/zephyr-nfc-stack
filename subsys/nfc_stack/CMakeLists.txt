@@ -24,6 +24,7 @@ zephyr_library_sources(
   core/state.c
   core/xfer_check.c
 )
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_PM core/power.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RW core/rw.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_TAG_T2T tag/t2t.c)
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_TAG_T4T tag/t4t.c)
@@ -85,5 +86,9 @@ nfcs_layer_include(
   backend/digital/digital_trace.c
   DIRS backend rf
 )
+
+# The radio providers take and give back the runtime PM reference of their radio through the power
+# helper of the core.
+nfcs_layer_include(rf/rf_st25r3916.c rf/rf_nfct.c rf/rf_skelfe.c DIRS core)
 
 add_subdirectory_ifdef(CONFIG_NFC_STACK_NCI nci)

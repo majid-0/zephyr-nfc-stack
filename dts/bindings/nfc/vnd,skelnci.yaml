@@ -9,6 +9,11 @@ description: |
   dts/bindings/nfc/<vendor>,<chip>.yaml and cites the data sheet section of
   every property.
 
+  zephyr,pm-device-runtime-auto on the node (with CONFIG_PM_DEVICE_RUNTIME)
+  turns on the stack's power rule: the chip is suspended (EN low) whenever
+  the stack state does not need it. Without it the driver never suspends the
+  chip, so EN is not driven low by the stack.
+
 compatible: "vnd,skelnci"
 
 include: i2c-device.yaml

@@ -140,6 +140,8 @@ ZTEST(nci_backend, test_poll_cfg_logged)
 	(void)fx_be->api->stop(fx_be);
 
 	zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), PN7160_EMUL_TAG_TAG_DETECTOR, on, 1U));
+	/* The stored values are read at an initialisation: a start after a power loss has one. */
+	nfcs_nci_power_lost(fx_dev);
 	log_capture_clear();
 	fx_start();
 	zassert_true(found(LOG_LEVEL_WRN, "pn7160", "tag detector is on", NULL) > 0U);

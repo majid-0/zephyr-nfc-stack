@@ -60,6 +60,8 @@ static void nci_reset(void)
 
 	(void)fx_be->api->stop(fx_be);
 	pn7160_emul_restart(fx_emul);
+	/* The chip is back at its defaults: what the host kept of it is no longer true. */
+	nfcs_nci_power_lost(fx_dev);
 	nfcs_nci_emul_reset_info_get(fx_nci(), &ri);
 	ri.mfr[3] = DOC_FW_XTAL_CFG;
 	nfcs_nci_emul_reset_info_set(fx_nci(), &ri);

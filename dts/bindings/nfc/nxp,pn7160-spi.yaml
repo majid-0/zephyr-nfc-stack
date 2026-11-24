@@ -14,6 +14,11 @@ description: |
   node, nor spi-hold-cs: the driver holds chip select itself across the two
   parts of a read. spi-max-frequency can be up to 7 MHz.
 
+  zephyr,pm-device-runtime-auto on the node (with CONFIG_PM_DEVICE_RUNTIME)
+  turns on the stack's power rule: the chip is suspended (VEN low, Hard Power
+  Down) whenever the stack state does not need it. Without it VEN stays high
+  after a session and the chip idles in Standby mode.
+
 compatible: "nxp,pn7160"
 
 include: [spi-device.yaml, "nxp,pn7160-common.yaml"]

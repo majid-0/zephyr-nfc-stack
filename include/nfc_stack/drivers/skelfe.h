@@ -105,9 +105,11 @@ struct skelfe_frame {
 };
 
 /**
- * @brief Take the chip: power it up, start its oscillator, check its identity.
+ * @brief Take the chip: start its oscillator, check its identity.
  *
- * Runs to its end: at most SKELFE_OSC_START_US plus four bus transfers.
+ * Takes no runtime PM reference: the caller (the radio provider) holds one
+ * from before this call to after skelfe_close(). Runs to its end: at most
+ * SKELFE_OSC_START_US plus four bus transfers.
  *
  * @param dev     The chip.
  * @param aborted Tells whether an abort is pending; called with @p ctx.
@@ -120,7 +122,7 @@ struct skelfe_frame {
 int skelfe_open(const struct device *dev, bool (*aborted)(const void *ctx), const void *ctx);
 
 /**
- * @brief Give the chip back: field off, oscillator off, power down.
+ * @brief Give the chip back: field off, oscillator off.
  *
  * Runs to its end: four bus transfers.
  *

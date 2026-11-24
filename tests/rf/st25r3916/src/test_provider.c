@@ -105,6 +105,7 @@ static void provider_after(void *f)
 	ARG_UNUSED(f);
 	(void)nfcs_rf_release(rf);
 	(void)test_be.api->stop(&test_be);
+	(void)nfcs_rf_detach(rf);
 	st25r3916_emul_listeners_clear(target_emul);
 	st25r3916_emul_answer_clear(target_emul);
 	st25r3916_emul_rf_faults(target_emul, 0U);
@@ -728,6 +729,13 @@ ZTEST(rf_st25r3916, test_backend_and_claim_exclude_each_other)
 	zassert_ok(nfcs_rf_claim(rf2));
 }
 
+/* The dwell the stack's power helper gives the radio between claims, in milliseconds. */
+#if defined(CONFIG_NFC_STACK_PM_DWELL_MS)
+#define RF_TEST_DWELL_MS CONFIG_NFC_STACK_PM_DWELL_MS
+#else
+#define RF_TEST_DWELL_MS 0
+#endif
+
 ZTEST(rf_st25r3916, test_power_follows_claim_and_release)
 {
 	enum pm_device_state state;
@@ -740,6 +748,10 @@ ZTEST(rf_st25r3916, test_power_follows_claim_and_release)
 	}
 	zassert_ok(pm_device_state_get(chip, &state));
 	if (IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
+		/*
+		 * A direct claim ends with its release: suspended when the release returns, also
+		 * with a dwell (rf.h, "Power").
+		 */
 		zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
 		zassert_ok(nfcs_rf_claim(rf));
 		zassert_ok(pm_device_state_get(chip, &state));
@@ -751,6 +763,47 @@ ZTEST(rf_st25r3916, test_power_follows_claim_and_release)
 	} else {
 		zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
 	}
+}
+
+/* A stop between two claims suspends the chip: the detach ends a suspend the dwell delayed. */
+ZTEST(rf_st25r3916, test_detach_finishes_a_delayed_suspend)
+{
+	enum pm_device_state state;
+
+	if (!IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME) || (RF_TEST_DWELL_MS == 0)) {
+		ztest_test_skip();
+		return;
+	}
+	zassert_ok(nfcs_rf_attach(rf));
+	zassert_ok(nfcs_rf_claim_attached(rf));
+	zassert_ok(nfcs_rf_release(rf));
+	zassert_ok(pm_device_state_get(chip, &state));
+	zassert_equal(state, PM_DEVICE_STATE_SUSPENDING);
+	zassert_ok(nfcs_rf_detach(rf));
+	zassert_ok(pm_device_state_get(chip, &state));
+	zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
+}
+
+/*
+ * A reference given back by someone else: the release that finds none counted fails, and the
+ * next claim takes a reference again and resumes the chip.
+ */
+ZTEST(rf_st25r3916, test_claim_takes_a_reference_after_an_unbalanced_put)
+{
+	enum pm_device_state state;
+
+	if (!IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
+		ztest_test_skip();
+		return;
+	}
+	poll_a(rf);
+	/* Not the stack's: an unbalanced put from outside, which suspends the chip. */
+	zassert_ok(pm_device_runtime_put(chip));
+	zassert_equal(nfcs_rf_release(rf), -EIO);
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(pm_device_state_get(chip, &state));
+	zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
+	zassert_equal(pm_device_runtime_usage(chip), 1);
 }
 
 ZTEST(rf_st25r3916, test_chip_reset_then_frames_work)

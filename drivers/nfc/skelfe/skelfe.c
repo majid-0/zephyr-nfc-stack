@@ -178,11 +178,7 @@ int skelfe_open(const struct device *dev, bool (*aborted)(const void *ctx), cons
 	if (!device_is_ready(dev)) {
 		return -ENODEV;
 	}
-	ret = pm_device_runtime_get(dev);
-	if (ret < 0) {
-		LOG_ERR("%s: resume failed: %d", dev->name, ret);
-		return -EIO;
-	}
+	/* PORT: the holder took the runtime PM reference before this call (rf_skelfe.c). */
 	data->aborted = aborted;
 	data->ctx = ctx;
 	k_sem_reset(&data->wake);
@@ -207,7 +203,6 @@ int skelfe_open(const struct device *dev, bool (*aborted)(const void *ctx), cons
 	}
 	if (ret != 0) {
 		(void)reg_set(dev, SKELFE_REG_CTRL, 0U);
-		(void)pm_device_runtime_put(dev);
 		return -EIO;
 	}
 	data->open = true;
@@ -228,7 +223,6 @@ int skelfe_close(const struct device *dev)
 	data->open = false;
 	data->aborted = NULL;
 	k_sem_reset(&data->wake);
-	(void)pm_device_runtime_put(dev);
 	return ((ret == 0) && (ret2 == 0)) ? 0 : -EIO;
 }
 
@@ -416,8 +410,24 @@ int skelfe_transceive(const struct device *dev, struct skelfe_frame *frame)
 
 static int skelfe_pm_action(const struct device *dev, enum pm_device_action action)
 {
+	const struct skelfe_data *data = dev->data;
+	enum pm_device_state state = PM_DEVICE_STATE_ACTIVE;
+
 	switch (action) {
 	case PM_DEVICE_ACTION_SUSPEND:
+		/*
+		 * PORT: refuse while the chip is in use: a counted runtime PM reference
+		 * (the runtime suspend has dropped its own already), except during a
+		 * delayed suspend, whose state is suspending (a get that arrives then
+		 * raises the count before it waits for it), or without runtime PM the
+		 * open flag.
+		 */
+		(void)pm_device_state_get(dev, &state);
+		if (pm_device_runtime_is_enabled(dev) ? ((pm_device_runtime_usage(dev) > 0) &&
+							 (state != PM_DEVICE_STATE_SUSPENDING))
+						      : data->open) {
+			return -EBUSY;
+		}
 		/* PORT: the chip's lowest power state. Here: oscillator off. */
 		return reg_set(dev, SKELFE_REG_CTRL, 0U);
 	case PM_DEVICE_ACTION_RESUME:

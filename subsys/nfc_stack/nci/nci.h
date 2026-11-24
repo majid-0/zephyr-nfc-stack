@@ -229,6 +229,22 @@ extern "C" {
  */
 #define NFCS_NCI_VENDOR_INIT_AGAIN 1
 
+/**
+ * The states of a session that matter to a controller's power: what the user
+ * of the controller (the NCI backend) tells the chip part through
+ * nfcs_nci_session_state(). A chip part maps them to its power modes.
+ */
+enum nfcs_nci_session_state {
+	/** Polling for targets: none is found yet, or the last one was released. */
+	NFCS_NCI_SESSION_DISCOVERING,
+	/** A target is found or active: candidates, selection, activation, exchanges. */
+	NFCS_NCI_SESSION_TARGET,
+	/** Armed as a card: no reader has activated it. */
+	NFCS_NCI_SESSION_LISTENING,
+	/** A reader has activated the emulated card. */
+	NFCS_NCI_SESSION_CARD_ACTIVE,
+};
+
 /** What the controller reported in its reset and initialisation. */
 struct nfcs_nci_info {
 	/**
@@ -574,17 +590,42 @@ struct nfcs_nci_chip_api {
 			 size_t len);
 
 	/**
+	 * @brief Follow the state of the session. Optional (NULL: none).
+	 *
+	 * Called through nfcs_nci_session_state() with an initialised
+	 * controller, once for each change of the session's state, the first
+	 * call of a session included: a chip part may take that first call as
+	 * the opening of the session, which nfcs_nci_session_end() closes. It
+	 * sets the chip's power mode for the state. Its commands are bounded
+	 * as nfcs_nci_cmd() states; it waits for nothing else. The user
+	 * ignores a failure beyond a debug line, so a refused mode leaves the
+	 * session running.
+	 *
+	 * @param dev   The controller, initialised.
+	 * @param state The state the session entered.
+	 *
+	 * @retval 0 on success.
+	 * @retval -ECANCELED, -EBUSY or -EIO as nfcs_nci_cmd() returned them, or
+	 *         -EIO when the chip refused.
+	 * @retval -EINVAL if @p state is none of the values above.
+	 */
+	int (*session_state)(const struct device *dev, enum nfcs_nci_session_state state);
+
+	/**
 	 * @brief Leave the session's power behaviour. Optional (NULL: none).
 	 *
-	 * Called through nfcs_nci_session_end() when a session ends with the
-	 * controller initialised, before its user gives back the device's
-	 * runtime PM reference. A chip that is kept from a power-saving mode
-	 * while a session runs (its vendor_init() says so) is given that mode
-	 * back here, for the time the device stays powered after the put: no
-	 * runtime PM on the device, or another reference held. Its commands
-	 * are bounded as nfcs_nci_cmd() states; it waits for nothing else.
+	 * Called through nfcs_nci_session_end() when a session ends, before
+	 * its user gives back the device's runtime PM reference, whether the
+	 * controller is initialised or not (nfcs_nci_ready() tells): a chip
+	 * part that keeps a mark of the session open clears it here on every
+	 * path, a start that failed included. A chip that is kept from a
+	 * power-saving mode while a session runs is given that mode back here
+	 * when the controller is initialised, for the time the device stays
+	 * powered after the put: no runtime PM on the device, or another
+	 * reference held. Its commands are bounded as nfcs_nci_cmd() states; it
+	 * waits for nothing else.
 	 *
-	 * @param dev The controller, initialised.
+	 * @param dev The controller.
 	 *
 	 * @retval 0 on success.
 	 * @retval -ECANCELED, -EBUSY or -EIO as nfcs_nci_cmd() returned them, or
@@ -774,12 +815,48 @@ void nfcs_nci_power_lost(const struct device *dev);
 int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_info *info);
 
 /**
+ * @brief Tell whether the controller is initialised and still as that left it.
+ *
+ * True after nfcs_nci_init() succeeded, until the chip part reports
+ * nfcs_nci_power_lost() or the controller reports a reset of its own (see
+ * State above). For the user that wants to skip a reset and initialisation of
+ * a controller that stayed powered. Any thread. Does not block, touches no bus.
+ *
+ * @param dev The controller.
+ *
+ * @return true if every upward call but nfcs_nci_init() would be served,
+ *         false if it would return -EBUSY or -EIO.
+ */
+bool nfcs_nci_ready(const struct device *dev);
+
+/**
+ * @brief Tell the chip part the state of the session: its session_state().
+ *
+ * For the user of the controller (the NCI backend), once for each change of
+ * the session's state, so that the chip part sets its power mode for it.
+ * Returns 0 without a call when the chip part has no session_state(). Thread,
+ * the owner. Bound: that of each command session_state() sends
+ * (nfcs_nci_cmd()).
+ *
+ * @param dev   The controller.
+ * @param state The state the session entered.
+ *
+ * @retval 0 on success, or when the chip part has no session_state().
+ * @retval -EBUSY if the controller is not initialised; the chip part was not
+ *         called.
+ * @retval -ECANCELED or -EIO as session_state() returned them; any other
+ *         negative code becomes -EIO.
+ */
+int nfcs_nci_session_state(const struct device *dev, enum nfcs_nci_session_state state);
+
+/**
  * @brief End a session on the controller: the chip part's session_end().
  *
  * For the user of the controller (the NCI backend) when its session ends,
  * before it gives back its runtime PM reference: at stop, and after a start
- * that failed. Does nothing and returns 0 when the chip part has no
- * session_end() or the controller is not initialised. Thread, the owner.
+ * that failed. Calls session_end() whether or not the controller is
+ * initialised (the hook asks nfcs_nci_ready() before it sends anything), and
+ * does nothing and returns 0 when the chip part has none. Thread, the owner.
  * Bound: that of each command session_end() sends (nfcs_nci_cmd()).
  *
  * @param dev The controller.

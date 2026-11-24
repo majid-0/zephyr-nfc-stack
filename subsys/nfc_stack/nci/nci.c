@@ -1361,13 +1361,40 @@ fail:
 	return ret;
 }
 
+bool nfcs_nci_ready(const struct device *dev)
+{
+	struct nfcs_nci_data *d = core_data(dev);
+
+	return !atomic_test_bit(&d->flags, FLAG_POWER_LOST) && (d->state == STATE_READY) &&
+	       !d->chip_reset;
+}
+
+int nfcs_nci_session_state(const struct device *dev, enum nfcs_nci_session_state state)
+{
+	const struct nfcs_nci_chip_api *api = core_api(dev);
+	int ret;
+
+	if (api->session_state == NULL) {
+		return 0;
+	}
+	if (!nfcs_nci_ready(dev)) {
+		LOG_DBG("%s: session state %d: not initialised", dev->name, (int)state);
+		return -EBUSY;
+	}
+	ret = api->session_state(dev, state);
+	nfcs_nci_tracef("%s: session state %d: chip part %d", dev->name, (int)state, ret);
+	if ((ret < 0) && (ret != -ECANCELED) && (ret != -EBUSY)) {
+		ret = -EIO;
+	}
+	return (ret > 0) ? 0 : ret;
+}
+
 int nfcs_nci_session_end(const struct device *dev)
 {
 	const struct nfcs_nci_chip_api *api = core_api(dev);
-	struct nfcs_nci_data *d = core_data(dev);
 	int ret;
 
-	if ((api->session_end == NULL) || !initialised(d)) {
+	if (api->session_end == NULL) {
 		return 0;
 	}
 	ret = api->session_end(dev);

@@ -445,4 +445,95 @@ ZTEST(pn7160_config, test_config_clock_does_not_stick)
 	}
 }
 
+/*
+ * TO_BEFORE_STDBY_CFG (UM11495 Table 98): 2 octets, default 0x03E8, 1000 ms,
+ * little endian on the wire as NCI 2.0 section 1.11 orders a multi-octet value.
+ */
+#define DOC_TAG_TO_BEFORE_STDBY 0xA009U
+
+static void stby_set(const struct chip *c, uint16_t ms)
+{
+	uint8_t v[2] = {(uint8_t)(ms & 0xFFU), (uint8_t)(ms >> 8)};
+
+	zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), DOC_TAG_TO_BEFORE_STDBY, v, sizeof(v)));
+}
+
+static uint16_t stby_get(const struct chip *c)
+{
+	uint8_t v[NFCS_NCI_EMUL_CFG_VAL_MAX];
+	size_t n = 0U;
+
+	zassert_ok(nfcs_nci_emul_cfg_get(chip_nci(c), DOC_TAG_TO_BEFORE_STDBY, v, sizeof(v), &n));
+	zassert_equal(n, 2U);
+	return (uint16_t)(v[0] | (v[1] << 8));
+}
+
+/*
+ * nxp,standby-timeout-ms 2000 against the chip's 1000 ms: TO_BEFORE_STDBY_CFG
+ * is written with 2000 and nothing else is, then the chip is reset and
+ * initialised again and the value is checked, and the write is logged by name.
+ */
+ZTEST(pn7160_config, test_config_standby_timeout_differs)
+{
+	struct chip *c = &chip_spi_stby;
+
+	zassert_equal(stby_get(c), 1000U);
+	nci_test_init(&c->t, NULL);
+	zassert_equal(stby_get(c), 2000U, "written wrong");
+	zassert_equal(cfg_sets(c), 1U, "%u configuration writes", cfg_sets(c));
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), DOC_TAG_TO_BEFORE_STDBY), 1U);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 2U, "no second reset");
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x01U), 2U);
+	zassert_true(chip_warnings_with("TO_BEFORE_STDBY") >= 1U, "write not logged by name");
+	chip_assert_clean(c);
+}
+
+/* The chip holds the value already: read, compared, nothing written, one reset. */
+ZTEST(pn7160_config, test_config_standby_timeout_equal)
+{
+	struct chip *c = &chip_spi_stby;
+
+	stby_set(c, 2000U);
+	nci_test_init(&c->t, NULL);
+	zassert_equal(cfg_sets(c), 0U, "%u configuration writes", cfg_sets(c));
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 1U);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 1U,
+		      "CORE_GET_CONFIG_CMD count");
+	chip_assert_clean(c);
+}
+
+/*
+ * A board that names nothing asks for the chip's own 1000 ms, which the
+ * binding gives as the default: equal, nothing written; another stored value
+ * is written back to it.
+ */
+ZTEST(pn7160_config, test_config_standby_timeout_default)
+{
+	ARRAY_FOR_EACH(main_chips, _k) {
+		struct chip *c = main_chips[_k];
+
+		nci_test_init(&c->t, NULL);
+		zassert_equal(cfg_sets(c), 0U, "%s: %u configuration writes", c->t.name,
+			      cfg_sets(c));
+		zassert_true(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U) >= 1U,
+			     "%s: TO_BEFORE_STDBY_CFG not read", c->t.name);
+
+		pn7160_emul_restart(c->emul);
+		stby_set(c, 500U);
+		nci_test_init(&c->t, NULL);
+		zassert_equal(stby_get(c), 1000U, "%s: not written back", c->t.name);
+		zassert_equal(cfg_sets(c), 1U, "%s", c->t.name);
+	}
+}
+
+/* The value does not stick: -EIO after the check of the second pass, one write only. */
+ZTEST(pn7160_config, test_config_standby_timeout_does_not_stick)
+{
+	struct chip *c = &chip_spi_stby;
+
+	zassert_ok(nfcs_nci_emul_cfg_freeze(chip_nci(c), DOC_TAG_TO_BEFORE_STDBY, true));
+	zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO);
+	zassert_equal(cfg_sets(c), 1U, "%u writes", cfg_sets(c));
+}
+
 ZTEST_SUITE(pn7160_config, NULL, NULL, before, after, NULL);

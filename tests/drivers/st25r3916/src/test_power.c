@@ -25,6 +25,7 @@
 #include <zephyr/irq_offload.h>
 #include <zephyr/kernel.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -395,6 +396,72 @@ TEST_BUS(st25r3916_power, test_suspend_goes_to_power_down_and_resume_works_again
 		test_expect_ready(chip, 0xE0, 0x04);
 		/* The supply mode was written by TURN_ON, before this window. */
 		expect_resume_order(chip, base, false);
+	}
+}
+
+/*
+ * SUSPEND while the chip is in use: -EBUSY, nothing sent, the chip stays in Ready mode. Without
+ * runtime PM the chip is in use while an owner has taken it (st25r3916_take()); with runtime PM
+ * while its usage count is above 0.
+ */
+
+static int owner;
+
+TEST_BUS(st25r3916_power, test_suspend_is_refused_while_the_chip_is_taken)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t base;
+		int ret;
+
+		if (pm_device_runtime_is_enabled(chip->dev)) {
+			ztest_test_skip();
+		}
+		turn_on(chip);
+		zassert_ok(st25r3916_pm_action(chip->dev, PM_DEVICE_ACTION_RESUME), "%s",
+			   chip->name);
+		zassert_ok(st25r3916_take(chip->dev, &owner), "%s", chip->name);
+
+		base = st25r3916_emul_frame_count(chip->emul);
+		ret = st25r3916_pm_action(chip->dev, PM_DEVICE_ACTION_SUSPEND);
+		st25r3916_give(chip->dev, &owner);
+		zassert_equal(ret, -EBUSY, "%s: SUSPEND of a taken chip: %d", chip->name, ret);
+		zassert_equal(st25r3916_emul_frame_count(chip->emul), base,
+			      "%s: a refused SUSPEND sent frames", chip->name);
+		test_expect_ready_mode(chip);
+
+		/* Given back, the chip suspends. */
+		zassert_ok(st25r3916_pm_action(chip->dev, PM_DEVICE_ACTION_SUSPEND), "%s",
+			   chip->name);
+		test_expect_power_down(chip);
+	}
+}
+
+TEST_BUS(st25r3916_power, test_suspend_is_refused_while_the_usage_count_is_above_zero)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t base;
+		int ret;
+
+		if (!pm_device_runtime_is_enabled(chip->dev)) {
+			ztest_test_skip();
+		}
+		/* The emulated chip starts each case unconfigured. */
+		turn_on(chip);
+		zassert_ok(pm_device_runtime_get(chip->dev), "%s", chip->name);
+
+		base = st25r3916_emul_frame_count(chip->emul);
+		ret = st25r3916_pm_action(chip->dev, PM_DEVICE_ACTION_SUSPEND);
+		zassert_equal(ret, -EBUSY, "%s: SUSPEND with usage %d: %d", chip->name,
+			      pm_device_runtime_usage(chip->dev), ret);
+		zassert_equal(st25r3916_emul_frame_count(chip->emul), base,
+			      "%s: a refused SUSPEND sent frames", chip->name);
+		test_expect_ready_mode(chip);
+
+		/* The last put suspends it. */
+		zassert_ok(pm_device_runtime_put(chip->dev), "%s", chip->name);
+		test_expect_power_down(chip);
 	}
 }
 

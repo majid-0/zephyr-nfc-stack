@@ -14,12 +14,15 @@
  */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
 #include "st25r3916_bus.h"
@@ -341,6 +344,26 @@ static int chip_suspend(const struct device *dev)
 	return st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, 0U);
 }
 
+/*
+ * Whether a suspend must be refused. With runtime PM the chip is in use while its usage count is
+ * above 0; the count is already down by the put that asks for the suspend. A delayed suspend
+ * runs in the suspending state, and a get that arrives meanwhile raises the count before it
+ * waits for that suspend to end: the suspend is not refused then. Without runtime PM the chip is
+ * in use while an owner has taken it.
+ */
+static bool in_use(const struct device *dev)
+{
+	const struct st25r3916_data *data = dev->data;
+	enum pm_device_state state = PM_DEVICE_STATE_ACTIVE;
+
+	if (pm_device_runtime_is_enabled(dev)) {
+		(void)pm_device_state_get(dev, &state);
+		return (pm_device_runtime_usage(dev) > 0) && (state != PM_DEVICE_STATE_SUSPENDING);
+	}
+
+	return atomic_ptr_get(&data->holder) != NULL;
+}
+
 int st25r3916_pm_action(const struct device *dev, enum pm_device_action action)
 {
 	/*
@@ -360,6 +383,10 @@ int st25r3916_pm_action(const struct device *dev, enum pm_device_action action)
 	case PM_DEVICE_ACTION_RESUME:
 		return bring_up(dev);
 	case PM_DEVICE_ACTION_SUSPEND:
+		if (in_use(dev)) {
+			LOG_DBG("%s: suspend refused, the chip is in use", dev->name);
+			return -EBUSY;
+		}
 		return chip_suspend(dev);
 	default:
 		return -ENOTSUP;

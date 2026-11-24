@@ -340,19 +340,28 @@ wires it):
   controller that does not answer in time is `-EIO`.
 - **Power.** Suspend drives VEN low (Hard Power Down, the chip's lowest
   state); the chip also stays there from boot until it is initialised, and
-  resume leaves it there until the next start brings it up. While a stack
-  is started on the chip its Standby mode is off: each initialisation ends
-  with CORE_SET_POWER_MODE_CMD, Mode 0x00 (UM11495 section 10.6.1), so the
-  pauses of the poll loop do not put it in Standby (on the bench, firmware
-  12.50.05 missed or was slow to find a tag after Standby, 11 of 36 rounds;
-  0 of 36 with Standby off). That costs the Idle current, typ. 4.55 mA
-  instead of typ. 20 uA (data sheet Table 35), only during the session. At
-  `nfcs_stop()` the device is given back through runtime PM: with
-  `CONFIG_PM_DEVICE_RUNTIME` and `zephyr,pm-device-runtime-auto;` on the
-  node (or `CONFIG_PM_DEVICE_RUNTIME_DEFAULT_ENABLE`, which nRF Connect SDK
-  sets) it is suspended, VEN low; without runtime PM, or while another user
-  holds a reference, VEN stays high and the stop sends Mode 0x01, Standby
-  mode back on. No option chooses this.
+  resume leaves it there until the next start brings it up. The stack
+  state sets the Standby mode, with CORE_SET_POWER_MODE_CMD (UM11495
+  section 10.6.1) sent only when the mode changes: off while the stack
+  polls, holds a target or serves a reader that activated the card, so
+  the pauses of the poll loop do not put it in Standby (on the bench,
+  firmware 12.50.05 missed or was slow to find a tag after Standby, 11 of
+  36 rounds; 0 of 36 with Standby off; `doc/status.md`); on while it
+  listens, where the RF level detector wakes it (section 10.6.2). Standby
+  off costs the Idle current, typ. 4.55 mA instead of typ. 20 uA (data
+  sheet Table 35), only during the session. The time before Standby,
+  TO_BEFORE_STDBY_CFG (UM11495 Table 98), is the devicetree property
+  `nxp,standby-timeout-ms` (default 1000), read at each initialisation and
+  written only if it differs. At `nfcs_stop()` the device is given back
+  through runtime PM: with `CONFIG_PM_DEVICE_RUNTIME` and
+  `zephyr,pm-device-runtime-auto;` on the node (or
+  `CONFIG_PM_DEVICE_RUNTIME_DEFAULT_ENABLE`, which nRF Connect SDK sets) it
+  is suspended, VEN low, before the call returns; without runtime PM, or
+  while another user holds a reference, VEN stays high and the stop sends
+  Mode 0x01, Standby mode back on. The next start then skips the reset and
+  initialisation, since a reset reboots the controller (UM11495 section
+  6.1, Table 34); after VEN low it runs them. This start without a reset
+  has run on the emulated chip only. No option chooses this.
   The first discovery after a resume starts from a full boot (about 50 ms
   from VEN high to RF_DISCOVER_CMD, its response about 4 ms later than in a
   warm start); no warm-up step is added: with Standby off such starts found

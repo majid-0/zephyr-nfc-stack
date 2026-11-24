@@ -241,6 +241,17 @@ struct nfcs_rf_api {
 	 * be non-NULL only where claim is.
 	 */
 	bool (*ready)(const struct nfcs_rf *rf);
+	/**
+	 * Optional: called by nfcs_rf_detach() after its checks pass, before it
+	 * reports success, and by nfcs_rf_release() after the release of a claim
+	 * no stack is attached to (a direct claim, a card-emulation session),
+	 * whose release ends its use. The provider leaves the chip in its lowest-power state;
+	 * a provider that gives its runtime PM reference back with every release
+	 * finishes here a suspend that a delayed release left pending. Owner
+	 * thread; may block. NULL: nothing to do. Returns 0 or @c -EIO. May be
+	 * non-NULL only where claim is.
+	 */
+	int (*detach)(const struct nfcs_rf *rf);
 };
 
 /**
@@ -410,12 +421,15 @@ int nfcs_rf_claim_attached(const struct nfcs_rf *rf);
 /**
  * @brief End what nfcs_rf_attach() began.
  *
- * Any thread; does not block or touch the chip. The stack releases the
+ * Thread only. Does not touch the chip, except through the provider's
+ * detach(), which may block for the chip's suspend. The stack releases the
  * radio first.
  *
  * @param rf The radio's own handle.
  *
  * @retval 0          Detached; nfcs_rf_claim() works again.
+ * @retval -EIO       Detached, but the provider's detach() failed (the cause is
+ *                    in the debug log); nfcs_rf_claim() works again.
  * @retval -EINVAL    @p rf is NULL or a session handle.
  * @retval -EALREADY  No stack is attached.
  * @retval -EBUSY     The radio is claimed.

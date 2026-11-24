@@ -6,7 +6,8 @@
  *          section 6.9 (SLP_REQ, Table 21), Table 17 (nfcid10) and Table 114 (FWT);
  *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2.1, 4.2.2, Tables 2, 3;
  *          NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3, 8.3.3, Tables 10, 33-36,
- *          42, 43, 50-55, 59, 98, 99, 116, 130 (listen side)
+ *          42, 43, 50-55, 59, 98, 99, 116, 130 (listen side); NCI 2.0 section 4.1 (CORE_RESET_CMD
+ *          starts the controller's reset procedure)
  */
 
 /**
@@ -64,19 +65,37 @@
  *
  * Power (the rule of rf.h, "Power"). A session runs from
  * discovery_start() to stop(). discovery_start() takes one runtime PM
- * reference on the controller (pm_device_runtime_get()), which resumes it,
- * and brings it up with nfcs_nci_init(): hard reset, CORE_RESET,
- * CORE_INIT and the chip part's vendor_init(), which may keep the chip out
- * of a power-saving mode for the session. stop() deactivates RF (field off,
- * RFST_IDLE), ends the session on the controller with
- * nfcs_nci_session_end() while it is initialised (the chip part gives that
- * mode back where the device stays powered), and gives the reference back
- * (pm_device_runtime_put()). A start that fails after the get ends the same
- * way. With runtime PM the chip part then powers the controller down, and
- * the next start brings it up from a reset; without it the controller
- * stays initialised in RFST_IDLE with its field off (NCI 2.0 section
- * 5.2.1). With CONFIG_NFC_STACK_NCI_TRACE the get and the put are traced
- * with the device's PM state after them.
+ * reference on the controller (nfcs_power_get(), the core's one helper),
+ * which resumes it, and brings the controller to RFST_IDLE, initialised, one
+ * of two ways:
+ * - After a power loss (VEN low, the chip's state is gone), a start or a stop
+ *   that left the RF state unknown, or a reset the controller made itself:
+ *   nfcs_nci_init(), that is hard reset, CORE_RESET, CORE_INIT and the chip
+ *   part's vendor_init(), then the commands of the op.
+ * - After a stop that left the controller powered, initialised and in
+ *   RFST_IDLE (nfcs_nci_ready()), as without runtime PM: no hard reset and no
+ *   CORE_RESET_CMD, since a reset starts the controller's reset procedure
+ *   (NCI 2.0 section 4.1), with its clock, for no gain. The backend keeps
+ *   what the last initialisation reported (RF interfaces, features, routing
+ *   table size) and uses it; the commands of the op follow. The explicit
+ *   reset after a fault (stop() after fault(), below) always resets.
+ * While the session runs the backend tells the chip part its state through
+ * nfcs_nci_session_state(), once for each change: DISCOVERY is
+ * NFCS_NCI_SESSION_DISCOVERING; CANDIDATES, SELECTING, ACTIVE and SLEPT are
+ * NFCS_NCI_SESSION_TARGET; LISTEN is NFCS_NCI_SESSION_LISTENING; LISTEN_ACTIVE is
+ * NFCS_NCI_SESSION_CARD_ACTIVE. The chip part sets its power mode for it
+ * (its driver header says which mode each state gets). stop() deactivates RF (field off,
+ * RFST_IDLE), ends
+ * the session on the controller with nfcs_nci_session_end() (the chip part
+ * gives its saving mode back where the device stays powered), and gives the
+ * reference back at once (nfcs_power_put_now()), so that the controller is
+ * in its lowest-power mode when stop() returns. A start that fails after the
+ * get ends the same way, and the next start then initialises the controller.
+ * With runtime PM the chip part then powers the controller down, and the
+ * next start brings it up from a reset; without it the controller stays
+ * initialised in RFST_IDLE with its field off (NCI 2.0 section 5.2.1). With
+ * CONFIG_NFC_STACK_NCI_TRACE the get and the put are traced with the device's
+ * PM state after them.
  *
  * States (@c state), and the RF state of NCI 2.0 section 5.2 each matches:
  *
@@ -116,8 +135,9 @@
  * RF_DISCOVER_CMD (Restart, the return to discovery, sleep, deactivate,
  * reactivate, field reset): it waits out what is left, in the caller's thread
  * and without regard to abort(), so each of those ops lasts up to that time
- * longer than the bounds below say. A session start waits for none: it resets
- * the controller first.
+ * longer than the bounds below say. A session start that resets the controller
+ * waits for none; one that finds it still initialised in RFST_IDLE (Power) waits
+ * out what is left of the floor of the deactivation of the stop before.
  *
  * The sleep list. NFCS_RELEASE_SLEEP (stack.h) keeps a target from being
  * reported again while it stays in the field, but the controller switches
@@ -354,6 +374,23 @@ struct nfcs_nci_backend_data {
 	bool rf_idle;
 	/** The backend holds one runtime PM reference on the controller. */
 	bool pm_held;
+	/** The controller of the session; set with the reference. */
+	const struct device *dev;
+	/**
+	 * The last session state told to the chip part in this session, as the
+	 * enum nfcs_nci_session_state value plus 1; 0 for none yet.
+	 */
+	uint8_t reported;
+	/**
+	 * @c info is what the last initialisation reported, and the controller
+	 * has been left in RFST_IDLE since: by that initialisation, or by a stop
+	 * whose deactivation succeeded. False after a start, a stop or a fault
+	 * that left the RF state unknown. A start needs no reset and initialisation
+	 * only while this holds and nfcs_nci_ready() is true.
+	 */
+	bool idle_ok;
+	/** What the last initialisation reported; valid while @c idle_ok. */
+	struct nfcs_nci_info info;
 	/** The controller lists the ISO-DEP RF Interface in CORE_INIT_RSP. */
 	bool isodep_intf;
 	/** The active target is on the ISO-DEP RF Interface. */
@@ -524,8 +561,10 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   nothing, does not block. Returns 0.
  *
  * discovery_start(be, cfg)
- *   IDLE only. pm_device_runtime_get(), nfcs_nci_init() with Reset Type
- *   0x00 (Keep Configuration: what a listen start wrote stays, Listen above);
+ *   IDLE only. The runtime PM reference (Power above), the reset and
+ *   initialisation unless the controller is still initialised in RFST_IDLE,
+ *   with Reset Type 0x00 (Keep Configuration: what a listen start wrote
+ *   stays, Listen above);
  *   RF_DISCOVER_MAP_CMD with PROTOCOL_T2T to the
  *   Frame RF Interface and, when CORE_INIT_RSP lists the ISO-DEP RF
  *   Interface, PROTOCOL_ISO_DEP to it, then each vendor RF interface of the
@@ -546,8 +585,9 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   -EIO       the controller did not initialise or refused a command.
  *   On error the reference is given back and the state is IDLE.
  *
- *   With cfg->listen set (Listen above), IDLE only: pm_device_runtime_get(),
- *   nfcs_nci_init() with Reset Type 0x00; CORE_GET_CONFIG_CMD of LA_BIT_FRAME_SDD
+ *   With cfg->listen set (Listen above), IDLE only: the runtime PM reference,
+ *   the reset and initialisation with Reset Type 0x00 unless the controller
+ *   is still initialised in RFST_IDLE; CORE_GET_CONFIG_CMD of LA_BIT_FRAME_SDD
  *   (SENS_RES byte 1, b5-b1), LA_PLATFORM_CONFIG (byte 2, b4-b1), LA_SEL_INFO
  *   (b7 and b6 of SEL_RES), LA_NFCID1, LB_SENSB_INFO (b0, ISO-DEP) and
  *   LI_A_RATS_TC1 (b1 clear: no DID, chosen; the controller runs ISO-DEP) (NCI
@@ -792,7 +832,8 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  * stop(be)
  *   nfcs_nci_abort_clear(); outside IDLE, RF_DEACTIVATE_CMD (Idle Mode),
  *   and from ACTIVE and LISTEN_ACTIVE its RF_DEACTIVATE_NTF awaited for rsp; the candidates
- *   and the sleep list are forgotten; pm_device_runtime_put(). -> IDLE. Safe
+ *   and the sleep list are forgotten; the session ended and the runtime PM
+ *   reference given back at once (Power above). -> IDLE. Safe
  *   in IDLE. Bound: two waits of rsp (the command may first wait for a
  *   response an abort left owed, nci.h).
  *   0, or -EIO when the controller did not answer or the put failed: the

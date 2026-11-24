@@ -40,7 +40,7 @@ static void chip_fail_next_read(const struct nci_target *t)
 		.emul = EMUL_DT_GET(DT_NODELABEL(label)),                                          \
 		.irq = GPIO_DT_SPEC_GET(DT_NODELABEL(label), irq_gpios),                           \
 		.ven = GPIO_DT_SPEC_GET(DT_NODELABEL(label), ven_gpios),                           \
-		.dwl = GPIO_DT_SPEC_GET(DT_NODELABEL(label), dwl_req_gpios),                       \
+		.dwl = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(label), dwl_req_gpios, {0}),               \
 		.spi = (on_spi),                                                                   \
 	}
 
@@ -52,6 +52,7 @@ CHIP_DEFINE(chip_i2c_pll, pn7160_i2c_pll, false);
 CHIP_DEFINE(chip_spi_pll, pn7160_spi_pll, true);
 CHIP_DEFINE(chip_spi_3v3, pn7160_spi_3v3, true);
 CHIP_DEFINE(chip_spi_5v, pn7160_spi_5v, true);
+CHIP_DEFINE(chip_spi_stby, pn7160_spi_stby, true);
 CHIP_DEFINE(chip_i2c_raw, pn7160_i2c_raw, false);
 CHIP_DEFINE(chip_spi_raw, pn7160_spi_raw, true);
 
@@ -60,7 +61,7 @@ struct chip *const cfg_chips[2] = {&chip_i2c_cfg, &chip_spi_cfg};
 struct chip *const pll_chips[2] = {&chip_i2c_pll, &chip_spi_pll};
 struct chip *const all_driver_chips[6] = {&chip_i2c,     &chip_spi,     &chip_i2c_cfg,
 					  &chip_spi_cfg, &chip_i2c_pll, &chip_spi_pll};
-struct chip *const vdd_chips[2] = {&chip_spi_3v3, &chip_spi_5v};
+struct chip *const vdd_chips[3] = {&chip_spi_3v3, &chip_spi_5v, &chip_spi_stby};
 static struct chip *const raw_chips[2] = {&chip_i2c_raw, &chip_spi_raw};
 
 /* The core suite runs on the PN7160 on each bus. */

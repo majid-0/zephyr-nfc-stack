@@ -27,6 +27,7 @@
 #include <nfc_stack/ce.h>
 #include <nfc_stack/stack.h>
 
+#include "nci.h"
 #include "nci_emul.h"
 #include "nci_emul_rf.h"
 #include "pn7160_emul.h"
@@ -457,6 +458,8 @@ static void before(void *f)
 	ARG_UNUSED(f);
 	(void)nfcs_stop(&card);
 	pn7160_emul_restart(chip);
+	/* An emulator restart is a power loss for the host. */
+	nfcs_nci_power_lost(DEVICE_DT_GET(CHIP_NODE));
 	memset(msg, 0, sizeof(msg));
 	msg_len = 0U;
 }

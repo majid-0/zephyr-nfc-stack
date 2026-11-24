@@ -240,8 +240,12 @@ ZTEST(nci_listen, test_config_written_once)
 	listen_start();
 	nfcs_nci_emul_stats_get(fx_nci(), &st);
 	zassert_equal(st.cfg_sets, after_first, "a second start wrote the configuration again");
-	/* Nothing written: one reset only. */
-	zassert_equal(st.resets, 3U, "%u resets", st.resets);
+	/*
+	 * Nothing written: one reset only after a power-down (runtime PM), none when
+	 * the controller stayed initialised.
+	 */
+	zassert_equal(st.resets, pm_device_runtime_is_enabled(fx_dev) ? 3U : 2U, "%u resets",
+		      st.resets);
 }
 
 /* The controller's own bits of LB_SENSB_INFO are written back as read (NCI 2.0 Table 36). */
@@ -676,16 +680,24 @@ ZTEST(nci_listen, test_start_twice)
 }
 
 /*
- * nci_backend.h, Power: a listen session keeps the PN7160 out of Standby mode
- * from its start (CORE_SET_POWER_MODE_CMD, Mode 0x00, UM11495 Table 93) and
- * ends as a poll session does: suspended with runtime PM, Standby mode back
- * on (Mode 0x01) without.
+ * nci_backend.h, Power: a listen session lets the PN7160 enter Standby mode
+ * while it only listens (Mode 0x01 is its default, UM11495 Table 93), keeps it
+ * out of Standby mode once a reader has activated the card (Mode 0x00), and
+ * ends as a poll session does: suspended with runtime PM, Standby mode on
+ * without.
  */
 ZTEST(nci_listen, test_session_power)
 {
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+
 	listen_start();
 	zassert_true(pn7160_emul_ven(fx_emul));
-	zassert_false(pn7160_emul_standby(fx_emul), "Standby mode on while listening");
+	zassert_true(pn7160_emul_standby(fx_emul), "Standby mode off while only listening");
+	reader(0x00U, two, 2U, NFCS_NCI_EMUL_RF_READER_DESELECT);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	zassert_false(pn7160_emul_standby(fx_emul), "Standby mode on with a reader on the card");
 	zassert_ok(api()->stop(fx_be));
 	if (pm_device_runtime_is_enabled(fx_dev)) {
 		zassert_false(pn7160_emul_ven(fx_emul));
@@ -693,6 +705,36 @@ ZTEST(nci_listen, test_session_power)
 		zassert_true(pn7160_emul_ven(fx_emul));
 		zassert_true(pn7160_emul_standby(fx_emul), "Standby mode off after the stop");
 	}
+}
+
+/*
+ * A listen start with the controller still initialised after a stop (no runtime
+ * PM): no hard reset and no CORE_RESET_CMD (UM11495 Table 34: a reset reboots the
+ * chip), the stored listen configuration compared and not written again, and
+ * the controller listens as after a cold start.
+ */
+ZTEST(nci_listen, test_warm_listen_start)
+{
+	struct nfcs_nci_emul_stats before;
+	struct nfcs_nci_emul_stats after;
+	struct nfcs_backend_event evt;
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+
+	if (pm_device_runtime_is_enabled(fx_dev)) {
+		ztest_test_skip();
+	}
+	listen_start();
+	zassert_ok(api()->stop(fx_be));
+	nfcs_nci_emul_stats_get(fx_nci(), &before);
+
+	listen_start();
+	nfcs_nci_emul_stats_get(fx_nci(), &after);
+	zassert_equal(after.hard_resets, before.hard_resets, "a hard reset on a warm start");
+	zassert_equal(after.resets, before.resets, "a CORE_RESET_CMD on a warm start");
+	zassert_equal(after.cfg_sets, before.cfg_sets, "a configuration write on a warm start");
+	reader(0x00U, two, 2U, NFCS_NCI_EMUL_RF_READER_DESELECT);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
 }
 
 static void before(void *f)

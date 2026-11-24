@@ -1969,7 +1969,11 @@ static int dig_stop(const struct nfcs_backend *be)
 	/* After the release: from here on a direct claim may take the radio. */
 	if (data->attached) {
 		nfcs_rf_tap_set(cfg->rf, NULL, NULL);
-		(void)nfcs_rf_detach(cfg->rf);
+		/* Detached all the same; a failed clean-up (the chip not suspended) is -EIO. */
+		if (nfcs_rf_detach(cfg->rf) == -EIO) {
+			LOG_DBG("stop: the radio's detach failed");
+			ret = -EIO;
+		}
 		data->attached = false;
 	}
 

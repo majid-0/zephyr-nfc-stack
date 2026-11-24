@@ -120,6 +120,8 @@ void it_before(void *fixture)
 
 	(void)nfcs_stop(&it_stack);
 	pn7160_emul_restart(it_emul);
+	/* An emulator restart is a power loss for the host. */
+	nfcs_nci_power_lost(DEVICE_DT_GET(CHIP_NODE));
 }
 
 void it_after(void *fixture)

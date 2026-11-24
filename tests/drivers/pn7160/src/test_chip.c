@@ -98,7 +98,7 @@ ZTEST(pn7160_chip, test_chip_init_sequence_and_version)
 			uint32_t n0 = nfcs_nci_emul_pkt_count(chip_nci(c));
 
 			zassert_ok(nci_test_try_init(&c->t, keep != 0, NULL), "%s", c->t.name);
-			/* The last one: CORE_SET_POWER_MODE_CMD, Standby mode off. */
+			/* The last: CORE_GET_CONFIG_CMD of TO_BEFORE_STDBY_CFG, no mode. */
 			zassert_equal(nfcs_nci_emul_pkt_count(chip_nci(c)), n0 + 4U,
 				      "%s: %u packets in init", c->t.name,
 				      nfcs_nci_emul_pkt_count(chip_nci(c)) - n0);
@@ -115,8 +115,11 @@ ZTEST(pn7160_chip, test_chip_init_sequence_and_version)
 			zassert_equal(ver.fw[1], 0x50U);
 			zassert_equal(ver.fw[2], 0x05U);
 		}
-		/* A configuration that names no clock or supply: nothing read. */
-		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 0U,
+		/*
+		 * A configuration that names no clock or supply reads only the time
+		 * before Standby: one command per initialisation, none written.
+		 */
+		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 2U,
 			      "%s: CORE_GET_CONFIG_CMD without nxp,clock or nxp,txldo-config",
 			      c->t.name);
 		chip_assert_clean(c);

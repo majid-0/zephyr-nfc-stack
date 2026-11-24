@@ -30,6 +30,7 @@
 #include <nfc_stack/rw.h>
 #include <nfc_stack/stack.h>
 
+#include "nci.h"
 #include "nci_emul.h"
 #include "nci_emul_rf.h"
 #include "nci_rf_tags.h"

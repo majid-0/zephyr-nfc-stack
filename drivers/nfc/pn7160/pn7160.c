@@ -29,6 +29,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/util.h>
 
 #include <nfc_stack/drivers/pn7160.h>
@@ -106,6 +107,7 @@ const struct nfcs_nci_chip_api pn7160_api_i2c = {
 	.hard_reset = pn7160_hard_reset,
 	.vendor_init = pn7160_vendor_init,
 	.ntf_hook = pn7160_ntf_hook,
+	.session_state = pn7160_session_state,
 	.session_end = pn7160_session_end,
 };
 #endif
@@ -119,6 +121,7 @@ const struct nfcs_nci_chip_api pn7160_api_spi = {
 	.hard_reset = pn7160_hard_reset,
 	.vendor_init = pn7160_vendor_init,
 	.ntf_hook = pn7160_ntf_hook,
+	.session_state = pn7160_session_state,
 	.session_end = pn7160_session_end,
 };
 #endif
@@ -176,6 +179,11 @@ int pn7160_hard_reset(const struct device *dev)
 #endif
 
 	data->version_valid = false;
+	/*
+	 * VEN is about to rise: a session is open from here, so that device PM
+	 * does not take VEN low in the middle of the start (session_end() closes it).
+	 */
+	data->session_open = true;
 
 	/* DWL_REQ low at every reset, or the chip starts its download mode (UM11495 13.2.1). */
 	if ((cfg->dwl_req.port != NULL) && (gpio_pin_set_dt(&cfg->dwl_req, 0) < 0)) {
@@ -268,9 +276,24 @@ static int pn7160_pm_action(const struct device *dev, enum pm_device_action acti
 {
 	const struct pn7160_config *cfg = dev->config;
 	struct pn7160_data *data = dev->data;
+	enum pm_device_state state = PM_DEVICE_STATE_ACTIVE;
 
 	switch (action) {
 	case PM_DEVICE_ACTION_SUSPEND:
+		/*
+		 * In use: with runtime PM, a reference is held; without it, a session is
+		 * open. Zephyr's asynchronous suspend work asserts that this action
+		 * succeeds, so it is refused only for a holder that is still there:
+		 * not during a delayed suspend, whose state is suspending (a get that
+		 * arrives then raises the count before it waits for it).
+		 */
+		(void)pm_device_state_get(dev, &state);
+		if ((pm_device_runtime_is_enabled(dev) && (pm_device_runtime_usage(dev) > 0) &&
+		     (state != PM_DEVICE_STATE_SUSPENDING)) ||
+		    (!pm_device_runtime_is_enabled(dev) && data->session_open)) {
+			LOG_DBG("%s: suspend refused, the device is in use", dev->name);
+			return -EBUSY;
+		}
 		/* VEN low: Hard Power Down, all state lost. Data sheet section 11.1.2.1. */
 		if (gpio_pin_set_dt(&cfg->ven, 0) < 0) {
 			LOG_ERR("%s: VEN could not be driven low", dev->name);
@@ -280,6 +303,7 @@ static int pn7160_pm_action(const struct device *dev, enum pm_device_action acti
 		nfcs_nci_power_lost(dev);
 		LOG_DBG("%s: suspended, VEN low", dev->name);
 		return 0;
+	case PM_DEVICE_ACTION_TURN_ON:
 	case PM_DEVICE_ACTION_RESUME:
 		/* The chip stays in Hard Power Down until nfcs_nci_init(). */
 		return 0;
@@ -388,12 +412,25 @@ static int pn7160_init(const struct device *dev)
 		"is VBAT then, at most 5.5 V (data sheet, Table 30)");
 
 /*
+ * nxp,standby-timeout-ms of instance @p inst within the range of
+ * TO_BEFORE_STDBY_CFG (UM11495 Table 98).
+ */
+#define PN7160_STANDBY(inst)                                                                       \
+	BUILD_ASSERT(                                                                              \
+		(DT_INST_PROP(inst, nxp_standby_timeout_ms) >= PN7160_STANDBY_TIMEOUT_MIN_MS) &&   \
+			(DT_INST_PROP(inst, nxp_standby_timeout_ms) <=                             \
+			 PN7160_STANDBY_TIMEOUT_MAX_MS),                                           \
+		"nxp,standby-timeout-ms is outside 50 to 65535, the range of "                     \
+		"TO_BEFORE_STDBY_CFG (UM11495, Table 98)");
+
+/*
  * One device for instance @p inst. nxp,clock is kept as its enum index;
  * nxp,txldo-config as the VUP field value it names, 1 for "cfg1" and 2 for
  * "cfg2" (UM11495 Table 98), so its enum index plus one.
  */
 #define PN7160_DEFINE(inst)                                                                        \
 	PN7160_SUPPLY(inst)                                                                        \
+	PN7160_STANDBY(inst)                                                                       \
 	COND_CODE_1(DT_INST_ON_BUS(inst, i2c), (PN7160_BUS_I2C(inst)), (PN7160_BUS_SPI(inst)))                                                                                \
 	static const struct pn7160_config pn7160_config_##inst = {                                 \
 		.nci = {.desc = &pn7160_desc},                                                     \
@@ -404,6 +441,7 @@ static int pn7160_init(const struct device *dev)
 		.clock = DT_INST_ENUM_IDX_OR(inst, nxp_clock, -1),                                 \
 		.txldo = DT_INST_ENUM_IDX_OR(inst, nxp_txldo_config, -1) + 1,                      \
 		.vdd_up_uv = DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0),                       \
+		.standby_ms = DT_INST_PROP(inst, nxp_standby_timeout_ms),                          \
 	};                                                                                         \
 	static struct pn7160_data pn7160_data_##inst;                                              \
 	PM_DEVICE_DT_INST_DEFINE(inst, pn7160_pm_action);                                          \

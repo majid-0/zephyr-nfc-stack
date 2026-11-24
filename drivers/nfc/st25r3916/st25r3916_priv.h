@@ -150,7 +150,9 @@ bool st25r3916_abort_marked(const struct device *dev);
  * - PM_DEVICE_ACTION_SUSPEND: Ready to Power-down mode. Masks every interrupt
  *   and clears them, then writes Operation control to 0. The mode changes
  *   with the last frame, so a suspend that fails earlier leaves the chip in
- *   Ready mode.
+ *   Ready mode. Refused while the chip is in use: with runtime PM while its
+ *   usage count is above 0, without it while an owner has taken it
+ *   (st25r3916_take()).
  *
  * Adjust regulators switches the chip's transmitter and receiver on while it
  * runs, so every resume drives the antenna for up to 5 ms. Apart from that
@@ -168,6 +170,7 @@ bool st25r3916_abort_marked(const struct device *dev);
  * @retval 0 on success.
  * @retval -ENOTSUP for any other action, and for SUSPEND or RESUME from a
  *         context that may not sleep.
+ * @retval -EBUSY for SUSPEND while the chip is in use; nothing is changed.
  * @retval -ENODEV if TURN_ON finds another chip than devicetree describes.
  * @retval -EIO on a bus error, or if the oscillator or a command did not
  *         report in time.

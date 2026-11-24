@@ -136,6 +136,7 @@
 #include <nfc_stack/drivers/st25r3916.h>
 #include <nfc_stack/rf.h>
 
+#include "power.h"
 #include "rf_provider.h"
 
 LOG_MODULE_REGISTER(nfc_stack_rf_st25r3916, CONFIG_NFC_STACK_RF_ST25R3916_LOG_LEVEL);
@@ -310,15 +311,33 @@ static int pm_get(const struct nfcs_rf *rf)
 	if (data->pm_held) {
 		return 0;
 	}
-	ret = pm_device_runtime_get(chip_of(rf));
-	if (ret < 0) {
-		LOG_DBG("runtime PM get: %d", ret);
+	ret = nfcs_power_get(chip_of(rf));
+	if (ret != 0) {
+		LOG_DBG("power get: %d", ret);
 		return -EIO;
 	}
 	data->pm_held = true;
 	return 0;
 }
 
+/*
+ * The record after a put that returned @p ret: given back on 0; on -EALREADY someone else gave
+ * the reference back, so none is counted for the radio now; on another failure the reference
+ * stays counted and is kept, for the next release. 0 or -EIO.
+ */
+static int pm_put_result(struct rf_st_data *data, int ret)
+{
+	if ((ret == 0) || (ret == -EALREADY)) {
+		data->pm_held = false;
+	}
+	if (ret != 0) {
+		LOG_DBG("power put: %d", ret);
+		return -EIO;
+	}
+	return 0;
+}
+
+/* Give the reference back between two uses; the suspend may be delayed (power.h). */
 static int pm_put(const struct nfcs_rf *rf)
 {
 	struct rf_st_data *data = data_of(rf);
@@ -327,20 +346,21 @@ static int pm_put(const struct nfcs_rf *rf)
 	if (!data->pm_held) {
 		return 0;
 	}
-	ret = pm_device_runtime_put(chip_of(rf));
-	if (ret == 0) {
-		data->pm_held = false;
+	ret = nfcs_power_put(chip_of(rf));
+	return pm_put_result(data, ret);
+}
+
+/* The same, with the suspend done before the call returns. */
+static int pm_put_now(const struct nfcs_rf *rf)
+{
+	struct rf_st_data *data = data_of(rf);
+	int ret;
+
+	if (!data->pm_held) {
 		return 0;
 	}
-	if (ret == -EALREADY) {
-		/* Someone else gave the reference back: none is counted for the radio now. */
-		data->pm_held = false;
-		LOG_DBG("runtime PM put: no reference was counted");
-		return -EIO;
-	}
-	/* A failed suspend keeps the reference counted (Zephyr's runtime_suspend()). */
-	LOG_DBG("runtime PM put: %d", ret);
-	return -EIO;
+	ret = nfcs_power_put_now(chip_of(rf));
+	return pm_put_result(data, ret);
 }
 
 /* Switch the field off, unless it is known to be off. 0 or the chip layer's code. */
@@ -376,16 +396,17 @@ static int rf_st_claim(const struct nfcs_rf *rf)
 	ret = pm_get(rf);
 	if (ret == 0) {
 		ret = wake_up_finish(chip);
-	}
-	if (ret == 0) {
-		/* The chip answers (its identity, one read), and its field is off. */
-		ret = st25r3916_check_id(chip);
+		if (ret == 0) {
+			/* The chip answers (its identity, one read), and its field is off. */
+			ret = st25r3916_check_id(chip);
+		}
 		if (ret == 0) {
 			ret = field_off(rf);
 		}
 		if (ret != 0) {
-			LOG_DBG("claim: identity or field off %d", ret);
-			(void)pm_put(rf);
+			/* No release follows a failed claim: the reference goes back now. */
+			LOG_DBG("claim: bring-up, identity or field off %d", ret);
+			(void)pm_put_now(rf);
 			ret = -EIO;
 		}
 	}
@@ -400,6 +421,11 @@ static int rf_st_claim(const struct nfcs_rf *rf)
 static int rf_st_release(const struct nfcs_rf *rf)
 {
 	const struct device *chip = chip_of(rf);
+	/*
+	 * The suspend may be delayed: an attached stack's claim ends between two polls. A
+	 * delayed suspend is finished by detach (rf_st_detach()), which nfcs_rf_detach() calls at
+	 * a stop, and nfcs_rf_release() after any other claim.
+	 */
 	int ret = 0;
 
 	data_of(rf)->mode_set = false;
@@ -522,14 +548,21 @@ static int rf_st_chip_reset(const struct nfcs_rf *rf)
 		return 0;
 	}
 	if (pm_device_runtime_is_enabled(chip)) {
-		ret = pm_put(rf);
+		/* The suspend must happen now, whatever delay a release has. */
+		ret = pm_put_now(rf);
 		if (ret == 0) {
 			ret = pm_get(rf);
 		}
 	} else {
+		/* The chip layer refuses a suspend while an owner has the chip. */
+		st25r3916_give(chip, rf->data);
 		ret = pm_device_action_run(chip, PM_DEVICE_ACTION_SUSPEND);
 		if (ret == 0) {
 			ret = pm_device_action_run(chip, PM_DEVICE_ACTION_RESUME);
+		}
+		if (st25r3916_take(chip, rf->data) != 0) {
+			LOG_DBG("chip_reset: the chip was taken meanwhile");
+			ret = -EIO;
 		}
 	}
 	if (ret != 0) {
@@ -1350,8 +1383,21 @@ static bool rf_st_ready(const struct nfcs_rf *rf)
 	return device_is_ready(chip_of(rf));
 }
 
+/* A stop between two claims: finish a suspend that a delayed release left pending. */
+static int rf_st_detach(const struct nfcs_rf *rf)
+{
+	int ret = nfcs_power_settle(chip_of(rf));
+
+	if (ret != 0) {
+		LOG_DBG("detach: settle %d", ret);
+		return -EIO;
+	}
+	return 0;
+}
+
 static const struct nfcs_rf_api rf_st_api = {
 	.ready = rf_st_ready,
+	.detach = rf_st_detach,
 	.claim = rf_st_claim,
 	.release = rf_st_release,
 	.set_mode = rf_st_set_mode,

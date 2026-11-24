@@ -206,8 +206,10 @@ typedef bool (*nfct_cancel_fn)(const void *ctx);
  * @brief Take the peripheral for the calling thread.
  *
  * Thread only; blocks for at most 1 ms. Disables the peripheral and checks
- * that it reached its disabled state. With runtime device PM it takes a
- * reference on the device.
+ * that it reached its disabled state. It takes no runtime device PM
+ * reference: the holder of the peripheral takes one before the call and gives
+ * it back after nfct_close(). The device refuses a suspend while it is open
+ * (without runtime PM) or while a reference is counted (with it).
  *
  * @param dev    The NFCT device.
  * @param cancel Asked after every wake-up of a blocking call; may be NULL.

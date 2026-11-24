@@ -104,9 +104,13 @@ another chip, a header or a word of the NCI core.
    document for each value or mark it as chosen.
 10. Chip interface: fill `struct nfcs_nci_chip_api` in `<chip>.c`. `ready`,
     `pending`, `write`, `read` and `hard_reset` are required; `vendor_init`,
-    `ntf_hook` and `session_end` are optional. The bus, the IRQ and enable
-    pins and the pinctrl come from the node (skill: hardware-io). Device PM
-    suspend calls `nfcs_nci_power_lost()` (skill: power-performance).
+    `ntf_hook`, `session_state` and `session_end` are optional. The bus, the
+    IRQ and enable pins and the pinctrl come from the node (skill:
+    hardware-io). Device PM suspend calls `nfcs_nci_power_lost()` and is
+    refused with `-EBUSY` while the usage count is above 0 or, without runtime
+    PM, while a session is open; TURN_ON is handled (skill: power-performance).
+    The chip layer never takes the runtime PM reference: the backend does,
+    through `subsys/nfc_stack/core/power.h`.
 11. Rewrite the emulated personality `<chip>_emul.c` from the user manual and
     fill `src/fixture.c` of `tests/drivers/<chip>`. Keep the suites green in
     all three scenarios: `nfcs verify --scope tests/drivers/<chip>`.

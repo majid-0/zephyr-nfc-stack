@@ -135,6 +135,27 @@ static void stub_ntf_hook(const struct device *dev, uint8_t gid, uint8_t oid,
 	}
 }
 
+static int stub_session_state(const struct device *dev, enum nfcs_nci_session_state state)
+{
+	ARG_UNUSED(dev);
+
+	if (stub_vendor_ctl.state_count < ARRAY_SIZE(stub_vendor_ctl.states)) {
+		stub_vendor_ctl.states[stub_vendor_ctl.state_count++] = state;
+	}
+
+	return stub_vendor_ctl.session_state_rc;
+}
+
+static int stub_session_end(const struct device *dev)
+{
+	stub_vendor_ctl.end_calls++;
+	if (nfcs_nci_ready(dev)) {
+		stub_vendor_ctl.end_calls_ready++;
+	}
+
+	return 0;
+}
+
 static const struct nfcs_nci_chip_api stub_api = {
 	.ready = stub_ready,
 	.pending = stub_pending,
@@ -151,6 +172,8 @@ static const struct nfcs_nci_chip_api stub_vendor_api = {
 	.hard_reset = stub_hard_reset,
 	.vendor_init = stub_vendor_init,
 	.ntf_hook = stub_ntf_hook,
+	.session_state = stub_session_state,
+	.session_end = stub_session_end,
 };
 
 /* The controller's request rises: wake the owner, as a chip part's interrupt would. */

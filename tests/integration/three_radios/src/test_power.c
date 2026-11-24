@@ -18,6 +18,8 @@
  * the PN7160 stays powered and gets Standby mode back at the stop.
  */
 
+#include <errno.h>
+
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/emul.h>
 #include <zephyr/kernel.h>
@@ -29,6 +31,7 @@
 #include <nfc_stack/ce.h>
 #include <nfc_stack/stack.h>
 
+#include "nci.h"
 #include "nci_rf_tags.h"
 #include "nfct_model.h"
 #include "pn7160_emul.h"
@@ -92,22 +95,98 @@ static void state_is(const struct device *dev, enum pm_device_state want)
 #endif
 }
 
-/* Each radio in its lowest-power state, as rf.h's rule has it outside a session. */
-static void all_suspended(void)
+/* ST25R3916B: Power-down mode, en (and everything else) of Operation control off. */
+static void st_in_power_down(void)
 {
 	uint8_t op = 0xFFU;
 
+	zassert_ok(st25r3916_emul_reg_get(st_emul, ST25R3916_REG_OPERATION_CONTROL, &op));
+	zassert_equal(op, 0x00U, "ST25R3916B: Operation control 0x%02x", op);
+}
+
+/* PN7160: Hard Power Down. */
+static void nci_in_hard_power_down(void)
+{
+	zassert_false(pn7160_emul_ven(nci_emul), "PN7160: VEN high");
+}
+
+/* NFCT: disabled, the oscillator released. */
+static void nfct_released(void)
+{
+	zassert_equal(nfct_model_state(), NFCT_MODEL_DISABLED, "NFCT: state %d",
+		      nfct_model_state());
+	zassert_false(nfct_model_clock_on(), "NFCT: crystal oscillator still requested");
+}
+
+/* Each radio in its lowest-power state, as rf.h's rule has it outside a session. */
+static void all_suspended(void)
+{
 	state_is(st_dev, PM_DEVICE_STATE_SUSPENDED);
 	state_is(nci_dev, PM_DEVICE_STATE_SUSPENDED);
 	state_is(nfct_dev, PM_DEVICE_STATE_SUSPENDED);
-	/* ST25R3916B: Power-down mode, en (and everything else) of Operation control off. */
-	zassert_ok(st25r3916_emul_reg_get(st_emul, ST25R3916_REG_OPERATION_CONTROL, &op));
-	zassert_equal(op, 0x00U, "ST25R3916B: Operation control 0x%02x", op);
-	/* PN7160: Hard Power Down. */
-	zassert_false(pn7160_emul_ven(nci_emul), "PN7160: VEN high");
-	/* NFCT: disabled, the oscillator released. */
-	zassert_false(nfct_model_clock_on(), "NFCT: crystal oscillator still requested");
+	st_in_power_down();
+	nci_in_hard_power_down();
+	nfct_released();
 }
+
+#if defined(CONFIG_PM_DEVICE)
+/*
+ * Without runtime PM nothing suspends a radio by itself: once its session is over, a SUSPEND
+ * request goes through and puts it in its lowest-power state, and a RESUME brings it back.
+ */
+static void suspend_and_resume_by_hand(const struct device *dev, void (*lowest_power)(void))
+{
+	zassert_ok(pm_device_action_run(dev, PM_DEVICE_ACTION_SUSPEND), "%s: SUSPEND", dev->name);
+	state_is(dev, PM_DEVICE_STATE_SUSPENDED);
+	lowest_power();
+	zassert_ok(pm_device_action_run(dev, PM_DEVICE_ACTION_RESUME), "%s: RESUME", dev->name);
+	state_is(dev, PM_DEVICE_STATE_ACTIVE);
+}
+
+/*
+ * A radio that a session holds refuses SUSPEND with -EBUSY and stays active. With runtime PM,
+ * the stack's reference is the hold; without it, the radio's own in-use flag.
+ */
+static void suspend_is_refused(const struct device *dev)
+{
+	int ret = pm_device_action_run(dev, PM_DEVICE_ACTION_SUSPEND);
+
+	zassert_equal(ret, -EBUSY, "%s: SUSPEND while held: %d", dev->name, ret);
+	state_is(dev, PM_DEVICE_STATE_ACTIVE);
+}
+
+/*
+ * TURN_ON is handled. The PM core runs it only from the off state (anything else is -ENOTSUP
+ * from pm_device_action_run() itself), so the radio is first suspended, if it is active, and
+ * then turned off: a driver that does not handle TURN_OFF answers -ENOTSUP, and the core still
+ * moves the state to off. TURN_ON then puts the radio in its suspended state.
+ */
+static void turn_on_is_handled(const struct device *dev, void (*lowest_power)(void))
+{
+	enum pm_device_state s;
+	int off;
+	int on;
+
+	zassert_ok(pm_device_state_get(dev, &s));
+	if (s == PM_DEVICE_STATE_ACTIVE) {
+		zassert_ok(pm_device_action_run(dev, PM_DEVICE_ACTION_SUSPEND), "%s: SUSPEND",
+			   dev->name);
+	}
+	off = pm_device_action_run(dev, PM_DEVICE_ACTION_TURN_OFF);
+	state_is(dev, PM_DEVICE_STATE_OFF);
+	on = pm_device_action_run(dev, PM_DEVICE_ACTION_TURN_ON);
+	if (on == 0) {
+		state_is(dev, PM_DEVICE_STATE_SUSPENDED);
+		lowest_power();
+	}
+	if (!runtime_pm()) {
+		/* Back in the state the other cases start from, whatever TURN_ON answered. */
+		(void)pm_device_action_run(dev, PM_DEVICE_ACTION_RESUME);
+	}
+	zassert_true((off == 0) || (off == -ENOTSUP), "%s: TURN_OFF: %d", dev->name, off);
+	zassert_ok(on, "%s: TURN_ON: %d", dev->name, on);
+}
+#endif
 
 static void expect_found(struct nfcs_stack *stack)
 {
@@ -125,6 +204,8 @@ static void before(void *fixture)
 	(void)nfcs_stop(&nci_stack);
 	(void)nfcs_stop(&st_stack);
 	pn7160_emul_restart(nci_emul);
+	/* An emulator restart is a power loss for the host. */
+	nfcs_nci_power_lost(nci_dev);
 	nfct_model_reset();
 	st25r3916_emul_listeners_clear(st_emul);
 	t2t_tag_init(&st_tag, 16U);
@@ -206,6 +287,94 @@ ZTEST(three_radios_power, test_pn7160_standby_between_sessions_without_runtime_p
 	zassert_ok(nfcs_stop(&nci_stack));
 	zassert_true(pn7160_emul_ven(nci_emul));
 	zassert_true(pn7160_emul_standby(nci_emul), "PN7160: Standby mode off after the stop");
+}
+
+/* While the stack holds the ST25R3916B (a target is active), a SUSPEND request is refused. */
+ZTEST(three_radios_power, test_st25r3916_refuses_suspend_while_a_target_is_active)
+{
+#if defined(CONFIG_PM_DEVICE)
+	zassert_ok(nfcs_start(&st_stack, &poll_a));
+	expect_found(&st_stack);
+	suspend_is_refused(st_dev);
+
+	zassert_ok(nfcs_stop(&st_stack));
+	if (runtime_pm()) {
+		state_is(st_dev, PM_DEVICE_STATE_SUSPENDED);
+		st_in_power_down();
+	} else {
+		suspend_and_resume_by_hand(st_dev, st_in_power_down);
+	}
+#else
+	ztest_test_skip();
+#endif
+}
+
+/* The PN7160 is held from nfcs_start() to nfcs_stop(). */
+ZTEST(three_radios_power, test_pn7160_refuses_suspend_while_the_stack_is_started)
+{
+#if defined(CONFIG_PM_DEVICE)
+	zassert_ok(nfcs_start(&nci_stack, &poll_a));
+	suspend_is_refused(nci_dev);
+	expect_found(&nci_stack);
+	suspend_is_refused(nci_dev);
+
+	zassert_ok(nfcs_stop(&nci_stack));
+	if (runtime_pm()) {
+		state_is(nci_dev, PM_DEVICE_STATE_SUSPENDED);
+		nci_in_hard_power_down();
+	} else {
+		suspend_and_resume_by_hand(nci_dev, nci_in_hard_power_down);
+	}
+#else
+	ztest_test_skip();
+#endif
+}
+
+/* The NFCT is held while it listens. */
+ZTEST(three_radios_power, test_nfct_refuses_suspend_while_it_listens)
+{
+#if defined(CONFIG_PM_DEVICE)
+	zassert_ok(nfcs_start(&nfct_stack, &listen_card));
+	suspend_is_refused(nfct_dev);
+
+	zassert_ok(nfcs_stop(&nfct_stack));
+	if (runtime_pm()) {
+		state_is(nfct_dev, PM_DEVICE_STATE_SUSPENDED);
+		nfct_released();
+	} else {
+		suspend_and_resume_by_hand(nfct_dev, nfct_released);
+	}
+#else
+	ztest_test_skip();
+#endif
+}
+
+/* TURN_ON is handled, and the radio is in its lowest-power state after it. */
+ZTEST(three_radios_power, test_st25r3916_handles_turn_on)
+{
+#if defined(CONFIG_PM_DEVICE)
+	turn_on_is_handled(st_dev, st_in_power_down);
+#else
+	ztest_test_skip();
+#endif
+}
+
+ZTEST(three_radios_power, test_pn7160_handles_turn_on)
+{
+#if defined(CONFIG_PM_DEVICE)
+	turn_on_is_handled(nci_dev, nci_in_hard_power_down);
+#else
+	ztest_test_skip();
+#endif
+}
+
+ZTEST(three_radios_power, test_nfct_handles_turn_on)
+{
+#if defined(CONFIG_PM_DEVICE)
+	turn_on_is_handled(nfct_dev, nfct_released);
+#else
+	ztest_test_skip();
+#endif
 }
 
 /* Leave no card of this suite in the ST25R3916B's field for the other suite. */

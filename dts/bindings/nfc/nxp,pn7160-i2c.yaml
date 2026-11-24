@@ -12,6 +12,11 @@ description: |
   high-speed mode (3.4 MHz), not at fast mode plus (1 MHz). The bus must stay
   powered from the chip's VDD(PAD) supply while it is used.
 
+  zephyr,pm-device-runtime-auto on the node (with CONFIG_PM_DEVICE_RUNTIME)
+  turns on the stack's power rule: the chip is suspended (VEN low, Hard Power
+  Down) whenever the stack state does not need it. Without it VEN stays high
+  after a session and the chip idles in Standby mode.
+
 compatible: "nxp,pn7160"
 
 include: [i2c-device.yaml, "nxp,pn7160-common.yaml"]

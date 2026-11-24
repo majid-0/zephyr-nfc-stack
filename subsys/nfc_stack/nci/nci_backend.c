@@ -8,7 +8,7 @@
  *          (ACK value); NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3.2, 8.3.3,
  *          Tables 10-12, 33-36, 42, 43, 49-55, 59, 98, 99, 116, 130, 138 (listen side); NCI 2.0
  *          sections 4.1, 8.3.2.4, Table 129 (the Status codes of nci_status_to_errno() and
- *          the proprietary range)
+ *          the proprietary range; CORE_RESET_CMD starts the controller's reset procedure)
  */
 
 /* The NCI backend; see nci_backend.h. */
@@ -37,6 +37,7 @@
 #include "nci.h"
 #include "nci_backend.h"
 #include "nci_trace.h"
+#include "power.h"
 
 LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVEL);
 
@@ -182,6 +183,47 @@ static const struct nfcs_nci_chip_desc *desc_of(const struct device *dev)
 	return nci->desc;
 }
 
+/*
+ * Tells the chip part the state of the session, once for each change
+ * (nci_backend.h, Power): the power-relevant state @p s stands for, none for
+ * IDLE. Not while a reset is owed (the controller is not trusted) or without a
+ * session. A failure is logged and not returned: the session runs on, with the
+ * power mode the chip is in.
+ */
+static void session_report(struct nfcs_nci_backend_data *d, enum nfcs_nci_backend_state s)
+{
+	enum nfcs_nci_session_state st;
+	int ret;
+
+	switch (s) {
+	case NFCS_NCI_BE_DISCOVERY:
+		st = NFCS_NCI_SESSION_DISCOVERING;
+		break;
+	case NFCS_NCI_BE_CANDIDATES:
+	case NFCS_NCI_BE_SELECTING:
+	case NFCS_NCI_BE_ACTIVE:
+	case NFCS_NCI_BE_SLEPT:
+		st = NFCS_NCI_SESSION_TARGET;
+		break;
+	case NFCS_NCI_BE_LISTEN:
+		st = NFCS_NCI_SESSION_LISTENING;
+		break;
+	case NFCS_NCI_BE_LISTEN_ACTIVE:
+		st = NFCS_NCI_SESSION_CARD_ACTIVE;
+		break;
+	default:
+		return;
+	}
+	if (!d->pm_held || d->reset_owed || (d->reported == ((uint8_t)st + 1U))) {
+		return;
+	}
+	d->reported = (uint8_t)st + 1U;
+	ret = nfcs_nci_session_state(d->dev, st);
+	if (ret < 0) {
+		LOG_DBG("session state %d: %d", (int)st, ret);
+	}
+}
+
 static void set_state(struct nfcs_nci_backend_data *d, enum nfcs_nci_backend_state s)
 {
 	if ((s == NFCS_NCI_BE_DISCOVERY) || (s == NFCS_NCI_BE_IDLE)) {
@@ -199,6 +241,7 @@ static void set_state(struct nfcs_nci_backend_data *d, enum nfcs_nci_backend_sta
 		}
 	}
 	d->state = (uint8_t)s;
+	session_report(d, s);
 }
 
 /* Remember what showed an -EIO, for fault() (backend.h) to hand on. */
@@ -423,13 +466,15 @@ static int session_take(struct nfcs_nci_backend_data *d, const struct device *de
 		return 0;
 	}
 	d->vendor_ntf = 0U;
-	ret = pm_device_runtime_get(dev);
+	ret = nfcs_power_get(dev);
 	if (ret < 0) {
 		LOG_DBG("%s: runtime PM get: %d", what, ret);
 		fault_note(d, ret, 0U);
 		return -EIO;
 	}
 	d->pm_held = true;
+	d->dev = dev;
+	d->reported = 0U;
 	nfcs_nci_tracef("backend: %s: %s runtime PM get (%s): device %s", what, dev->name,
 			pm_device_runtime_is_enabled(dev) ? "runtime PM on" : "runtime PM off",
 			pm_state_name(dev));
@@ -437,10 +482,10 @@ static int session_take(struct nfcs_nci_backend_data *d, const struct device *de
 }
 
 /*
- * The end of a session: the chip part's session end while the controller is
- * initialised (nfcs_nci_session_end()), then the runtime PM reference given
- * back, which suspends the device when it was the last one. A failed
- * session end is logged, not returned. 0, or -EIO if the put failed.
+ * The end of a session: the chip part's session end (nfcs_nci_session_end()),
+ * then the runtime PM reference given back at once, which suspends the device
+ * when it was the last one. A failed session end is logged, not returned. 0,
+ * or -EIO if the put failed.
  */
 static int session_give(struct nfcs_nci_backend_data *d, const struct device *dev, const char *what)
 {
@@ -453,8 +498,9 @@ static int session_give(struct nfcs_nci_backend_data *d, const struct device *de
 	if (ret < 0) {
 		LOG_DBG("%s: session end: %d", what, ret);
 	}
-	ret = pm_device_runtime_put(dev);
+	ret = nfcs_power_put_now(dev);
 	d->pm_held = false;
+	d->reported = 0U;
 	nfcs_nci_tracef("backend: %s: %s runtime PM put: %d; device %s", what, dev->name, ret,
 			pm_state_name(dev));
 	if (ret < 0) {
@@ -463,6 +509,46 @@ static int session_give(struct nfcs_nci_backend_data *d, const struct device *de
 		return -EIO;
 	}
 	return 0;
+}
+
+/*
+ * The controller initialised and in RFST_IDLE, with d->info what it reported,
+ * for a start. After a power loss, a start or a stop that left the RF state
+ * unknown, or a reset the controller made itself: the reset and
+ * initialisation of nfcs_nci_init() (Reset Type 0x00, Keep Configuration, NCI
+ * 2.0 Table 5), hardware reset included. A controller that stayed powered and
+ * was left in RFST_IDLE by the last stop: nothing is sent, since a CORE_RESET_CMD
+ * starts the controller's reset procedure (NCI 2.0 section 4.1), its clock
+ * included, for no gain. The RF state leaves idle with the start, so d->idle_ok is cleared
+ * either way. The code of nfcs_nci_init().
+ */
+static bool is_warm(const struct nfcs_nci_backend_data *d, const struct device *dev)
+{
+	return d->idle_ok && nfcs_nci_ready(dev);
+}
+
+static int controller_up(struct nfcs_nci_backend_data *d, const struct device *dev,
+			 const char *what)
+{
+	int ret;
+
+	if (is_warm(d, dev)) {
+		d->idle_ok = false;
+		nfcs_nci_tracef("backend: %s: %s still initialised, RF idle: no reset", what,
+				dev->name);
+		return 0;
+	}
+	d->idle_ok = false;
+	nfcs_nci_tracef("backend: %s: %s reset (keep configuration) and initialised", what,
+			dev->name);
+	ret = nfcs_nci_init(dev, true, &d->info);
+	/*
+	 * The reset starts the controller afresh: no deactivation counts any more.
+	 * A start that skipped it keeps the floor of the deactivation of the stop.
+	 */
+	d->discover_not_before = sys_timepoint_calc(K_NO_WAIT);
+
+	return ret;
 }
 
 /* From RFST_W4_HOST_SELECT: Idle Mode, then discovery again (nci_backend.h, Restart). */
@@ -1526,7 +1612,6 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	struct nfcs_nci_backend_data *d = be->data;
 	const struct device *dev = dev_of(be);
 	const struct nfcs_listen_a *a = cfg->listen->listen_a;
-	struct nfcs_nci_info info;
 	bool isodep = false;
 	int ret;
 
@@ -1550,11 +1635,9 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	}
 
 	/* Reset Type 0x00, Keep Configuration: what is written once stays. NCI 2.0 Table 5. */
-	nfcs_nci_tracef("backend: listen: %s reset (keep configuration) and initialised",
-			dev->name);
-	ret = nfcs_nci_init(dev, true, &info);
-	for (uint8_t i = 0U; (ret == 0) && (i < info.rf_interface_count); i++) {
-		isodep = isodep || (info.rf_interfaces[i] == NFCS_NCI_RF_INTF_ISO_DEP);
+	ret = controller_up(d, dev, "listen");
+	for (uint8_t i = 0U; (ret == 0) && (i < d->info.rf_interface_count); i++) {
+		isodep = isodep || (d->info.rf_interfaces[i] == NFCS_NCI_RF_INTF_ISO_DEP);
 	}
 	if ((ret == 0) && !isodep) {
 		LOG_DBG("listen: no ISO-DEP RF Interface");
@@ -1562,11 +1645,13 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 		goto fail;
 	}
 	if (ret == 0) {
+		/* The first state of the session, before any command of it. */
+		session_report(d, NFCS_NCI_BE_LISTEN);
 		ret = listen_cfg(be, a);
 	}
 	if ((ret > 0) && desc_of(dev)->config_nonvolatile) {
 		/* Stored values take effect at the next reset (nfcs_nci_chip_desc). */
-		ret = nfcs_nci_init(dev, true, &info);
+		ret = nfcs_nci_init(dev, true, &d->info);
 	}
 	if (ret < 0) {
 		LOG_DBG("listen: initialisation or configuration: %d", ret);
@@ -1575,7 +1660,7 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	}
 	ret = rf_cmd(be, OID_RF_DISCOVER_MAP, map, sizeof(map));
 	if (ret == 0) {
-		ret = listen_route(be, &info);
+		ret = listen_route(be, &d->info);
 	}
 	if (ret == 0) {
 		ret = listen_discover(be);
@@ -1747,7 +1832,6 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	const struct device *dev = dev_of(be);
-	struct nfcs_nci_info info;
 	const struct nfcs_nci_chip_desc *desc = desc_of(dev);
 	uint8_t map[1U + (3U + NFCS_NCI_VENDOR_INTF_MAX) * 3U];
 	size_t n = 1U;
@@ -1759,8 +1843,12 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	/*
 	 * A new session: a reset owed by a start that failed, or by a stop that
 	 * failed, is no longer owed, since no stop() followed to make it and this
-	 * start initialises the controller anyway.
+	 * start resets the controller instead: the RF state is not known, so
+	 * controller_up() runs the full initialisation.
 	 */
+	if (d->reset_owed) {
+		d->idle_ok = false;
+	}
 	d->reset_owed = false;
 	if (cfg->listen != NULL) {
 		return listen_start(be, cfg);
@@ -1778,30 +1866,31 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		return -ENODEV;
 	}
 	d->manual = (cfg->flags & NFCS_DISCOVERY_SELECT_MANUAL) != 0U;
-	/* The reset below starts the controller afresh: no deactivation counts any more. */
-	d->discover_not_before = sys_timepoint_calc(K_NO_WAIT);
 	ret = session_take(d, dev, "start");
 	if (ret < 0) {
 		return ret;
 	}
 
 	/*
-	 * Every start resets the controller, with Keep Configuration (NCI 2.0
-	 * Table 5): what a listen start wrote stays, so that a controller that
-	 * stores its configuration is not written again at every switch between
-	 * reader and card mode. The mapping is sent below; nothing else of a
-	 * listen start's configuration is used in Poll Mode.
+	 * A start that finds the controller powered down, or in an RF state it
+	 * does not know, resets it, with Keep Configuration (NCI 2.0 Table 5):
+	 * what a listen start wrote stays, so that a controller that stores its
+	 * configuration is not written again at every switch between reader and
+	 * card mode. One that stayed powered and was left in RFST_IDLE by the
+	 * last stop is not reset (controller_up()). The mapping is sent below;
+	 * nothing else of a listen start's configuration is used in Poll Mode.
 	 */
-	nfcs_nci_tracef("backend: start: %s reset and initialised for this discovery", dev->name);
-	ret = nfcs_nci_init(dev, true, &info);
+	ret = controller_up(d, dev, "start");
 	if (ret < 0) {
 		LOG_DBG("start: initialisation: %d", ret);
 		ret = core_err(d, ret);
 		goto fail;
 	}
+	/* The first state of the session, before any command of it (see session_report()). */
+	session_report(d, NFCS_NCI_BE_DISCOVERY);
 	d->isodep_intf = false;
-	for (uint8_t i = 0U; i < info.rf_interface_count; i++) {
-		if (info.rf_interfaces[i] == NFCS_NCI_RF_INTF_ISO_DEP) {
+	for (uint8_t i = 0U; i < d->info.rf_interface_count; i++) {
+		if (d->info.rf_interfaces[i] == NFCS_NCI_RF_INTF_ISO_DEP) {
 			d->isodep_intf = true;
 		}
 	}
@@ -1827,7 +1916,7 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	     i++) {
 		const struct nfcs_nci_vendor_intf *v = &desc->vendor_intfs[i];
 
-		if (!vendor_valid(v) || !intf_listed(&info, v->intf)) {
+		if (!vendor_valid(v) || !intf_listed(&d->info, v->intf)) {
 			LOG_DBG("start: vendor protocol 0x%02x, interface 0x%02x not mapped",
 				v->protocol, v->intf);
 			continue;
@@ -2736,7 +2825,6 @@ static int chip_reset(const struct nfcs_backend *be)
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	const struct device *dev = dev_of(be);
-	struct nfcs_nci_info info;
 	bool took = !d->pm_held;
 	int ret = 0;
 
@@ -2746,11 +2834,16 @@ static int chip_reset(const struct nfcs_backend *be)
 			return ret;
 		}
 	}
-	ret = nfcs_nci_init(dev, true, &info);
+	d->idle_ok = false;
+	ret = nfcs_nci_init(dev, true, &d->info);
 	if (ret < 0) {
 		LOG_DBG("stop: reset: %d", ret);
 		fault_note(d, ret, 0U);
 		ret = -EIO;
+	} else {
+		/* Initialised, RF idle, afresh: no deactivation counts any more. */
+		d->idle_ok = true;
+		d->discover_not_before = sys_timepoint_calc(K_NO_WAIT);
 	}
 	if (took && (session_give(d, dev, "reset") < 0)) {
 		ret = -EIO;
@@ -2766,6 +2859,9 @@ static int nci_stop(const struct nfcs_backend *be)
 	struct nfcs_nci_backend_data *d = be->data;
 	const struct device *dev = dev_of(be);
 	uint8_t reason = 0U;
+	bool was_idle = d->state == NFCS_NCI_BE_IDLE;
+	bool reset_done = false;
+	bool confirmed = true;
 	int ret = 0;
 	int r;
 
@@ -2778,7 +2874,11 @@ static int nci_stop(const struct nfcs_backend *be)
 		if ((r == 0) && ((d->state == NFCS_NCI_BE_ACTIVE) ||
 				 (d->state == NFCS_NCI_BE_LISTEN_ACTIVE) || d->held_valid)) {
 			r = wait_deactivate_ntf(be, &reason);
-			r = (r == -EAGAIN) ? 0 : r;
+			if (r == -EAGAIN) {
+				/* The stop goes on, but RFST_IDLE is not confirmed. */
+				confirmed = false;
+				r = 0;
+			}
 		}
 		if (r < 0) {
 			LOG_DBG("stop: deactivation: %d", r);
@@ -2788,11 +2888,25 @@ static int nci_stop(const struct nfcs_backend *be)
 			ret = -EIO;
 		}
 	}
-	if (d->reset_owed && (chip_reset(be) < 0)) {
-		ret = -EIO;
+	if (d->reset_owed) {
+		if (chip_reset(be) < 0) {
+			ret = -EIO;
+		} else {
+			reset_done = true;
+		}
 	}
 	if (session_give(d, dev, "stop") < 0) {
 		ret = -EIO;
+	}
+	/*
+	 * The controller is in RFST_IDLE, initialised, when the deactivation was
+	 * confirmed (the response and, from an active state, the notification) or
+	 * the controller deactivated itself, or the reset above did; a stop of a
+	 * backend that was idle already changes nothing. A notification that did
+	 * not come leaves the RF state unknown: the next start resets.
+	 */
+	if (!was_idle || reset_done) {
+		d->idle_ok = (ret == 0) && confirmed;
 	}
 	/* The one place the reset is no longer owed. */
 	d->reset_owed = false;

@@ -29,6 +29,24 @@ tests:
       - CONFIG_PM_DEVICE_RUNTIME=y
     extra_args:
       - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # Runtime PM with a dwell: the release's suspend is delayed, and a detach finishes it.
+  nfc_stack.rf.st25r3916.pm_device_runtime_dwell:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+      - CONFIG_PM_DEVICE_RUNTIME_ASYNC=y
+      - CONFIG_NFC_STACK_PM_DWELL_MS=100
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # Build only: runtime PM on and the power helper off, so the providers' helper calls are stubs.
+  nfc_stack.rf.st25r3916.no_power_helper:
+    build_only: true
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+      - CONFIG_NFC_STACK_PM=n
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
   # The emulated chip's EoF ending one bit duration later (reading 2 of
   # st25r3916_emul_set_eof()): every answer starts 128/fc earlier against the
   # chip's timers and its mask.

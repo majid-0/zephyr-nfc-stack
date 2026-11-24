@@ -82,16 +82,17 @@ config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 
 config NFC_STACK_NFCT_CLOCK_PER_FIELD
 	bool "Request the crystal oscillator per field, not per listening"
+	default y
 	help
-	  Off (the default): the crystal oscillator is requested once when
+	  On (the default): the crystal oscillator is requested at each
+	  field detection and released at each field loss (nRF54LM20
+	  datasheet section 8.13.1 allows it off in the sense mode), which
+	  saves current between fields but puts the start-up time before
+	  every activation (the HFXO must run before the peripheral is
+	  activated, section 8.13.1). Off: it is requested once when
 	  listening starts and held until listening stops, so that the
 	  activation after a field detection never waits for its start-up
-	  time (the HFXO must run before the peripheral is activated,
-	  nRF54LM20 datasheet section 8.13.1). On: it is requested at each
-	  field detection and released at each field loss (section 8.13.1
-	  allows it off in the sense mode), which saves current between
-	  fields but puts the start-up time, about 1.65 ms plus tuning on
-	  the nRF54LM20 DK, before every activation.
+	  time.
 
 config NFC_STACK_NFCT_ACTIVATE_DELAY_US
 	int "Least time from field detection to TASKS_ACTIVATE, in microseconds"

@@ -9,6 +9,12 @@ description: |
   copies this file to dts/bindings/nfc/<vendor>,<chip>.yaml and cites the
   data sheet section of every property.
 
+  zephyr,pm-device-runtime-auto on the node (with CONFIG_PM_DEVICE_RUNTIME)
+  turns on the stack's power rule: the chip is suspended (oscillator off)
+  whenever the stack state does not need it. Without it the chip is never
+  suspended; between uses it idles as skelfe_close() leaves it, oscillator
+  off.
+
 compatible: "vnd,skelfe"
 
 include: spi-device.yaml

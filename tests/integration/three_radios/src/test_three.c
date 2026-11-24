@@ -25,6 +25,7 @@
 #include <nfc_stack/rf.h>
 #include <nfc_stack/stack.h>
 
+#include "nci.h"
 #include "nci_rf_tags.h"
 #include "nfct_model.h"
 #include "pn7160_emul.h"
@@ -106,6 +107,8 @@ static void before(void *fixture)
 	(void)nfcs_stop(&nci_stack);
 	(void)nfcs_stop(&st_stack);
 	pn7160_emul_restart(nci_emul);
+	/* An emulator restart is a power loss for the host. */
+	nfcs_nci_power_lost(DEVICE_DT_GET(DT_NODELABEL(nfc_nci)));
 	nfct_model_reset();
 }
 

@@ -130,6 +130,8 @@ static void conf_reset(void)
 {
 	(void)NODE_BACKEND.api->stop(&NODE_BACKEND);
 	skelnci_emul_restart(conf_emul);
+	/* An emulator restart is a power loss for the host. */
+	nfcs_nci_power_lost(DEVICE_DT_GET(NODE));
 }
 
 static void conf_finish(void)
@@ -213,7 +215,13 @@ static void conf_fault(uint8_t slot, enum be_conf_fault fault)
 		[BE_CONF_FAULT_HANG] = NFCS_NCI_EMUL_RF_FAULT_NO_NTF,
 	};
 
-	nfcs_nci_emul_rf_fault(conf_nci(), slot, map[fault], 0U, 1U);
+	/*
+	 * A silent Type 2 tag stays silent through the backend's one new activation and
+	 * resend (nci_backend.h, exchange()): the READ, the SLP_REQ of that activation and
+	 * the READ again.
+	 */
+	nfcs_nci_emul_rf_fault(conf_nci(), slot, map[fault], 0U,
+			       (fault == BE_CONF_FAULT_SILENT) ? 3U : 1U);
 }
 
 /*

@@ -110,6 +110,38 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # NFC_STACK_NDEF
 
+config NFC_STACK_PM
+	bool "Radio power follows the stack state"
+	default y if PM_DEVICE_RUNTIME
+	depends on PM_DEVICE_RUNTIME
+	help
+	  The stack takes a runtime PM reference on a radio only while its state
+	  needs the radio, and gives it back otherwise, through one helper of the
+	  core that the backends and the radio providers call. Only a radio whose
+	  devicetree node has runtime PM enabled (zephyr,pm-device-runtime-auto,
+	  or CONFIG_PM_DEVICE_RUNTIME_DEFAULT_ENABLE) is suspended. Without this
+	  option, or on a node without runtime PM, the stack works and never
+	  suspends a radio. Without this option, do not enable runtime PM on a
+	  radio's node: nothing in the stack would resume it.
+
+if NFC_STACK_PM
+
+config NFC_STACK_PM_DWELL_MS
+	int "Time a radio stays awake after its last use between polls, in milliseconds"
+	default 0
+	range 0 10000
+	help
+	  How long a radio stays awake after the stack gives its reference back
+	  between two polls, so that a poll period shorter than this time does
+	  not suspend and resume the radio between polls. A new use of the radio
+	  inside the time cancels the pending suspend. 0 suspends the radio at
+	  once. A value above 0 needs CONFIG_PM_DEVICE_RUNTIME_ASYNC; without it
+	  the radio is suspended at once whatever the value. The end of a
+	  session (nfcs_stop()) always suspends at once. The default is chosen,
+	  not taken from a document.
+
+endif # NFC_STACK_PM
+
 rsource "subsys/nfc_stack/rf/Kconfig"
 
 config NFC_STACK_CE

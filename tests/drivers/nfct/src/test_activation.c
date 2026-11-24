@@ -83,7 +83,8 @@ ZTEST(nfct_delay, test_activate_after_the_delay)
 		t_expect(NFCT_EVT_DESELECTED);
 		t_expect(NFCT_EVT_FIELD_OFF);
 	}
-	zassert_true(nfct_model_clock_on());
+	/* Held over the field loss only when requested per listening, not per field. */
+	zassert_equal(nfct_model_clock_on(), !IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD));
 }
 
 ZTEST(nfct_delay, test_early_activate_ignored_and_field_recheck)

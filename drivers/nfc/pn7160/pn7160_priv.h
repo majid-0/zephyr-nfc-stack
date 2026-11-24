@@ -18,7 +18,10 @@
  * - the transports (pn7160_bus.h) and the IRQ pin as pending();
  * - hard_reset(): DWL_REQ inactive, VEN low at least 10 us, VEN high;
  * - vendor_init(): the manufacturer bytes of CORE_RESET_NTF, the
- *   proprietary activation, the clock and supply configuration;
+ *   proprietary activation, the clock, supply and Standby timeout
+ *   configuration;
+ * - session_state() and session_end(): the Standby mode for the state of the
+ *   session;
  * - ntf_hook(): decodes the chip's own notifications for the log;
  * - the description table with the values UM11495 gives.
  */
@@ -38,12 +41,17 @@
 #include "nci.h"
 #include "pn7160_bus.h"
 
-/** tWL(VEN), shortest VEN low pulse that resets the chip, in us. Data sheet Table 36. */
+/**
+ * tWL(VEN), the pulse width of VEN low that resets the chip, in us: the
+ * table's minimum, 10 us, which is the pulse the driver gives. Data sheet Rev
+ * 4.2 section 15.2.1, Table 36.
+ */
 #define PN7160_VEN_LOW_US 10U
 
 /**
- * tboot, longest time from VEN high to host communication, in us. Data sheet
- * Table 36. The boot_time_us of the description.
+ * tboot, the boot time from VEN high until the chip takes host traffic, in us:
+ * the table's maximum, 2.5 ms. Data sheet Rev 4.2 section 15.2.1, Table 36.
+ * The boot_time_us of the description.
  */
 #define PN7160_BOOT_US 2500U
 
@@ -141,6 +149,20 @@
 #define PN7160_CFG_TAG_PREFIX         0xA0U
 /** CLOCK_SEL_CFG, 1 byte. UM11495 Table 98. */
 #define PN7160_CFG_CLOCK_SEL          0x03U
+/**
+ * TO_BEFORE_STDBY_CFG, 2 bytes, default 0x03E8 (1000 ms): the time the chip
+ * waits after the last host communication before it enters Standby, in steps of
+ * 1 ms. UM11495 Table 98.
+ */
+#define PN7160_CFG_TO_BEFORE_STDBY    0x09U
+/**
+ * Range of TO_BEFORE_STDBY_CFG in ms: from 50 ms; the table gives up to 65.536 s,
+ * which two bytes cannot hold, so 65535 ms is the highest value. UM11495
+ * Table 98.
+ */
+#define PN7160_STANDBY_TIMEOUT_MIN_MS 50U
+/** See PN7160_STANDBY_TIMEOUT_MIN_MS. */
+#define PN7160_STANDBY_TIMEOUT_MAX_MS 65535U
 /** PMU_CFG, 11 bytes. UM11495 Table 98. */
 #define PN7160_CFG_PMU                0x0EU
 /** PLL_SETTING, 8 bytes. UM11495 Table 98. */
@@ -228,6 +250,18 @@ struct pn7160_config {
 	 * this or @p txldo is set.
 	 */
 	uint32_t vdd_up_uv;
+	/** nxp,standby-timeout-ms: TO_BEFORE_STDBY_CFG, from PN7160_STANDBY_TIMEOUT_MIN_MS. */
+	uint16_t standby_ms;
+};
+
+/** What the driver knows of the chip's Standby mode (UM11495 section 10.6.1, Table 93). */
+enum pn7160_standby {
+	/** Not known: the last CORE_SET_POWER_MODE_CMD was refused. */
+	PN7160_STANDBY_UNKNOWN,
+	/** Disabled by the last CORE_SET_POWER_MODE_CMD. */
+	PN7160_STANDBY_DISABLED,
+	/** Enabled: the chip's mode after every reset, or the last command's. */
+	PN7160_STANDBY_ENABLED,
 };
 
 /** The chip's state of an instance. */
@@ -244,6 +278,15 @@ struct pn7160_data {
 	struct pn7160_version version;
 	/** @p version is valid: vendor_init() succeeded since the last power loss. */
 	bool version_valid;
+	/** An enum pn7160_standby: the mode the chip is in. */
+	uint8_t standby;
+	/**
+	 * A session is open on the chip: set by hard_reset() (a cold start) and by
+	 * session_state() (a warm one, whose first report comes before any
+	 * command), cleared by session_end(). Device PM refuses to suspend it
+	 * meanwhile when runtime PM is not on for the device.
+	 */
+	bool session_open;
 };
 
 /**
@@ -321,11 +364,14 @@ int pn7160_hard_reset(const struct device *dev);
  *    the Status is read (UM11495 Tables 37 and 38 disagree on the length of
  *    the rest). After it the chip may send its own notifications (UM11495
  *    section 6.3.1, Figures 34 and 35).
- * 3. If the devicetree names nxp,clock, nxp,txldo-config or
- *    nxp,vdd-up-microvolt: one CORE_GET_CONFIG_CMD for CLOCK_SEL_CFG (and
- *    PLL_SETTING and DPLL_SETTING for a PLL clock) and PMU_CFG (for the last
- *    two properties). With none of the three named, nothing is read or
- *    written. The configuration is never written blindly:
+ * 3. One CORE_GET_CONFIG_CMD for TO_BEFORE_STDBY_CFG and, if the devicetree
+ *    names nxp,clock, nxp,txldo-config or nxp,vdd-up-microvolt, CLOCK_SEL_CFG
+ *    (and PLL_SETTING and DPLL_SETTING for a PLL clock) and PMU_CFG (for the
+ *    last two properties). The configuration is never written blindly:
+ *    - TO_BEFORE_STDBY_CFG: nxp,standby-timeout-ms, 1000 when the devicetree
+ *      does not name it, little endian as NCI 2.0 section 1.11 orders a
+ *      multi-octet value (not confirmed on a chip). If the chip holds another
+ *      value, it is written, and the stored and the wanted value are logged.
  *    - PMU_CFG: starting from what was read, the VUP field of bytes 2 and 3
  *      is set from nxp,txldo-config; then, from nxp,vdd-up-microvolt, byte 7
  *      gets the TXLDO output voltage (the highest code at least
@@ -344,20 +390,10 @@ int pn7160_hard_reset(const struct device *dev);
  *    CORE_RESET_CMD and CORE_INIT_CMD (UM11495 chapter 11 preamble).
  * Pass 1: steps 1 and 2 again, then reads what pass 0 wrote once more: it
  * must match.
- * Last, on the pass that returns 0: CORE_SET_POWER_MODE_CMD with Mode 0x00,
- * Standby mode disabled (UM11495 section 10.6.1), for the session this
- * initialisation starts (the NCI backend initialises the chip at each start
- * and only then). The chip takes Standby mode as enabled after a reset, so
- * the command is sent at every initialisation. A failure or a Status other
- * than STATUS_OK is logged at warning level and is not an error.
- *
- * Why: firmware 12.50.05 on the bench missed or was slow to find a tag in
- * the discovery after the chip had entered Standby, and in the pauses of a
- * discovery's poll loop the chip enters Standby again (UM11495 section
- * 10.6.2). With Standby disabled from the initialisation on, 0 of 36 rounds
- * failed, 11 of 36 without. Cost while the session runs: the Idle current,
- * typ. 4.55 mA instead of typ. 20 uA (data sheet Rev 4.2 Table 35); between
- * sessions pn7160_session_end() and device PM take it back.
+ * On the pass that returns 0, the driver takes the chip's Standby mode as
+ * enabled: a reset leaves it so (UM11495 section 10.6.1, note), and no mode
+ * command is sent here. The mode follows the state of the session through
+ * pn7160_session_state().
  *
  * Tags of this chip's configuration are two octets (UM11495 section 5.4.7),
  * not the one octet of NCI 2.0 Tables 11 and 12; this step builds and parses
@@ -379,23 +415,55 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		       unsigned int pass);
 
 /**
- * @brief session_end(): Standby mode back on when VEN stays high.
+ * @brief session_state(): Standby mode for the state of the session.
  *
- * With runtime PM enabled on the device and the session's reference the last
- * one (pm_device_runtime_usage() at most 1), nothing is sent: the put that
- * follows suspends it, VEN low (Hard Power Down, data sheet Rev 4.2 section
+ * Opens the session (see pn7160_session_end()), then sets the mode
+ * with CORE_SET_POWER_MODE_CMD (UM11495 section 10.6.1, Tables 92 to 95), and
+ * only when it differs from the mode the chip is in:
+ * - LISTENING: Standby mode enabled (Mode 0x01), the chip's default; while
+ *   armed as a card it idles in Standby, the state of lowest current (data
+ *   sheet Rev 4.2 Table 35), and the RF level detector wakes it (UM11495
+ *   section 10.6.2).
+ * - DISCOVERING, TARGET and CARD_ACTIVE: Standby mode disabled (Mode 0x00).
+ *   The bench found targets late or missed after Standby in a polling session
+ *   (doc/status.md): each pause of the discovery loop would be a crystal cold
+ *   start. A target and an activated card must not wait for the controller to
+ *   wake either. The manual restricts disabling Standby to debug sessions
+ *   (UM11495 section 10.6.1, note); this is chosen on the bench result.
+ * A refused command is logged at warning level, and the mode is then not
+ * known, so that the next state asks again.
+ *
+ * @param dev   Chip device, initialised.
+ * @param state The state the session entered.
+ *
+ * @retval 0 on success, or when the chip is in the mode already.
+ * @retval -ECANCELED, -EBUSY or -EIO from nfcs_nci_cmd().
+ * @retval -EIO if the Status is not STATUS_OK or the response is empty.
+ * @retval -EINVAL if @p state is not one of enum nfcs_nci_session_state.
+ */
+int pn7160_session_state(const struct device *dev, enum nfcs_nci_session_state state);
+
+/**
+ * @brief session_end(): closes the session, Standby mode back on when VEN
+ * stays high.
+ *
+ * Clears the mark that a session is open, on every path (an initialised
+ * controller or not), so that device PM may suspend the chip. Then, with the
+ * controller initialised:
+ * With runtime PM enabled on the device and the session's reference the only
+ * one (pm_device_runtime_usage() is 1), nothing is sent: the put that follows
+ * suspends it, VEN low (Hard Power Down, data sheet Rev 4.2 section
  * 11.1.2.1), and the next resume and initialisation start from a reset,
  * where Standby is enabled again anyway. Otherwise (no CONFIG_PM_DEVICE, no
  * runtime PM on the device, or another reference held) VEN stays high after
- * the session:
- * CORE_SET_POWER_MODE_CMD with Mode 0x01, Standby mode enabled (UM11495
- * section 10.6.1, Table 93), so that the chip idles in Standby, typ. 20 uA,
- * not in Idle, typ. 4.55 mA (data sheet Table 35). A refusal is logged at
- * warning level.
+ * the session: Standby mode enabled (Mode 0x01, UM11495 section 10.6.1,
+ * Table 93) if the chip is not in it, so that the chip idles in Standby and
+ * not in Idle (data sheet Table 35). A refusal is logged at warning level.
  *
- * @param dev Chip device, initialised.
+ * @param dev Chip device.
  *
- * @retval 0 on success, or when the put will suspend the device.
+ * @retval 0 on success, or when the put will suspend the device, or the
+ *         controller is not initialised.
  * @retval -ECANCELED, -EBUSY or -EIO from nfcs_nci_cmd().
  * @retval -EIO if the Status is not STATUS_OK or the response is empty.
  */

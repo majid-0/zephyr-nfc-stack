@@ -72,10 +72,10 @@
  * FIELDLOST_SENSE shortcut puts the peripheral in its sense mode whenever the
  * field goes; a FIELDDETECTED there makes the owner thread trigger
  * TASKS_ACTIVATE. The crystal oscillator must run before activation (section
- * 8.13.1): it is requested when listening starts and held until it stops, so
- * that activation never waits for its start-up; with
- * CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD it is requested at each FIELDDETECTED
- * and released at each FIELDLOST instead. A FIELDDETECTED that comes again
+ * 8.13.1): by default it is requested at each FIELDDETECTED and released at
+ * each FIELDLOST; without CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD it is
+ * requested when listening starts and held until it stops, so that activation
+ * never waits for its start-up. A FIELDDETECTED that comes again
  * after activation (section 8.13.2) is ignored.
  *
  * Activation delay (bench candidate, CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US,
@@ -1258,15 +1258,9 @@ int nfct_open(const struct device *dev, nfct_cancel_fn cancel, const void *ctx)
 		LOG_DBG("open: device or clock controller not ready");
 		return -ENODEV;
 	}
-	ret = pm_device_runtime_get(dev);
-	if (ret < 0) {
-		LOG_DBG("open: runtime PM get: %d", ret);
-		return -EIO;
-	}
 	k_sem_reset(&data->wake);
 	ret = quiet(dev);
 	if (ret != 0) {
-		(void)pm_device_runtime_put(dev);
 		return ret;
 	}
 	data->cancel = cancel;
@@ -1290,7 +1284,6 @@ int nfct_close(const struct device *dev)
 	data->open = false;
 	data->cancel = NULL;
 	data->cancel_ctx = NULL;
-	(void)pm_device_runtime_put(dev);
 	LOG_DBG("closed: %d", ret);
 	return ret;
 }
@@ -1724,11 +1717,22 @@ void nfct_wake(const struct device *dev)
 static int nfct_pm_action(const struct device *dev, enum pm_device_action action)
 {
 	struct nfct_data *data = dev->data;
+	enum pm_device_state state = PM_DEVICE_STATE_ACTIVE;
 
 	switch (action) {
 	case PM_DEVICE_ACTION_SUSPEND:
-		if (data->open) {
-			LOG_DBG("suspend refused: open");
+		/*
+		 * With runtime PM a counted reference is the holder's claim on the
+		 * peripheral (the runtime suspend has dropped its own already),
+		 * except during a delayed suspend, whose state is suspending: a get
+		 * that arrives then raises the count before it waits for it.
+		 * Without runtime PM the open flag is.
+		 */
+		(void)pm_device_state_get(dev, &state);
+		if (pm_device_runtime_is_enabled(dev) ? ((pm_device_runtime_usage(dev) > 0) &&
+							 (state != PM_DEVICE_STATE_SUSPENDING))
+						      : data->open) {
+			LOG_DBG("suspend refused: in use");
 			return -EBUSY;
 		}
 		/* Disabled is its lowest-power state; it is disabled already when not open. */

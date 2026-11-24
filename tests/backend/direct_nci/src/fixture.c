@@ -106,6 +106,8 @@ void dn_before(void *fixture)
 	zassert_ok(nfcs_set_frame_tap(&dn_stack, NULL, NULL));
 	zassert_ok(nfcs_set_event_cb(&dn_stack, NULL, NULL));
 	pn7160_emul_restart(dn_emul);
+	/* An emulator restart is a power loss for the host. */
+	nfcs_nci_power_lost(DEVICE_DT_GET(CHIP_NODE));
 	dn_tap_count = 0U;
 }
 

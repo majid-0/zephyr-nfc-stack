@@ -12,6 +12,10 @@ description: |
   allows. Up to 10 MHz, the datasheet gives the read timing only for an I/O
   supply of 3.0 V or more.
 
+  zephyr,pm-device-runtime-auto on the node (with CONFIG_PM_DEVICE_RUNTIME)
+  turns on the stack's power rule: the chip is suspended whenever the stack
+  state does not need it. Without it the chip's idle mode is Ready mode.
+
 compatible: "st,st25r3916"
 
 include: st,st25r3916-common.yaml

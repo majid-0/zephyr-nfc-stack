@@ -74,6 +74,7 @@
 #include <nfc_stack/drivers/nfct.h>
 #include <nfc_stack/rf.h>
 
+#include "power.h"
 #include "rf_provider.h"
 
 LOG_MODULE_DECLARE(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
@@ -101,10 +102,23 @@ static bool rf_nfct_aborted(const void *ctx)
 	return nfcs_rf_abort_pending(ctx);
 }
 
+/* The runtime PM reference is taken before the peripheral opens, given back after it closes. */
 static int rf_nfct_claim(const struct nfcs_rf *rf)
 {
+	int ret;
+
 	data_of(rf)->mode_set = false;
-	return nfct_open(dev_of(rf), rf_nfct_aborted, rf);
+	ret = nfcs_power_get(dev_of(rf));
+	if (ret != 0) {
+		LOG_DBG("claim: power get %d", ret);
+		return ret;
+	}
+	ret = nfct_open(dev_of(rf), rf_nfct_aborted, rf);
+	if (ret != 0) {
+		LOG_DBG("claim: open %d", ret);
+		(void)nfcs_power_put_now(dev_of(rf));
+	}
+	return ret;
 }
 
 static int rf_nfct_release(const struct nfcs_rf *rf)
@@ -112,7 +126,19 @@ static int rf_nfct_release(const struct nfcs_rf *rf)
 	int ret = nfct_close(dev_of(rf));
 
 	data_of(rf)->mode_set = false;
-	return (ret == -EALREADY) ? 0 : ret;
+	if (ret == -EALREADY) {
+		/* Not open: no reference was taken by a claim either. */
+		return 0;
+	}
+	/*
+	 * The claim spans the whole listen, so its release is the end of the stack's session:
+	 * synchronous, the peripheral disabled when the stop returns.
+	 */
+	if (nfcs_power_put_now(dev_of(rf)) != 0) {
+		LOG_DBG("release: power put failed");
+		return -EIO;
+	}
+	return ret;
 }
 
 static int rf_nfct_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum nfcs_tech tech,

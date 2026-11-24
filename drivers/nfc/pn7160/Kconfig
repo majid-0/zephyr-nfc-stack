@@ -118,9 +118,10 @@ config NFC_STACK_PN7160_POLL_CFG_LOG
 	  stored values that shape the chip's discovery and that a Reset
 	  Configuration keeps (UM11495 section 6.1, Table 34): TOTAL_DURATION,
 	  the tag detector parameters, the poll profile, the NFC-A guard time
-	  and TechDet_AFTER_LPCD_CFG, and the Standby timeout and crystal
-	  settings (TO_BEFORE_STDBY_CFG, XTAL_SETTINGS_CFG; UM11495 section
-	  11.1, Table 98). Each is logged at the info level, with a
+	  and TechDet_AFTER_LPCD_CFG, and the crystal start-up settings
+	  (XTAL_SETTINGS_CFG; UM11495 section 11.1, Table 98). The Standby
+	  timeout is not in the list: nxp,standby-timeout-ms declares it and
+	  it is logged at each initialisation. Each is logged at the info level, with a
 	  warning for a tag detector that is on or a poll profile that is not
 	  the NFC Forum one. Nothing is written. For a bench run; a chip that
 	  does not answer the read is logged and initialisation goes on.

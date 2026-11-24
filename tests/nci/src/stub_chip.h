@@ -61,6 +61,14 @@ struct stub_vendor_ctl {
 	/** Notifications the hook saw. */
 	struct stub_ntf ntfs[16];
 	size_t ntf_count;
+	/** What stub_vendor's session_state() returns. */
+	int session_state_rc;
+	/** The states session_state() was called with, in order. */
+	enum nfcs_nci_session_state states[8];
+	size_t state_count;
+	/** Calls of stub_vendor's session_end(), and whether the core held it initialised. */
+	unsigned int end_calls;
+	unsigned int end_calls_ready;
 };
 
 extern struct stub_vendor_ctl stub_vendor_ctl;

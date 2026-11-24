@@ -25,9 +25,11 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/emul.h>
 #include <zephyr/init.h>
+#include <zephyr/pm/device.h>
 #include <zephyr/sys/util.h>
 
 #include "rf_conf.h"
+#include "rf_provider.h"
 #include "skelfe_emul.h"
 
 #define CHIP_NODE DT_NODELABEL(nfc)
@@ -162,6 +164,44 @@ const struct rf_conf_target rf_conf_target = {
 	/* The chip sends a short frame of any value. */
 	.flags = RF_CONF_SHORT_ANY,
 };
+
+/*
+ * Device PM follows the radio's claim and release (the provider takes and gives back the
+ * reference; the chip layer takes none).
+ */
+ZTEST(rf_skelfe_power, test_claim_resumes_release_suspends)
+{
+#if defined(CONFIG_PM_DEVICE)
+	const struct nfcs_rf *rf = rf_conf_target.rf;
+	const struct device *dev = DEVICE_DT_GET(CHIP_NODE);
+	enum pm_device_state state;
+
+	zassert_ok(pm_device_state_get(dev, &state));
+	zassert_equal(state, IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME) ? PM_DEVICE_STATE_SUSPENDED
+								  : PM_DEVICE_STATE_ACTIVE);
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(pm_device_state_get(dev, &state));
+	zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
+	/* Claimed: the chip is in use, whether by a runtime PM reference or without one. */
+	zassert_equal(pm_device_action_run(dev, PM_DEVICE_ACTION_SUSPEND), -EBUSY);
+	zassert_ok(nfcs_rf_release(rf));
+	zassert_ok(pm_device_state_get(dev, &state));
+	zassert_equal(state, IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME) ? PM_DEVICE_STATE_SUSPENDED
+								  : PM_DEVICE_STATE_ACTIVE);
+#else
+	ztest_test_skip();
+#endif
+}
+
+/* The suite before this one may leave the radio claimed or a stack attached. */
+static void power_before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	(void)nfcs_rf_release(rf_conf_target.rf);
+	(void)nfcs_rf_detach(rf_conf_target.rf);
+}
+
+ZTEST_SUITE(rf_skelfe_power, NULL, NULL, power_before, NULL, NULL);
 
 static int target_init(void)
 {

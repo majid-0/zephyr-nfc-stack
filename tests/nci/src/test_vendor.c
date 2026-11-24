@@ -337,4 +337,79 @@ ZTEST(nci_vendor, test_vendor_hard_reset_fails)
 	nci_test_assert_clean(t);
 }
 
+/*
+ * nfcs_nci_ready() (nci.h, State): false until nfcs_nci_init() succeeded, false
+ * after a failed one, true after a good one, false again after
+ * nfcs_nci_power_lost().
+ */
+ZTEST(nci_vendor, test_vendor_ready_follows_init)
+{
+	const struct nci_target *t = &stub_vendor_target;
+
+	nfcs_nci_power_lost(t->dev);
+	zassert_false(nfcs_nci_ready(t->dev), "ready after power lost");
+	stub_vendor_ctl.hard_reset_rc = -EIO;
+	zassert_equal(nci_test_try_init(t, false, NULL), -EIO);
+	zassert_false(nfcs_nci_ready(t->dev), "ready after a failed init");
+	stub_vendor_ctl.hard_reset_rc = 0;
+	nci_test_init(t, NULL);
+	zassert_true(nfcs_nci_ready(t->dev), "not ready after init");
+	nfcs_nci_power_lost(t->dev);
+	zassert_false(nfcs_nci_ready(t->dev), "ready after power lost");
+}
+
+/*
+ * nfcs_nci_session_state() (nci.h): the chip part's hook gets the state and its
+ * code is the call's; an uninitialised controller is -EBUSY and the hook is not
+ * called; a chip part without the hook gives 0.
+ */
+ZTEST(nci_vendor, test_vendor_session_state_hook)
+{
+	const struct nci_target *t = &stub_vendor_target;
+
+	nfcs_nci_power_lost(t->dev);
+	zassert_equal(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_DISCOVERING), -EBUSY);
+	zassert_equal(stub_vendor_ctl.state_count, 0U, "hook called while not initialised");
+
+	nci_test_init(t, NULL);
+	zassert_ok(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_DISCOVERING));
+	zassert_ok(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_TARGET));
+	zassert_ok(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_LISTENING));
+	zassert_ok(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_CARD_ACTIVE));
+	zassert_equal(stub_vendor_ctl.state_count, 4U);
+	zassert_equal(stub_vendor_ctl.states[0], NFCS_NCI_SESSION_DISCOVERING);
+	zassert_equal(stub_vendor_ctl.states[1], NFCS_NCI_SESSION_TARGET);
+	zassert_equal(stub_vendor_ctl.states[2], NFCS_NCI_SESSION_LISTENING);
+	zassert_equal(stub_vendor_ctl.states[3], NFCS_NCI_SESSION_CARD_ACTIVE);
+
+	stub_vendor_ctl.session_state_rc = -EIO;
+	zassert_equal(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_TARGET), -EIO);
+	stub_vendor_ctl.session_state_rc = 7;
+	zassert_ok(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_TARGET), "a positive code is 0");
+}
+
+ZTEST(nci_vendor, test_vendor_session_state_null_hook)
+{
+	const struct nci_target *t = &stub_target;
+
+	nci_test_init(t, NULL);
+	zassert_ok(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_DISCOVERING));
+	zassert_ok(nfcs_nci_session_state(t->dev, NFCS_NCI_SESSION_CARD_ACTIVE));
+}
+
+/* session_end() is called whether or not the controller is initialised, and says which. */
+ZTEST(nci_vendor, test_vendor_session_end_called_always)
+{
+	const struct nci_target *t = &stub_vendor_target;
+
+	nci_test_init(t, NULL);
+	zassert_ok(nfcs_nci_session_end(t->dev));
+	zassert_equal(stub_vendor_ctl.end_calls, 1U);
+	zassert_equal(stub_vendor_ctl.end_calls_ready, 1U);
+	nfcs_nci_power_lost(t->dev);
+	zassert_ok(nfcs_nci_session_end(t->dev));
+	zassert_equal(stub_vendor_ctl.end_calls, 2U, "not called while not initialised");
+	zassert_equal(stub_vendor_ctl.end_calls_ready, 1U);
+}
+
 ZTEST_SUITE(nci_vendor, NULL, NULL, vendor_before, NULL, NULL);

@@ -45,6 +45,7 @@
 #include <nfc_stack/drivers/skelfe.h>
 #include <nfc_stack/rf.h>
 
+#include "power.h"
 #include "rf_provider.h"
 
 LOG_MODULE_DECLARE(skelfe, CONFIG_NFC_STACK_SKELFE_LOG_LEVEL);
@@ -68,14 +69,37 @@ static bool rf_skelfe_aborted(const void *ctx)
 	return nfcs_rf_abort_pending(ctx);
 }
 
+/*
+ * PORT: the provider owns the chip's runtime PM reference, through the core's power helper: taken
+ * before the chip layer opens the chip, given back after it closes it. The chip layer refuses a
+ * suspend while it is open (or while a reference is counted), so the order matters. Without runtime
+ * PM the helper does nothing.
+ */
 static int rf_skelfe_claim(const struct nfcs_rf *rf)
 {
-	return skelfe_open(dev_of(rf), rf_skelfe_aborted, rf);
+	int ret = nfcs_power_get(dev_of(rf));
+
+	if (ret != 0) {
+		LOG_DBG("claim: power get %d", ret);
+		return ret;
+	}
+	ret = skelfe_open(dev_of(rf), rf_skelfe_aborted, rf);
+	if (ret != 0) {
+		LOG_DBG("claim: open %d", ret);
+		(void)nfcs_power_put_now(dev_of(rf));
+	}
+	return ret;
 }
 
 static int rf_skelfe_release(const struct nfcs_rf *rf)
 {
-	return skelfe_close(dev_of(rf));
+	int ret = skelfe_close(dev_of(rf));
+
+	if (nfcs_power_put(dev_of(rf)) != 0) {
+		LOG_DBG("release: power put failed");
+		return -EIO;
+	}
+	return ret;
 }
 
 static int rf_skelfe_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum nfcs_tech tech,
@@ -163,7 +187,21 @@ static void rf_skelfe_abort(const struct nfcs_rf *rf)
 	skelfe_wake(dev_of(rf));
 }
 
+/*
+ * PORT: a stop between two claims of the digital backend: a suspend that a delayed release left
+ * pending finishes now, so the chip is suspended when the stop returns.
+ */
+static int rf_skelfe_detach(const struct nfcs_rf *rf)
+{
+	if (nfcs_power_settle(dev_of(rf)) != 0) {
+		LOG_DBG("detach: settle failed");
+		return -EIO;
+	}
+	return 0;
+}
+
 static const struct nfcs_rf_api rf_skelfe_api = {
+	.detach = rf_skelfe_detach,
 	.claim = rf_skelfe_claim,
 	.release = rf_skelfe_release,
 	.set_mode = rf_skelfe_set_mode,
