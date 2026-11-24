@@ -1,0 +1,53 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+#
+# Suppressions for scripts/misra_changed.py, in cppcheck's form <id>:<path>.
+# Each line belongs to one record of doc/misra-deviations.md and covers only
+# the paths where that Zephyr construct is used. No inline suppression comment
+# is used anywhere in the tree.
+
+# CONTAINER_OF: a cast from char * to the containing object (Rule 11.3).
+misra-c2012-11.3:drivers/nfc/*/*
+misra-c2012-11.3:subsys/nfc_stack/core/stack.c
+misra-c2012-11.3:subsys/nfc_stack/nci/nci_emul*
+
+# The LOG macros: module name pasted into the declared state (Rule 20.10).
+misra-c2012-20.10:drivers/nfc/*/*
+misra-c2012-20.10:subsys/nfc_stack/*/*
+
+# K_MSEC and its relatives: unsigned tick count cast to k_ticks_t (Rule 10.5).
+misra-c2012-10.5:drivers/nfc/*/*
+misra-c2012-10.5:subsys/nfc_stack/*/*
+misra-c2012-10.5:include/nfc_stack/*.h
+misra-c2012-10.5:include/nfc_stack/drivers/*.h
+
+# BUILD_ASSERT: _Static_assert and the GNU named-variadic form (Rule 1.2).
+misra-c2012-1.2:drivers/nfc/*/*
+misra-c2012-1.2:subsys/nfc_stack/*/*
+misra-c2012-1.2:include/nfc_stack/*.h
+
+# ARG_UNUSED: (void)(x) is dead code (Rule 2.2).
+misra-c2012-2.2:drivers/nfc/*/*
+misra-c2012-2.2:subsys/nfc_stack/*/*
+
+# BIT: the bit position is the argument and is not bounded (Rule 12.2).
+misra-c2012-12.2:drivers/nfc/*/*
+misra-c2012-12.2:subsys/nfc_stack/*/*
+misra-c2012-12.2:include/nfc_stack/*.h
+misra-c2012-12.2:include/nfc_stack/drivers/*.h
+
+# GENMASK: signed 1 added to unsigned long (Rule 10.4).
+misra-c2012-10.4:drivers/nfc/nfct/nfct_hw.h
+misra-c2012-10.4:drivers/nfc/st25r3916/*
+misra-c2012-10.4:subsys/nfc_stack/backend/digital/digital_isodep.h
+misra-c2012-10.4:subsys/nfc_stack/backend/digital/digital_nfca.h
+misra-c2012-10.4:subsys/nfc_stack/ce/ce_isodep.c
+misra-c2012-10.4:subsys/nfc_stack/core/listen*.c
+misra-c2012-10.4:subsys/nfc_stack/ndef/*
+misra-c2012-10.4:subsys/nfc_stack/tag/*
+
+# The devicetree device macros: reserved names are declared (Rule 21.2).
+misra-c2012-21.2:drivers/nfc/*/*
+misra-c2012-21.2:subsys/nfc_stack/backend/digital_dt.c
+misra-c2012-21.2:subsys/nfc_stack/backend/nci_dt.c
