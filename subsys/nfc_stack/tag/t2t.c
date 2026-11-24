@@ -55,19 +55,23 @@ LOG_MODULE_REGISTER(nfc_stack_t2t, CONFIG_NFC_STACK_TAG_T2T_LOG_LEVEL);
  */
 #define ACK_MASK GENMASK(3, 0)
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 /*
  * S unknown (t2t.h, "Sectors"). Not a SecNo the layer ever selects: those are
  * 0 to NFCS_T2T_SECTORS - 1.
  */
 #define SECTOR_UNKNOWN UINT8_MAX
 BUILD_ASSERT(NFCS_T2T_SECTORS < SECTOR_UNKNOWN, "S unknown must differ from every sector");
+#endif
 
 /*
  * The working memory of one call besides struct nfcs_t2t_tag: the exchange
  * function, the one struct nfcs_xfer, the 6-byte command (a READ and packet
  * 1 use its first two bytes, packet 2 its first four), the 1-byte answer to
  * a WRITE or a SECTOR SELECT packet, and S. A call starts with S = 0
- * (t2t.h, "Sectors"), which the zero initialiser gives.
+ * (t2t.h, "Sectors"), which the zero initialiser gives. Without
+ * CONFIG_NFC_STACK_TAG_T2T_DYNAMIC every block lies in sector 0 and there is
+ * no S.
  */
 struct t2t_io {
 	nfcs_exchange_fn fn;
@@ -75,9 +79,12 @@ struct t2t_io {
 	struct nfcs_xfer xfer;
 	uint8_t cmd[NFCS_T2T_WRITE_CMD_LEN];
 	uint8_t ack;
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 	uint8_t sector;
+#endif
 };
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_WRITE
 /* The write being carried out, by data index; see nfcs_t2t_write_ndef() in t2t.h. */
 struct t2t_plan {
 	const uint8_t *msg;
@@ -94,7 +101,9 @@ enum t2t_pass {
 	PASS_A,
 	PASS_B,
 };
+#endif
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 /* How many bytes in [NFCS_T2T_DATA_START, end) lie in at least one recorded area. */
 static uint32_t area_bytes_below(const struct nfcs_t2t_tag *tag, uint32_t end)
 {
@@ -145,6 +154,7 @@ static uint32_t area_bytes_below(const struct nfcs_t2t_tag *tag, uint32_t end)
 	return total + (cur_hi - cur_lo);
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_WRITE
 static bool in_area(const struct nfcs_t2t_tag *tag, uint32_t addr)
 {
 	size_t count = MIN(tag->area_count, NFCS_T2T_AREAS_MAX);
@@ -158,6 +168,7 @@ static bool in_area(const struct nfcs_t2t_tag *tag, uint32_t addr)
 
 	return false;
 }
+#endif
 
 uint32_t nfcs_t2t_phys_addr(const struct nfcs_t2t_tag *tag, uint16_t index)
 {
@@ -178,6 +189,7 @@ uint32_t nfcs_t2t_phys_addr(const struct nfcs_t2t_tag *tag, uint16_t index)
 	}
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_WRITE
 /* The data index stored at @p addr, or false when @p addr holds no data byte. */
 static bool data_index(const struct nfcs_t2t_tag *tag, uint32_t addr, uint32_t *index)
 {
@@ -189,6 +201,7 @@ static bool data_index(const struct nfcs_t2t_tag *tag, uint32_t addr, uint32_t *
 
 	return true;
 }
+#endif
 
 int nfcs_t2t_ctl_area(uint8_t type, const uint8_t v[3], struct nfcs_t2t_area *area)
 {
@@ -221,6 +234,33 @@ int nfcs_t2t_ctl_area(uint8_t type, const uint8_t v[3], struct nfcs_t2t_area *ar
 
 	return 0;
 }
+
+#else /* !CONFIG_NFC_STACK_TAG_T2T_DYNAMIC */
+
+/* Without areas the data area is the bytes from NFCS_T2T_DATA_START on, in order. */
+uint32_t nfcs_t2t_phys_addr(const struct nfcs_t2t_tag *tag, uint16_t index)
+{
+	ARG_UNUSED(tag);
+
+	return NFCS_T2T_DATA_START + index;
+}
+
+#ifdef CONFIG_NFC_STACK_TAG_T2T_WRITE
+static bool data_index(const struct nfcs_t2t_tag *tag, uint32_t addr, uint32_t *index)
+{
+	ARG_UNUSED(tag);
+
+	if (addr < NFCS_T2T_DATA_START) {
+		return false;
+	}
+
+	*index = addr - NFCS_T2T_DATA_START;
+
+	return true;
+}
+#endif
+
+#endif /* CONFIG_NFC_STACK_TAG_T2T_DYNAMIC */
 
 /* B, the last known block. The tag must have D >= 1. */
 static uint32_t last_block(const struct nfcs_t2t_tag *tag)
@@ -256,13 +296,16 @@ static int t2t_exchange(struct t2t_io *io, size_t tx_len, uint8_t *rx, size_t rx
 	return io->fn(io->ctx, &io->xfer);
 }
 
+#if defined(CONFIG_NFC_STACK_TAG_T2T_DYNAMIC) || defined(CONFIG_NFC_STACK_TAG_T2T_WRITE)
 /* The 1-byte answer in io->ack is an ACK, as the answer to a WRITE is accepted. */
 static bool acked(const struct t2t_io *io)
 {
 	return (io->xfer.rx_len == 1U) && (io->xfer.rx_last_bits == NFCS_T2T_ACK_BITS) &&
 	       (FIELD_GET(ACK_MASK, io->ack) == NFCS_T2T_ACK);
 }
+#endif
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 /*
  * One try of a selection of sector @p s (t2t.h, "Selecting sector s"). 0 when
  * the selection is done; otherwise the try's code in *@p fail, and the return
@@ -376,6 +419,18 @@ static int to_sector_of(struct t2t_io *io, uint32_t blk)
 	return (io->sector == s) ? 0 : select_sector(io, s);
 }
 
+#else  /* !CONFIG_NFC_STACK_TAG_T2T_DYNAMIC */
+
+/* Every block of a tag without the dynamic structure lies in sector 0, the one the tag is in. */
+static int to_sector_of(struct t2t_io *io, uint32_t blk)
+{
+	ARG_UNUSED(io);
+	ARG_UNUSED(blk);
+
+	return 0;
+}
+#endif /* CONFIG_NFC_STACK_TAG_T2T_DYNAMIC */
+
 /* READ of block @p blk, in its sector, into the tag's window. */
 static int read_block(struct t2t_io *io, struct nfcs_t2t_tag *tag, uint32_t blk)
 {
@@ -416,12 +471,15 @@ static int read_block(struct t2t_io *io, struct nfcs_t2t_tag *tag, uint32_t blk)
 	return 0;
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_WRITE
 /* WRITE of io->cmd[2..5] to block @p blk; S is already the block's sector. */
 static int write_block(struct t2t_io *io, uint32_t blk)
 {
 	int ret;
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 	__ASSERT(io->sector == blk / NFCS_T2T_SECTOR_BLOCKS, "WRITE %u outside S", blk);
+#endif
 
 	io->cmd[0] = NFCS_T2T_WRITE;
 	io->cmd[1] = (uint8_t)(blk % NFCS_T2T_SECTOR_BLOCKS);
@@ -451,7 +509,9 @@ static int write_block(struct t2t_io *io, uint32_t blk)
 
 	return 0;
 }
+#endif /* CONFIG_NFC_STACK_TAG_T2T_WRITE */
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 /*
  * The return to sector 0 (t2t.h) before a call returns @p ret: unless @p ret
  * is -EIO, -ECANCELED or -ENOTCONN, sector 0 is selected when S is not 0, and
@@ -473,6 +533,15 @@ static int back_to_sector_0(struct t2t_io *io, int ret)
 
 	return ret;
 }
+#else
+/* The tag never leaves sector 0. */
+static int back_to_sector_0(struct t2t_io *io, int ret)
+{
+	ARG_UNUSED(io);
+
+	return ret;
+}
+#endif
 
 /*
  * The byte the tag holds at @p addr, from the window or from a READ.
@@ -572,6 +641,7 @@ static int read_len(struct t2t_io *io, struct nfcs_t2t_tag *tag, uint32_t i, uin
 	return 0;
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 /* Steps 3 and 4 of nfcs_t2t_detect() for a Lock or Memory Control TLV at @p i. */
 static int control_tlv(struct t2t_io *io, struct nfcs_t2t_tag *tag, uint32_t i, uint8_t type)
 {
@@ -635,6 +705,7 @@ static int control_tlv(struct t2t_io *io, struct nfcs_t2t_tag *tag, uint32_t i, 
 
 	return 0;
 }
+#endif /* CONFIG_NFC_STACK_TAG_T2T_DYNAMIC */
 
 /* nfcs_t2t_detect() over the call's io. */
 static int detect(struct t2t_io *io, struct nfcs_t2t_tag *tag)
@@ -645,7 +716,9 @@ static int detect(struct t2t_io *io, struct nfcs_t2t_tag *tag)
 	uint8_t type;
 	int ret;
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 	tag->area_count = 0U;
+#endif
 	tag->win_block = -1;
 
 	ret = read_block(io, tag, NFCS_T2T_CC_BLOCK);
@@ -671,6 +744,13 @@ static int detect(struct t2t_io *io, struct nfcs_t2t_tag *tag)
 
 	tag->data_size = tag->cc[2] * NFCS_T2T_CC_SIZE_UNIT;
 
+#ifndef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
+	if (tag->data_size > NFCS_T2T_STATIC_DATA_SIZE) {
+		LOG_DBG("CC2 %02x: dynamic memory structure not supported", tag->cc[2]);
+		return -ENOTSUP;
+	}
+#endif
+
 	while (i < tag->data_size) {
 		ret = data_byte(io, tag, i, &type);
 		if (ret != 0) {
@@ -686,12 +766,18 @@ static int detect(struct t2t_io *io, struct nfcs_t2t_tag *tag)
 			return -EPROTO;
 		case NFCS_T2T_TLV_LOCK_CTRL:
 		case NFCS_T2T_TLV_MEM_CTRL:
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 			ret = control_tlv(io, tag, i, type);
 			if (ret != 0) {
 				return ret;
 			}
 			i += 2U + NFCS_T2T_CTRL_LEN;
 			break;
+#else
+			LOG_DBG("control TLV %02x at %u: dynamic memory structure not supported",
+				type, i);
+			return -ENOTSUP;
+#endif
 		default:
 			ret = read_len(io, tag, i, &lf, &length);
 			if (ret != 0) {
@@ -887,6 +973,7 @@ int nfcs_t2t_read_ndef_range(nfcs_exchange_fn fn, void *ctx, size_t offset, uint
 	return back_to_sector_0(&io, read_range(&io, offset, buf, cap, len, msg_len));
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T2T_WRITE
 /*
  * The value data index @p i has after @p pass, when the call sets it; false
  * for a byte the call sends back as the tag returned it.
@@ -1053,3 +1140,4 @@ int nfcs_t2t_write_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t *msg, size
 
 	return back_to_sector_0(&io, write_ndef(&io, msg, len));
 }
+#endif /* CONFIG_NFC_STACK_TAG_T2T_WRITE */

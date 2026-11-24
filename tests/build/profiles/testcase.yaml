@@ -1,0 +1,84 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# Build only: the application of tests/footprint with one option switched off at a time, and with
+# each profile of tests/footprint/profiles (its Kconfig fragment and its devicetree overlay).
+# Every option that can be switched off builds without it, and so does every profile.
+common:
+  tags: nfc_stack
+  build_only: true
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  nfc_stack.build.profiles.poll_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL=n
+  nfc_stack.build.profiles.poll_a_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL_A=n
+  nfc_stack.build.profiles.t2t_write_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T2T_WRITE=n
+  nfc_stack.build.profiles.t2t_dynamic_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T2T_DYNAMIC=n
+  nfc_stack.build.profiles.t4t_write_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T4T_WRITE=n
+  nfc_stack.build.profiles.t5t_write_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T5T_WRITE=n
+  nfc_stack.build.profiles.t5t_extended_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T5T_EXTENDED=n
+  nfc_stack.build.profiles.ndef_build_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_NDEF_BUILD=n
+  nfc_stack.build.profiles.ndef_wkt_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_NDEF_WKT=n
+  nfc_stack.build.profiles.ce_t2t_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_CE_T2T=n
+  nfc_stack.build.profiles.isodep_chaining_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_ISODEP_CHAINING=n
+  # A Type B device is served without ISO-DEP.
+  nfc_stack.build.profiles.nfcb_without_isodep:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL_B=y
+      - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
+  nfc_stack.build.profiles.reader_t2t:
+    extra_args:
+      - EXTRA_CONF_FILE="../../footprint/profiles/reader_t2t.conf"
+      - EXTRA_DTC_OVERLAY_FILE="../../footprint/profiles/reader_t2t.overlay"
+  nfc_stack.build.profiles.reader_ndef:
+    extra_args:
+      - EXTRA_CONF_FILE="../../footprint/profiles/reader_ndef.conf"
+      - EXTRA_DTC_OVERLAY_FILE="../../footprint/profiles/reader_ndef.overlay"
+  nfc_stack.build.profiles.ce_t4t:
+    extra_args:
+      - EXTRA_CONF_FILE="../../footprint/profiles/ce_t4t.conf"
+      - EXTRA_DTC_OVERLAY_FILE="../../footprint/profiles/ce_t4t.overlay"
+  nfc_stack.build.profiles.nci_reader:
+    extra_args:
+      - EXTRA_CONF_FILE="../../footprint/profiles/nci_reader.conf"
+      - EXTRA_DTC_OVERLAY_FILE="../../footprint/profiles/nci_reader.overlay"
+  nfc_stack.build.profiles.all:
+    extra_args:
+      - EXTRA_CONF_FILE="../../footprint/profiles/all.conf"
+  nfc_stack.build.profiles.ce_only:
+    extra_args:
+      - EXTRA_CONF_FILE="../../footprint/profiles/ce_only.conf"
+      - EXTRA_DTC_OVERLAY_FILE="../../footprint/profiles/ce_only.overlay"
+  nfc_stack.build.profiles.reader_ro:
+    extra_args:
+      - EXTRA_CONF_FILE="../../footprint/profiles/reader_ro.conf"
+      - EXTRA_DTC_OVERLAY_FILE="../../footprint/profiles/reader_ro.overlay"
+  nfc_stack.build.profiles.single_target:
+    extra_args:
+      - EXTRA_CONF_FILE="../../footprint/profiles/single_target.conf"
+      - EXTRA_DTC_OVERLAY_FILE="../../footprint/profiles/single_target.overlay"

@@ -21,7 +21,7 @@ config NFC_STACK_NFCT
 	bool "NFCT peripheral of the nRF54 series: NFC-A listen"
 	depends on DT_HAS_NORDIC_NRF_NFCT_ENABLED || DT_HAS_NORDIC_NRF_NFCT_V2_ENABLED
 	depends on SOC_FAMILY_NORDIC_NRF || NFC_STACK_NFCT_MODEL
-	depends on NFC_STACK_RF
+	select NFC_STACK_RF
 	select CLOCK_CONTROL if SOC_FAMILY_NORDIC_NRF
 	help
 	  Chip layer and radio of <nfc_stack/rf.h> for the NFCT peripheral:

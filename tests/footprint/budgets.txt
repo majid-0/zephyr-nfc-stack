@@ -1,0 +1,23 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The most each profile of tests/footprint/profiles may take, in bytes, as scripts/footprint.py --check
+# reads it. The columns are those of the row the script prints and of doc/footprint.md:
+#
+#   profile flash_image flash_stack flash_stack_x ram_image ram_stack ram_stack_x frame
+#
+# Each value is the one measured with the script on mps2/an385, plus 2 % (rounded up). A change that
+# makes a profile larger raises its line here, with the reason in the commit. Two lines are the
+# exception: the RAM of the stack without emulators and models of reader_ro and ce_only is 5000,
+# the budget of a small build, whatever was measured.
+#
+# profile        flash_image flash_stack flash_stack_x ram_image ram_stack ram_stack_x frame
+all                   123204       93443         66081    143392    134207        5201   417
+ce_only                36178       15468         12816     14615      7588        5000   196
+ce_t4t                 38316       17570         14918     14937      7588         444   196
+nci_reader             61221       37381         24633     41269     33246        3034   408
+reader_ndef            67835       43495         31534    100155     93365        1716   417
+reader_ro              56553       33273         21311     99649     92859        5000   204
+reader_t2t             60348       36529         24567     99649     92859        1210   204
+single_target          60013       36243         24282     99413     92623         974   204

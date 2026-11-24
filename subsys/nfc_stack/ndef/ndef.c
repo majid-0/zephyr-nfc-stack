@@ -62,7 +62,9 @@ LOG_MODULE_REGISTER(nfc_stack_ndef, CONFIG_NFC_STACK_NDEF_LOG_LEVEL);
 #define DUMP_MAX 64U
 
 /* The prefix of an NFC Forum type URN, never in a record: RTD 2.1, 2.2, 3.1. */
+#ifdef CONFIG_NFC_STACK_NDEF_BUILD
 static const char urn_prefix[] = "urn:nfc:";
+#endif
 
 /* The "other" characters of a well-known name: RTD 3. */
 static const char rtd_other[] = "()+,-:=@;$_!*'.";
@@ -486,6 +488,7 @@ bool nfcs_ndef_is_ext(const struct nfcs_ndef_record *rec, const char *name)
  * True when the @p n octets of @p type begin with "urn:nfc:", A to Z taken as
  * a to z: RTD 2.1, 2.2 and 3.1 keep that prefix out of a record.
  */
+#ifdef CONFIG_NFC_STACK_NDEF_BUILD
 static bool urn_prefixed(const char *type, size_t n)
 {
 	if (n < sizeof(urn_prefix) - 1U) {
@@ -641,3 +644,4 @@ int nfcs_ndef_append(uint8_t *buf, size_t cap, size_t *len, const struct nfcs_nd
 
 	return 0;
 }
+#endif /* CONFIG_NFC_STACK_NDEF_BUILD */

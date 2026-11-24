@@ -213,6 +213,7 @@ int nfcs_t4t_build_read(uint8_t cmd[NFCS_T4T_READ_CMD_LEN], uint16_t offset, uin
 	return NFCS_T4T_READ_CMD_LEN;
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T4T_WRITE
 int nfcs_t4t_build_update(uint8_t *cmd, size_t cap, uint16_t offset, const uint8_t *data,
 			  uint8_t lc)
 {
@@ -233,6 +234,7 @@ int nfcs_t4t_build_update(uint8_t *cmd, size_t cap, uint16_t offset, const uint8
 
 	return NFCS_T4T_UPDATE_HDR_LEN + lc;
 }
+#endif
 
 int nfcs_t4t_resp_check(enum nfcs_t4t_cmd cmd, int ret, const struct nfcs_xfer *xfer, uint8_t le)
 {
@@ -382,12 +384,14 @@ static int read_binary(struct t4t_io *io, uint16_t offset, uint8_t le)
 	return t4t_exchange(io, NFCS_T4T_CMD_READ, nfcs_t4t_build_read(io->cmd, offset, le), le);
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T4T_WRITE
 /* UpdateBinary of @p lc bytes from @p data at @p offset. */
 static int update_binary(struct t4t_io *io, uint16_t offset, const uint8_t *data, uint8_t lc)
 {
 	return t4t_exchange(io, NFCS_T4T_CMD_UPDATE,
 			    nfcs_t4t_build_update(io->buf, sizeof(io->buf), offset, data, lc), 0U);
 }
+#endif
 
 /* nfcs_t4t_detect() over the call's io. */
 static int run_detect(struct t4t_io *io, struct nfcs_t4t_tag *tag)
@@ -640,6 +644,7 @@ int nfcs_t4t_read_ndef_range(nfcs_exchange_fn fn, void *ctx, size_t offset, uint
 	return 0;
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T4T_WRITE
 int nfcs_t4t_write_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t *msg, size_t len)
 {
 	/* The NLEN of an empty file, set first. T4TOP section 5.5.7, update procedure item 2. */
@@ -714,3 +719,4 @@ int nfcs_t4t_write_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t *msg, size
 
 	return 0;
 }
+#endif /* CONFIG_NFC_STACK_TAG_T4T_WRITE */

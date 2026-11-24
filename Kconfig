@@ -10,9 +10,32 @@ menuconfig NFC_STACK
 
 if NFC_STACK
 
+config NFC_STACK_LOG_DEFAULT_LEVEL
+	int "Default log level of the stack's modules"
+	depends on LOG
+	default LOG_DEFAULT_LEVEL
+	range 0 4
+	help
+	  The level a module of the stack takes when its own level is left at
+	  Default: 0 off, 1 error, 2 warning, 3 info, 4 debug. One line sets the
+	  level of every module of the stack without touching the level of the
+	  rest of the application.
+
+config NFC_STACK_POLL
+	bool "Reader role: poll for tags and exchange with them"
+	default y
+	help
+	  The reader side of the stack: the reader/writer calls, the tag layers
+	  and the host-side polling of the digital backend, with the symbols
+	  that depend on them. Without it none of those is built and their
+	  symbols are not offered; a controller backend (NFC_STACK_NCI_BACKEND)
+	  and the core's discovery code are built all the same, since the
+	  stack still starts and stops.
+
 config NFC_STACK_RW
 	bool "Reader/writer"
 	default y
+	depends on NFC_STACK_POLL
 	help
 	  Calls that exchange commands with an activated tag and release it.
 
@@ -44,6 +67,26 @@ config NFC_STACK_TAG_T2T
 
 if NFC_STACK_TAG_T2T
 
+config NFC_STACK_TAG_T2T_WRITE
+	bool "NDEF write on Type 2 tags"
+	default y
+	help
+	  The write half of the Type 2 tag layer (NFC Forum Type 2 Tag
+	  Operation 1.1 section 6.4.3). Without it nfcs_rw_write_ndef()
+	  returns -ENOTSUP for a Type 2 tag, and the code that writes is not
+	  built.
+
+config NFC_STACK_TAG_T2T_DYNAMIC
+	bool "Type 2 tags with dynamic memory structure and several sectors"
+	default y
+	help
+	  Type 2 tags whose data area is larger than the static memory
+	  structure (Type 2 Tag Operation 1.1 section 2.2): Lock Control and
+	  Memory Control TLVs, with the lock and reserved areas they name, and
+	  data in sectors beyond the first, reached with SECTOR SELECT
+	  (section 5.3). Without it the layer refuses such a tag with
+	  -ENOTSUP, and the buffers and the code for it are not built.
+
 module = NFC_STACK_TAG_T2T
 module-str = nfc_stack_t2t
 source "subsys/logging/Kconfig.template.log_config"
@@ -62,6 +105,15 @@ config NFC_STACK_TAG_T4T
 	  -ENOTSUP for an ISO-DEP target.
 
 if NFC_STACK_TAG_T4T
+
+config NFC_STACK_TAG_T4T_WRITE
+	bool "NDEF write on Type 4 tags"
+	default y
+	help
+	  The write half of the Type 4 tag layer (NFC Forum Type 4 Tag
+	  Operation 3.0, UpdateBinary). Without it nfcs_rw_write_ndef()
+	  returns -ENOTSUP for an ISO-DEP target, and the code that writes is
+	  not built.
 
 module = NFC_STACK_TAG_T4T
 module-str = nfc_stack_t4t
@@ -85,6 +137,24 @@ config NFC_STACK_TAG_T5T
 
 if NFC_STACK_TAG_T5T
 
+config NFC_STACK_TAG_T5T_WRITE
+	bool "NDEF write on Type 5 tags"
+	default y
+	help
+	  The write half of the Type 5 tag layer (NFC Forum Type 5 Tag
+	  1.0 section 5.7, WRITE_SINGLE_BLOCK). Without it
+	  nfcs_rw_write_ndef() returns -ENOTSUP for an NFC-V target, and the
+	  code that writes is not built.
+
+config NFC_STACK_TAG_T5T_EXTENDED
+	bool "Type 5 tags with 2-byte block addresses"
+	default y
+	help
+	  Type 5 tags that need the EXTENDED_ commands (2-byte block numbers,
+	  Type 5 Tag 1.0 sections 5.6, 5.7 and 5.9) and the 8-byte
+	  Capability Container. Without it the layer refuses such a tag with
+	  -ENOTSUP, and the code for the extended commands is not built.
+
 module = NFC_STACK_TAG_T5T
 module-str = nfc_stack_t5t
 source "subsys/logging/Kconfig.template.log_config"
@@ -103,6 +173,22 @@ config NFC_STACK_NDEF
 	  ndef_wkt.h is built.
 
 if NFC_STACK_NDEF
+
+config NFC_STACK_NDEF_BUILD
+	bool "Build NDEF messages"
+	default y
+	help
+	  nfcs_ndef_append() of include/nfc_stack/ndef.h and the builders of
+	  the Text and URI payloads (NFC Forum NDEF 1.0 section 3). Without it
+	  the codec only checks and reads messages.
+
+config NFC_STACK_NDEF_WKT
+	bool "Text and URI records"
+	default y
+	help
+	  Reads and builds the payloads of the well-known Text and URI
+	  records (include/nfc_stack/ndef_wkt.h; NFC Forum Text RTD 1.0,
+	  URI RTD 1.0). The builders also need NFC_STACK_NDEF_BUILD.
 
 module = NFC_STACK_NDEF
 module-str = nfc_stack_ndef
@@ -180,6 +266,19 @@ config NFC_STACK_CE_FRAME_MAX
 	  announces the largest frame size of Digital 2.3 Table 60 that fits.
 	  The default is chosen, not taken from a document.
 
+config NFC_STACK_CE_T2T
+	bool "Type 2 tag emulation"
+	default y
+	depends on NFC_STACK_RF
+	help
+	  A Type 2 tag answered from a memory image of the application,
+	  NFCS_CE_T2T_DEFINE() of include/nfc_stack/ce.h: the stack answers
+	  the commands of the tag itself (NFC Forum Type 2 Tag Operation
+	  1.1 section 5). Needs a radio of
+	  rf.h that answers NFC-A collision resolution itself; a controller
+	  does not emulate a Type 2 tag. Without it nfcs_start() returns
+	  -ENOTSUP for such a profile.
+
 config NFC_STACK_CE_T4T
 	bool "Type 4 tag emulation"
 	default y
@@ -244,9 +343,22 @@ rsource "subsys/nfc_stack/nci/Kconfig"
 
 rsource "subsys/nfc_stack/test/Kconfig"
 
+config NFC_STACK_POLL_A
+	bool "NFC-A poll activities on the host"
+	default y
+	depends on NFC_STACK_POLL
+	help
+	  Technology Detection, Collision Resolution and activation of NFC-A
+	  devices, and the Type 2 Tag platform exchanges, run on the host
+	  over a radio of rf.h (NFC Forum Digital Protocol 2.3 sections 6 and
+	  9, Activity 2.3 sections 5 and 9). The digital backend is built
+	  on them, so it needs this symbol; a controller backend does its own
+	  NFC-A poll and does not.
+
 config NFC_STACK_DIGITAL
 	bool "Digital backend: NFC-A poll on the host, over a radio of rf.h"
 	default y if NFC_STACK_POLL_RADIO
+	depends on NFC_STACK_POLL_A
 	select NFC_STACK_RF
 	select CRC
 	help
@@ -294,6 +406,18 @@ config NFC_STACK_DIGITAL_ISODEP
 	  the Type 4 tag layer (NFC_STACK_TAG_T4T) is still built unless it is
 	  switched off too. Logs go to the backend's log module.
 
+config NFC_STACK_DIGITAL_ISODEP_CHAINING
+	bool "ISO-DEP chaining"
+	default y
+	depends on NFC_STACK_DIGITAL_ISODEP
+	help
+	  Chaining of ISO-DEP blocks, for a command or an answer longer than
+	  one block (NFC Forum Digital Protocol 2.3 section 16.2.2). Without
+	  it a chained answer ends the exchange with -EMSGSIZE, a command
+	  longer than one block is refused with -EMSGSIZE before anything is
+	  sent, and the code that follows a chain is not built. The largest
+	  command the target advertises is not reduced.
+
 config NFC_STACK_DIGITAL_BUF_SIZE
 	int "Work buffer of each digital backend, in bytes"
 	default 512 if NFC_STACK_DIGITAL_ISODEP
@@ -331,15 +455,15 @@ source "subsys/logging/Kconfig.template.log_config"
 endif # NFC_STACK_DIGITAL
 
 config NFC_STACK_POLL_V
-	bool "NFC-V poll activities over the radio interface"
-	depends on NFC_STACK_RF
+	bool "NFC-V poll activities on the digital backend"
+	depends on NFC_STACK_DIGITAL
 	help
 	  INVENTORY_REQ and INVENTORY_RES, the NFC-V parts of Technology
 	  Detection and Collision Resolution, and the exchange function of
 	  the Type 5 tag layer with the error recovery of Digital Protocol
-	  2.3 section 18.6, run on the host over any radio that polls NFC-V
-	  at the RF tier (rf.h). A building block for a backend: no backend
-	  calls it yet. Needs the radio interface.
+	  2.3 section 18.6, run by the digital backend over a radio that polls
+	  NFC-V at the RF tier (rf.h). The backend polls NFC-V after NFC-A, NFC-B
+	  and NFC-F.
 
 if NFC_STACK_POLL_V
 module = NFC_STACK_POLL_V
@@ -348,14 +472,15 @@ source "subsys/logging/Kconfig.template.log_config"
 endif # NFC_STACK_POLL_V
 
 config NFC_STACK_POLL_B
-	bool "NFC-B poll activities over the radio interface"
-	depends on NFC_STACK_RF
+	bool "NFC-B poll activities on the digital backend"
+	depends on NFC_STACK_DIGITAL
 	help
 	  NFC-B commands (ALLB_REQ, SENSB_REQ, SLOT_MARKER, SLPB_REQ, ATTRIB)
 	  and the NFC-B parts of Technology Detection, Collision Resolution
-	  and Type 4B activation, run on the host over any radio that polls
-	  NFC-B at the RF tier (rf.h). A building block for a backend: no
-	  backend calls it yet. Needs the radio interface.
+	  and activation, run by the digital backend over a radio that polls
+	  NFC-B at the RF tier (rf.h). A device that names Type 4B is an
+	  ISO-DEP target with NFC_STACK_DIGITAL_ISODEP, and any other device
+	  is activated without a protocol.
 
 if NFC_STACK_POLL_B
 module = NFC_STACK_POLL_B
@@ -364,13 +489,12 @@ source "subsys/logging/Kconfig.template.log_config"
 endif # NFC_STACK_POLL_B
 
 config NFC_STACK_POLL_F
-	bool "NFC-F poll activities over the radio interface"
-	depends on NFC_STACK_RF
+	bool "NFC-F poll activities on the digital backend"
+	depends on NFC_STACK_DIGITAL
 	help
 	  SENSF_REQ and SENSF_RES and the NFC-F parts of Technology Detection
-	  and Collision Resolution at 212 and 424 kbit/s, run on the host over
-	  any radio that polls NFC-F at the RF tier (rf.h). A building block
-	  for a backend: no backend calls it yet. Needs the radio interface.
+	  and Collision Resolution at 212 and 424 kbit/s, run by the digital
+	  backend over a radio that polls NFC-F at the RF tier (rf.h).
 
 if NFC_STACK_POLL_F
 module = NFC_STACK_POLL_F

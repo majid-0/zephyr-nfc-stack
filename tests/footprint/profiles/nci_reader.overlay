@@ -1,0 +1,14 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* The PN7160 only: no ST25R3916B and no NFCT, so their chip layers are not built. */
+&nfc_st {
+	status = "disabled";
+};
+
+&nfct {
+	status = "disabled";
+};

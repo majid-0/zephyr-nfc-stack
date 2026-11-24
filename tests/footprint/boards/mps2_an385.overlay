@@ -1,0 +1,13 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * The three radios of tests/build/three_radios: an ST25R3916B (nfc_st), a PN7160
+ * (nfc_nci) and an NFCT (nfct). A profile keeps the ones it needs and turns the chip layer of the
+ * others off in its fragment.
+ */
+
+#include "../../support/three_radios.dtsi"

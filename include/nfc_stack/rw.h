@@ -459,7 +459,12 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer);
  *                     CONFIG_NFC_STACK_TAG_T5T; the Type 5 paragraph above
  *                     gives what Type 5 refuses). Type 2: its mapping major
  *                     version is not 1, or it describes more than 4 lock or
- *                     reserved areas. Type 4: the ISO-DEP target's @c max_xfer
+ *                     reserved areas, or, without
+ *                     CONFIG_NFC_STACK_TAG_T2T_DYNAMIC, it has more than the 48
+ *                     data bytes of the static memory structure or a Lock or
+ *                     Memory Control TLV. Type 5: without
+ *                     CONFIG_NFC_STACK_TAG_T5T_EXTENDED, its magic number is
+ *                     the one of 2-byte block addresses. Type 4: the ISO-DEP target's @c max_xfer
  *                     is below 260 bytes (nothing is sent), its mapping major
  *                     version is not 2 (mapping 3.x included), or the message
  *                     would need a ReadBinary offset above 7FFFh with pieces
@@ -717,12 +722,19 @@ int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *bu
  *                     exchange (the backend's code is returned as it is): the
  *                     tag may have been changed.
  * @retval -ENOTSUP    The active target's protocol has no tag layer in this
- *                     build (Type 2 needs CONFIG_NFC_STACK_TAG_T2T, Type 4
- *                     CONFIG_NFC_STACK_TAG_T4T, Type 5
- *                     CONFIG_NFC_STACK_TAG_T5T; the Type 5 paragraph above
- *                     gives what Type 5 refuses). Type 2: its mapping major
- *                     version is not 1, or it describes more than 4 lock or
- *                     reserved areas. Type 4: the ISO-DEP target's
+ *                     build that writes (Type 2 needs CONFIG_NFC_STACK_TAG_T2T
+ *                     and CONFIG_NFC_STACK_TAG_T2T_WRITE, Type 4
+ *                     CONFIG_NFC_STACK_TAG_T4T and _T4T_WRITE, Type 5
+ *                     CONFIG_NFC_STACK_TAG_T5T and _T5T_WRITE; the Type 5
+ *                     paragraph above gives what Type 5 refuses). Type 2: its
+ *                     mapping major version is not 1, or it describes more
+ *                     than 4 lock or reserved areas, or, without
+ *                     CONFIG_NFC_STACK_TAG_T2T_DYNAMIC, it has more than the 48
+ *                     data bytes of the static memory structure or a Lock or
+ *                     Memory Control TLV. Type 5: without
+ *                     CONFIG_NFC_STACK_TAG_T5T_EXTENDED, its magic number is
+ *                     the one of 2-byte block addresses. Type 4: the ISO-DEP
+ *                     target's
  *                     @c max_xfer is below 260 bytes, its mapping major
  *                     version is not 2 (mapping 3.x included), its MLc is 1,
  *                     or the message would need an UpdateBinary offset above

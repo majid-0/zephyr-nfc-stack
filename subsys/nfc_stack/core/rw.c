@@ -322,13 +322,13 @@ int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len)
 		return ret;
 	}
 
-#ifdef CONFIG_NFC_STACK_TAG_T2T
+#ifdef CONFIG_NFC_STACK_TAG_T2T_WRITE
 	if (stack->target.protocol == NFCS_PROTO_T2T) {
 		return nfcs_fault_on_eio(stack, nfcs_t2t_write_ndef(tag_xfer, stack, msg, len));
 	}
 #endif
 
-#ifdef CONFIG_NFC_STACK_TAG_T4T
+#ifdef CONFIG_NFC_STACK_TAG_T4T_WRITE
 	if (stack->target.protocol == NFCS_PROTO_ISO_DEP) {
 		if (!t4t_fits(stack, "write")) {
 			return -ENOTSUP;
@@ -337,7 +337,7 @@ int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len)
 	}
 #endif
 
-#ifdef CONFIG_NFC_STACK_TAG_T5T
+#ifdef CONFIG_NFC_STACK_TAG_T5T_WRITE
 	if (stack->target.protocol == NFCS_PROTO_T5T) {
 		if (!t5t_fits(stack, "write")) {
 			return -ENOTSUP;

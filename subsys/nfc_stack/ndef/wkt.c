@@ -242,6 +242,7 @@ int nfcs_ndef_text_parse(const uint8_t *payload, size_t len, struct nfcs_ndef_te
 	return 0;
 }
 
+#ifdef CONFIG_NFC_STACK_NDEF_BUILD
 int nfcs_ndef_text_build(uint8_t *buf, size_t cap, size_t *len,
 			 const struct nfcs_ndef_new_text *text)
 {
@@ -298,6 +299,7 @@ int nfcs_ndef_text_build(uint8_t *buf, size_t cap, size_t *len,
 
 	return 0;
 }
+#endif /* CONFIG_NFC_STACK_NDEF_BUILD */
 
 int nfcs_ndef_uri_parse(const uint8_t *payload, size_t len, struct nfcs_ndef_uri *uri,
 			struct nfcs_ndef_wkt_error *err)
@@ -347,6 +349,7 @@ int nfcs_ndef_uri_parse(const uint8_t *payload, size_t len, struct nfcs_ndef_uri
 	return 0;
 }
 
+#ifdef CONFIG_NFC_STACK_NDEF_BUILD
 int nfcs_ndef_uri_build(uint8_t *buf, size_t cap, size_t *len, const char *uri)
 {
 	const uint8_t *octets = (const uint8_t *)uri;
@@ -402,3 +405,4 @@ int nfcs_ndef_uri_build(uint8_t *buf, size_t cap, size_t *len, const char *uri)
 
 	return 0;
 }
+#endif /* CONFIG_NFC_STACK_NDEF_BUILD */

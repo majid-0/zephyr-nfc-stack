@@ -808,6 +808,22 @@ static int step(struct xchg *x, enum xchg_event *ev)
  */
 static int answer_row(struct xchg *x, enum xchg_event ev)
 {
+#ifndef CONFIG_NFC_STACK_DIGITAL_ISODEP_CHAINING
+	/*
+	 * Without chaining an answer of more than one block is not taken: the call
+	 * ends dead, as with the cap below, with the card left inside its chain.
+	 */
+	if (ev == EV_IV1) {
+		x->capped = true;
+		row(x, ev, "chained answer, chaining not built: -EMSGSIZE, session dead");
+		return -EMSGSIZE;
+	}
+
+	copy_inf(x);
+	toggle(x);
+	row(x, ev, "last block of the answer");
+	return finish(x);
+#else
 	x->ablocks++;
 
 	/*
@@ -840,6 +856,7 @@ static int answer_row(struct xchg *x, enum xchg_event ev)
 	x->k_wtx = 0U;
 	row(x, ev, "block of a chained answer, R(ACK) (Req 16.2.3.1)");
 	return XCHG_MORE;
+#endif /* CONFIG_NFC_STACK_DIGITAL_ISODEP_CHAINING */
 }
 
 /* Phase SEND of the decision table. XCHG_MORE, or the code the call returns. */
@@ -848,15 +865,18 @@ static int send_row(struct xchg *x, enum xchg_event ev)
 	switch (ev) {
 	case EV_IV0:
 	case EV_IV1:
+#ifdef CONFIG_NFC_STACK_DIGITAL_ISODEP_CHAINING
 		if (x->cur_ch) {
 			row(x, ev, "I-block while the command's chain is open: -EPROTO");
 			return -EPROTO;
 		}
+#endif
 		return answer_row(x, ev);
 	case EV_IVX:
 		row(x, ev, "I-block with the wrong number: -EPROTO");
 		return -EPROTO;
 	case EV_AKE:
+#ifdef CONFIG_NFC_STACK_DIGITAL_ISODEP_CHAINING
 		if (!x->cur_ch) {
 			row(x, ev, "R(ACK) for a block without chaining: -EPROTO (Req 16.2.5.5)");
 			return -EPROTO;
@@ -869,6 +889,10 @@ static int send_row(struct xchg *x, enum xchg_event ev)
 		x->k_wtx = 0U;
 		row(x, ev, "next I-block of the command (Req 16.2.5.5)");
 		return XCHG_MORE;
+#else
+		row(x, ev, "R(ACK) for a block without chaining: -EPROTO (Req 16.2.5.5)");
+		return -EPROTO;
+#endif
 	case EV_AKX:
 		if (x->k_i >= NFCS_DIG_ISODEP_I_SENDS_MAX) {
 			row(x, ev, "I-block sent three times: -EPROTO (Req 16.2.5.4)");
@@ -988,6 +1012,14 @@ static __noinline int xchg_check(const atomic_t *cancel, const struct nfcs_dig_i
 			NFCS_DIG_ISODEP_MAX_XFER);
 		return -EMSGSIZE;
 	}
+#ifndef CONFIG_NFC_STACK_DIGITAL_ISODEP_CHAINING
+	/* A command of more than one block needs chaining. */
+	if (xfer->tx_len > NFCS_DIG_ISODEP_INF_MAX(s->fsc)) {
+		LOG_DBG("isodep: command of %zu bytes, one block holds %u, chaining not built",
+			xfer->tx_len, (unsigned int)NFCS_DIG_ISODEP_INF_MAX(s->fsc));
+		return -EMSGSIZE;
+	}
+#endif
 	if (buf_size < NFCS_DIG_ISODEP_BUF_SIZE) {
 		LOG_DBG("isodep: buffer of %zu bytes, %u needed", buf_size,
 			(unsigned int)NFCS_DIG_ISODEP_BUF_SIZE);

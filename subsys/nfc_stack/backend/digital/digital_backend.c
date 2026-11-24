@@ -343,7 +343,8 @@ static int activate(const struct nfcs_digital_config *cfg, struct nfcs_digital_d
 		return no_event(cfg, data, "activation failed on air");
 	}
 
-	if (i != 0U) {
+	/* With one candidate the chosen device is already devs[0]. */
+	if ((NFCS_ACT_NFCA_DEVICES_LIMIT > 1U) && (i != 0U)) {
 		data->devs[0] = data->devs[i];
 	}
 	/*
@@ -591,9 +592,7 @@ static int poll_a(const struct nfcs_digital_config *cfg, struct nfcs_digital_dat
  */
 #define BACKEND_TECHS                                                                              \
 	(NFCS_TECH_BIT(NFCS_TECH_A) |                                                              \
-	 ((IS_ENABLED(CONFIG_NFC_STACK_POLL_B) && IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP))     \
-		  ? NFCS_TECH_BIT(NFCS_TECH_B)                                                     \
-		  : 0U) |                                                                          \
+	 (IS_ENABLED(CONFIG_NFC_STACK_POLL_B) ? NFCS_TECH_BIT(NFCS_TECH_B) : 0U) |                 \
 	 (IS_ENABLED(CONFIG_NFC_STACK_POLL_F) ? NFCS_TECH_BIT(NFCS_TECH_F) : 0U) |                 \
 	 (IS_ENABLED(CONFIG_NFC_STACK_POLL_V) ? NFCS_TECH_BIT(NFCS_TECH_V) : 0U))
 
@@ -650,7 +649,7 @@ static void __maybe_unused fill_b(struct nfcs_backend_event *evt,
 	}
 }
 
-#if defined(CONFIG_NFC_STACK_POLL_B) && defined(CONFIG_NFC_STACK_DIGITAL_ISODEP)
+#if defined(CONFIG_NFC_STACK_POLL_B)
 /* An SLPB_REQ that nobody answered, or answered wrongly, is no failure here. */
 static bool air_error(int err)
 {
@@ -710,7 +709,7 @@ static int activate_b(const struct nfcs_digital_config *cfg, struct nfcs_digital
 		return ret;
 	}
 
-	if (i != 0U) {
+	if ((NFCS_ACT_NFCA_DEVICES_LIMIT > 1U) && (i != 0U)) {
 		data->bdevs[0] = data->bdevs[i];
 	}
 	data->bdevs[0].asleep = false;
@@ -883,7 +882,7 @@ static int poll_one_tech(const struct nfcs_digital_config *cfg, struct nfcs_digi
 	}
 
 	ret = -ENOTSUP;
-#if defined(CONFIG_NFC_STACK_POLL_B) && defined(CONFIG_NFC_STACK_DIGITAL_ISODEP)
+#if defined(CONFIG_NFC_STACK_POLL_B)
 	if (tech == NFCS_TECH_B) {
 		ret = poll_b(cfg, data, evt);
 	}

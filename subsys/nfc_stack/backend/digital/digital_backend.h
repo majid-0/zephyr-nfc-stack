@@ -23,7 +23,7 @@
  *
  * Scope: poll, NFC-A, 106 kbit/s, Type 2 Tag platform and, with
  * CONFIG_NFC_STACK_DIGITAL_ISODEP, ISO-DEP devices (Type 4A,
- * digital_isodep.h). With CONFIG_NFC_STACK_POLL_B (and ISO-DEP), _POLL_F and
+ * digital_isodep.h). With CONFIG_NFC_STACK_POLL_B, _POLL_F and
  * _POLL_V also NFC-B, NFC-F and NFC-V, polled after NFC-A in that order
  * (activity_nfcb.h, activity_nfcf.h, activity_nfcv.h): the devices of the
  * first technology that has any are reported. NFC-B (a Type 4B device as

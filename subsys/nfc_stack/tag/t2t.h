@@ -348,6 +348,13 @@ extern "C" {
 /** Largest D: CC2 = FFh. T2TOP section 6.1 item 3 (CC2 is one byte). */
 #define NFCS_T2T_DATA_SIZE_MAX (0xFFU * NFCS_T2T_CC_SIZE_UNIT)
 
+/**
+ * Data area of the static memory structure: 64 bytes less the 16 bytes of
+ * block 0 to 3, CC2 = 06h. A tag whose CC2 says more has the dynamic memory
+ * structure. T2TOP sections 2.1 and 2.2.
+ */
+#define NFCS_T2T_STATIC_DATA_SIZE 48U
+
 /** CC3 bits 7..4 when read access is granted. T2TOP section 6.1 item 4. */
 #define NFCS_T2T_CC3_READ_FREE 0x0U
 
@@ -514,10 +521,12 @@ struct nfcs_t2t_tag {
 	uint8_t cc[4];
 	/** D, the data area size in bytes: cc[2] x NFCS_T2T_CC_SIZE_UNIT. */
 	uint16_t data_size;
+#ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 	/** Number of entries in @c area. */
 	uint8_t area_count;
 	/** The areas, in the order of their TLVs. */
 	struct nfcs_t2t_area area[NFCS_T2T_AREAS_MAX];
+#endif
 	/** t, data index of the T byte of the first NDEF Message TLV. */
 	uint16_t tlv;
 	/** Bytes of that TLV's L field as found on the tag: 1 or 3. */

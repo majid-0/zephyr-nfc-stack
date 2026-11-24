@@ -43,6 +43,7 @@ config NFC_STACK_NCI_BACKEND_RX_BUF_SIZE
 	depends on NFC_STACK_NCI_BACKEND
 	default 261 if NFC_STACK_NCI_ISODEP
 	default 255
+	range 261 65535 if NFC_STACK_NCI_ISODEP
 	range 255 65535
 	help
 	  Size of the buffer each NCI backend reads one message into: a

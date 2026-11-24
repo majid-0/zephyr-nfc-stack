@@ -121,6 +121,9 @@ static int check_profile(const struct nfcs_ce_profile *p)
 	}
 	switch (p->kind) {
 	case NFCS_CE_T2T:
+		if (!IS_ENABLED(CONFIG_NFC_STACK_CE_T2T)) {
+			return -ENOTSUP;
+		}
 		/* The image size is checked at build time (NFCS_CE_T2T_DEFINE()). */
 		return (((p->listen_a->sel_res & SEL_RES_PROTOCOL) != 0U) || (p->t2t == NULL))
 			       ? -EINVAL
@@ -271,10 +274,12 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 		return ret;
 	}
 
+#if defined(CONFIG_NFC_STACK_CE_T2T)
 	if (p->kind == NFCS_CE_T2T) {
 		/* The lock layout of the image as it is now (ce.h, "Type 2 tag"). */
 		nfcs_ce_t2t_start(p);
 	}
+#endif
 	stack->ce.profile = p;
 	stack->ce.asleep = false;
 	stack->ce.from_sleep = false;
@@ -298,9 +303,11 @@ int nfcs_listen_release(struct nfcs_stack *stack)
 		ret = stop_ret;
 	}
 	/* The radio is released all the same (rf.h): clear the claim, keep the failure. */
+#if defined(CONFIG_NFC_STACK_CE_T2T)
 	if ((stack->ce.profile != NULL) && (stack->ce.profile->kind == NFCS_CE_T2T)) {
 		nfcs_ce_t2t_stop(stack->ce.profile);
 	}
+#endif
 	stack->ce.profile = NULL;
 	atomic_clear_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED);
 	if (ret != 0) {
@@ -468,6 +475,7 @@ static int isodep_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 }
 #endif
 
+#if defined(CONFIG_NFC_STACK_CE_T2T)
 static int t2t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 {
 	size_t bits = 0U;
@@ -483,6 +491,7 @@ static int t2t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 		return skip(stack, leave_to(stack));
 	}
 }
+#endif
 
 static bool answer_bits_valid(const struct nfcs_stack *stack, size_t bits)
 {
@@ -582,11 +591,15 @@ static int on_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 		LOG_DBG("SLP_REQ");
 		return skip(stack, NFCS_RF_LISTEN_GO_SLEEP);
 	}
+#if defined(CONFIG_NFC_STACK_CE_T2T)
 	if (stack->ce.profile->kind == NFCS_CE_T2T) {
 		ret = t2t_frame(stack, rx_bits, t0);
 	} else {
 		ret = handler_frame(stack, rx_bits, t0);
 	}
+#else
+	ret = handler_frame(stack, rx_bits, t0);
+#endif
 	LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
 	return ret;
 }

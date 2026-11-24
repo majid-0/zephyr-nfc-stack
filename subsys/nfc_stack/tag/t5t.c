@@ -58,6 +58,7 @@ struct t5t_io {
 	uint8_t rx[NFCS_T5T_RX_MAX];
 };
 
+#ifdef CONFIG_NFC_STACK_TAG_T5T_WRITE
 /* The write being carried out; see nfcs_t5t_write_ndef() in t5t.h. */
 struct t5t_plan {
 	const uint8_t *msg;
@@ -68,6 +69,14 @@ struct t5t_plan {
 	uint32_t e;
 	bool term;
 };
+#endif
+
+/* The last block number a command of this build can address. T5T section 4.1. */
+#ifdef CONFIG_NFC_STACK_TAG_T5T_EXTENDED
+#define BLOCK_LAST (NFCS_T5T_BLOCKS_2B - 1U)
+#else
+#define BLOCK_LAST (NFCS_T5T_BLOCKS_1B - 1U)
+#endif
 
 /* BLEN is one of the four block lengths. T5T section 4.1, Req 6.1. */
 static bool blen_ok(size_t blen)
@@ -89,6 +98,13 @@ int nfcs_t5t_cc_parse(const uint8_t *cc, size_t len, struct nfcs_t5t_cc *out)
 		LOG_DBG("CC byte 0 %02x is not a magic number", cc[0]);
 		return -ENOENT;
 	}
+
+#ifndef CONFIG_NFC_STACK_TAG_T5T_EXTENDED
+	if (cc[0] == NFCS_T5T_CC_MAGIC_2B) {
+		LOG_DBG("CC byte 0 %02x: 2-byte block addresses not supported", cc[0]);
+		return -ENOTSUP;
+	}
+#endif
 
 	major = (cc[1] >> NFCS_T5T_CC1_MAJOR_SHIFT) & NFCS_T5T_CC1_MAJOR_MASK;
 	if (major != NFCS_T5T_CC_MAJOR) {
@@ -142,54 +158,56 @@ int nfcs_t5t_build_read(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T5
 {
 	uint8_t *p;
 
-	if ((cmd == NULL) || (uid == NULL) || (count == 0U) || (block > NFCS_T5T_BLOCKS_2B - 1U) ||
-	    (count - 1U > NFCS_T5T_BLOCKS_2B - 1U - block)) {
+	if ((cmd == NULL) || (uid == NULL) || (count == 0U) || (block > BLOCK_LAST) ||
+	    (count - 1U > BLOCK_LAST - block)) {
 		LOG_DBG("build READ: bad argument, block %u count %u", block, count);
 		return -EINVAL;
 	}
 
 	p = &cmd[CMD_PARAM];
 
-	if (block < NFCS_T5T_BLOCKS_1B) {
-		/* The 1-byte forms only: no READ spans blocks 255 and 256. */
-		if (count - 1U > NFCS_T5T_BLOCKS_1B - 1U - block) {
-			LOG_DBG("build READ: blocks %u to %u cross block 255", block,
-				block + count - 1U);
-			return -EINVAL;
-		}
+#ifdef CONFIG_NFC_STACK_TAG_T5T_EXTENDED
+	if (block >= NFCS_T5T_BLOCKS_1B) {
 		if (count == 1U) {
-			/* T5T Table 19. */
-			put_header(cmd, NFCS_T5T_CMD_READ_SINGLE, uid);
-			p[0] = (uint8_t)block;
-			return (int)(CMD_PARAM + 1U);
+			/* T5T Table 27; BNo low byte first, Digital 2.3 section 9.3.1. */
+			put_header(cmd, NFCS_T5T_CMD_EXT_READ_SINGLE, uid);
+			sys_put_le16((uint16_t)block, p);
+			return (int)(CMD_PARAM + 2U);
 		}
-		/* T5T Table 25: NB is the number of blocks less one. */
-		put_header(cmd, NFCS_T5T_CMD_READ_MULTI, uid);
-		p[0] = (uint8_t)block;
-		p[1] = (uint8_t)(count - 1U);
-		return (int)(CMD_PARAM + 2U);
-	}
 
-	if (count == 1U) {
-		/* T5T Table 27; BNo least significant byte first, Digital 2.3 section 9.3.1. */
-		put_header(cmd, NFCS_T5T_CMD_EXT_READ_SINGLE, uid);
+		/* T5T Table 33; ISO/IEC 15693-3:2019 clause 10.4.18: NB has 2 bytes. */
+		put_header(cmd, NFCS_T5T_CMD_EXT_READ_MULTI, uid);
 		sys_put_le16((uint16_t)block, p);
-		return (int)(CMD_PARAM + 2U);
+		sys_put_le16((uint16_t)(count - 1U), &p[2]);
+		return (int)(CMD_PARAM + 4U);
 	}
+#endif
 
-	/* T5T Table 33; ISO/IEC 15693-3:2019 clause 10.4.18: NB has 2 bytes. */
-	put_header(cmd, NFCS_T5T_CMD_EXT_READ_MULTI, uid);
-	sys_put_le16((uint16_t)block, p);
-	sys_put_le16((uint16_t)(count - 1U), &p[2]);
-	return (int)(CMD_PARAM + 4U);
+	/* The 1-byte forms only: no READ spans blocks 255 and 256. */
+	if (count - 1U > NFCS_T5T_BLOCKS_1B - 1U - block) {
+		LOG_DBG("build READ: blocks %u to %u cross block 255", block, block + count - 1U);
+		return -EINVAL;
+	}
+	if (count == 1U) {
+		/* T5T Table 19. */
+		put_header(cmd, NFCS_T5T_CMD_READ_SINGLE, uid);
+		p[0] = (uint8_t)block;
+		return (int)(CMD_PARAM + 1U);
+	}
+	/* T5T Table 25: NB is the number of blocks less one. */
+	put_header(cmd, NFCS_T5T_CMD_READ_MULTI, uid);
+	p[0] = (uint8_t)block;
+	p[1] = (uint8_t)(count - 1U);
+	return (int)(CMD_PARAM + 2U);
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T5T_WRITE
 int nfcs_t5t_build_write(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T5T_UID_LEN],
 			 uint32_t block, const uint8_t *data, uint8_t blen)
 {
 	uint8_t *p;
 
-	if ((cmd == NULL) || (uid == NULL) || (data == NULL) || (block > NFCS_T5T_BLOCKS_2B - 1U) ||
+	if ((cmd == NULL) || (uid == NULL) || (data == NULL) || (block > BLOCK_LAST) ||
 	    !blen_ok(blen)) {
 		LOG_DBG("build WRITE: bad argument, block %u BLEN %u", block, blen);
 		return -EINVAL;
@@ -197,20 +215,23 @@ int nfcs_t5t_build_write(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T
 
 	p = &cmd[CMD_PARAM];
 
-	if (block < NFCS_T5T_BLOCKS_1B) {
-		/* T5T Table 21. */
-		put_header(cmd, NFCS_T5T_CMD_WRITE_SINGLE, uid);
-		p[0] = (uint8_t)block;
-		memcpy(&p[1], data, blen);
-		return (int)(CMD_PARAM + 1U + blen);
+#ifdef CONFIG_NFC_STACK_TAG_T5T_EXTENDED
+	if (block >= NFCS_T5T_BLOCKS_1B) {
+		/* T5T Table 29. */
+		put_header(cmd, NFCS_T5T_CMD_EXT_WRITE_SINGLE, uid);
+		sys_put_le16((uint16_t)block, p);
+		memcpy(&p[2], data, blen);
+		return (int)(CMD_PARAM + 2U + blen);
 	}
+#endif
 
-	/* T5T Table 29. */
-	put_header(cmd, NFCS_T5T_CMD_EXT_WRITE_SINGLE, uid);
-	sys_put_le16((uint16_t)block, p);
-	memcpy(&p[2], data, blen);
-	return (int)(CMD_PARAM + 2U + blen);
+	/* T5T Table 21. */
+	put_header(cmd, NFCS_T5T_CMD_WRITE_SINGLE, uid);
+	p[0] = (uint8_t)block;
+	memcpy(&p[1], data, blen);
+	return (int)(CMD_PARAM + 1U + blen);
 }
+#endif /* CONFIG_NFC_STACK_TAG_T5T_WRITE */
 
 int nfcs_t5t_resp_check(enum nfcs_t5t_cmd cmd, int ret, const struct nfcs_xfer *xfer,
 			size_t data_len)
@@ -612,6 +633,7 @@ int nfcs_t5t_read_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5
 	return 0;
 }
 
+#ifdef CONFIG_NFC_STACK_TAG_T5T_WRITE
 /*
  * The value byte address @p addr has after the first pass, when the call
  * sets it; false for a byte the call sends back as the tag returned it.
@@ -782,3 +804,4 @@ int nfcs_t5t_write_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T
 
 	return write_block(&io, &tag, lo, first);
 }
+#endif /* CONFIG_NFC_STACK_TAG_T5T_WRITE */
