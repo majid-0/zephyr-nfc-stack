@@ -25,7 +25,7 @@
 
 #include "activity_nfcv.h"
 
-LOG_MODULE_REGISTER(nfc_stack_nfcv, CONFIG_NFC_STACK_POLL_V_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfc_stack_poll_v, CONFIG_NFC_STACK_POLL_V_LOG_LEVEL);
 
 /* REQ_FLAG b7, Option_flag. Type 5 Tag 1.0 Table 15. */
 #define NFCV_REQ_OPTION BIT(6)

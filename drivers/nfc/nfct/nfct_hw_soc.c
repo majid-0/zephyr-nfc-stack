@@ -4,6 +4,7 @@
  * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.1 (HFXO before activation) and
  *          8.13.14 (register offsets);
  *          Zephyr 4.5 include/zephyr/drivers/clock_control/nrf_clock_control.h (clock requests);
+ *          Zephyr 4.5 lib/utils/onoff.c (client lifetime);
  *          nrfx MDK nrf_erratas.h (nrf54l_errata_60())
  */
 
@@ -103,8 +104,6 @@ uint32_t nfct_hw_activate_delay_us(const struct nfct_hw *hw)
 
 /* The nRF clock driver with on-off managers per clock (nRF Connect SDK trees). */
 
-static struct onoff_client hfxo_client;
-
 bool nfct_hw_clock_ready(const struct nfct_hw *hw)
 {
 	ARG_UNUSED(hw);
@@ -115,18 +114,25 @@ int nfct_hw_clock_on(const struct nfct_hw *hw, k_timeout_t timeout)
 {
 	struct onoff_manager *mgr = z_nrf_clock_control_get_onoff(CLOCK_CONTROL_NRF_SUBSYS_HF);
 	k_timepoint_t end = sys_timepoint_calc(timeout);
+	/*
+	 * The manager keeps a client only while its request is pending: onoff_request() appends it
+	 * to the manager's client list, and notifying it or onoff_cancel() unlinks it. Release
+	 * takes no client. So on every return path below the manager no longer refers to this local
+	 * (Zephyr lib/utils/onoff.c).
+	 */
+	struct onoff_client cli = {0};
 	int res;
 	int ret;
 
 	ARG_UNUSED(hw);
-	sys_notify_init_spinwait(&hfxo_client.notify);
-	ret = onoff_request(mgr, &hfxo_client);
+	sys_notify_init_spinwait(&cli.notify);
+	ret = onoff_request(mgr, &cli);
 	if (ret < 0) {
 		return -EIO;
 	}
-	while (sys_notify_fetch_result(&hfxo_client.notify, &res) == -EAGAIN) {
+	while (sys_notify_fetch_result(&cli.notify, &res) == -EAGAIN) {
 		if (sys_timepoint_expired(end)) {
-			(void)onoff_cancel_or_release(mgr, &hfxo_client);
+			(void)onoff_cancel_or_release(mgr, &cli);
 			return -EIO;
 		}
 		k_sleep(K_USEC(50));
