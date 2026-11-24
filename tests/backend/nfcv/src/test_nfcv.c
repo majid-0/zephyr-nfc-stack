@@ -282,6 +282,35 @@ ZTEST(nfcv, test_exchange_retries)
 	zassert_equal(tags[0].requests, NFCS_DIG_NFCV_RETRY + 1U);
 }
 
+/*
+ * K_FOREVER and K_NO_WAIT are refused at the entry with -EINVAL, nothing sent
+ * (ARCHITECTURE-target section 5, Timing; xfer.h): the wait is bounded by a
+ * finite timeout or by nothing at all.
+ */
+ZTEST(nfcv, test_exchange_refuses_forever_and_no_wait)
+{
+	const k_timeout_t bad[] = {K_FOREVER, K_NO_WAIT};
+	uint8_t cmd[NFCS_T5T_CMD_MAX];
+	uint8_t rx[8];
+	struct nfcs_xfer x = {.rx = rx, .rx_cap = sizeof(rx)};
+	int n;
+
+	t5t_up();
+	n = nfcs_t5t_build_read(cmd, uid_a, 1U, 1U);
+	zassert_true(n > 0);
+	x.tx = cmd;
+	x.tx_len = (size_t)n;
+	for (size_t k = 0; k < ARRAY_SIZE(bad); k++) {
+		x.timeout = bad[k];
+		tags[0].requests = 0U;
+		zassert_equal(nfcs_dig_nfcv_exchange((void *)rf, &x), -EINVAL, "timeout %u",
+			      (unsigned int)k);
+		zassert_equal(tags[0].requests, 0U, "a frame went out");
+	}
+	x.timeout = K_MSEC(NFCS_T5T_XFER_TIMEOUT_MS);
+	zassert_ok(nfcs_dig_nfcv_exchange((void *)rf, &x), "the refusal changed the state");
+}
+
 /* A Write-Alike Command with the Option_flag needs a Special Frame, which this radio lacks. */
 ZTEST(nfcv, test_option_flag_write_needs_special_frame)
 {

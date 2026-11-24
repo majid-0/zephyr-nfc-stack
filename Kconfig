@@ -249,6 +249,27 @@ config NFC_STACK_DIGITAL_ISODEP
 	  the Type 4 tag layer (NFC_STACK_TAG_T4T) is still built unless it is
 	  switched off too. Logs go to the backend's log module.
 
+config NFC_STACK_DIGITAL_BUF_SIZE
+	int "Work buffer of each digital backend, in bytes"
+	default 512 if NFC_STACK_DIGITAL_ISODEP
+	default 255 if NFC_STACK_POLL_F
+	default 18
+	range 18 512
+	help
+	  Size of the buffer each digital backend keeps for the frames of one
+	  exchange, so RAM per backend. The default is what the enabled
+	  features need. With ISO-DEP: two blocks of the largest frame, 2 x
+	  (FSD 256 - 2 bytes of CRC_A) = 508 bytes (NFC Forum Digital Protocol
+	  2.3 Table 56, Req 14.6.1.4), rounded up to 512. Without it: the
+	  largest frame of the enabled technologies, 255 bytes with NFC-F (the
+	  LEN byte codes at most 255 bytes, Digital Protocol 2.3 Req 8.4.1.3),
+	  else 18 bytes, a Type 2 READ response of 16 bytes and its CRC_A (Type 2
+	  Tag Operation 1.1 Table 3, Digital Protocol 2.3 Req 6.4.1.4). A size
+	  below what the enabled features need stops the build. A Type 2
+	  exchange whose answer is longer than the buffer ends with -EMSGSIZE:
+	  raise the size for a command of other than READ, WRITE and SECTOR
+	  SELECT whose answer is longer.
+
 config NFC_STACK_DIGITAL_FIELD_TRACE
 	bool "Log each field on and off, for a bench run"
 	help

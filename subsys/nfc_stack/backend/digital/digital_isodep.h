@@ -808,7 +808,9 @@ int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, s
  *
  * Checks first, in this order, nothing sent on failure: NFCS_XFER_NO_RX is
  * -EINVAL (an I-block without chaining is always answered, Req 16.2.5.8;
- * CHOSEN); @c xfer->tx_len above NFCS_DIG_ISODEP_MAX_XFER is -EMSGSIZE;
+ * CHOSEN); @c xfer->timeout of K_FOREVER or K_NO_WAIT is -EINVAL (every
+ * exchange has a finite budget, ARCHITECTURE-target section 5, Timing; xfer.h);
+ * @c xfer->tx_len above NFCS_DIG_ISODEP_MAX_XFER is -EMSGSIZE;
  * @p buf_size below NFCS_DIG_ISODEP_BUF_SIZE is -EINVAL; @p cancel set is
  * -ECANCELED; a dead session (@c s->dead, Session below) is -EPROTO.
  *
@@ -827,7 +829,10 @@ int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, s
  * begun runs to its end, so a card that answers within it is taken whatever
  * is left of the budget. A call can so overrun @c xfer->timeout by the wait
  * of the block it sent before D passed, one extended wait after it, and the
- * frame times (Bound below).
+ * frame times (Bound below). D bounds the time of a card that answers
+ * without end; the cap on the blocks of an answer (The answer) bounds their
+ * number, whatever the time each takes, so a card that answers at once to
+ * every R(ACK) is ended by whichever comes first.
  *
  * The command. It is cut into I-blocks taken from @c xfer->tx: each of
  * NFCS_DIG_ISODEP_INF_MAX(fsc) INF bytes with chaining set, so of length FSC
@@ -841,6 +846,22 @@ int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, s
  * its end with R(ACK)s so that the block numbers stay in step, and then the
  * call returns -EMSGSIZE. On 0, @c rx_len is the bytes copied (0 for an empty
  * I-block, Req 16.2.5.8) and @c rx_last_bits is 0.
+ *
+ * The cap on a chain. The card I-blocks of one answer are at most @c
+ * xfer->rx_cap + 1. Every chaining block of a Listener carries INF (Digital
+ * 2.3 Req 16.2.3.3), so an answer that fits @c rx_cap is at most @c rx_cap
+ * chaining blocks and a last one, which may be empty (Req 16.2.5.8). A chaining
+ * block that is the (rx_cap + 1)th card block of the answer, or a later one,
+ * announces at least rx_cap + 2 blocks: the card's answer does not fit, or the
+ * card does not keep Req 16.2.3.3. It is not acknowledged: the call ends with -EMSGSIZE and the
+ * session is dead (Session), after the R(ACK)s of the blocks before it. This
+ * is a KNOWN DEPARTURE from Req 16.2.3.1, which has every chaining block
+ * acknowledged, for that one block; CHOSEN, so that a card that chains
+ * without end holds the reader for a bounded number of blocks, and by the
+ * budget (Budget) in time. The card is left inside its chain; the way back is
+ * the release, whose S(DESELECT) the card accepts at any time (ISO/IEC
+ * 14443-4:2018 7.6.7.2; 7.6.7.1 b) has the PCD recover from a protocol error
+ * by S(DESELECT)).
  *
  * Decision table. Variables kept for the call: phase SEND (from the first
  * I-block until the first I-block of the answer) or RECV (after a card I-block
@@ -977,8 +998,12 @@ int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, s
  * nothing, until the target is released (nfcs_dig_isodep_deselect(), or a
  * drop) and activated again by nfcs_dig_isodep_activate(). Why, by code; bn
  * stays as the last toggle left it:
- * - 0, and -EMSGSIZE for an answer over @c rx_cap: the whole answer was
- *   followed to its last block, so the card is in step; the session stays.
+ * - 0, and -EMSGSIZE for an answer over @c rx_cap that ended within the cap
+ *   on its blocks (The answer): the whole answer was followed to its last
+ *   block, so the card is in step; the session stays.
+ * - -EMSGSIZE for a chain that reached the cap on its blocks (The answer): a
+ *   chaining block was left unacknowledged, so the card is inside its chain.
+ *   Dead.
  * - -EMSGSIZE for @c tx_len, -EINVAL, and -ECANCELED or -EPROTO from the
  *   checks: nothing was sent; the session is as it was.
  * - -ETIMEDOUT, -EBADMSG, -EPROTO: the card may hold a block the reader
@@ -1044,14 +1069,18 @@ int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, s
  * @retval -EPROTO    A Protocol Error, or a block the table above refuses:
  *                    the session is dead. Or the session was dead already:
  *                    nothing was sent.
- * @retval -EMSGSIZE  The answer does not fit @c xfer->rx_cap (the chain was
- *                    followed to its end), or @c xfer->tx_len is above
+ * @retval -EMSGSIZE  The answer does not fit @c xfer->rx_cap and its chain
+ *                    ended within the cap on its blocks (it was followed to
+ *                    its end; the session stays); or the chain reached that
+ *                    cap (The answer) and was not followed to its end: the
+ *                    session is dead; or @c xfer->tx_len is above
  *                    NFCS_DIG_ISODEP_MAX_XFER (nothing sent).
  * @retval -EIO       The radio misbehaved. The session is dead.
  * @retval -ECANCELED @p cancel was set; a frame already handed to the radio
  *                    ran to its end. The session is dead if a frame had gone
  *                    out, else as it was.
- * @retval -EINVAL    NFCS_XFER_NO_RX, or @p buf_size too small; nothing sent.
+ * @retval -EINVAL    NFCS_XFER_NO_RX, a timeout of K_FOREVER or K_NO_WAIT, or
+ *                    @p buf_size too small; nothing sent.
  */
 int nfcs_dig_isodep_exchange(const struct nfcs_rf *rf, const atomic_t *cancel,
 			     struct nfcs_dig_isodep *s, struct nfcs_xfer *xfer, uint8_t *buf,

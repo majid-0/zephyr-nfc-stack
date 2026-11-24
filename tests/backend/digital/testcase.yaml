@@ -43,9 +43,14 @@ tests:
       - CONFIG_NFC_STACK_DIGITAL_POLL_PERIOD_MS=1
   # Without ISO-DEP: cards whose SEL_RES names ISO-DEP are found and left
   # alone, Type 2 tags work as ever.
+  # The work buffer stays at the radio's frame size here: the suite exchanges
+  # Type 2 answers of any length up to the FIFO and over-long READ answers,
+  # which the default without ISO-DEP (a READ response) is too small for; that
+  # default is built by nfc_stack.backend.digital.buf_min.
   nfc_stack.backend.digital.no_isodep:
     extra_configs:
       - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
+      - CONFIG_NFC_STACK_DIGITAL_BUF_SIZE=512
   # The emulated chip's EoF ending one bit duration later (reading 2 of
   # st25r3916_emul_set_eof()): every answer starts 128/fc earlier against the
   # chip's timers; once at each tick rate.
@@ -63,6 +68,13 @@ tests:
     extra_configs:
       - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
       - CONFIG_DEBUG_OPTIMIZATIONS=y
+  # The work buffer at its smallest, a Type 2 READ response and its CRC_A
+  # (CONFIG_NFC_STACK_DIGITAL_BUF_SIZE), without ISO-DEP: it must build.
+  nfc_stack.backend.digital.buf_min:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
+      - CONFIG_NFC_STACK_DIGITAL_BUF_SIZE=18
   # The same with no optimisation at all (-O0).
   nfc_stack.backend.digital.no_isodep_no_opt:
     build_only: true

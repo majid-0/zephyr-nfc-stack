@@ -188,6 +188,7 @@
 #include "backend.h"
 #include "activity_nfca.h"
 #include "digital_isodep.h"
+#include "digital_t2t.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -200,6 +201,36 @@ extern "C" {
  * radio's NFCS_RF_LIMIT_MAX_FRAME is refused by the radio (-EMSGSIZE).
  */
 #define NFCS_DIGITAL_MAX_XFER 512U
+
+/**
+ * Bytes of the work buffer of a backend: CONFIG_NFC_STACK_DIGITAL_BUF_SIZE
+ * (Kconfig, which gives the default and its bounds). The command a caller may
+ * send is NFCS_DIGITAL_MAX_XFER whatever this is: a command is cut into
+ * frames from the caller's buffer, never copied whole.
+ */
+#define NFCS_DIGITAL_BUF_SIZE ((size_t)CONFIG_NFC_STACK_DIGITAL_BUF_SIZE)
+
+/**
+ * The largest frame of NFC-F, LEN byte included: LEN codes at most 255 bytes.
+ * Digital 2.3 Req 8.4.1.3.
+ */
+#define NFCS_DIGITAL_NFCF_FRAME_MAX 255U
+
+/**
+ * A Type 2 READ response and its CRC_A: 16 + 2 bytes. Type 2 Tag Operation
+ * 1.1 Table 3, Digital 2.3 Req 6.4.1.4.
+ */
+#define NFCS_DIGITAL_T2T_FRAME_MAX (NFCS_DIG_T2T_READ_RESP_LEN + NFCS_DIG_NFCA_CRC_A_LEN)
+
+/* The buffer holds the largest frame of every enabled feature (Kconfig, the option's help). */
+BUILD_ASSERT(NFCS_DIGITAL_BUF_SIZE >= NFCS_DIGITAL_T2T_FRAME_MAX,
+	     "NFC_STACK_DIGITAL_BUF_SIZE: a Type 2 READ response does not fit");
+BUILD_ASSERT(!IS_ENABLED(CONFIG_NFC_STACK_POLL_F) ||
+		     (NFCS_DIGITAL_BUF_SIZE >= NFCS_DIGITAL_NFCF_FRAME_MAX),
+	     "NFC_STACK_DIGITAL_BUF_SIZE: an NFC-F frame does not fit");
+BUILD_ASSERT(!IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP) ||
+		     (NFCS_DIGITAL_BUF_SIZE >= NFCS_DIG_ISODEP_BUF_SIZE),
+	     "NFC_STACK_DIGITAL_BUF_SIZE: the two blocks of an ISO-DEP frame do not fit");
 
 /**
  * NFCID1s the sleep list holds. CHOSEN, not from a document: the device
@@ -296,10 +327,11 @@ struct nfcs_digital_data {
 	struct nfcs_dig_isodep isodep;
 	/**
 	 * The answer to a Type 2 exchange, CRC_A included; for ISO-DEP
-	 * the two blocks of digital_isodep.h (NFCS_DIG_ISODEP_BUF_SIZE, asserted
-	 * to fit).
+	 * the two blocks of digital_isodep.h (NFCS_DIG_ISODEP_BUF_SIZE); for NFC-F
+	 * the frame with its LEN byte. NFCS_DIGITAL_BUF_SIZE bytes, asserted
+	 * above to hold the largest frame of every enabled feature.
 	 */
-	uint8_t buf[NFCS_DIGITAL_MAX_XFER];
+	uint8_t buf[CONFIG_NFC_STACK_DIGITAL_BUF_SIZE];
 };
 
 /**

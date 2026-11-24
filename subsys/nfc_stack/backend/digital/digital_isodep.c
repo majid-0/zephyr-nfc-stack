@@ -603,6 +603,9 @@ struct xchg {
 	/** Answer bytes copied to xfer->rx; set once one did not fit. */
 	size_t copied;
 	bool overflow;
+	/** Card I-blocks of this answer so far, and whether the cap on them ended the call. */
+	size_t ablocks;
+	bool capped;
 	uint8_t k_i;
 	uint8_t k_nak;
 	uint8_t k_ack;
@@ -805,6 +808,25 @@ static int step(struct xchg *x, enum xchg_event *ev)
  */
 static int answer_row(struct xchg *x, enum xchg_event ev)
 {
+	x->ablocks++;
+
+	/*
+	 * The cap on the blocks of one answer: rx_cap + 1. Every chaining block of
+	 * a card carries INF (Req 16.2.3.3), so an answer that fits rx_cap is at
+	 * most rx_cap chaining blocks and a last one; a chaining block that is
+	 * more than that comes from a card whose answer does not fit either, and
+	 * is not acknowledged: KNOWN DEPARTURE from Req 16.2.3.1 for that block
+	 * only (header, Session). The card is left inside its chain: the call
+	 * ends dead; the S(DESELECT) of the release is accepted at any time
+	 * (ISO/IEC 14443-4:2018 7.6.7.1 b), 7.6.7.2).
+	 */
+	if ((ev == EV_IV1) && (x->ablocks > x->xfer->rx_cap)) {
+		x->capped = true;
+		row(x, ev,
+		    "chaining block past the cap of rx_cap + 1 blocks: -EMSGSIZE, session dead");
+		return -EMSGSIZE;
+	}
+
 	copy_inf(x);
 	toggle(x);
 	if (ev == EV_IV0) {
@@ -952,6 +974,15 @@ static __noinline int xchg_check(const atomic_t *cancel, const struct nfcs_dig_i
 		LOG_DBG("isodep: NFCS_XFER_NO_RX, an I-block is always answered (Req 16.2.5.8)");
 		return -EINVAL;
 	}
+	/*
+	 * Every exchange has a finite budget (ARCHITECTURE-target, Timing): a card
+	 * that never ends its answer must not hold the reader. K_NO_WAIT is no
+	 * budget either (xfer.h).
+	 */
+	if (K_TIMEOUT_EQ(xfer->timeout, K_FOREVER) || K_TIMEOUT_EQ(xfer->timeout, K_NO_WAIT)) {
+		LOG_DBG("isodep: timeout K_FOREVER or K_NO_WAIT, a finite budget is needed");
+		return -EINVAL;
+	}
 	if (xfer->tx_len > NFCS_DIG_ISODEP_MAX_XFER) {
 		LOG_DBG("isodep: command of %zu bytes, at most %u", xfer->tx_len,
 			NFCS_DIG_ISODEP_MAX_XFER);
@@ -1036,8 +1067,12 @@ int nfcs_dig_isodep_exchange(const struct nfcs_rf *rf, const atomic_t *cancel,
 
 	ret = xchg_run(&x);
 
-	/* A failed exchange that put a frame out ends the session (header, "Session"). */
-	if (x.sent && (ret != 0) && (ret != -EMSGSIZE)) {
+	/*
+	 * A failed exchange that put a frame out ends the session (header,
+	 * "Session"), -EMSGSIZE for an answer that did not fit rx_cap excepted,
+	 * but not when the cap on the blocks of the answer ended the call.
+	 */
+	if (x.sent && (ret != 0) && ((ret != -EMSGSIZE) || x.capped)) {
 		s->dead = true;
 		LOG_DBG("isodep: exchange failed (%d) after a frame went out: session dead until "
 			"the target is released",

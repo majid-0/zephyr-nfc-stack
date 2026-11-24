@@ -288,6 +288,11 @@ int nfcs_dig_nfcv_exchange(void *ctx, struct nfcs_xfer *xfer)
 	if ((rf == NULL) || (xfer == NULL) || (xfer->tx == NULL) || (xfer->tx_len == 0U)) {
 		return -EINVAL;
 	}
+	/* A finite budget is needed (ARCHITECTURE-target, Timing); K_NO_WAIT is none (xfer.h). */
+	if (K_TIMEOUT_EQ(xfer->timeout, K_FOREVER) || K_TIMEOUT_EQ(xfer->timeout, K_NO_WAIT)) {
+		LOG_DBG("exchange: timeout K_FOREVER or K_NO_WAIT, a finite budget is needed");
+		return -EINVAL;
+	}
 	write_alike = nfcs_dig_nfcv_write_alike(xfer->tx, xfer->tx_len);
 	fwt = write_alike ? NFCS_DIG_NFCV_FWT_WRITE_FC : NFCS_DIG_NFCV_FWT_READ_FC;
 	/* A shorter timeout of the caller cuts the wait short (xfer.h). */

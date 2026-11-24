@@ -49,7 +49,8 @@ BUILD_ASSERT(NFCS_DIG_NFCF_NFCID2_LEN + 8U == NFCS_T3T_POLL_RD,
 BUILD_ASSERT(NFCS_TARGET_ID_MAX >= NFCS_DIG_NFCA_NFCID1_MAX,
 	     "a target's id must hold a triple-size NFCID1");
 BUILD_ASSERT(NFCS_ACT_NFCA_DEVICES_LIMIT <= 8U, "the sleep list's mask is 8 bits");
-BUILD_ASSERT(SIZEOF_FIELD(struct nfcs_digital_data, buf) >= NFCS_DIG_ISODEP_BUF_SIZE,
+BUILD_ASSERT(!IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP) ||
+		     (SIZEOF_FIELD(struct nfcs_digital_data, buf) >= NFCS_DIG_ISODEP_BUF_SIZE),
 	     "the exchange buffer holds the two blocks of an ISO-DEP frame");
 BUILD_ASSERT(NFCS_DIGITAL_MAX_XFER == NFCS_DIG_ISODEP_MAX_XFER,
 	     "caps.max_xfer is the max_xfer of every protocol");

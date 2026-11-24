@@ -379,6 +379,68 @@ DTEST(digital_isodep_exchange, test_rx_cap_nothing_after_overflow)
 }
 
 /*
+ * A card that chains without end does not hold the reader: the blocks of one
+ * answer are at most rx_cap + 1 (every chaining block carries INF, Req
+ * 16.2.3.3, so an answer that fits has at most rx_cap chaining blocks and a
+ * last one). The chaining block that would be the next is not acknowledged: -EMSGSIZE,
+ * the session dead (the card is inside its chain), nothing past rx_cap written.
+ * 1-byte blocks, an answer of 1024 bytes, rx_cap 8: 8 R(ACK)s, 9 frames of the
+ * reader on air.
+ */
+DTEST(digital_isodep_exchange, test_endless_chain_ends_at_the_cap)
+{
+	const size_t cap = 8;
+	size_t got = 0;
+	uint32_t mark;
+
+	iso_card_add(0, id7, sizeof(id7), DOC_SEL_RES_T4A);
+	iso_cfg[0].chunk = 1;
+	iso_activate_be(id7, sizeof(id7));
+	iso_apps[0].len = 1024;
+	memset(rx, 0xA5, sizeof(rx));
+	mark = test_air_count();
+	zassert_equal(iso_xchg((const uint8_t[]){1}, 1, rx, cap, &got, K_SECONDS(5)), -EMSGSIZE);
+	zassert_equal(iso_stats(0)->r_ack, cap, "R(ACK)s of the chain");
+	zassert_equal(iso_air_frames(mark), 1 + cap, "frames of the reader");
+	expect_answer(cap);
+	for (size_t i = cap; i < 2 * cap; i++) {
+		zassert_equal(rx[i], 0xA5, "byte %u past rx_cap written", (unsigned int)i);
+	}
+	iso_expect_dead(0);
+}
+
+/*
+ * An answer that overflows rx_cap but ends within the cap of rx_cap + 1 blocks
+ * is followed to its last block as before: rx_cap 4, 1-byte blocks, 5 bytes
+ * is 5 blocks, the last without chaining. -EMSGSIZE, 4 R(ACK)s, nothing past
+ * rx_cap written, and the session is usable (Req 16.2.3.1: every chaining
+ * block was acknowledged); one more byte is 6 blocks and ends at the cap.
+ */
+DTEST(digital_isodep_exchange, test_overflowing_chain_is_ended)
+{
+	const size_t cap = 4;
+	size_t got = 0;
+
+	iso_card_add(0, id7, sizeof(id7), DOC_SEL_RES_T4A);
+	iso_cfg[0].chunk = 1;
+	iso_activate_be(id7, sizeof(id7));
+	iso_apps[0].len = cap + 1;
+	memset(rx, 0xA5, sizeof(rx));
+	zassert_equal(iso_xchg((const uint8_t[]){1}, 1, rx, cap, &got, K_SECONDS(2)), -EMSGSIZE);
+	zassert_equal(iso_stats(0)->r_ack, cap, "chain not followed to its end");
+	expect_answer(cap);
+	zassert_equal(rx[cap], 0xA5, "byte past rx_cap written");
+	iso_apps[0].len = 3;
+	zassert_ok(iso_xchg((const uint8_t[]){2}, 1, rx, sizeof(rx), &got, K_SECONDS(2)),
+		   "the session ended after -EMSGSIZE");
+	zassert_equal(got, 3);
+
+	iso_apps[0].len = cap + 2;
+	zassert_equal(iso_xchg((const uint8_t[]){3}, 1, rx, cap, &got, K_SECONDS(2)), -EMSGSIZE);
+	iso_expect_dead(0);
+}
+
+/*
  * On 0, rx_last_bits is 0 (digital_isodep.h; xfer.h: a whole number of
  * bytes), whatever the caller left in it.
  */
@@ -403,8 +465,34 @@ DTEST(digital_isodep_exchange, test_rx_last_bits_cleared)
 }
 
 /*
+ * K_FOREVER and K_NO_WAIT are refused at the entry with -EINVAL, nothing
+ * sent and the session as it was (digital_isodep.h, checks; ARCHITECTURE-target
+ * section 5, Timing): an exchange has a finite budget, so a card that never
+ * ends its answer cannot hold the reader.
+ */
+DTEST(digital_isodep_exchange, test_forever_timeout_is_refused)
+{
+	const k_timeout_t bad[] = {K_FOREVER, K_NO_WAIT};
+	size_t got = 0;
+	uint32_t mark;
+
+	iso_card_add(0, id7, sizeof(id7), DOC_SEL_RES_T4A);
+	iso_activate_be(id7, sizeof(id7));
+	mark = test_air_count();
+	for (size_t k = 0; k < ARRAY_SIZE(bad); k++) {
+		zassert_equal(iso_xchg((const uint8_t[]){0x33}, 1, rx, sizeof(rx), &got, bad[k]),
+			      -EINVAL, "timeout %u", (unsigned int)k);
+	}
+	zassert_equal(iso_air_frames(mark), 0, "a frame went out");
+	zassert_ok(iso_xchg((const uint8_t[]){0x34}, 1, rx, sizeof(rx), &got, K_MSEC(100)),
+		   "the session ended after the refusal");
+	zassert_equal(got, 1);
+	zassert_equal(rx[0], 0x34);
+}
+
+/*
  * The first I-block is always sent, whatever the budget (digital_isodep.h,
- * Budget): with a timeout of K_NO_WAIT, a one-block command and a one-block
+ * Budget): with a timeout of one tick, a one-block command and a one-block
  * answer is 0, with the one frame on air.
  */
 DTEST(digital_isodep_exchange, test_first_block_without_budget)
@@ -415,7 +503,7 @@ DTEST(digital_isodep_exchange, test_first_block_without_budget)
 	iso_card_add(0, id7, sizeof(id7), DOC_SEL_RES_T4A);
 	iso_activate_be(id7, sizeof(id7));
 	mark = test_air_count();
-	zassert_ok(iso_xchg((const uint8_t[]){0x32}, 1, rx, sizeof(rx), &got, K_NO_WAIT),
+	zassert_ok(iso_xchg((const uint8_t[]){0x32}, 1, rx, sizeof(rx), &got, K_TICKS(1)),
 		   "the first I-block was not sent");
 	zassert_equal(got, 1);
 	zassert_equal(rx[0], 0x32);
