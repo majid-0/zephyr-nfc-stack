@@ -775,6 +775,7 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	}
 	data->attached = true;
 	data->poll_techs = (uint8_t)cfg->poll_techs;
+	nfcs_rf_tap_set(config->rf, data->tap, data->tap_user);
 
 	set_state(data, NFCS_DIGITAL_POLLING, "discovery started");
 
@@ -1388,6 +1389,7 @@ static int dig_stop(const struct nfcs_backend *be)
 	set_state(data, NFCS_DIGITAL_IDLE, "stopped");
 	/* After the release: from here on a direct claim may take the radio. */
 	if (data->attached) {
+		nfcs_rf_tap_set(cfg->rf, NULL, NULL);
 		(void)nfcs_rf_detach(cfg->rf);
 		data->attached = false;
 	}
@@ -1397,6 +1399,18 @@ static int dig_stop(const struct nfcs_backend *be)
 	}
 
 	return ret;
+}
+
+/* Only while no discovery runs (backend.h): the radio gets it at the next attach. */
+static int dig_set_tap(const struct nfcs_backend *be, nfcs_frame_tap tap, void *user)
+{
+	struct nfcs_digital_data *data = be->data;
+
+	data->tap = tap;
+	data->tap_user = user;
+	LOG_DBG("frame tap %s", (tap != NULL) ? "set" : "cleared");
+
+	return 0;
 }
 
 const struct nfcs_backend_api nfcs_digital_api = {
@@ -1410,4 +1424,5 @@ const struct nfcs_backend_api nfcs_digital_api = {
 	.presence = dig_presence,
 	.abort = dig_abort,
 	.stop = dig_stop,
+	.set_tap = dig_set_tap,
 };

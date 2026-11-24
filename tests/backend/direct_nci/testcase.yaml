@@ -1,0 +1,15 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The direct-use calls of stack.h and rw.h on the NCI backend, through the
+# stack, on the emulated PN7160 with tag models in its field.
+common:
+  tags: nfc_stack
+  timeout: 600
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  nfc_stack.backend.direct_nci: {}

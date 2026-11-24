@@ -170,6 +170,16 @@ struct nfcs_backend_api {
 	 */
 	int (*vendor)(const struct nfcs_backend *be, uint32_t op, const void *in, size_t in_len,
 		      void *out, size_t out_cap, size_t *out_len, k_timeout_t timeout);
+
+	/**
+	 * Set or clear (@p tap NULL) the frame tap of stack.h: from the next
+	 * discovery_start() on, call @p tap with every frame as
+	 * nfcs_frame_tap says, in the thread of the op that sends or receives
+	 * it. The core calls it only while no discovery runs (before
+	 * discovery_start() or after stop()). Optional: NULL for a backend
+	 * with no tap, which the core reports as -ENOTSUP.
+	 */
+	int (*set_tap)(const struct nfcs_backend *be, nfcs_frame_tap tap, void *user);
 };
 
 /**

@@ -1,0 +1,19 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* One emulated ST25R3916B on the emulated SPI bus, its IRQ line on the emulated GPIO controller. */
+
+#include "../../../support/emul_buses.dtsi"
+
+&emul_spi {
+	nfc: st25r3916b@0 {
+		compatible = "st,st25r3916b";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&emul_gpio 2 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+	};
+};

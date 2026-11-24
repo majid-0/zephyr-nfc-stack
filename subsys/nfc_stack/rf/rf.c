@@ -954,6 +954,32 @@ static int check_frame_mode(const struct nfcs_rf *rf, const struct nfcs_rf_frame
 	return 0;
 }
 
+void nfcs_rf_tap_set(const struct nfcs_rf *rf, nfcs_frame_tap tap, void *user)
+{
+	if ((rf == NULL) || (rf->state == NULL)) {
+		return;
+	}
+	rf->state->tap = tap;
+	rf->state->tap_user = user;
+}
+
+/* The frame tap of a transceive the provider was handed (rf_provider.h, nfcs_rf_tap_set()). */
+static void tap_frame(const struct nfcs_rf *rf, const struct nfcs_rf_frame *frame, int ret)
+{
+	nfcs_frame_tap tap = rf->state->tap;
+	bool eof = (frame->flags & NFCS_RF_ISOLATED_EOF) != 0U;
+
+	if ((tap == NULL) ||
+	    ((ret != 0) && (ret != -ETIMEDOUT) && (ret != -EBADMSG) && (ret != -EMSGSIZE))) {
+		return;
+	}
+	tap(rf->state->tap_user, true, eof ? NULL : frame->tx, eof ? 0U : frame->tx_bits, 0U);
+	if (((ret == 0) && (frame->rx_bits > 0U)) || (ret == -EBADMSG)) {
+		tap(rf->state->tap_user, false, frame->rx, frame->rx_bits,
+		    (ret == 0) ? 0U : frame->rx_status);
+	}
+}
+
 static int transceive_call(const struct nfcs_rf *rf, struct nfcs_rf_frame *frame)
 {
 	int ret;
@@ -1001,6 +1027,7 @@ static int transceive_call(const struct nfcs_rf *rf, struct nfcs_rf_frame *frame
 		LOG_DBG("transceive: provider %d, status 0x%x, %zu bits", ret, frame->rx_status,
 			frame->rx_bits);
 	}
+	tap_frame(rf, frame, ret);
 	return ret;
 }
 

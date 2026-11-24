@@ -163,6 +163,12 @@
  * the core passes wait_event()'s code to nfcs_process(), which has no code
  * for one.
  *
+ * Tap. set_tap() keeps the frame tap of stack.h; discovery_start() puts it
+ * on the radio once attached (nfcs_rf_tap_set(), rf_provider.h) and stop()
+ * takes it off before the detach, so it sees every frame of the backend's
+ * sessions, each as nfcs_rf_transceive() carries it, and none of a direct
+ * user of the radio.
+ *
  * Logging: log module nfc_stack_digital, registered in digital_backend.c. A
  * debug line at every state change and every error return, with the cause,
  * and at every change of the sleep list. Nothing is logged in abort().
@@ -242,6 +248,9 @@ struct nfcs_digital_data {
 	uint8_t active_tech;
 	/** A release of the radio failed and is owed (header, A failed release). */
 	bool release_owed;
+	/** The frame tap of set_tap(), put on the radio from attach to detach (header, Tap). */
+	nfcs_frame_tap tap;
+	void *tap_user;
 	/** Devices kept in @c devs (Type 2 or ISO-DEP): candidates, or 1 with the active one. */
 	uint8_t count;
 	/** Index in @c devs of the device chosen by select() or active. */

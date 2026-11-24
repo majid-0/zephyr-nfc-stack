@@ -327,6 +327,61 @@ struct nfcs_event {
 	bool field_present;
 };
 
+/**
+ * @brief Listener of the events of a stack.
+ *
+ * Called with every event nfcs_process() returns, in the thread that called
+ * nfcs_process() (the pump), once the stack has the event and just before
+ * nfcs_process() returns it with 0. The stack has no thread of its own, so
+ * this is the one place an event is seen; a session runner that pumps the
+ * stack in a loop of its own dispatches from here. @p event is valid during
+ * the call only; its @c target as the event says (struct nfcs_target). The
+ * callback must not block and must call nothing on the stack.
+ *
+ * @param event The event.
+ * @param user  The pointer given to nfcs_set_event_cb().
+ */
+typedef void (*nfcs_event_cb)(const struct nfcs_event *event, void *user);
+
+/**
+ * @brief One frame as it went out or came in, for a trace.
+ *
+ * Called in the pump thread, after the exchange of the frame and before the
+ * call that made it returns; it must not block and must call nothing on the
+ * stack. On a backend that polls on the host (the digital backend) it sees
+ * every frame the backend hands to the radio, in order: those of detection,
+ * collision resolution and activation, the commands of nfcs_rw_exchange()
+ * and of the NDEF calls, and every frame a protocol has the backend send on
+ * its own (a resend, an ISO-DEP block, a waiting-time extension, SLP_REQ,
+ * S(DESELECT)); each as the radio carries it (rf.h, struct nfcs_rf_frame):
+ * no parity bits, NFC-F with its LEN byte first, no EoD on a frame sent nor
+ * on an answer the radio checks (NFCS_RF_RX_CRC), the EoD on an answer the
+ * backend checks itself (a Type 2 answer keeps its CRC_A, Digital 2.3
+ * section 6.4, since its 4-bit ACK has none). On an NCI
+ * controller it sees what the host and the controller pass as frames: each
+ * data message to the target and each answer (on the Frame RF Interface with
+ * the Status octet taken off, NFC-F with LEN first; on the ISO-DEP RF
+ * Interface one APDU), and the SLP_REQ the host sends; detection, collision
+ * resolution and activation run inside the controller and are not seen.
+ *
+ * A sent frame comes with @p tx true and @p rx_status 0; @p bits counts its
+ * data bits (7 for a SENS_REQ, 0 for an NFC-V Isolated EoF Frame, which has
+ * no data and comes with @p data NULL). A frame that came in comes with
+ * @p tx false, also one damaged on air: @p rx_status then holds the
+ * NFCS_RF_RX_* bits of rf.h (on a controller RF_FRAME_CORRUPTED is
+ * @ref NFCS_RF_RX_CRC_ERR), and @p bits what was received. No answer at
+ * all, a timeout, gives no call; nor does a frame the radio or the
+ * controller refused before it went out.
+ *
+ * @param user      The pointer given to nfcs_set_frame_tap().
+ * @param tx        true for a frame sent.
+ * @param data      The frame's bits, bit 0 of data[0] first on air.
+ * @param bits      Number of bits at @p data.
+ * @param rx_status 0, or for a damaged frame received its NFCS_RF_RX_* bits.
+ */
+typedef void (*nfcs_frame_tap)(void *user, bool tx, const uint8_t *data, size_t bits,
+			       uint32_t rx_status);
+
 struct nfcs_ce_profile;
 
 /** What to discover: either technologies to poll for, or one card to emulate. */
@@ -381,6 +436,8 @@ struct nfcs_stack {
 	struct nfcs_nfca_params nfca;
 	struct nfcs_iso_dep_params iso_dep;
 	struct nfcs_vendor_params vendor;
+	nfcs_event_cb event_cb;
+	void *event_user;
 #if defined(CONFIG_NFC_STACK_CE)
 	struct nfcs_stack_ce ce;
 #endif
@@ -581,6 +638,42 @@ int nfcs_stop(struct nfcs_stack *stack);
  * @retval -EIO        The chip did not behave.
  */
 int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout);
+
+/**
+ * @brief Set or clear the listener of the stack's events.
+ *
+ * Any thread, not an interrupt, while the stack is stopped. The listener
+ * stays set across nfcs_stop() and nfcs_start() until it is set again.
+ *
+ * @param stack The stack.
+ * @param cb    The listener (nfcs_event_cb), or NULL for none.
+ * @param user  Passed to @p cb.
+ *
+ * @retval 0       Set.
+ * @retval -EINVAL @p stack is NULL.
+ * @retval -EBUSY  The stack is started.
+ */
+int nfcs_set_event_cb(struct nfcs_stack *stack, nfcs_event_cb cb, void *user);
+
+/**
+ * @brief Set or clear the frame tap of the stack.
+ *
+ * Any thread, not an interrupt, while the stack is stopped. The tap stays
+ * set across nfcs_stop() and nfcs_start() until it is set again; it sees
+ * the frames of polling sessions only (nfcs_frame_tap), not those of card
+ * emulation.
+ *
+ * @param stack The stack.
+ * @param tap   The tap, or NULL for none.
+ * @param user  Passed to @p tap.
+ *
+ * @retval 0        Set.
+ * @retval -EINVAL  @p stack is NULL.
+ * @retval -EBUSY   The stack is started.
+ * @retval -ENOTSUP The stack runs on no backend, or on one that has no tap
+ *                  (clearing it is 0 all the same).
+ */
+int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user);
 
 /**
  * @brief The NFC-A activation data of an activated target.

@@ -262,6 +262,9 @@ struct nfcs_rf_state {
 	 * bits are set and after they are cleared.
 	 */
 	const struct nfcs_rf *session;
+	/* The frame tap of nfcs_rf_tap_set(), and its user pointer; NULL for none. */
+	nfcs_frame_tap tap;
+	void *tap_user;
 	/** @endcond */
 };
 
@@ -303,6 +306,26 @@ struct nfcs_rf {
  * @return true if nfcs_rf_abort() was called and not yet cleared.
  */
 bool nfcs_rf_abort_pending(const struct nfcs_rf *rf);
+
+/**
+ * @brief Set or clear (@p tap NULL) the frame tap of @p rf.
+ *
+ * For a backend that polls over the radio (stack.h, nfcs_frame_tap): from
+ * then on every nfcs_rf_transceive() on @p rf whose frame the provider was
+ * handed calls @p tap in the caller's thread, after the provider returned:
+ * once for the frame sent, unless the provider returned an error other than
+ * @c -ETIMEDOUT, @c -EBADMSG or @c -EMSGSIZE (the frame may not have gone
+ * out); once more for the answer, when the call returned 0 with bits
+ * received or @c -EBADMSG, with the NFCS_RF_RX_* bits of the frame. An
+ * Isolated EoF Frame is reported with no data and 0 bits. The caller sets
+ * it while no call on the radio is in progress (before an attach, after a
+ * detach). Session handles have no tap of their own.
+ *
+ * @param rf   The radio's own handle.
+ * @param tap  The tap, or NULL.
+ * @param user Passed to @p tap.
+ */
+void nfcs_rf_tap_set(const struct nfcs_rf *rf, nfcs_frame_tap tap, void *user);
 
 /**
  * @brief Check that the operations of @p rf match its capabilities.

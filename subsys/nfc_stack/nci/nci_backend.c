@@ -26,6 +26,7 @@
 #endif
 
 #include <nfc_stack/ce.h>
+#include <nfc_stack/rf.h>
 #include <nfc_stack/stack.h>
 #include <nfc_stack/xfer.h>
 
@@ -1666,6 +1667,32 @@ static int interface_error(const struct nfcs_nci_msg *m)
 	}
 }
 
+/* The frame tap, when one is set (nci_backend.h, Tap). */
+static void tap(const struct nfcs_nci_backend_data *d, bool tx, const uint8_t *data, size_t len,
+		uint32_t rx_status)
+{
+	if (d->tap != NULL) {
+		d->tap(d->tap_user, tx, data, len * 8U, rx_status);
+	}
+}
+
+/* A Frame RF Interface answer, @p m, to the tap: Status octet off (NCI 2.0 section 8.2.1.2). */
+static void tap_frame_answer(const struct nfcs_nci_backend_data *d, const struct nfcs_nci_msg *m)
+{
+	uint8_t st;
+
+	if ((d->tap == NULL) || (m->len < 1U)) {
+		return;
+	}
+	st = m->payload[m->len - 1U];
+	if ((st >= ST_OK_1_BIT) && (st <= ST_OK_7_BIT)) {
+		d->tap(d->tap_user, false, m->payload, (size_t)(st - ST_OK_1_BIT + 1U), 0U);
+	} else if ((st == ST_OK) || (st == ST_FRAME_CORRUPTED)) {
+		d->tap(d->tap_user, false, m->payload, (m->len - 1U) * 8U,
+		       (st == ST_OK) ? 0U : NFCS_RF_RX_CRC_ERR);
+	}
+}
+
 /*
  * Sends @p tx as one data message and, unless @p no_rx, waits up to
  * @p timeout for the data message that answers it, left in @p m (payload
@@ -1696,6 +1723,7 @@ static int roundtrip(const struct nfcs_backend *be, const uint8_t *tx, size_t tx
 	if (ret < 0) {
 		return core_err(ret);
 	}
+	tap(d, true, tx, tx_len, 0U);
 	if (no_rx) {
 		return 0;
 	}
@@ -1748,8 +1776,10 @@ static int xfer_run(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 		return ret;
 	}
 	if (!d->isodep) {
+		tap_frame_answer(d, &m);
 		return frame_answer(d, &m, xfer);
 	}
+	tap(d, false, m.payload, m.len, 0U);
 	if (m.len > xfer->rx_cap) {
 		LOG_DBG("APDU of %zu bytes, room for %zu", m.len, xfer->rx_cap);
 		return -EMSGSIZE;
@@ -1773,6 +1803,10 @@ static int vendor_roundtrip(const struct nfcs_backend *be, size_t len, k_timeout
 	struct nfcs_nci_backend_data *d = be->data;
 	bool silent = false;
 	int ret = roundtrip(be, d->vtx, len, false, timeout, m, &silent);
+
+	if (ret == 0) {
+		tap(d, false, m->payload, m->len, 0U);
+	}
 
 	if (silent) {
 		LOG_DBG("vendor interface: answer owed until release");
@@ -1921,6 +1955,9 @@ static int sleep_active(const struct nfcs_backend *be)
 		ret = nfcs_nci_data_send(dev_of(be), slp_req, sizeof(slp_req));
 		if ((ret < 0) && (ret != -ENOTCONN)) {
 			return core_err(ret);
+		}
+		if (ret == 0) {
+			tap(d, true, slp_req, sizeof(slp_req), 0U);
 		}
 	}
 	ret = rf_cmd(be, OID_RF_DEACTIVATE, cmd, sizeof(cmd));
@@ -2089,6 +2126,17 @@ static int nci_stop(const struct nfcs_backend *be)
 	return ret;
 }
 
+/* Only while no discovery runs (backend.h). */
+static int nci_set_tap(const struct nfcs_backend *be, nfcs_frame_tap tap_fn, void *user)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+
+	d->tap = tap_fn;
+	d->tap_user = user;
+
+	return 0;
+}
+
 const struct nfcs_backend_api nfcs_nci_backend_api = {
 	.get_caps = nci_get_caps,
 	.discovery_start = nci_discovery_start,
@@ -2101,4 +2149,5 @@ const struct nfcs_backend_api nfcs_nci_backend_api = {
 	.abort = nci_abort,
 	.stop = nci_stop,
 	.vendor = nci_vendor,
+	.set_tap = nci_set_tap,
 };

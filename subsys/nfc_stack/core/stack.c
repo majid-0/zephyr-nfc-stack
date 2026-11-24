@@ -296,7 +296,61 @@ static int process_listen(struct nfcs_stack *stack, struct nfcs_event *event, k_
 }
 #endif
 
+int nfcs_set_event_cb(struct nfcs_stack *stack, nfcs_event_cb cb, void *user)
+{
+	if (stack == NULL) {
+		return -EINVAL;
+	}
+	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+		return -EBUSY;
+	}
+	stack->event_cb = cb;
+	stack->event_user = user;
+
+	return 0;
+}
+
+int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user)
+{
+	const struct nfcs_backend *be;
+	int ret;
+
+	if (stack == NULL) {
+		return -EINVAL;
+	}
+	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+		return -EBUSY;
+	}
+	be = stack->backend;
+	if ((be == NULL) || (be->api->set_tap == NULL)) {
+		if (tap != NULL) {
+			LOG_DBG("frame tap: the stack's backend has none");
+			return -ENOTSUP;
+		}
+		ret = 0;
+	} else {
+		/* Stopped: no thread is inside the backend (nfcs_stop()). */
+		ret = be->api->set_tap(be, tap, user);
+	}
+
+	return ret;
+}
+
+static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout);
+
 int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout)
+{
+	int ret = process_one(stack, event, timeout);
+
+	/* Outside the backend, in the pump, with the event as it is returned (stack.h). */
+	if ((ret == 0) && (stack->event_cb != NULL)) {
+		stack->event_cb(event, stack->event_user);
+	}
+
+	return ret;
+}
+
+static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout)
 {
 	const struct nfcs_backend *be;
 	struct nfcs_backend_event be_evt = {0};

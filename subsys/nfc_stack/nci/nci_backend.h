@@ -135,6 +135,14 @@
  * | LISTEN_ACTIVE | RFST_LISTEN_ACTIVE                   | wait_event() reporting       |
  * |               |                                      | LISTEN_ACTIVATED             |
  *
+ * Tap. set_tap() keeps the frame tap of stack.h. It is called with each
+ * data message sent to the active target once the core has taken it (the
+ * SLP_REQ of a release included), and with each data message that answers
+ * one: on the Frame RF Interface without its Status octet, a short frame
+ * with the bit count of its STATUS_OK_n_BIT, RF_FRAME_CORRUPTED as
+ * NFCS_RF_RX_CRC_ERR; on the ISO-DEP and on a vendor RF interface the whole
+ * message. A CORE_INTERFACE_ERROR_NTF or no answer gives no call.
+ *
  * Logging: log module nfc_stack_nci_backend, registered in nci_backend.c.
  * A debug line at every state change and every error return, with the
  * cause. Nothing is logged in abort().
@@ -286,6 +294,9 @@ struct nfcs_nci_backend_data {
 	 * owed; nothing more is sent until the target is released.
 	 */
 	bool vnd_owed;
+	/** The frame tap of set_tap() (stack.h, nfcs_frame_tap); NULL for none. */
+	nfcs_frame_tap tap;
+	void *tap_user;
 	/**
 	 * Entries of @c cands from the last RF_DISCOVER_NTF series; emptied
 	 * whenever the backend enters DISCOVERY, where a new series starts.
