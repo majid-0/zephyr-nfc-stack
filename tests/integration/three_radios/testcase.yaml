@@ -13,3 +13,11 @@ tests:
   # Three stacks in one image: two poll (ST25R3916B, PN7160), one emulates a
   # Type 2 tag on the NFCT.
   nfc_stack.integration.three_radios: {}
+  # Runtime PM, zephyr,pm-device-runtime-auto on the three nodes: each radio is suspended
+  # outside its sessions (src/test_power.c).
+  nfc_stack.integration.three_radios.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"

@@ -105,6 +105,22 @@
  * them; that abort stays pending, and the next call that checks it returns
  * @c -ECANCELED. The radio's record and the chip therefore never disagree
  * because of an abort.
+ *
+ * Power. One rule for every radio and every backend: a radio is active only
+ * while a session runs on it, from nfcs_start() to nfcs_stop() (or while it
+ * is claimed with nfcs_rf_claim()), and suspended otherwise, in the chip's
+ * lowest-power state. The session holds the device's runtime PM reference
+ * (pm_device_runtime_get()) and gives it back at its end
+ * (pm_device_runtime_put()); the device's suspend is the power-down: the
+ * ST25R3916 and ST25R3916B in Power-down mode, the PN7160 with VEN low (Hard
+ * Power Down), the NFCT disabled with its crystal oscillator request given
+ * back. Inside a session a backend may suspend the radio between polls (the
+ * digital backend claims the radio for each poll); it never leaves it active
+ * after the session. The rule needs runtime PM on the device
+ * (CONFIG_PM_DEVICE_RUNTIME, and zephyr,pm-device-runtime-auto on the node
+ * or CONFIG_PM_DEVICE_RUNTIME_DEFAULT_ENABLE):
+ * without it, the put suspends nothing and each chip stays in the state its
+ * driver documents (doc/porting.md, "Power").
  */
 
 #ifndef NFC_STACK_RF_H_

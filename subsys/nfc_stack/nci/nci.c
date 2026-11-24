@@ -1329,6 +1329,23 @@ fail:
 	return ret;
 }
 
+int nfcs_nci_session_end(const struct device *dev)
+{
+	const struct nfcs_nci_chip_api *api = core_api(dev);
+	struct nfcs_nci_data *d = core_data(dev);
+	int ret;
+
+	if ((api->session_end == NULL) || !initialised(d)) {
+		return 0;
+	}
+	ret = api->session_end(dev);
+	nfcs_nci_tracef("%s: session end: chip part %d", dev->name, ret);
+	if ((ret < 0) && (ret != -ECANCELED) && (ret != -EBUSY)) {
+		ret = -EIO;
+	}
+	return (ret > 0) ? 0 : ret;
+}
+
 int nfcs_nci_cmd(const struct device *dev, uint8_t gid, uint8_t oid, const uint8_t *payload,
 		 size_t len, uint8_t *rsp, size_t rsp_cap, size_t *rsp_len)
 {

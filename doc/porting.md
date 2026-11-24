@@ -288,7 +288,11 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
    `struct nfcs_nci_chip_api` (`subsys/nfc_stack/nci/nci.h`):
    - `ready`, `pending`, `write`, `read` and `hard_reset` are called without
      a NULL check (`ready` from `nfcs_nci_instance_init()`);
-   - `vendor_init` and `ntf_hook` are optional (NULL: none).
+   - `vendor_init`, `ntf_hook` and `session_end` are optional (NULL: none).
+     `session_end` undoes, at the end of a session, what `vendor_init` set
+     for the session only (the PN7160's Standby mode, switched off at each
+     initialisation and back on here when VEN stays high); see "Power"
+     below.
 
    The device's config struct starts with a `struct nfcs_nci_config`
    (`.desc`), and its data struct with a `struct nfcs_nci_data`. Device
@@ -358,6 +362,28 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
   only calls `nfcs_nci_emul_card_register()` at boot
   (`drivers/nfc/pn7160/pn7160_emul_card.c`). Run `tests/integration/card_model`
   with a node of the new chip added.
+- **Power.** One rule for every radio (`rf.h`, "Power"): active only while
+  a session runs, suspended otherwise. The user of the device (the
+  backend, or the provider's claim) takes a runtime PM reference at the
+  session's start and gives it back at its end; the chip's PM suspend is
+  its lowest-power state and its resume leaves it ready to be brought up.
+  The rule holds where runtime PM is on for the device:
+  `CONFIG_PM_DEVICE_RUNTIME` with `zephyr,pm-device-runtime-auto` on the
+  node, or `CONFIG_PM_DEVICE_RUNTIME_DEFAULT_ENABLE` (set by nRF Connect
+  SDK). The three chips today:
+
+  | Chip | Suspend | Resume, and the bring-up after it | Without runtime PM |
+  |---|---|---|---|
+  | ST25R3916, ST25R3916B | Power-down mode (en off) | Ready mode: oscillator, regulators, (B) RC calibration; the digital backend claims per poll | Ready mode from boot |
+  | PN7160 | VEN low, Hard Power Down | VEN stays low; the session's `nfcs_nci_init()` raises it and runs CORE_RESET, CORE_INIT, the proprietary activation and Standby mode off | VEN high; Standby mode back on at the stop (`session_end`), also when another user still holds the device |
+  | NFCT | TASKS_DISABLE | Nothing; `nfct_open()` programs the peripheral; the crystal (HFXO) is requested from the listen start to its stop (`CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD`: per field) | Disabled outside a session; `nfct_close()` gives the crystal back |
+
+  A chip that a session needs out of a power-saving mode (the PN7160's
+  Standby mode: the bench found a tag missed or late after the chip had
+  entered it) sets that in `vendor_init` and undoes it in `session_end`,
+  never with a user option. Test the rule in the chip's own suites (with
+  and without runtime PM) and add the node to the runtime PM scenario of
+  `tests/integration/three_radios` (`src/test_power.c`).
 - **Two Zephyr versions.** The module builds on Zephyr 4.5 and on Zephyr
   4.4 as shipped in nRF Connect SDK v3.4. Write against the 4.5 names.
   Where 4.4 has the same thing under an older name, add a rename to

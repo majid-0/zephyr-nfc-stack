@@ -25,12 +25,17 @@ tests:
       - CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG=y
       - CONFIG_LOG=y
       - CONFIG_LOG_MODE_IMMEDIATE=y
-  # The chip part's CORE_SET_POWER_MODE_CMD (Standby mode off) at each start: every case again.
-  nfc_stack.nci_backend.standby_off:
+  # The bench trace with runtime PM: the PM state after the get and the put (test_trace.c).
+  nfc_stack.nci_backend.trace_pm_device_runtime:
     extra_configs:
-      - CONFIG_NFC_STACK_NCI_TRACE=n
-      - CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG=n
-      - CONFIG_NFC_STACK_PN7160_STANDBY_OFF=y
+      - CONFIG_NFC_STACK_NCI_TRACE=y
+      - CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG=y
+      - CONFIG_LOG=y
+      - CONFIG_LOG_MODE_IMMEDIATE=y
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
   # Runtime PM, zephyr,pm-device-runtime-auto: the controller is powered down (VEN low)
   # between stop() and the next start.
   nfc_stack.nci_backend.pm_device_runtime:

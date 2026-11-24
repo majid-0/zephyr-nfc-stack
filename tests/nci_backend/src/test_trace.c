@@ -18,6 +18,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/ztest.h>
 
 #include <nfc_stack/xfer.h>
@@ -87,6 +88,24 @@ ZTEST(nci_backend, test_trace_control_named_data_hidden)
 	/* The tag's bytes appear nowhere, in any module. */
 	zassert_equal(found(LOG_LEVEL_DBG, NULL, "c3 5a 96 69", NULL), 0U);
 	zassert_equal(found(LOG_LEVEL_DBG, NULL, "c35a9669", NULL), 0U);
+}
+
+/*
+ * The session's power in the trace (nci_backend.h, Power): the runtime PM get
+ * at the start and the put at the stop, each with the device's PM state
+ * after it, and the chip part's session end.
+ */
+ZTEST(nci_backend, test_trace_session_power)
+{
+	const bool rpm = pm_device_runtime_is_enabled(fx_dev);
+
+	fx_start();
+	expect_trace("backend: start:", rpm ? "runtime PM get (runtime PM on): device active"
+					    : "runtime PM get (runtime PM off)");
+	zassert_ok(fx_be->api->stop(fx_be));
+	expect_trace("session end: chip part 0", NULL);
+	expect_trace("backend: stop:",
+		     rpm ? "runtime PM put: 0; device suspended" : "runtime PM put: 0; device");
 }
 
 /* A target put to sleep is in the list shown when discovery starts again. */

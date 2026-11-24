@@ -14,15 +14,10 @@ tests:
   nfc_stack.drivers.pn7160:
     extra_configs:
       - CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG=n
-      - CONFIG_NFC_STACK_PN7160_STANDBY_OFF=n
   # The clock configuration is written where it differs.
   nfc_stack.drivers.pn7160.write_clock_cfg:
     extra_configs:
       - CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG=y
-  # Standby mode switched off at each initialisation: every case again with it.
-  nfc_stack.drivers.pn7160.standby_off:
-    extra_configs:
-      - CONFIG_NFC_STACK_PN7160_STANDBY_OFF=y
   # Device PM: suspend puts VEN low, resume keeps it there.
   nfc_stack.drivers.pn7160.pm_device:
     extra_configs:

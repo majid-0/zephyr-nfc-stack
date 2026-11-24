@@ -24,6 +24,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
@@ -419,29 +420,41 @@ static void poll_cfg_log(const struct device *dev)
 }
 #endif /* CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG */
 
-#if defined(CONFIG_NFC_STACK_PN7160_STANDBY_OFF)
 /*
- * CORE_SET_POWER_MODE_CMD, Standby mode disabled. UM11495 section 10.6.1,
- * Tables 92 to 95. Not a configuration parameter: nothing goes to the EEPROM.
- * Never fatal: a chip that refuses it keeps its Standby mode and works on.
+ * CORE_SET_POWER_MODE_CMD with @p mode. UM11495 section 10.6.1, Tables 92 to
+ * 95. Not a configuration parameter: nothing goes to the EEPROM. 0, the code
+ * of nfcs_nci_cmd(), or -EIO for a Status other than STATUS_OK; each failure
+ * logged at warning level, naming @p what.
  */
-static void standby_off(const struct device *dev)
+static int power_mode(const struct device *dev, uint8_t mode, const char *what)
 {
-	static const uint8_t mode[] = {PN7160_POWER_MODE_STANDBY_OFF};
 	struct pn7160_data *data = dev->data;
 	size_t len = 0U;
 	int ret;
 
-	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_PROPRIETARY, PN7160_OID_POWER_MODE, mode, sizeof(mode),
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_PROPRIETARY, PN7160_OID_POWER_MODE, &mode, 1U,
 			   data->rsp, sizeof(data->rsp), &len);
-	if ((ret < 0) || (len < 1U) || (data->rsp[0] != NFCS_NCI_STATUS_OK)) {
-		LOG_WRN("%s: Standby mode not switched off (%d, Status 0x%02x)", dev->name, ret,
-			((ret == 0) && (len > 0U)) ? data->rsp[0] : 0xFFU);
-		return;
+	if ((ret == 0) && ((len < 1U) || (data->rsp[0] != NFCS_NCI_STATUS_OK))) {
+		LOG_WRN("%s: Standby mode not switched %s (Status 0x%02x)", dev->name, what,
+			(len > 0U) ? data->rsp[0] : 0xFFU);
+		return -EIO;
 	}
-	LOG_DBG("%s: Standby mode off", dev->name);
+	if (ret < 0) {
+		LOG_WRN("%s: Standby mode not switched %s (%d)", dev->name, what, ret);
+		return ret;
+	}
+	LOG_DBG("%s: Standby mode %s", dev->name, what);
+	return 0;
 }
-#endif /* CONFIG_NFC_STACK_PN7160_STANDBY_OFF */
+
+int pn7160_session_end(const struct device *dev)
+{
+	if (pm_device_runtime_is_enabled(dev) && (pm_device_runtime_usage(dev) <= 1)) {
+		/* The session's is the last reference: the put that follows takes VEN low. */
+		return 0;
+	}
+	return power_mode(dev, PN7160_POWER_MODE_STANDBY_ON, "on");
+}
 
 int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *info,
 		       unsigned int pass)
@@ -515,9 +528,8 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 #if defined(CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG)
 	poll_cfg_log(dev);
 #endif
-#if defined(CONFIG_NFC_STACK_PN7160_STANDBY_OFF)
-	standby_off(dev);
-#endif
+	/* For the session this initialisation starts; never fatal (pn7160_priv.h). */
+	(void)power_mode(dev, PN7160_POWER_MODE_STANDBY_OFF, "off");
 
 	data->version_valid = true;
 

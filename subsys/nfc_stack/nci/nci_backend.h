@@ -55,12 +55,21 @@
  * part (a command whose response is owed, a data message whose answer is
  * still to come) leaves that to stop() and to the next nfcs_nci_init().
  *
- * Power. discovery_start() takes one runtime PM reference on the
- * controller (pm_device_runtime_get()) and initialises it with
- * nfcs_nci_init(); stop() deactivates RF (field off, RFST_IDLE) and gives
- * the reference back (pm_device_runtime_put()). With runtime PM the chip
- * part then powers the controller down; without it the controller stays
- * initialised in RFST_IDLE with its field off (NCI 2.0 section 5.2.1).
+ * Power (the rule of rf.h, "Power"). A session runs from
+ * discovery_start() to stop(). discovery_start() takes one runtime PM
+ * reference on the controller (pm_device_runtime_get()), which resumes it,
+ * and brings it up with nfcs_nci_init(): hard reset, CORE_RESET,
+ * CORE_INIT and the chip part's vendor_init(), which may keep the chip out
+ * of a power-saving mode for the session. stop() deactivates RF (field off,
+ * RFST_IDLE), ends the session on the controller with
+ * nfcs_nci_session_end() while it is initialised (the chip part gives that
+ * mode back where the device stays powered), and gives the reference back
+ * (pm_device_runtime_put()). A start that fails after the get ends the same
+ * way. With runtime PM the chip part then powers the controller down, and
+ * the next start brings it up from a reset; without it the controller
+ * stays initialised in RFST_IDLE with its field off (NCI 2.0 section
+ * 5.2.1). With CONFIG_NFC_STACK_NCI_TRACE the get and the put are traced
+ * with the device's PM state after them.
  *
  * States (@c state), and the RF state of NCI 2.0 section 5.2 each matches:
  *

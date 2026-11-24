@@ -5,49 +5,59 @@
  */
 
 /*
- * CONFIG_NFC_STACK_PN7160_STANDBY_OFF: CORE_SET_POWER_MODE_CMD with Standby
- * mode disabled at each initialisation, and no such command without it.
+ * The chip part's Standby handling (pn7160_priv.h): CORE_SET_POWER_MODE_CMD
+ * with Standby mode disabled at the end of each initialisation, and with
+ * Standby mode enabled when the session ends (nfcs_nci_session_end()), unless
+ * runtime PM is on for the device, whose suspend then takes VEN low.
  */
 
 #include <zephyr/kernel.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/ztest.h>
 
 #include "chip_test.h"
 
-/* CORE_SET_POWER_MODE_CMD, Mode 0x00: GID 1111b, OID 0x00. UM11495 Tables 92, 93. */
-static const uint8_t standby_off_cmd[] = {0x2FU, 0x00U, 0x01U, 0x00U};
+/* CORE_SET_POWER_MODE_CMD: GID 1111b, OID 0x00. UM11495 Tables 92, 93. */
+#define DOC_GID_PROP        0xFU
+#define DOC_OID_POWER_MODE  0x00U
+/* Mode: 0x00 Standby mode disabled, 0x01 enabled. Table 93. */
+#define DOC_STANDBY_OFF     0x00U
+#define DOC_STANDBY_ON      0x01U
+/* STATUS_SEMANTIC_ERROR. Table 95. */
+#define DOC_STATUS_SEMANTIC 0x06U
 
-#define DOC_GID_PROP       0xFU
-#define DOC_OID_POWER_MODE 0x00U
+static uint32_t power_modes(const struct chip *c)
+{
+	struct pn7160_emul_stats s;
 
-/* How many the option makes one initialisation send. */
-#define PER_INIT (IS_ENABLED(CONFIG_NFC_STACK_PN7160_STANDBY_OFF) ? 1U : 0U)
+	pn7160_emul_stats_get(c->emul, &s);
+	return s.power_modes;
+}
 
-/* Each initialisation: the command once with the option, the chip then out of Standby. */
+static uint8_t last_mode(const struct chip *c)
+{
+	struct nfcs_nci_emul_cmd cmd;
+	int i = nfcs_nci_emul_cmd_find_last(chip_nci(c), DOC_GID_PROP, DOC_OID_POWER_MODE);
+
+	zassert_true(i >= 0, "%s: no CORE_SET_POWER_MODE_CMD", c->t.name);
+	zassert_ok(nfcs_nci_emul_cmd_get(chip_nci(c), (uint32_t)i, &cmd));
+	zassert_equal(cmd.len, 1U);
+	return cmd.payload[0];
+}
+
+/* Each initialisation: the command once, Mode 0x00, and the chip out of Standby. */
 ZTEST(pn7160_chip, test_chip_standby_off_each_init)
 {
 	ARRAY_FOR_EACH(main_chips, _k) {
 		struct chip *c = main_chips[_k];
-		struct pn7160_emul_stats s;
-		struct nfcs_nci_emul_cmd cmd;
-		int i;
 
 		zassert_true(pn7160_emul_standby(c->emul));
 		for (uint32_t n = 1U; n <= 2U; n++) {
 			nci_test_init(&c->t, NULL);
-			pn7160_emul_stats_get(c->emul, &s);
-			zassert_equal(s.power_modes, n * PER_INIT, "%s: %u commands", c->t.name,
-				      s.power_modes);
-			zassert_equal(pn7160_emul_standby(c->emul), PER_INIT == 0U, "%s",
-				      c->t.name);
-		}
-		if (PER_INIT > 0U) {
-			i = nfcs_nci_emul_cmd_find_last(chip_nci(c), DOC_GID_PROP,
-							DOC_OID_POWER_MODE);
-			zassert_true(i >= 0);
-			zassert_ok(nfcs_nci_emul_cmd_get(chip_nci(c), (uint32_t)i, &cmd));
-			zassert_equal(cmd.len, sizeof(standby_off_cmd) - 3U);
-			zassert_equal(cmd.payload[0], standby_off_cmd[3]);
+			zassert_equal(power_modes(c), n, "%s: %u commands", c->t.name,
+				      power_modes(c));
+			zassert_false(pn7160_emul_standby(c->emul), "%s", c->t.name);
+			zassert_equal(last_mode(c), DOC_STANDBY_OFF);
 		}
 		chip_assert_clean(c);
 	}
@@ -58,13 +68,72 @@ ZTEST(pn7160_chip, test_chip_standby_off_refused)
 {
 	ARRAY_FOR_EACH(main_chips, _k) {
 		struct chip *c = main_chips[_k];
-		struct pn7160_emul_stats s;
 
-		pn7160_emul_power_mode_status(c->emul, 0x06U);
+		pn7160_emul_power_mode_status(c->emul, DOC_STATUS_SEMANTIC);
 		nci_test_init(&c->t, NULL);
-		pn7160_emul_stats_get(c->emul, &s);
-		zassert_equal(s.power_modes, PER_INIT);
+		zassert_equal(power_modes(c), 1U);
 		zassert_true(pn7160_emul_standby(c->emul));
 		pn7160_emul_power_mode_status(c->emul, 0x00U);
+	}
+}
+
+/*
+ * The end of a session: Standby mode on again (Mode 0x01) when VEN stays high;
+ * no command when runtime PM is on, since the put that follows takes VEN low.
+ */
+ZTEST(pn7160_chip, test_chip_session_end_standby_on)
+{
+	ARRAY_FOR_EACH(main_chips, _k) {
+		struct chip *c = main_chips[_k];
+		bool rpm = pm_device_runtime_is_enabled(c->t.dev);
+
+		nci_test_init(&c->t, NULL);
+		zassert_false(pn7160_emul_standby(c->emul));
+		zassert_ok(nfcs_nci_session_end(c->t.dev), "%s", c->t.name);
+		if (rpm) {
+			zassert_equal(power_modes(c), 1U, "%s: a command with runtime PM",
+				      c->t.name);
+		} else {
+			zassert_equal(power_modes(c), 2U, "%s", c->t.name);
+			zassert_equal(last_mode(c), DOC_STANDBY_ON);
+			zassert_true(pn7160_emul_standby(c->emul), "%s", c->t.name);
+		}
+		chip_assert_clean(c);
+	}
+}
+
+/* A refused Mode 0x01: -EIO; the chip stays out of Standby. */
+ZTEST(pn7160_chip, test_chip_session_end_refused)
+{
+	ARRAY_FOR_EACH(main_chips, _k) {
+		struct chip *c = main_chips[_k];
+
+		if (pm_device_runtime_is_enabled(c->t.dev)) {
+			ztest_test_skip();
+		}
+		nci_test_init(&c->t, NULL);
+		pn7160_emul_power_mode_status(c->emul, DOC_STATUS_SEMANTIC);
+		zassert_equal(nfcs_nci_session_end(c->t.dev), -EIO, "%s", c->t.name);
+		zassert_false(pn7160_emul_standby(c->emul));
+		pn7160_emul_power_mode_status(c->emul, 0x00U);
+	}
+}
+
+/* Not initialised (the last initialisation failed): nothing to send, 0. */
+ZTEST(pn7160_chip, test_chip_session_end_not_initialised)
+{
+	const struct nfcs_nci_emul_script mute = {
+		.gid = NFCS_NCI_EMUL_GID_CORE,
+		.oid = NFCS_NCI_EMUL_OID_RESET,
+		.mode = NFCS_NCI_EMUL_SILENT,
+	};
+
+	ARRAY_FOR_EACH(main_chips, _k) {
+		struct chip *c = main_chips[_k];
+
+		zassert_ok(nfcs_nci_emul_script(chip_nci(c), &mute));
+		zassert_true(nci_test_try_init(&c->t, true, NULL) < 0, "%s", c->t.name);
+		zassert_ok(nfcs_nci_session_end(c->t.dev));
+		zassert_equal(power_modes(c), 0U, "%s", c->t.name);
 	}
 }

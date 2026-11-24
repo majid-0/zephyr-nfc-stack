@@ -22,6 +22,7 @@ target_include_directories(app PRIVATE
 
 target_sources(app PRIVATE
   src/test_three.c
+  src/test_power.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
   ${NFC_STACK_ROOT}/tests/support/t2t_tag.c

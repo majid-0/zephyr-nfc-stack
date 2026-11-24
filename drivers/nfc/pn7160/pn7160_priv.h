@@ -2,9 +2,9 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.3, 4.3.3, 5.3.1, 5.3.5, 5.4.5, 5.4.7, 5.4.9, 6.1-6.5,
- *          7.3.3, 10.6.1, 10.7, 11 (preamble), 13.2.1, Tables 14, 19, 24, 25, 35-38, 73, 92-95, 98;
- *          NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.5.4, 15.2.1,
- *          Tables 36, 39; NFC Forum NCI 2.0 Tables 5, 11, 12
+ *          7.3.3, 10.6.1, 10.6.2, 10.7, 11 (preamble), 13.2.1, Tables 14, 19, 24, 25, 35-38, 73,
+ *          92-95, 98; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.5.4,
+ *          15.2.1, Tables 35, 36, 39; NFC Forum NCI 2.0 Tables 5, 11, 12
  */
 
 /*
@@ -116,6 +116,9 @@
 
 /** Mode 0x00 of CORE_SET_POWER_MODE_CMD: Standby mode disabled. UM11495 Table 93. */
 #define PN7160_POWER_MODE_STANDBY_OFF 0x00U
+
+/** Mode 0x01 of CORE_SET_POWER_MODE_CMD: Standby mode enabled. UM11495 Table 93. */
+#define PN7160_POWER_MODE_STANDBY_ON 0x01U
 
 /** OID of RF_PLL_UNLOCKED_NTF in the RF Management group. UM11495 Table 19, section 10.7. */
 #define PN7160_OID_RF_PLL_UNLOCKED_NTF 0x21U
@@ -282,11 +285,20 @@ int pn7160_hard_reset(const struct device *dev);
  *    CORE_RESET_CMD and CORE_INIT_CMD (UM11495 chapter 11 preamble).
  * Pass 1: steps 1 and 2 again, then reads what pass 0 wrote once more: it
  * must match.
- * Last, on the pass that returns 0, with CONFIG_NFC_STACK_PN7160_STANDBY_OFF:
- * CORE_SET_POWER_MODE_CMD with Mode 0x00, Standby mode disabled (UM11495
- * section 10.6.1). The chip takes Standby mode as enabled after a reset, so
+ * Last, on the pass that returns 0: CORE_SET_POWER_MODE_CMD with Mode 0x00,
+ * Standby mode disabled (UM11495 section 10.6.1), for the session this
+ * initialisation starts (the NCI backend initialises the chip at each start
+ * and only then). The chip takes Standby mode as enabled after a reset, so
  * the command is sent at every initialisation. A failure or a Status other
  * than STATUS_OK is logged at warning level and is not an error.
+ *
+ * Why: firmware 12.50.05 on the bench missed or was slow to find a tag in
+ * the discovery after the chip had entered Standby, and in the pauses of a
+ * discovery's poll loop the chip enters Standby again (UM11495 section
+ * 10.6.2). With Standby disabled from the initialisation on, 0 of 36 rounds
+ * failed, 11 of 36 without. Cost while the session runs: the Idle current,
+ * typ. 4.55 mA instead of typ. 20 uA (data sheet Rev 4.2 Table 35); between
+ * sessions pn7160_session_end() and device PM take it back.
  *
  * Tags of this chip's configuration are two octets (UM11495 section 5.4.7),
  * not the one octet of NCI 2.0 Tables 11 and 12; this step builds and parses
@@ -306,6 +318,29 @@ int pn7160_hard_reset(const struct device *dev);
  */
 int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *info,
 		       unsigned int pass);
+
+/**
+ * @brief session_end(): Standby mode back on when VEN stays high.
+ *
+ * With runtime PM enabled on the device and the session's reference the last
+ * one (pm_device_runtime_usage() at most 1), nothing is sent: the put that
+ * follows suspends it, VEN low (Hard Power Down, data sheet Rev 4.2 section
+ * 11.1.2.1), and the next resume and initialisation start from a reset,
+ * where Standby is enabled again anyway. Otherwise (no CONFIG_PM_DEVICE, no
+ * runtime PM on the device, or another reference held) VEN stays high after
+ * the session:
+ * CORE_SET_POWER_MODE_CMD with Mode 0x01, Standby mode enabled (UM11495
+ * section 10.6.1, Table 93), so that the chip idles in Standby, typ. 20 uA,
+ * not in Idle, typ. 4.55 mA (data sheet Table 35). A refusal is logged at
+ * warning level.
+ *
+ * @param dev Chip device, initialised.
+ *
+ * @retval 0 on success, or when the put will suspend the device.
+ * @retval -ECANCELED, -EBUSY or -EIO from nfcs_nci_cmd().
+ * @retval -EIO if the Status is not STATUS_OK or the response is empty.
+ */
+int pn7160_session_end(const struct device *dev);
 
 /**
  * @brief ntf_hook(): logs the chip's own notifications with their meaning.

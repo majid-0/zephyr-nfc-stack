@@ -552,6 +552,25 @@ struct nfcs_nci_chip_api {
 	 */
 	void (*ntf_hook)(const struct device *dev, uint8_t gid, uint8_t oid, const uint8_t *payload,
 			 size_t len);
+
+	/**
+	 * @brief Leave the session's power behaviour. Optional (NULL: none).
+	 *
+	 * Called through nfcs_nci_session_end() when a session ends with the
+	 * controller initialised, before its user gives back the device's
+	 * runtime PM reference. A chip that is kept from a power-saving mode
+	 * while a session runs (its vendor_init() says so) is given that mode
+	 * back here, for the time the device stays powered after the put: no
+	 * runtime PM on the device, or another reference held. Its commands
+	 * are bounded as nfcs_nci_cmd() states; it waits for nothing else.
+	 *
+	 * @param dev The controller, initialised.
+	 *
+	 * @retval 0 on success.
+	 * @retval -ECANCELED, -EBUSY or -EIO as nfcs_nci_cmd() returned them, or
+	 *         -EIO when the chip refused.
+	 */
+	int (*session_end)(const struct device *dev);
 };
 
 /**
@@ -728,6 +747,23 @@ void nfcs_nci_power_lost(const struct device *dev);
  *         vendor_init() failed, or asked for a third pass.
  */
 int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_info *info);
+
+/**
+ * @brief End a session on the controller: the chip part's session_end().
+ *
+ * For the user of the controller (the NCI backend) when its session ends,
+ * before it gives back its runtime PM reference: at stop, and after a start
+ * that failed. Does nothing and returns 0 when the chip part has no
+ * session_end() or the controller is not initialised. Thread, the owner.
+ * Bound: that of each command session_end() sends (nfcs_nci_cmd()).
+ *
+ * @param dev The controller.
+ *
+ * @retval 0 on success, or when there was nothing to do.
+ * @retval -ECANCELED, -EBUSY or -EIO as session_end() returned them; any
+ *         other negative code becomes -EIO.
+ */
+int nfcs_nci_session_end(const struct device *dev);
 
 /**
  * @brief Send one command and wait for its response.

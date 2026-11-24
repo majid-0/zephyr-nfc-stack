@@ -20,6 +20,10 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/util.h>
+#if defined(CONFIG_PM_DEVICE)
+/* The PM state, kept only with device PM. */
+#include <zephyr/pm/device.h>
+#endif
 
 #include <nfc_stack/ce.h>
 #include <nfc_stack/stack.h>
@@ -246,6 +250,72 @@ static void trace_slept(const struct nfcs_nci_backend_data *d, const char *when)
 		}
 		nfcs_nci_tracef("backend:   entry %u: NFCID1%s, absent %u ms", i, id, e->absent_ms);
 	}
+}
+
+/* The device's PM state for the trace: its name, or "no device PM". */
+static const char *pm_state_name(const struct device *dev)
+{
+#if defined(CONFIG_PM_DEVICE)
+	enum pm_device_state state;
+
+	if (pm_device_state_get(dev, &state) == 0) {
+		return pm_device_state_str(state);
+	}
+#else
+	ARG_UNUSED(dev);
+#endif
+	return "no device PM";
+}
+
+/*
+ * The start of a session: the runtime PM reference, which resumes the
+ * device. 0 or -EIO.
+ */
+static int session_take(struct nfcs_nci_backend_data *d, const struct device *dev, const char *what)
+{
+	int ret;
+
+	if (d->pm_held) {
+		return 0;
+	}
+	ret = pm_device_runtime_get(dev);
+	if (ret < 0) {
+		LOG_DBG("%s: runtime PM get: %d", what, ret);
+		return -EIO;
+	}
+	d->pm_held = true;
+	nfcs_nci_tracef("backend: %s: %s runtime PM get (%s): device %s", what, dev->name,
+			pm_device_runtime_is_enabled(dev) ? "runtime PM on" : "runtime PM off",
+			pm_state_name(dev));
+	return 0;
+}
+
+/*
+ * The end of a session: the chip part's session end while the controller is
+ * initialised (nfcs_nci_session_end()), then the runtime PM reference given
+ * back, which suspends the device when it was the last one. A failed
+ * session end is logged, not returned. 0, or -EIO if the put failed.
+ */
+static int session_give(struct nfcs_nci_backend_data *d, const struct device *dev, const char *what)
+{
+	int ret;
+
+	if (!d->pm_held) {
+		return 0;
+	}
+	ret = nfcs_nci_session_end(dev);
+	if (ret < 0) {
+		LOG_DBG("%s: session end: %d", what, ret);
+	}
+	ret = pm_device_runtime_put(dev);
+	d->pm_held = false;
+	nfcs_nci_tracef("backend: %s: %s runtime PM put: %d; device %s", what, dev->name, ret,
+			pm_state_name(dev));
+	if (ret < 0) {
+		LOG_DBG("%s: runtime PM put: %d", what, ret);
+		return -EIO;
+	}
+	return 0;
 }
 
 /* From RFST_W4_HOST_SELECT: Idle Mode, then discovery again (nci_backend.h, Restart). */
@@ -1142,13 +1212,9 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 		LOG_DBG("listen: %s not ready", dev->name);
 		return -ENODEV;
 	}
-	if (!d->pm_held) {
-		ret = pm_device_runtime_get(dev);
-		if (ret < 0) {
-			LOG_DBG("listen: runtime PM get: %d", ret);
-			return -EIO;
-		}
-		d->pm_held = true;
+	ret = session_take(d, dev, "listen");
+	if (ret < 0) {
+		return ret;
 	}
 
 	/* Reset Type 0x00, Keep Configuration: what is written once stays. NCI 2.0 Table 5. */
@@ -1192,8 +1258,7 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	return 0;
 
 fail:
-	(void)pm_device_runtime_put(dev);
-	d->pm_held = false;
+	(void)session_give(d, dev, "start failed");
 	set_state(d, NFCS_NCI_BE_IDLE);
 
 	return ret;
@@ -1372,13 +1437,9 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		LOG_DBG("start: %s not ready", dev->name);
 		return -ENODEV;
 	}
-	if (!d->pm_held) {
-		ret = pm_device_runtime_get(dev);
-		if (ret < 0) {
-			LOG_DBG("start: runtime PM get: %d", ret);
-			return -EIO;
-		}
-		d->pm_held = true;
+	ret = session_take(d, dev, "start");
+	if (ret < 0) {
+		return ret;
 	}
 
 	/*
@@ -1445,8 +1506,7 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	return 0;
 
 fail:
-	(void)pm_device_runtime_put(dev);
-	d->pm_held = false;
+	(void)session_give(d, dev, "start failed");
 	set_state(d, NFCS_NCI_BE_IDLE);
 
 	return ret;
@@ -2012,13 +2072,8 @@ static int nci_stop(const struct nfcs_backend *be)
 			ret = -EIO;
 		}
 	}
-	if (d->pm_held) {
-		r = pm_device_runtime_put(dev);
-		if (r < 0) {
-			LOG_DBG("stop: runtime PM put: %d", r);
-			ret = -EIO;
-		}
-		d->pm_held = false;
+	if (session_give(d, dev, "stop") < 0) {
+		ret = -EIO;
 	}
 	nfcs_nci_tracef("backend: stop in state %u: %d; sleep list of %u emptied", d->state, ret,
 			d->slept_count);

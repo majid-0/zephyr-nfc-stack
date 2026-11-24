@@ -97,6 +97,7 @@ const struct nfcs_nci_chip_api pn7160_api_i2c = {
 	.hard_reset = pn7160_hard_reset,
 	.vendor_init = pn7160_vendor_init,
 	.ntf_hook = pn7160_ntf_hook,
+	.session_end = pn7160_session_end,
 };
 #endif
 
@@ -109,6 +110,7 @@ const struct nfcs_nci_chip_api pn7160_api_spi = {
 	.hard_reset = pn7160_hard_reset,
 	.vendor_init = pn7160_vendor_init,
 	.ntf_hook = pn7160_ntf_hook,
+	.session_end = pn7160_session_end,
 };
 #endif
 

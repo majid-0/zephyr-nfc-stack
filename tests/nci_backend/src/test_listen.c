@@ -5,7 +5,8 @@
  *          8.3.3, Tables 10, 33-36, 43, 48-55, 59, 66, 78-81, 98, 130, 131, 133, 134, 138;
  *          NXP UM11495 Rev 1.8 section 6.1, Table 34 (Keep Configuration) and chapter 11
  *          (every CORE_SET_CONFIG_CMD is an EEPROM write); subsys/nfc_stack/backend/backend.h
- *          and nci_backend.h (the contract under test)
+ *          and nci_backend.h (the contract under test); NXP UM11495 Rev 1.8 section 10.6.1,
+ *          Table 93 (Standby mode)
  */
 
 /*
@@ -18,12 +19,14 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/ztest.h>
 
 #include <nfc_stack/ce.h>
 #include <nfc_stack/stack.h>
 
 #include "fixture.h"
+#include "pn7160_emul.h"
 
 /* Opcodes. NCI 2.0 Table 139. */
 #define OID_MAP        0x00U
@@ -670,6 +673,26 @@ ZTEST(nci_listen, test_start_twice)
 
 	listen_start();
 	zassert_equal(api()->discovery_start(fx_be, &cfg), -EBUSY);
+}
+
+/*
+ * nci_backend.h, Power: a listen session keeps the PN7160 out of Standby mode
+ * from its start (CORE_SET_POWER_MODE_CMD, Mode 0x00, UM11495 Table 93) and
+ * ends as a poll session does: suspended with runtime PM, Standby mode back
+ * on (Mode 0x01) without.
+ */
+ZTEST(nci_listen, test_session_power)
+{
+	listen_start();
+	zassert_true(pn7160_emul_ven(fx_emul));
+	zassert_false(pn7160_emul_standby(fx_emul), "Standby mode on while listening");
+	zassert_ok(api()->stop(fx_be));
+	if (pm_device_runtime_is_enabled(fx_dev)) {
+		zassert_false(pn7160_emul_ven(fx_emul));
+	} else {
+		zassert_true(pn7160_emul_ven(fx_emul));
+		zassert_true(pn7160_emul_standby(fx_emul), "Standby mode off after the stop");
+	}
 }
 
 static void before(void *f)

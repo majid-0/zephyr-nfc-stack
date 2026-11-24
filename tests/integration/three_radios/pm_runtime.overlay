@@ -1,0 +1,19 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* For the runtime PM scenario: the three radios start suspended. */
+
+&nfc_st {
+	zephyr,pm-device-runtime-auto;
+};
+
+&nfc_nci {
+	zephyr,pm-device-runtime-auto;
+};
+
+&nfct {
+	zephyr,pm-device-runtime-auto;
+};

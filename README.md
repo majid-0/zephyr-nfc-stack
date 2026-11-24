@@ -310,7 +310,24 @@ wires it):
   write, 5 s for a credit) are chosen and wait for a bench run. A
   controller that does not answer in time is `-EIO`.
 - **Power.** Suspend drives VEN low (Hard Power Down, the chip's lowest
-  state); the chip also stays there from boot until it is initialised.
+  state); the chip also stays there from boot until it is initialised, and
+  resume leaves it there until the next start brings it up. While a stack
+  is started on the chip its Standby mode is off: each initialisation ends
+  with CORE_SET_POWER_MODE_CMD, Mode 0x00 (UM11495 section 10.6.1), so the
+  pauses of the poll loop do not put it in Standby (on the bench, firmware
+  12.50.05 missed or was slow to find a tag after Standby, 11 of 36 rounds;
+  0 of 36 with Standby off). That costs the Idle current, typ. 4.55 mA
+  instead of typ. 20 uA (data sheet Table 35), only during the session. At
+  `nfcs_stop()` the device is given back through runtime PM: with
+  `CONFIG_PM_DEVICE_RUNTIME` and `zephyr,pm-device-runtime-auto;` on the
+  node (or `CONFIG_PM_DEVICE_RUNTIME_DEFAULT_ENABLE`, which nRF Connect SDK
+  sets) it is suspended, VEN low; without runtime PM, or while another user
+  holds a reference, VEN stays high and the stop sends Mode 0x01, Standby
+  mode back on. No option chooses this.
+  The first discovery after a resume starts from a full boot (about 50 ms
+  from VEN high to RF_DISCOVER_CMD, its response about 4 ms later than in a
+  warm start); no warm-up step is added: with Standby off such starts found
+  the tag at the normal time on the bench (4 of 4).
 - **SPI.** The SPI transport is built; it has run on the emulated chip
   only, never on a PN7160.
 
