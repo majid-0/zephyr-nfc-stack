@@ -1,0 +1,31 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# The three radios stacked on one nRF54LM20 DK test each other with nobody at the
+# bench: one polls while another presents a card. Run on the bench with `nfcbench`;
+# Twister only builds it (the tag "hw").
+common:
+  tags:
+    - nfc_stack
+    - hw
+  harness: ztest
+  timeout: 900
+  platform_allow:
+    - nrf54lm20dk/nrf54lm20a/cpuapp
+    - nrf54lm20dk/nrf54lm20b/cpuapp
+  integration_platforms:
+    - nrf54lm20dk/nrf54lm20a/cpuapp
+tests:
+  # The ST25R3916 polls (digital backend): the NFCT and the PN7160 present cards to it, and
+  # the PN7160 polls the NFCT.
+  nfc_stack.hw.three_radios: {}
+  # With an NFC-V tag placed on the ST25R3916's antenna by a person.
+  nfc_stack.hw.three_radios.nfcv:
+    extra_configs:
+      - CONFIG_THREE_RADIOS_NFCV_TAG=y
+  # The ST25R3916 listens (a node with the digital backend never emulates, core/stack.c):
+  # it presents cards to the PN7160.
+  nfc_stack.hw.three_radios.st25r_listen:
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL=n

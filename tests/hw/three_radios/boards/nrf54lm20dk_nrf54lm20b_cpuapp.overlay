@@ -1,0 +1,9 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* The same DK wiring on the nrf54lm20b target of the bench scripts. */
+
+#include "nrf54lm20dk_nrf54lm20a_cpuapp.overlay"

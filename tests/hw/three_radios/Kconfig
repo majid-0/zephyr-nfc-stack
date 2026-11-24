@@ -1,0 +1,15 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+mainmenu "three_radios hardware suite"
+
+config THREE_RADIOS_NFCV_TAG
+	bool "A person has placed an NFC-V tag on the ST25R3916's antenna"
+	help
+	  Runs the one case that is not hands-free: NFC-V on the ST25R3916
+	  with an ISO/IEC 15693 tag held on its antenna (an inventory, then a
+	  read of four blocks). No radio on the kit presents an NFC-V card, so
+	  the case needs the tag placed by hand. Off, the case is skipped.
+
+source "Kconfig.zephyr"

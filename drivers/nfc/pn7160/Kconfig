@@ -105,10 +105,11 @@ config NFC_STACK_PN7160_XTAL_KICK_BOOST
 
 	  Without it, a crystal board whose crystal restarts after Standby or
 	  after VEN low can retry its kick and leave the RF field off for
-	  whole discovery periods. On one bench board with VEN low between
-	  sessions, a card was found late (up to ~2.9 s) or not at all in a
-	  third to a half of the sessions without it, and in 77 of 78 within
-	  11-18 ms with it (one session without a field in 3 s).
+	  whole discovery periods, so that a card is found late or not at
+	  all. The chip reports each retry with a notification when
+	  NFC_STACK_PN7160_XTAL_RETRY_NTF is set. The measurement with and
+	  without the option, per sleep mode, is in the bench report of the
+	  hardware status (doc/status.md).
 
 config NFC_STACK_PN7160_POLL_CFG_LOG
 	bool "Read and log the chip's stored poll configuration at each start"

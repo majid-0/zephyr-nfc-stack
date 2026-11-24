@@ -1,0 +1,100 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: the stack's bindings dts/bindings/nfc/nxp,pn7160-common.yaml, nxp,pn7160-i2c.yaml and
+ *          st,st25r3916-common.yaml; pin numbers and supplies are the owner's bench wiring of
+ *          the nRF54LM20 DK (hardware facts)
+ */
+
+/*
+ * The three radios stacked on one nRF54LM20 DK, as wired on the bench:
+ *
+ * - ST25R3916B on spi21: SCK P1.03, MOSI P1.04, MISO P1.05, CS P1.14, IRQ P1.12.
+ *   VDD 5 V, so st,supply-mode "5v"; VDD_IO 3.3 V, so no st,strong-io-drive.
+ *   2 MHz: SPIM21 divides 16 MHz by 8.
+ * - PN7160 on i2c22: SDA P1.08, SCL P1.09, IRQ P1.10, VEN P1.11, address 0x28,
+ *   100 kHz, the SoC's pull-ups. DWL_REQ is not wired. i2c22, because i2c21 is the
+ *   same peripheral as spi21. P1.08 and P1.09 are the DK's buttons 2 and 1; both are
+ *   disabled so that no button driver configures the bus pins. A PN7160 transfer is
+ *   at most 3 header bytes and 255 payload bytes, 258.
+ * - The SoC's NFCT, antenna on the DK's NFC1 and NFC2 pins.
+ *
+ * Every PN7160 setting the binding declares is given here, so that a run does not
+ * depend on what an earlier run left in the chip's memory: the crystal clock, the
+ * supply (VDD(UP) tied to VBAT, 5 V) and, in prj.conf, the discovery period.
+ */
+
+&button1 {
+	status = "disabled";
+};
+
+&button2 {
+	status = "disabled";
+};
+
+&pinctrl {
+	st25r_spi21_default: st25r_spi21_default {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 1, 3)>,
+				<NRF_PSEL(SPIM_MOSI, 1, 4)>,
+				<NRF_PSEL(SPIM_MISO, 1, 5)>;
+		};
+	};
+
+	pn7160_i2c22_default: pn7160_i2c22_default {
+		group1 {
+			psels = <NRF_PSEL(TWIM_SDA, 1, 8)>,
+				<NRF_PSEL(TWIM_SCL, 1, 9)>;
+			bias-pull-up;
+		};
+	};
+
+	pn7160_i2c22_sleep: pn7160_i2c22_sleep {
+		group1 {
+			psels = <NRF_PSEL(TWIM_SDA, 1, 8)>,
+				<NRF_PSEL(TWIM_SCL, 1, 9)>;
+			low-power-enable;
+		};
+	};
+};
+
+&spi21 {
+	status = "okay";
+	cs-gpios = <&gpio1 14 GPIO_ACTIVE_LOW>;
+	pinctrl-0 = <&st25r_spi21_default>;
+	pinctrl-names = "default";
+
+	nfc_st: st25r3916b@0 {
+		compatible = "st,st25r3916b";
+		reg = <0>;
+		spi-max-frequency = <2000000>;
+		spi-cs-setup-delay-ns = <1000>;
+		spi-cs-hold-delay-ns = <1000>;
+		irq-gpios = <&gpio1 12 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "5v";
+	};
+};
+
+&i2c22 {
+	status = "okay";
+	pinctrl-0 = <&pn7160_i2c22_default>;
+	pinctrl-1 = <&pn7160_i2c22_sleep>;
+	pinctrl-names = "default", "sleep";
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+	zephyr,concat-buf-size = <258>;
+	zephyr,flash-buf-max-size = <258>;
+
+	nfc_nci: pn7160@28 {
+		compatible = "nxp,pn7160";
+		reg = <0x28>;
+		irq-gpios = <&gpio1 10 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;
+		nxp,clock = "xtal-27.12mhz";
+		nxp,txldo-config = "cfg1";
+		nxp,vdd-up-microvolt = <5000000>;
+	};
+};
+
+&nfct {
+	status = "okay";
+};
