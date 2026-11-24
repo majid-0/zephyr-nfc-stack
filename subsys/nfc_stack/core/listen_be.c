@@ -39,10 +39,8 @@
 #include <nfc_stack/stack.h>
 
 #include "backend.h"
+#include "ce_engine.h"
 #include "stack_priv.h"
-#if defined(CONFIG_NFC_STACK_CE_T4T)
-#include "ce_t4t.h"
-#endif
 
 /* Wrong length: no further indication. ISO/IEC 7816-4 section 5.6, Table 6. */
 #define SW_WRONG_LENGTH_1 0x67U

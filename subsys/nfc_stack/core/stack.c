@@ -21,7 +21,7 @@
  * runs while another thread is inside the backend.
  *
  * Two kinds of stack. One on a backend polls (the backend's ops). One on a
- * radio of rf.h emulates a card (core/listen.c): there the pump holds the
+ * radio of rf.h emulates a card (ce/ce_engine.c): there the pump holds the
  * radio's claim. A pump blocked in the stack stops the listener and
  * releases the radio itself once the abort ends its wait; once no thread is
  * inside the stack, the stopping thread does it, taking the claim from the
@@ -39,6 +39,7 @@
 #include <nfc_stack/rf.h>
 #include <nfc_stack/stack.h>
 
+#include "ce_engine.h"
 #include "stack_priv.h"
 
 LOG_MODULE_REGISTER(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);

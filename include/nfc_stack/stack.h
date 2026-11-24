@@ -93,44 +93,11 @@
 #include <zephyr/toolchain.h>
 
 #include <nfc_stack/errors.h>
+#include <nfc_stack/types.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/** Radio technology. */
-enum nfcs_tech {
-	NFCS_TECH_A,
-	NFCS_TECH_B,
-	NFCS_TECH_F,
-	NFCS_TECH_V,
-	/** How many entries come before this one; no target ever reports it. */
-	NFCS_TECH_COUNT,
-};
-
-/** Bit for @p tech in a technology mask. */
-#define NFCS_TECH_BIT(tech) BIT(tech)
-
-/** Every technology bit. */
-#define NFCS_TECH_MASK (BIT(NFCS_TECH_COUNT) - 1U)
-
-/** Protocol spoken with an activated target. */
-enum nfcs_protocol {
-	NFCS_PROTO_T2T,
-	NFCS_PROTO_T3T,
-	NFCS_PROTO_ISO_DEP,
-	NFCS_PROTO_T5T,
-	/**
-	 * The target is activated on a controller's vendor interface: an RF
-	 * interface of the range NFC Forum NCI 2.0 Table 134 leaves to
-	 * proprietary use. Exchanges carry that interface's payloads, and
-	 * nfcs_rw_vendor() runs its vendor primitives; the chip's driver header
-	 * (include/nfc_stack/drivers/) says what both are. nfcs_target_vendor()
-	 * gives the interface. No tag layer reads such a target: the NDEF calls
-	 * return @c -ENOTSUP.
-	 */
-	NFCS_PROTO_VENDOR,
-};
 
 /** What to do with the target when it is released. Discovery resumes either way. */
 enum nfcs_release {
@@ -517,13 +484,6 @@ struct nfcs_stack {
 #define NFCS_BACKEND_DT_NAME(_node_id) UTIL_CAT(nfcs_backend_dt_, DT_DEP_ORD(_node_id))
 
 /*
- * Internal: the name of the radio a provider defines for node @p _node_id;
- * the same name as NFCS_RF_DT_NAME() of rf.h, which this header cannot
- * include.
- */
-#define NFCS_STACK_RF_DT_NAME(_node_id) UTIL_CAT(nfcs_rf_dt_, DT_DEP_ORD(_node_id))
-
-/*
  * Internal: the name of the object NFCS_STACK_DT_DEFINE() defines once per
  * node, so that a second use on the same node is a link error that names it.
  */
@@ -568,13 +528,13 @@ struct nfcs_stack {
 	BUILD_ASSERT(DT_NODE_HAS_STATUS_OKAY(_node_id),                                            \
 		     "NFCS_STACK_DT_DEFINE: node " DT_NODE_PATH(_node_id) " is not enabled");      \
 	NFCS_STACK_DT_WEAK_EXTERN(const struct nfcs_backend, NFCS_BACKEND_DT_NAME(_node_id));      \
-	NFCS_STACK_DT_WEAK_EXTERN(const struct nfcs_rf, NFCS_STACK_RF_DT_NAME(_node_id));          \
+	NFCS_STACK_DT_WEAK_EXTERN(const struct nfcs_rf, NFCS_RF_DT_NAME(_node_id));                \
 	extern const uint8_t NFCS_STACK_DT_ONCE_NAME(_node_id);                                    \
 	const uint8_t NFCS_STACK_DT_ONCE_NAME(_node_id) = 0U;                                      \
 	static K_SEM_DEFINE(_name##_idle, 0, 1);                                                   \
 	struct nfcs_stack _name = {                                                                \
 		.backend = &NFCS_BACKEND_DT_NAME(_node_id),                                        \
-		.rf = &NFCS_STACK_RF_DT_NAME(_node_id),                                            \
+		.rf = &NFCS_RF_DT_NAME(_node_id),                                                  \
 		.idle = &_name##_idle,                                                             \
 	}
 

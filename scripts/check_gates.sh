@@ -94,6 +94,18 @@ self_test() {
 		subsys/nfc_stack/ndef/selftest_tag.c '#include "tag/t2t.h"'
 	plant "layering: a public header includes a private one" \
 		include/nfc_stack/ndef.h '#include "selftest_priv.h"'
+	plant "layering: rf.h or a chip header includes stack.h" \
+		include/nfc_stack/rf.h '#include <nfc_stack/stack.h>'
+	plant "layering: rf.h or a chip header includes stack.h" \
+		include/nfc_stack/drivers/selftest.h '#include <nfc_stack/stack.h>'
+	plant "layering: the core includes a tag header or a card-emulation header other than ce_engine.h" \
+		subsys/nfc_stack/core/selftest_ce.c '#include "ce_t4t.h"'
+	plant "layering: the core includes a tag header or a card-emulation header other than ce_engine.h" \
+		subsys/nfc_stack/core/selftest_tag.c '#include "t2t.h"'
+	plant "layering: the core includes a tag header or a card-emulation header other than ce_engine.h" \
+		subsys/nfc_stack/core/rw.c '#include "ce_t2t.h"'
+	plant "layering: a file outside the stack, the chip layers and the tests includes compat.h" \
+		samples/selftest/src/main.c '#include <nfc_stack/compat.h>'
 	plant "memory: heap call" \
 		subsys/nfc_stack/core/selftest_heap.c 'static void *p(void) { return malloc(4); }'
 	plant "sources: a citation of a working document that is not in the repository" \
@@ -267,6 +279,57 @@ if [ -n "$nci_chip" ]; then
 	fail=1
 fi
 
+# The radio interface and the chip headers stand below the stack: they include
+# no stack.h. What they share with it (the technologies, the name of a radio)
+# is in <nfc_stack/types.h>.
+forbid "rf.h or a chip header includes stack.h" \
+	'nfc_stack/stack\.h|(^|/)stack\.h' \
+	include/nfc_stack/rf.h include/nfc_stack/drivers
+
+# The core reaches card emulation through ce/ce_engine.h only, and holds no
+# tag header and no other header of ce/. One exemption, exact, file by file:
+#   subsys/nfc_stack/core/rw.c  the reader/writer path, whose job is to call the
+#       tag layers; it may include t2t.h, t4t.h and t5t.h, and nothing else of
+#       tag/ or ce/ (no interface header stands between it and the tag layers).
+core_up=""
+while IFS= read -r hit; do
+	hit_file="${hit%%:*}"
+	hit_text="${hit#*:}"
+	hit_text="${hit_text#*:}"
+	inc="$(sed -E 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]([^>"]*).*/\1/' <<<"$hit_text")"
+	base="${inc##*/}"
+	if [ "$base" = "ce_engine.h" ]; then
+		continue
+	fi
+	if ! [[ "$base" =~ ^ce_.*\.h$ ]] && ! [[ "$base" =~ ^t[0-9]+t\.h$ ]] &&
+		! [[ "$inc" =~ (^|/)(tag|ce)/ ]]; then
+		continue
+	fi
+	if [ "$hit_file" = "subsys/nfc_stack/core/rw.c" ] && [[ "$base" =~ ^t(2|4|5)t\.h$ ]]; then
+		continue
+	fi
+	core_up+="$hit"$'\n'
+done < <(grep -rnE --include='*.c' --include='*.h' \
+	'^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]' subsys/nfc_stack/core 2>/dev/null || true)
+if [ -n "$core_up" ]; then
+	echo "layering: the core includes a tag header or a card-emulation header other than ce_engine.h" >&2
+	printf '%s' "$core_up" | sed 's/^/  /' >&2
+	fail=1
+fi
+
+# compat.h is internal: only the stack, the chip layers and the tests include it.
+compat_users=""
+if ! compat_users="$(search --untracked -nIE \
+	'^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"][^>"]*compat\.h' \
+	-- . ':!include/nfc_stack' ':!subsys/nfc_stack' ':!drivers/nfc' ':!tests' ':!scripts/check_gates.sh')"; then
+	fail=1
+fi
+if [ -n "$compat_users" ]; then
+	echo "layering: a file outside the stack, the chip layers and the tests includes compat.h" >&2
+	echo "$compat_users" | sed 's/^/  /' >&2
+	fail=1
+fi
+
 # The tag layers use the backend interface, not a backend's own files.
 forbid "a tag layer includes a backend's internals" \
 	'backend/[a-z0-9_]+/|digital_|activity' subsys/nfc_stack/tag subsys/nfc_stack/ce
@@ -279,7 +342,8 @@ forbid "the NDEF codec includes the stack, a tag layer or a backend" \
 forbid "a public header includes a private one" \
 	"backend\.h|_priv\.h|${chip_pattern}" \
 	include/nfc_stack/stack.h include/nfc_stack/rw.h include/nfc_stack/xfer.h \
-	include/nfc_stack/ce.h include/nfc_stack/ndef.h include/nfc_stack/ndef_wkt.h
+	include/nfc_stack/ce.h include/nfc_stack/ndef.h include/nfc_stack/ndef_wkt.h \
+	include/nfc_stack/types.h include/nfc_stack/rf.h
 
 # Static allocation only.
 heap="$(grep -rnE --include='*.c' --include='*.h' \

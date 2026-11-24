@@ -65,6 +65,7 @@
 #include <nfc_stack/rf.h>
 #include <nfc_stack/stack.h>
 
+#include "ce_engine.h"
 #include "ce_t2t.h"
 #include "stack_priv.h"
 #if defined(CONFIG_NFC_STACK_CE_ISODEP)

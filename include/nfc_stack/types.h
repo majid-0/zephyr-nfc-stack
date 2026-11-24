@@ -1,0 +1,77 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: for the vendor protocol, NFC Forum NCI 2.0 Tables 133 and 134 (proprietary ranges)
+ */
+
+/**
+ * @file
+ * @brief Types shared by the radio interface and the stack.
+ *
+ * The radio interface (rf.h) and the stack (stack.h) both name a radio
+ * technology, and the stack names a radio of a devicetree node the same way
+ * the radio interface does. Those names live here, so that rf.h includes
+ * nothing of the stack above it.
+ */
+
+#ifndef NFC_STACK_TYPES_H_
+#define NFC_STACK_TYPES_H_
+
+#include <zephyr/devicetree.h>
+#include <zephyr/sys/util.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Radio technology. */
+enum nfcs_tech {
+	NFCS_TECH_A,
+	NFCS_TECH_B,
+	NFCS_TECH_F,
+	NFCS_TECH_V,
+	/** How many entries come before this one; no target ever reports it. */
+	NFCS_TECH_COUNT,
+};
+
+/** Bit for @p tech in a technology mask. */
+#define NFCS_TECH_BIT(tech) BIT(tech)
+
+/** Every technology bit. */
+#define NFCS_TECH_MASK (BIT(NFCS_TECH_COUNT) - 1U)
+
+/** Protocol spoken with an activated target. */
+enum nfcs_protocol {
+	NFCS_PROTO_T2T,
+	NFCS_PROTO_T3T,
+	NFCS_PROTO_ISO_DEP,
+	NFCS_PROTO_T5T,
+	/**
+	 * The target is activated on a controller's vendor interface: an RF
+	 * interface of the range NFC Forum NCI 2.0 Table 134 leaves to
+	 * proprietary use. Exchanges carry that interface's payloads, and
+	 * nfcs_rw_vendor() runs its vendor primitives; the chip's driver header
+	 * (include/nfc_stack/drivers/) says what both are. nfcs_target_vendor()
+	 * gives the interface. No tag layer reads such a target: the NDEF calls
+	 * return @c -ENOTSUP.
+	 */
+	NFCS_PROTO_VENDOR,
+};
+
+/** @cond INTERNAL_HIDDEN */
+
+/*
+ * Internal: the name of the radio a provider defines for devicetree node
+ * @p _node_id. The node's dependency ordinal makes it unique. Used by
+ * NFCS_RF_DT_GET() of rf.h, by the providers and by NFCS_STACK_DT_DEFINE()
+ * of stack.h.
+ */
+#define NFCS_RF_DT_NAME(_node_id) UTIL_CAT(nfcs_rf_dt_, DT_DEP_ORD(_node_id))
+
+/** @endcond */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NFC_STACK_TYPES_H_ */

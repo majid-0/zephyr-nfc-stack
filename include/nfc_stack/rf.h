@@ -134,7 +134,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
-#include <nfc_stack/stack.h>
+#include <nfc_stack/types.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -681,9 +681,6 @@ enum nfcs_rf_listen_next {
 struct nfcs_rf;
 
 /** @cond INTERNAL_HIDDEN */
-
-/* Internal: the name of the radio a provider defines for node @p _node_id. */
-#define NFCS_RF_DT_NAME(_node_id) UTIL_CAT(nfcs_rf_dt_, DT_DEP_ORD(_node_id))
 
 /*
  * Internal: declares the radio of one node. Each provider adds here, under

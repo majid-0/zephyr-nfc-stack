@@ -15,9 +15,17 @@
  * version number, so it stays out of the way on any Zephyr that has the new
  * name. A mapping never changes a value or a behaviour: it only renames.
  *
- * Include it after the Zephyr header that defines the symbol. Not part of the
- * module's API: applications do not include it.
+ * Include it after the Zephyr header that defines the symbol.
+ *
+ * Internal, not API. It sits beside the public headers only because the chip
+ * layers and the stack both include it, and a chip layer includes nothing
+ * from the stack's own directories. Applications do not include it; no file
+ * outside include/nfc_stack, subsys/nfc_stack, drivers/nfc and tests does
+ * (scripts/check_gates.sh). It is left out of the generated documentation
+ * (@cond INTERNAL_HIDDEN below) and of the API snapshot.
  */
+
+/** @cond INTERNAL_HIDDEN */
 
 #ifndef NFC_STACK_COMPAT_H_
 #define NFC_STACK_COMPAT_H_
@@ -29,5 +37,7 @@
 #if defined(ZEPHYR_INCLUDE_DRIVERS_SPI_H_) && !defined(SPI_OP_MODE_CONTROLLER)
 #define SPI_OP_MODE_CONTROLLER SPI_OP_MODE_MASTER
 #endif
+
+/** @endcond */
 
 #endif /* NFC_STACK_COMPAT_H_ */
