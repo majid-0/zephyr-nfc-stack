@@ -5,7 +5,7 @@
 #
 # Every source, build and configuration file starts with a copyright line, a
 # licence identifier and a "Sources:" line that names the documents the file
-# was written from.
+# was written from. Markdown documents are checked too.
 
 set -euo pipefail
 
@@ -27,7 +27,7 @@ done < <(find "$root" \
 	-type f \( -name '*.c' -o -name '*.h' -o -name '*.yaml' -o -name '*.yml' \
 	-o -name '*.sh' -o -name '*.cmake' -o -name '*.conf' -o -name '*.overlay' \
 	-o -name '*.dts' -o -name '*.dtsi' -o -name 'CMakeLists.txt' \
-	-o -name 'Kconfig' -o -name 'Kconfig.*' \) -print0)
+	-o -name '*.md' -o -name 'Kconfig' -o -name 'Kconfig.*' \) -print0)
 
 echo "headers: checked $count files"
 exit "$fail"

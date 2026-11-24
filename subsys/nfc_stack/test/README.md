@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 zephyr-nfc-stack contributors
+SPDX-License-Identifier: Apache-2.0
+Sources: none
+-->
+
 # Card models: a card on an emulated reader, for an application's tests
 
 `<nfc_stack/test/card_model.h>`, with `CONFIG_NFC_STACK_TEST_CARD_MODEL=y`,

@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 zephyr-nfc-stack contributors
+SPDX-License-Identifier: Apache-2.0
+Sources: none
+-->
+
 # nfct_check
 
 Bench check of the NFCT radio on an nRF54LM20 DK

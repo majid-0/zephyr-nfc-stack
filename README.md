@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 zephyr-nfc-stack contributors
+SPDX-License-Identifier: Apache-2.0
+Sources: none
+-->
+
 # zephyr-nfc-stack
 
 A layered NFC stack for Zephyr: reader/writer and card emulation over a chip

@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 zephyr-nfc-stack contributors
+SPDX-License-Identifier: Apache-2.0
+Sources: none
+-->
+
 # Provenance
 
 This file says where the code in this repository comes from and how it is

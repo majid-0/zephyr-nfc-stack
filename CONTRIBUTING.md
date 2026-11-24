@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 zephyr-nfc-stack contributors
+SPDX-License-Identifier: Apache-2.0
+Sources: none
+-->
+
 # Working in this repository
 
 **Start here.** This file is the one place that says how code in this
