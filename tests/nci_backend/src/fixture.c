@@ -40,10 +40,35 @@ struct nfcs_nci_emul *fx_nci(void)
 	return pn7160_emul_nci(fx_emul);
 }
 
+/*
+ * The emulated chip is one that runs firmware 12.50.11, the first with the
+ * crystal start-up settings, and already holds the kick boost, CLOCK_SEL_CFG
+ * bit 4, as a chip does after its first start (UM11495 Table 98). A start
+ * after Standby then finds the targets in the field at once, and the driver
+ * writes nothing more, so no start of a test has an extra reset. Firmware
+ * 12.50.05 would hold the targets back for many discovery periods after
+ * Standby, as the chip does.
+ */
+#define DOC_FW_XTAL_CFG          0x11U
+#define DOC_CLOCK_SEL_KICK_BOOST BIT(4)
+
 static void nci_reset(void)
 {
+	struct nfcs_nci_emul_reset_info ri;
+	uint8_t clock_sel[NFCS_NCI_EMUL_CFG_VAL_MAX];
+	size_t n = 0U;
+
 	(void)fx_be->api->stop(fx_be);
 	pn7160_emul_restart(fx_emul);
+	nfcs_nci_emul_reset_info_get(fx_nci(), &ri);
+	ri.mfr[3] = DOC_FW_XTAL_CFG;
+	nfcs_nci_emul_reset_info_set(fx_nci(), &ri);
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), PN7160_EMUL_TAG_CLOCK_SEL, clock_sel,
+					 sizeof(clock_sel), &n));
+	zassert_true(n >= 1U);
+	clock_sel[0] |= DOC_CLOCK_SEL_KICK_BOOST;
+	zassert_ok(
+		nfcs_nci_emul_cfg_set(fx_nci(), PN7160_EMUL_TAG_CLOCK_SEL, clock_sel, (uint8_t)n));
 }
 
 static int nci_add_t2t(uint8_t slot, struct t2t_tag *tag, const uint8_t *id, uint8_t len)

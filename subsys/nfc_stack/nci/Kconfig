@@ -13,17 +13,49 @@ config NFC_STACK_NCI
 
 if NFC_STACK_NCI
 
+config NFC_STACK_NCI_ISODEP
+	bool
+	default y if NFC_STACK_TAG_T4T || NFC_STACK_CE_ISODEP
+	help
+	  ISO-DEP is built: the Type 4 tag layer for reader/writer use, or
+	  Type 4 tag or APDU card emulation. It sets the defaults of the two
+	  buffer sizes below. An application that exchanges ISO-DEP APDUs on
+	  its own, without either, sets the sizes itself.
+
 config NFC_STACK_NCI_RX_BUF_SIZE
 	int "Receive ring size in bytes"
-	default 1032
+	default 1032 if NFC_STACK_NCI_ISODEP
+	default 516
 	range 516 65535
 	help
 	  Bytes per controller for NCI packets read and not yet taken by a
 	  call. Notifications and data messages can arrive while a command
 	  waits for its response, and are kept here until the owner thread
 	  asks for them. A received message must fit whole, with 3 header
-	  bytes per packet. The default holds four packets of the longest
-	  size, 258 bytes; the minimum holds two.
+	  bytes per packet. The minimum holds two packets of the longest size,
+	  258 bytes: the host has to receive packets with 255 octets of
+	  payload (NCI 2.0 sections 3.2, 3.3 and 3.4), and the core needs room
+	  for one more behind a message that waits to be taken. The default
+	  with ISO-DEP holds four packets of that size, without it two.
+
+config NFC_STACK_NCI_BACKEND_RX_BUF_SIZE
+	int "Largest message the NCI backend takes in, in bytes"
+	depends on NFC_STACK_NCI_BACKEND
+	default 261 if NFC_STACK_NCI_ISODEP
+	default 255
+	range 255 65535
+	help
+	  Size of the buffer each NCI backend reads one message into: a
+	  notification, a response to a command, the answer of a tag, and in
+	  listen mode the command of a reader. A longer message is dropped and
+	  reported to the caller as too long. The minimum is the longest
+	  Control Message payload the host has to support, 255 octets (NCI 2.0
+	  section 3.2); it also holds the longest answer of the Frame RF
+	  Interface, 254 bytes and its Status (section 8.2.1.2). The default
+	  with ISO-DEP is the longest command APDU with short length fields,
+	  4 header bytes, Lc, 255 bytes of data and Le (Type 4 Tag Operation
+	  3.0 section 4.2.2); it also holds a response APDU of 256 data bytes,
+	  SW1 and SW2.
 
 config NFC_STACK_NCI_BACKEND
 	bool "NCI controller backend"

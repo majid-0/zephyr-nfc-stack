@@ -18,6 +18,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
+#include <nfc_stack/ce.h>
+#include <nfc_stack/stack.h>
 #include <nfc_stack/xfer.h>
 
 #include "fixture.h"
@@ -218,6 +220,9 @@ ZTEST(nci_faults, test_exchange_arguments)
 	(void)fx_find();
 	zassert_equal(fx_be->api->exchange(fx_be, NULL), -EINVAL);
 	zassert_equal(xchg(big, sizeof(big), K_MSEC(100)), -EMSGSIZE);
+	/* Every exchange takes a finite time: nothing is sent for the two that are not. */
+	zassert_equal(xchg(select_app, sizeof(select_app), K_FOREVER), -EINVAL);
+	zassert_equal(xchg(select_app, sizeof(select_app), K_NO_WAIT), -EINVAL);
 	zassert_equal(fx_t4t_join[0].apdus, 0U);
 }
 
@@ -465,6 +470,207 @@ ZTEST(nci_faults, test_sleep_list_bound)
 	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP));
 	t = fx_find();
 	zassert_mem_equal(t.id, nonunique, 4U);
+}
+
+/*
+ * Unrelated notifications, and a deadline that passes while they wait. The
+ * emulated controller's request line is wrapped: when the host has read the
+ * last packet that waited, in the host's own thread,
+ * - phase 1 (the answer to a command was just read): a burst of notifications
+ *   the backend drops is queued;
+ * - phase 2 (the burst was just read, and sits in the core's ring): the thread
+ *   is held for @c stall_us, longer than the deadline under test, so that the
+ *   deadline has passed with the burst waiting.
+ * A loop that looks at its deadline only when nothing is offered then reads
+ * the whole burst; one that looks on every pass leaves most of it. The count
+ * of what is left tells them apart, with no dependence on how fast a pass is.
+ * With @c refills, a stream: every time the controller is read empty, another
+ * burst is queued, @c refills times.
+ */
+#define BURST_LEN     16U
+/* RF_NFCEE_ACTION_NTF: a notification no loop under test waits for. NCI 2.0 Table 139. */
+#define OID_UNRELATED 0x09U
+
+static struct {
+	const struct nfcs_nci_emul_ops *orig;
+	struct nfcs_nci_emul_ops ops;
+	uint8_t phase;
+	uint32_t stall_us;
+	uint32_t refills;
+	bool stalled;
+} gate;
+
+/* Queues BURST_LEN notifications, in half of the emulated controller's queue. */
+static void burst_queue(void)
+{
+	static const uint8_t payload[] = {0x00U};
+
+	for (uint32_t i = 0U; i < BURST_LEN; i++) {
+		(void)nfcs_nci_emul_queue_ntf(fx_nci(), 0x1U, OID_UNRELATED, payload,
+					      sizeof(payload), 0U);
+	}
+}
+
+static void gate_pending_changed(struct nfcs_nci_emul *emul, bool pending)
+{
+	if (gate.orig->pending_changed != NULL) {
+		gate.orig->pending_changed(emul, pending);
+	}
+	if (pending) {
+		return;
+	}
+	if (gate.refills > 0U) {
+		/* Only into an empty queue; one that still holds a delayed packet is left. */
+		if (emul->q_count == 0U) {
+			gate.refills--;
+			burst_queue();
+		}
+	} else if (gate.phase == 1U) {
+		gate.phase = 2U;
+		burst_queue();
+	} else if (gate.phase == 2U) {
+		gate.phase = 0U;
+		gate.stalled = true;
+		k_busy_wait(gate.stall_us);
+	}
+}
+
+/* Arms the wrapper at @p phase; with @p refills, as a stream of that many bursts. */
+static void gate_arm(uint8_t phase, uint32_t stall_ms, uint32_t refills)
+{
+	gate.orig = fx_nci()->ops;
+	gate.ops = *gate.orig;
+	gate.ops.pending_changed = gate_pending_changed;
+	gate.phase = phase;
+	gate.stall_us = stall_ms * 1000U;
+	gate.refills = refills;
+	gate.stalled = false;
+	fx_nci()->ops = &gate.ops;
+}
+
+/*
+ * Takes the wrapper off and reads what the call left waiting, so that nothing
+ * waits when the backend stops. Returns the number of messages that were left.
+ */
+static uint32_t gate_end(void)
+{
+	uint8_t buf[NFCS_NCI_BACKEND_RX_MAX];
+	struct nfcs_nci_msg m = {.payload = buf, .cap = sizeof(buf)};
+	uint32_t left = 0U;
+
+	fx_nci()->ops = gate.orig;
+	gate.refills = 0U;
+	while ((nfcs_nci_wait_msg(fx_dev, &m, K_NO_WAIT) == 0) && (left < 1000U)) {
+		left++;
+		m.cap = sizeof(buf);
+	}
+
+	return left;
+}
+
+/* drain(): a controller that keeps offering is read to a bound, not for ever. */
+ZTEST(nci_faults, test_drain_ends_at_its_deadline)
+{
+	uint32_t left;
+	int ret;
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	/* 60 bursts of 16: more than NFCS_NCI_DRAIN_PKTS_MAX messages at the default ring. */
+	gate_arm(0U, 0U, 60U);
+	burst_queue();
+	k_sleep(K_MSEC(1));
+	ret = xchg(select_app, sizeof(select_app), K_MSEC(200));
+	left = gate_end();
+	zassert_equal(ret, -EIO, "exchange: %d, %u left", ret, left);
+}
+
+/* The wait for the answer to an exchange: unrelated notifications do not extend it. */
+ZTEST(nci_faults, test_roundtrip_ends_at_its_deadline)
+{
+	uint32_t left;
+	int ret;
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	nfcs_nci_emul_rf_fault(fx_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_NO_NTF, 0U, 1U);
+	gate_arm(1U, 30U, 0U);
+	ret = xchg(select_app, sizeof(select_app), K_MSEC(20));
+	left = gate_end();
+	zassert_true(gate.stalled, "the deadline did not pass with notifications waiting");
+	zassert_equal(ret, -ETIMEDOUT);
+	zassert_true(left > 0U, "all notifications were read after the deadline");
+}
+
+/* presence(): the wait for RF_ISO_DEP_NAK_PRESENCE_NTF ends at its time. */
+ZTEST(nci_faults, test_presence_ends_at_its_deadline)
+{
+	static const uint8_t rsp_ok[] = {RSP_RF, OID_PRESENCE, 1U, 0x00U};
+	static const struct nfcs_nci_emul_pkt none[] = {{rsp_ok, sizeof(rsp_ok)}};
+	uint32_t left;
+	int ret;
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	raw_answer(0x1U, OID_PRESENCE, none, 1U);
+	gate_arm(1U, NFCS_NCI_BACKEND_PRESENCE_TIMEOUT_MS + 100U, 0U);
+	ret = fx_be->api->presence(fx_be);
+	left = gate_end();
+	zassert_true(gate.stalled, "the deadline did not pass with notifications waiting");
+	zassert_equal(ret, -EIO);
+	zassert_true(left > 0U, "all notifications were read after the deadline");
+}
+
+/* The wait for the RF_DEACTIVATE_NTF that answers the host's command: 100 ms of the chip. */
+ZTEST(nci_faults, test_wait_deactivate_ntf_ends_at_its_deadline)
+{
+	static const uint8_t rsp_ok[] = {RSP_RF, OID_DEACTIVATE, 1U, 0x00U};
+	static const struct nfcs_nci_emul_pkt only_rsp[] = {{rsp_ok, sizeof(rsp_ok)}};
+	uint32_t left;
+	int ret;
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	raw_answer(0x1U, OID_DEACTIVATE, only_rsp, 1U);
+	gate_arm(1U, 150U, 0U);
+	ret = fx_be->api->deactivate(fx_be, NFCS_RELEASE_SLEEP);
+	left = gate_end();
+	zassert_true(gate.stalled, "the deadline did not pass with notifications waiting");
+	zassert_equal(ret, -EIO);
+	zassert_true(left > 0U, "all notifications were read after the deadline");
+}
+
+static const struct nfcs_listen_a flood_id = {
+	.sens_res = {0x44U, 0x00U},
+	.sel_res = 0x20U,
+	.nfcid1_len = 7U,
+	.nfcid1 = {0x04U, 0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U},
+};
+static uint8_t flood_msg[64];
+static size_t flood_msg_len;
+
+NFCS_CE_T4T_DEFINE(flood_tag, &flood_id, flood_msg, sizeof(flood_msg), &flood_msg_len, false);
+
+/* wait_event() in listen: no reader comes, and the wait still ends at its time. */
+ZTEST(nci_faults, test_listen_wait_ends_at_its_deadline)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &flood_tag};
+	struct nfcs_backend_event evt = {0};
+	uint32_t left;
+	int ret;
+
+	zassert_ok(fx_be->api->discovery_start(fx_be, &cfg));
+	gate_arm(2U, 30U, 0U);
+	burst_queue();
+	ret = fx_be->api->wait_event(fx_be, &evt, K_MSEC(20));
+	left = gate_end();
+	zassert_true(gate.stalled, "the deadline did not pass with notifications waiting");
+	zassert_equal(ret, -EAGAIN);
+	zassert_true(left > 0U, "all notifications were read after the deadline");
 }
 
 ZTEST_SUITE(nci_faults, NULL, NULL, conf_before, conf_after, NULL);

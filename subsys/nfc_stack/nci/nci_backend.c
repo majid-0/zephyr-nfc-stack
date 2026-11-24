@@ -399,6 +399,25 @@ static int next_msg(const struct nfcs_backend *be, struct nfcs_nci_msg *m, k_tim
 	return -EIO;
 }
 
+/*
+ * The next message for a wait loop that ends at @p end. Every pass but the
+ * first first asks whether @p end has passed, so that a controller that keeps
+ * sending messages the loop drops cannot hold the loop past it: -EAGAIN, as
+ * from next_msg(). The first pass always runs, so that K_NO_WAIT polls once.
+ * @p again is false before the first pass.
+ */
+static int next_msg_until(const struct nfcs_backend *be, struct nfcs_nci_msg *m, k_timepoint_t end,
+			  bool *again)
+{
+	if (*again && sys_timepoint_expired(end)) {
+		LOG_DBG("deadline passed while messages kept coming");
+		return -EAGAIN;
+	}
+	*again = true;
+
+	return next_msg(be, m, sys_timepoint_timeout(end));
+}
+
 static bool is_ntf(const struct nfcs_nci_msg *m, uint8_t gid, uint8_t oid)
 {
 	return (m->mt == NFCS_NCI_MT_NTF) && (m->gid == gid) && (m->oid == oid);
@@ -421,8 +440,10 @@ static void lost(struct nfcs_nci_backend_data *d, const struct nfcs_nci_msg *m)
 }
 
 /*
- * Reads and drops what the controller already offers. Returns 0, -ENOTCONN
- * after an RF_DEACTIVATE_NTF (the target is gone), or an error.
+ * Reads and drops what the controller already offers, at most
+ * NFCS_NCI_DRAIN_PKTS_MAX messages (the core's own bound, nci.h). Returns 0,
+ * -ENOTCONN after an RF_DEACTIVATE_NTF (the target is gone), -EIO if the
+ * controller still offers after that many, or an error.
  */
 static int drain(const struct nfcs_backend *be)
 {
@@ -430,7 +451,11 @@ static int drain(const struct nfcs_backend *be)
 	struct nfcs_nci_msg m;
 	int ret;
 
-	for (;;) {
+	for (size_t count = 0U;; count++) {
+		if (count >= NFCS_NCI_DRAIN_PKTS_MAX) {
+			LOG_DBG("the controller still offers after %zu messages", count);
+			return -EIO;
+		}
 		ret = next_msg(be, &m, K_NO_WAIT);
 		if (ret == -EAGAIN) {
 			return 0;
@@ -468,10 +493,11 @@ static int wait_deactivate_ntf(const struct nfcs_backend *be, uint8_t *reason)
 	const struct nfcs_nci_chip_desc *desc = desc_of(dev_of(be));
 	k_timepoint_t end = sys_timepoint_calc(K_MSEC(desc->rsp_timeout_ms));
 	struct nfcs_nci_msg m;
+	bool again = false;
 	int ret;
 
 	for (;;) {
-		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		ret = next_msg_until(be, &m, end, &again);
 		if (ret == -EMSGSIZE) {
 			continue;
 		}
@@ -1408,11 +1434,12 @@ static int listen_wait(const struct nfcs_backend *be, struct nfcs_backend_event 
 	struct nfcs_nci_backend_data *d = be->data;
 	k_timepoint_t end = sys_timepoint_calc(timeout);
 	struct nfcs_nci_msg m;
+	bool again = false;
 	int ret;
 
 	evt->rx_overflow = false;
 	for (;;) {
-		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		ret = next_msg_until(be, &m, end, &again);
 		if ((ret == -EMSGSIZE) && (m.mt == NFCS_NCI_MT_DATA) &&
 		    (d->state == NFCS_NCI_BE_LISTEN_ACTIVE)) {
 			LOG_DBG("listen: command of %zu bytes or more dropped: too long", m.len);
@@ -1793,6 +1820,7 @@ static int roundtrip(const struct nfcs_backend *be, const uint8_t *tx, size_t tx
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	k_timepoint_t end;
+	bool again = false;
 	int ret;
 
 	ret = drain(be);
@@ -1817,7 +1845,7 @@ static int roundtrip(const struct nfcs_backend *be, const uint8_t *tx, size_t tx
 
 	end = sys_timepoint_calc(timeout);
 	for (;;) {
-		ret = next_msg(be, m, sys_timepoint_timeout(end));
+		ret = next_msg_until(be, m, end, &again);
 		if (ret == -EAGAIN) {
 			LOG_DBG("no answer in time");
 			if (silent != NULL) {
@@ -1985,6 +2013,10 @@ static int nci_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	int ret;
 
 	if (xfer == NULL) {
+		return -EINVAL;
+	}
+	/* Every exchange has a deadline: K_FOREVER has none, K_NO_WAIT leaves no time. */
+	if (K_TIMEOUT_EQ(xfer->timeout, K_FOREVER) || K_TIMEOUT_EQ(xfer->timeout, K_NO_WAIT)) {
 		return -EINVAL;
 	}
 	if (d->state != NFCS_NCI_BE_ACTIVE) {
@@ -2299,6 +2331,7 @@ static int nci_presence(const struct nfcs_backend *be)
 	struct nfcs_nci_backend_data *d = be->data;
 	k_timepoint_t end;
 	struct nfcs_nci_msg m;
+	bool again = false;
 	int ret;
 
 	if (d->state != NFCS_NCI_BE_ACTIVE) {
@@ -2317,7 +2350,7 @@ static int nci_presence(const struct nfcs_backend *be)
 	}
 	end = sys_timepoint_calc(K_MSEC(NFCS_NCI_BACKEND_PRESENCE_TIMEOUT_MS));
 	for (;;) {
-		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		ret = next_msg_until(be, &m, end, &again);
 		if (ret == -EAGAIN) {
 			LOG_DBG("no RF_ISO_DEP_NAK_PRESENCE_NTF");
 			return -EIO;

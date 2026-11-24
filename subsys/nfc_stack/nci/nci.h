@@ -55,10 +55,13 @@
  * settles the debt; until then the next nfcs_nci_cmd() first waits for it.
  * nfcs_nci_init() clears it.
  *
- * Receive ring. A message is returned once all its packets are in the ring;
- * one that cannot fit whole is dropped and reported (-EMSGSIZE). Room is
- * accounted by the payload length in the header of the packet read, not by
- * the longest packet. When a packet read does not fit and the ring holds
+ * Receive ring. Its size, CONFIG_NFC_STACK_NCI_RX_BUF_SIZE, is at least two
+ * packets of the longest size (NFCS_NCI_PKT_MAX; the host has to receive 255
+ * octets of payload, NCI 2.0 sections 3.2 and 3.3), and its default follows
+ * whether ISO-DEP is built. A message is returned once all its packets are in
+ * the ring; one that cannot fit whole is dropped and reported (-EMSGSIZE).
+ * Room is accounted by the payload length in the header of the packet read,
+ * not by the longest packet. When a packet read does not fit and the ring holds
  * only packets of messages that are not complete, the oldest of those
  * messages is dropped to make room, and the next nfcs_nci_wait_msg() reports
  * it with -EMSGSIZE. That one report covers one or more messages: every

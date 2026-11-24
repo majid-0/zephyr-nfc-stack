@@ -31,6 +31,15 @@ tests:
   nfc_stack.build.pn7160.spi_only:
     extra_args:
       - EXTRA_DTC_OVERLAY_FILE="spi_only.overlay"
+  # Without ISO-DEP, and the receive ring and the backend's message buffer at their
+  # lowest sizes (nci/Kconfig).
+  nfc_stack.build.pn7160.min_buffers:
+    extra_configs:
+      - CONFIG_NFC_STACK_TAG_T4T=n
+      - CONFIG_NFC_STACK_CE_T4T=n
+      - CONFIG_NFC_STACK_CE_APDU=n
+      - CONFIG_NFC_STACK_NCI_RX_BUF_SIZE=516
+      - CONFIG_NFC_STACK_NCI_BACKEND_RX_BUF_SIZE=255
   # Debug logging: every log line and frame dump is compiled.
   nfc_stack.build.pn7160.log_debug:
     extra_configs:

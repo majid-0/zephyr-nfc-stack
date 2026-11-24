@@ -183,15 +183,17 @@ extern "C" {
 #define NFCS_NCI_BACKEND_APDU_MAX (4U + 1U + 255U + 1U)
 
 /**
- * Largest message the backend takes from the controller, in bytes: an R-APDU
- * of 256 data bytes, SW1 and SW2 (Type 4 Tag Operation 3.0 section 4.2.2,
- * Table 3, a short Le of 00h). It also holds the longest Frame RF answer, 254
- * bytes and its Status octet (NCI 2.0 section 8.2.1.2, Figure 15), and every
- * notification the backend reads (one packet, NFCS_NCI_CTRL_PAYLOAD_MAX).
- * Its buffer also holds a command of a reader in listen, up to
- * NFCS_NCI_BACKEND_APDU_MAX, so it holds the larger of the two.
+ * Largest message the backend takes from the controller, in bytes:
+ * CONFIG_NFC_STACK_NCI_BACKEND_RX_BUF_SIZE (see there for its bounds). At
+ * least 255, the longest Control Message payload (NCI 2.0 section 3.2), which
+ * holds every notification the backend reads, and the longest Frame RF
+ * answer, 254 bytes and its Status octet (NCI 2.0 section 8.2.1.2, Figure
+ * 15). With ISO-DEP its default holds a command of a reader in listen, up to
+ * NFCS_NCI_BACKEND_APDU_MAX, and the R-APDU of 256 data bytes, SW1 and SW2
+ * (Type 4 Tag Operation 3.0 section 4.2.2, Table 3, a short Le of 00h). A
+ * longer message is dropped and reported as too long.
  */
-#define NFCS_NCI_BACKEND_RX_MAX (256U + 2U)
+#define NFCS_NCI_BACKEND_RX_MAX CONFIG_NFC_STACK_NCI_BACKEND_RX_BUF_SIZE
 
 /**
  * Candidates one discovery holds. CHOSEN: room for more than the
@@ -355,13 +357,21 @@ struct nfcs_nci_backend_data {
 	struct nfcs_nci_backend_slept slept[NFCS_NCI_BACKEND_SLEPT_MAX];
 	/**
 	 * Every message read from the controller; in listen also a command
-	 * APDU of the reader with short length fields, which is as long as
-	 * NFCS_NCI_BACKEND_APDU_MAX.
+	 * APDU of the reader. NFCS_NCI_BACKEND_RX_MAX bytes.
 	 */
-	uint8_t rx[MAX(NFCS_NCI_BACKEND_RX_MAX, NFCS_NCI_BACKEND_APDU_MAX)];
-	/** Every response read from the controller. */
+	uint8_t rx[NFCS_NCI_BACKEND_RX_MAX];
+	/**
+	 * Every response read from the controller: of the RF commands, whose
+	 * payload is a Status, and of the listen configuration, up to 255 bytes
+	 * (NCI 2.0 section 3.2), so it keeps its size.
+	 */
 	uint8_t rsp[NFCS_NCI_CTRL_PAYLOAD_MAX];
-	/** The data message of a vendor request, as the chip part builds it. */
+	/**
+	 * The data message the backend builds for a target: a request of an NFC-F
+	 * target (one length octet and up to 254 bytes) or of a vendor RF
+	 * interface, one data packet at most (NCI 2.0 section 3.4.3). Used with
+	 * or without a vendor tier, so it keeps its size.
+	 */
 	uint8_t vtx[NFCS_NCI_BACKEND_VENDOR_MSG_MAX];
 };
 
