@@ -4,7 +4,8 @@
  * Sources: NFC Forum NCI 2.0 sections 5.2.1 (RFST_IDLE: no field), 5.2.4, 5.2.5, 7.2 and 7.3
  *          (Table 80, Deactivation Types), Table 139 (OIDs); NFC Forum Activity 2.3
  *          (2023-02-03) Req 7.1.1.1 and Appendix C Table 26 (tFIELD_OFF); NFC Forum Type 2
- *          Tag Operation 1.1 (2011-05-31) section 5
+ *          Tag Operation 1.1 (2011-05-31) section 5; NFC Forum Type 4 Tag Operation 3.0
+ *          (2014-01-23) section 5.4.2
  */
 
 /*
@@ -94,6 +95,7 @@ ZTEST(direct_nci_reactivate, test_silent_tag_woken_in_place)
 /* An ISO-DEP session that failed takes APDUs again after the reactivation. */
 ZTEST(direct_nci_reactivate, test_isodep_session_restarted)
 {
+	/* SELECT by name of the NDEF application. T4TOP 3.0 section 5.4.2. */
 	static const uint8_t select[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76,
 					 0x00, 0x00, 0x85, 0x01, 0x01, 0x00};
 	uint8_t rx[32];

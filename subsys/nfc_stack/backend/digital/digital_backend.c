@@ -24,6 +24,7 @@
 #include <zephyr/sys/util.h>
 
 #include <nfc_stack/rf.h>
+#include <nfc_stack/rw.h>
 #include <nfc_stack/stack.h>
 #include <nfc_stack/xfer.h>
 
@@ -43,6 +44,8 @@
 
 LOG_MODULE_REGISTER(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
+BUILD_ASSERT(NFCS_DIG_NFCF_NFCID2_LEN + 8U == NFCS_T3T_POLL_RD,
+	     "a T3T poll response is NFCID2, the eight PAD bytes, then RD");
 BUILD_ASSERT(NFCS_TARGET_ID_MAX >= NFCS_DIG_NFCA_NFCID1_MAX,
 	     "a target's id must hold a triple-size NFCID1");
 BUILD_ASSERT(NFCS_ACT_NFCA_DEVICES_LIMIT <= 8U, "the sleep list's mask is 8 bits");
@@ -1420,6 +1423,53 @@ static int dig_presence(const struct nfcs_backend *be)
 	return -ENOTCONN;
 }
 
+#ifdef CONFIG_NFC_STACK_POLL_F
+/*
+ * Type 3 polling (header, t3t_poll()): one SENSF_REQ at 212 kbit/s, the
+ * rate the target was found at, and its answer as rw.h stores it.
+ */
+static int dig_t3t_poll(const struct nfcs_backend *be, uint16_t sc, uint8_t rc, uint8_t tsn,
+			uint8_t *res, size_t res_cap, size_t *res_count)
+{
+	const struct nfcs_digital_config *cfg = be->config;
+	struct nfcs_digital_data *data = be->data;
+	struct nfcs_dig_nfcf_sensf r;
+	bool valid = false;
+	int ret;
+
+	ARG_UNUSED(res_cap);
+	*res_count = 0U;
+	if (atomic_get(&data->cancelled) != 0) {
+		return -ECANCELED;
+	}
+	if (data->state != NFCS_DIGITAL_ACTIVE) {
+		return -ENOTCONN;
+	}
+	if (data->active_tech != NFCS_TECH_F) {
+		return -ENOTSUP;
+	}
+	ret = nfcs_act_nfcf_poll(cfg->rf, NFCS_BITRATE_212, sc, rc, tsn, &r, &valid);
+	if ((ret == -EIO) || (ret == -ECANCELED) || (ret == -EINVAL)) {
+		return ret;
+	}
+	if (ret != 0) {
+		/* Any other error of the radio is its misbehaving here (header, Run context). */
+		LOG_DBG("T3T poll: radio %d", ret);
+		return -EIO;
+	}
+	if (valid) {
+		memcpy(&res[0], r.nfcid2, NFCS_DIG_NFCF_NFCID2_LEN);
+		memcpy(&res[NFCS_DIG_NFCF_NFCID2_LEN], r.pad, sizeof(r.pad));
+		res[NFCS_T3T_POLL_RD] = r.has_rd ? r.rd[0] : 0xFFU;
+		res[NFCS_T3T_POLL_RD + 1U] = r.has_rd ? r.rd[1] : 0xFFU;
+		*res_count = 1U;
+	}
+	LOG_DBG("T3T poll: SC %04x RC %u TSN %02x, %zu response", sc, rc, tsn, *res_count);
+
+	return 0;
+}
+#endif
+
 /* Any thread or an interrupt: no logging, no blocking. */
 static void dig_abort(const struct nfcs_backend *be)
 {
@@ -1513,4 +1563,7 @@ const struct nfcs_backend_api nfcs_digital_api = {
 	.stop = dig_stop,
 	.set_tap = dig_set_tap,
 	.reactivate = dig_reactivate,
+#ifdef CONFIG_NFC_STACK_POLL_F
+	.t3t_poll = dig_t3t_poll,
+#endif
 };

@@ -731,6 +731,17 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *   -ENOTCONN. -EIO, -ECANCELED: still ACTIVE, as for deactivate(). Blocks
  *   for at most an S(DESELECT), two activations and a RATS.
  *
+ * t3t_poll(be, sc, rc, tsn, res, res_cap, res_count)
+ *   With CONFIG_NFC_STACK_POLL_F; ACTIVE NFC-F target only (another
+ *   technology -ENOTSUP, not ACTIVE -ENOTCONN). nfcs_act_nfcf_poll() at
+ *   212 kbit/s, the rate of poll_f(): one SENSF_REQ, the wait to the end of
+ *   its last slot; a Valid SENSF_RES is stored as rw.h says, RD FFh FFh when
+ *   it has none; nothing answering, a damaged or an invalid answer, 0 with
+ *   *res_count 0. At most one response (activity_nfcf.h, KNOWN LIMIT). The
+ *   state stays ACTIVE. The radio's -EIO, -ECANCELED; any other radio error
+ *   -EIO. Blocks for TDELAY + (TSN + 1) TTIMESLOT + FDTF,PP,MIN and the
+ *   frame.
+ *
  * presence(be)
  *   No frame, does not block. -EAGAIN when ACTIVE (a Type 2 device can only
  *   be checked with a command of the tag layer's choosing; the documents

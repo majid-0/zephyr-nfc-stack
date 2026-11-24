@@ -25,7 +25,14 @@
  * Scope: poll, NFC-A, 106 kbit/s. A Type 2 tag (PROTOCOL_T2T) on the Frame
  * RF Interface, an ISO-DEP card (PROTOCOL_ISO_DEP) on the ISO-DEP RF
  * Interface, and a target on a vendor RF interface that the chip part
- * declares (struct nfcs_nci_vendor_intf of nci.h: a proprietary RF Protocol
+ * declares. NFC-F, when asked for (NFC_F_PASSIVE_POLL_MODE at the
+ * controller's PF_BIT_RATE, Table 27): a Type 3 tag (PROTOCOL_T3T) on the
+ * Frame RF Interface, its identifier the NFCID2 of Table 72, exchanges
+ * carrying a command and an answer without LEN, which the backend adds and
+ * takes off (the data messages carry it, sections 8.2.1.1, 8.2.1.2), and
+ * Type 3 polling (t3t_poll()); released with SLEEP as with DROP, NFC-F
+ * having no sleep state (chosen, as the digital backend does), and never
+ * on the sleep list (struct nfcs_nci_vendor_intf of nci.h: a proprietary RF Protocol
  * mapped to a proprietary RF Interface, NCI 2.0 Tables 133, 134). No other
  * protocol: a target of any other protocol is deactivated and not reported.
  * Listen: host card emulation of an ISO-DEP card on NFC-A and NFC-B over the
@@ -229,6 +236,15 @@ extern "C" {
 #define NFCS_NCI_BACKEND_REACTIVATE_TIMEOUT_MS 1000U
 
 /**
+ * CHOSEN, not from a document: how long t3t_poll() waits for
+ * RF_T3T_POLLING_NTF after its response; NCI 2.0 section 8.2.2.2 bounds it
+ * nowhere, and the SENSF_REQ itself lasts at most TDELAY + 16 slots, under
+ * 6 ms (Digital 2.3 section 8.7.1). Beyond it the controller is taken to
+ * misbehave (-EIO).
+ */
+#define NFCS_NCI_BACKEND_T3T_POLL_TIMEOUT_MS 1000U
+
+/**
  * Longest data message the backend builds for a vendor RF interface, in
  * bytes. CHOSEN: one data packet, whose payload length is one octet (NCI 2.0
  * section 3.4.3).
@@ -259,10 +275,15 @@ struct nfcs_nci_backend_cand {
 	uint8_t disc_id;
 	/** RF Protocol. NCI 2.0 Table 133. */
 	uint8_t protocol;
-	/** NFCID1, nfcid10 first. NCI 2.0 Table 68. */
+	/**
+	 * NFCID1, nfcid10 first (NCI 2.0 Table 68); of an NFC-F target its
+	 * NFCID2, bytes 2 to 9 of its SENSF_RES (Table 72).
+	 */
 	uint8_t nfcid1[NFCS_NCI_BACKEND_NFCID1_MAX];
-	/** Bytes of @c nfcid1: 4, 7 or 10. */
+	/** Bytes of @c nfcid1: 4, 7 or 10; 8 for an NFCID2. */
 	uint8_t nfcid1_len;
+	/** Found with NFC-F (NFC_F_PASSIVE_POLL_MODE), not NFC-A. */
+	bool nfcf;
 	/** SENS_RES Response, byte 1 first. NCI 2.0 Table 68. */
 	uint8_t sens_res[2];
 	/** SEL_RES Response; 0 when the controller gave none. NCI 2.0 Table 68. */
@@ -294,6 +315,8 @@ struct nfcs_nci_backend_data {
 	bool isodep_intf;
 	/** The active target is on the ISO-DEP RF Interface. */
 	bool isodep;
+	/** Technologies discovery_start() was asked to poll: NFCS_TECH_BIT() values. */
+	uint8_t poll_techs;
 	/**
 	 * ISO-DEP: an exchange failed with -ETIMEDOUT, -EBADMSG or -EPROTO
 	 * since the target was activated (xfer.h).
@@ -585,6 +608,18 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   Not ACTIVE (the controller let it go): -ENOTCONN. -ECANCELED when
  *   cancelled; -EIO otherwise. Bound: deactivate()'s for Sleep Mode, one
  *   command and NFCS_NCI_BACKEND_REACTIVATE_TIMEOUT_MS.
+ *
+ * t3t_poll(be, sc, rc, tsn, res, res_cap, res_count)
+ *   ACTIVE NFC-F target (another -ENOTSUP, not ACTIVE -ENOTCONN):
+ *   RF_T3T_POLLING_CMD with SC (most significant byte first), RC and TSN
+ *   (NCI 2.0 section 8.2.2.2, Table 93), then up to
+ *   NFCS_NCI_BACKEND_T3T_POLL_TIMEOUT_MS for RF_T3T_POLLING_NTF: with
+ *   STATUS_OK each Response of 16 or 18 bytes is stored as rw.h says (RD
+ *   FFh FFh for 16), up to @p res_cap, other lengths dropped; STATUS_FAILED
+ *   is 0 responses. A response Status other than STATUS_OK, no notification
+ *   in time, or a malformed one: -EIO. An RF_DEACTIVATE_NTF meanwhile:
+ *   -ENOTCONN. The tap sees the SENSF_REQ and each SENSF_RES as Digital 2.3
+ *   Tables 42 and 45 frame them, LEN first. Bound: rsp, plus the timeout.
  *
  * presence(be)
  *   ACTIVE ISO-DEP target: RF_ISO_DEP_NAK_PRESENCE_CMD (NCI 2.0 section

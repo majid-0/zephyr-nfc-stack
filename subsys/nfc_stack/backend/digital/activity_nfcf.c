@@ -49,8 +49,8 @@ int nfcs_act_nfcf_mode(const struct nfcs_rf *rf, enum nfcs_bitrate rate)
  * valid), -ETIMEDOUT for none, or the radio's error. Returns only once the
  * last slot and FDTF,PP,MIN have passed (Digital 2.3 Req 8.7.2.1).
  */
-static int sensf(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint8_t rc, uint8_t tsn,
-		 struct nfcs_dig_nfcf_sensf *res, bool *valid)
+static int sensf_sc(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint16_t sc, uint8_t rc,
+		    uint8_t tsn, struct nfcs_dig_nfcf_sensf *res, bool *valid)
 {
 	uint8_t tx[NFCS_DIG_NFCF_REQ_LEN];
 	uint8_t rx[RX_MAX];
@@ -70,7 +70,9 @@ static int sensf(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint8_t rc, u
 	k_timepoint_t end;
 	int ret;
 
-	(void)nfcs_dig_nfcf_req(tx, NFCS_DIG_NFCF_SC_ALL, rc, tsn);
+	if (nfcs_dig_nfcf_req(tx, sc, rc, tsn) == 0U) {
+		return -EINVAL;
+	}
 	end = sys_timepoint_calc(K_USEC(DIV_ROUND_UP((uint64_t)window_fc * USEC_PER_SEC, FC_HZ)));
 	ret = nfcs_rf_transceive(rf, &f);
 	if ((ret == 0) || (ret == -ETIMEDOUT) || (ret == -EBADMSG) || (ret == -EMSGSIZE)) {
@@ -97,6 +99,23 @@ static int sensf(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint8_t rc, u
 	}
 	*valid = true;
 	return 0;
+}
+
+static int sensf(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint8_t rc, uint8_t tsn,
+		 struct nfcs_dig_nfcf_sensf *res, bool *valid)
+{
+	return sensf_sc(rf, rate, NFCS_DIG_NFCF_SC_ALL, rc, tsn, res, valid);
+}
+
+int nfcs_act_nfcf_poll(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint16_t sc, uint8_t rc,
+		       uint8_t tsn, struct nfcs_dig_nfcf_sensf *res, bool *valid)
+{
+	int ret;
+
+	*valid = false;
+	ret = sensf_sc(rf, rate, sc, rc, tsn, res, valid);
+
+	return (ret == -ETIMEDOUT) ? 0 : ret;
 }
 
 int nfcs_act_nfcf_detect(const struct nfcs_rf *rf, enum nfcs_bitrate rate,

@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 8.2.1.1, 8.2.1.2 (Frame RF Interface data) and 8.3
  *          (ISO-DEP RF Interface); NFC Forum Digital Protocol 2.3 (2021-08-03) Table 21
- *          (SLP_REQ); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) section 5.1 (READ)
+ *          (SLP_REQ); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) section 5.1 (READ);
+ *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) section 5.4.2 (SELECT)
  */
 
 /*

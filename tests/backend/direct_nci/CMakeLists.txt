@@ -15,6 +15,7 @@ project(nfc_stack_direct_nci_test)
 target_include_directories(app PRIVATE
   ${NFC_STACK_ROOT}/subsys/nfc_stack/nci
   ${NFC_STACK_ROOT}/drivers/nfc/pn7160
+  ${NFC_STACK_ROOT}/subsys/nfc_stack/rf
   ${NFC_STACK_ROOT}/tests/support
 )
 
@@ -22,7 +23,9 @@ target_sources(app PRIVATE
   src/fixture.c
   src/test_tap.c
   src/test_reactivate.c
+  src/test_t3t_poll.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
   ${NFC_STACK_ROOT}/tests/support/t2t_tag.c
   ${NFC_STACK_ROOT}/tests/support/t4t_tag.c
+  ${NFC_STACK_ROOT}/tests/support/nfcf_card.c
 )

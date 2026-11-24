@@ -176,7 +176,12 @@ error, in the same field and without a new discovery (the digital backend
 with ALL_REQ and a selection by its NFCID1, after S(DESELECT) and with RATS
 for ISO-DEP; the NCI backend with Sleep Mode and RF_DISCOVER_SELECT_CMD);
 `nfcs_rw_release()` with `NFCS_RELEASE_FIELD_RESET` switches the field off
-for tFIELD_OFF so every card starts from power-off.
+for tFIELD_OFF so every card starts from power-off. `nfcs_rw_t3t_poll()`
+sends a SENSF_REQ for a System Code while a Type 3 target is active and
+returns the SENSF_RES Responses (the digital backend sees the first answer of
+a request only; on the NCI backend it is RF_T3T_POLLING_CMD, which reports
+every card). The NCI backend now also polls NFC-F for a Type 3 tag on the
+Frame RF Interface.
 
 Card emulation (`include/nfc_stack/ce.h`): on a radio (NFC-A), a Type 2 tag the
 stack answers from a memory image, a Type 4 tag (Type 4A: RATS, ISO-DEP and
@@ -259,8 +264,8 @@ Type 2 image are not read (`ce.h`).
 | `tests/backend/digital/` | Tests of that backend through the real chip layer and the emulated chip, with one to five modelled cards on the antenna: Type 2 tags, and Type 4A cards modelled from the listener's side of the specification (`tests/support/isodep_card.c`) |
 | `tests/backend/nfcv/` | The NFC-V poll over `rf.h` (`activity_nfcv.*`, `CONFIG_NFC_STACK_POLL_V`) on the ST25R3916B radio of the emulated chip with modelled NFC-V tags (`tests/support/nfcv_tag.*`): INVENTORY_REQ and INVENTORY_RES, detection, collision resolution over 1 and 16 slots, the exchange's resends, and the Type 5 tag layer reading and writing through it; and the NFC-B and NFC-F activities over the same radio with the card models of `tests/backend/nfcbf/` (`src/test_bf_emul.c`): NFC-B detection, two cards resolved, ATTRIB; NFC-F detection and resolution at 212 and 424 kbit/s |
 | `tests/backend/nfcbf/` | The NFC-B and NFC-F poll activities against a radio whose far end is modelled NFC-B and NFC-F cards written from the Listener side (`tests/support/bf_field.c`, `nfcb_card.c`, `nfcf_card.c`), in QEMU |
-| `tests/backend/direct_digital/` | The direct-use calls of `stack.h` and `rw.h` through the stack on the digital backend over the emulated ST25R3916B with modelled cards: the frame tap checked frame by frame against the emulated chip's air log, the event listener; a silent Type 2 card and a failed ISO-DEP session woken in place with no field cycle and no new discovery, a card that left released, the field reset's timing |
-| `tests/backend/direct_nci/` | The same calls through the stack on the NCI backend over the emulated PN7160 with the tag models of `tests/support/nci_rf_tags.c`: the frame tap on the Frame and the ISO-DEP RF Interface, a damaged and a missing answer; reactivation through Sleep Mode and RF_DISCOVER_SELECT_CMD, the field reset in RFST_IDLE |
+| `tests/backend/direct_digital/` | The direct-use calls of `stack.h` and `rw.h` through the stack on the digital backend over the emulated ST25R3916B with modelled cards: the frame tap checked frame by frame against the emulated chip's air log, the event listener; a silent Type 2 card and a failed ISO-DEP session woken in place with no field cycle and no new discovery, a card that left released, the field reset's timing; Type 3 polling of a modelled NFC-F card holding two systems |
+| `tests/backend/direct_nci/` | The same calls through the stack on the NCI backend over the emulated PN7160 with the tag models of `tests/support/nci_rf_tags.c`: the frame tap on the Frame and the ISO-DEP RF Interface, a damaged and a missing answer; reactivation through Sleep Mode and RF_DISCOVER_SELECT_CMD, the field reset in RFST_IDLE; NFC-F discovery of a Type 3 tag, its exchanges without LEN and RF_T3T_POLLING_CMD with a card holding two systems and with two cards |
 | `tests/integration/bfv_poll/` | The stack on the digital backend over the emulated ST25R3916B finds NFC-B (Type 4B, after ATTRIB), NFC-F (Type 3) and NFC-V (Type 5) targets, and reads and writes a Type 5 tag's NDEF message through the public calls |
 | `tests/tag/t2t/` | Tests of the Type 2 tag layer against a model of a tag's memory (`tests/support/t2t_tag.c`), with no chip |
 | `tests/tag/t4t/` | Tests of the Type 4 tag layer against a model of a tag's files at command level (`tests/support/t4t_tag.c`) |

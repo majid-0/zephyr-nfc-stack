@@ -907,6 +907,72 @@ int nfcs_rw_presence(struct nfcs_stack *stack);
 int nfcs_rw_reactivate(struct nfcs_stack *stack);
 
 /**
+ * Bytes of one response of nfcs_rw_t3t_poll(): bytes 2 to 19 of a SENSF_RES
+ * (NFC Forum Digital Protocol 2.3 section 8.6.2, Table 45): NFCID2 (8),
+ * PAD0 (2), PAD1 (3), MRTICHECK, MRTIUPDATE, PAD2, RD (2). The record of
+ * NCI 2.0 Table 93 without its length octet, at its longest.
+ */
+#define NFCS_T3T_POLL_RES_LEN 18U
+
+/** Offset of RD in a response of nfcs_rw_t3t_poll(). */
+#define NFCS_T3T_POLL_RD 16U
+
+/**
+ * @brief Poll the NFC-F field for a System Code while a Type 3 target is active.
+ *
+ * Sends one SENSF_REQ with @p system_code, @p request_code and
+ * @p time_slots (Digital 2.3 section 8.6.1, Tables 42 to 44) and collects
+ * the SENSF_RES Responses that come back in its time slots (section 8.7.1).
+ * On the digital backend the backend sends it at the active technology's
+ * bit rate and waits until the last slot has ended; on an NCI controller it
+ * is RF_T3T_POLLING_CMD and its RF_T3T_POLLING_NTF (NCI 2.0 section
+ * 8.2.2.2, Table 93), the only way a host reaches SENSF_REQ on the Frame RF
+ * Interface. A card holding several systems answers for the one named; SC
+ * FFFFh asks every card. The active target stays active and is not
+ * changed; a card that answers is not activated.
+ *
+ * Each response is stored as @ref NFCS_T3T_POLL_RES_LEN bytes at
+ * @p res, the first at @p res, in the order they came: bytes 2 to 19 of the
+ * SENSF_RES. A SENSF_RES without RD (16 bytes, Table 45; always for RC 00h,
+ * Req 8.6.2.15) has FFh FFh at @ref NFCS_T3T_POLL_RD, a value no RD of RC
+ * 01h (a System Code, Req 8.6.2.17; FFFFh is the wildcard, Req 8.6.1.5) or
+ * RC 02h (Table 47: byte 18 RFU 0) holds. A response that is damaged on
+ * air, or not a valid SENSF_RES (section 8.6.2, Req 8.6.2.14), is dropped.
+ * Responses beyond @p res_cap are dropped.
+ *
+ * KNOWN LIMIT, digital backend: the radio returns the first answer of a
+ * frame only (rf.h, nfcs_rf_transceive()), so at most one response comes
+ * back; of two cards in the same earliest slot neither (a collision).
+ *
+ * Thread only; blocks for TDELAY + (TSN + 1) slots and the frame (digital
+ * backend), or for the controller's response and notification (NCI).
+ *
+ * @param stack        The stack.
+ * @param system_code  SC, sent most significant byte first (Req 8.6.2.17
+ *                     sends RD the same way).
+ * @param request_code RC: 00h, 01h (System Code as RD) or 02h (advanced
+ *                     protocol features). Table 43.
+ * @param time_slots   The TSN byte: 00h, 01h, 03h, 07h or 0Fh for 1, 2, 4,
+ *                     8 or 16 time slots. Table 44.
+ * @param res          Room for @p res_cap responses of
+ *                     @ref NFCS_T3T_POLL_RES_LEN bytes.
+ * @param res_cap      Responses @p res holds, at least 1.
+ * @param res_count    Out: responses stored, 0 when none answered.
+ *
+ * @retval 0           Done; @p res_count says how many answered.
+ * @retval -EINVAL     A NULL pointer, @p res_cap 0, an RC or TSN Tables 43
+ *                     and 44 do not define.
+ * @retval -ENOTCONN   There is no active target.
+ * @retval -ENOTSUP    The active target is not an NFC-F Type 3 target, or
+ *                     the backend has no Type 3 polling.
+ * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -ECANCELED  nfcs_stop() was called.
+ * @retval -EIO        The chip did not behave.
+ */
+int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t request_code,
+		     uint8_t time_slots, uint8_t *res, size_t res_cap, size_t *res_count);
+
+/**
  * @brief Release the active target.
  *
  * @param stack The stack.

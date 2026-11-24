@@ -373,8 +373,10 @@ typedef void (*nfcs_event_cb)(const struct nfcs_event *event, void *user);
  * controller it sees what the host and the controller pass as frames: each
  * data message to the target and each answer (on the Frame RF Interface with
  * the Status octet taken off, NFC-F with LEN first; on the ISO-DEP RF
- * Interface one APDU), and the SLP_REQ the host sends; detection, collision
- * resolution and activation run inside the controller and are not seen.
+ * Interface one APDU), the SLP_REQ the host sends, and the SENSF_REQ and
+ * each SENSF_RES of nfcs_rw_t3t_poll() (rw.h), LEN first, as the host would
+ * have sent and received them; detection, collision resolution and
+ * activation run inside the controller and are not seen.
  *
  * A sent frame comes with @p tx true and @p rx_status 0; @p bits counts its
  * data bits (7 for a SENS_REQ, 0 for an NFC-V Isolated EoF Frame, which has

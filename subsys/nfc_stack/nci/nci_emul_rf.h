@@ -65,6 +65,16 @@
  *   the ISO-DEP RF Interface STATUS_OK and its notification with the
  *   configured octet for "answered" or "did not"; otherwise
  *   STATUS_SEMANTIC_ERROR.
+ * - NFC-F (NFCS_NCI_EMUL_RF_T3T): RF_DISCOVER_CMD may name
+ *   NFC_F_PASSIVE_POLL_MODE (Table 131), with or without NFC-A poll; a poll
+ *   reports each target of the technologies named, an NFC-F one with the
+ *   parameters of Table 72 at 212 kbit/s and PROTOCOL_T3T on the Frame RF
+ *   Interface. Its data messages carry LEN first both ways (section 8.2.1).
+ *   RF_T3T_POLLING_CMD (section 8.2.2.2, Table 93) in RFST_POLL_ACTIVE with
+ *   a PROTOCOL_T3T target on the Frame RF Interface: STATUS_OK, then
+ *   RF_T3T_POLLING_NTF with the answer of each NFC-F target in the field, in
+ *   slot order, or STATUS_FAILED and nothing else when none answered;
+ *   otherwise STATUS_SEMANTIC_ERROR and no notification.
  * - A reset (CORE_RESET_CMD, a hard reset, power off): RFST_IDLE.
  *
  * Listen side: a remote reader (struct nfcs_nci_emul_rf_reader) that finds
@@ -151,6 +161,14 @@ enum nfcs_nci_emul_rf_kind {
 	 * Frame RF Interface, the prop_data hook on a proprietary interface.
 	 */
 	NFCS_NCI_EMUL_RF_PROP,
+	/**
+	 * A Type 3 tag on NFC-F at 212 kbit/s: PROTOCOL_T3T, frames on the
+	 * Frame RF Interface with LEN first (NCI 2.0 sections 8.2.1.1,
+	 * 8.2.1.2), found by an NFC_F_PASSIVE_POLL_MODE discovery with the
+	 * parameters of Table 72, answering RF_T3T_POLLING_CMD through its
+	 * @c sensf hook.
+	 */
+	NFCS_NCI_EMUL_RF_T3T,
 };
 
 /** How a target answered one frame or APDU. */
@@ -223,6 +241,19 @@ struct nfcs_nci_emul_rf_target {
 	enum nfcs_nci_emul_rf_result (*prop_data)(void *ctx, uint8_t intf, const uint8_t *msg,
 						  size_t len, uint8_t *ans, size_t cap,
 						  size_t *ans_len);
+	/**
+	 * NFCS_NCI_EMUL_RF_T3T: bytes 2 to 17 of the SENSF_RES it answers the
+	 * controller's discovery with, NFCID2 first (NCI 2.0 Table 72), 16
+	 * bytes.
+	 */
+	uint8_t sensf_res[16];
+	/**
+	 * NFCS_NCI_EMUL_RF_T3T: the SENSF_REQ of an RF_T3T_POLLING_CMD,
+	 * @p req its bytes 2 to 5 (SC, RC, TSN; NCI 2.0 Table 93). Fills
+	 * @p res with bytes 2 to 17 or 19 of its SENSF_RES and returns their
+	 * number, 16 or 18; 0 for no answer. Optional: NULL answers no poll.
+	 */
+	size_t (*sensf)(void *ctx, const uint8_t req[4], uint8_t *res, size_t cap);
 	void *ctx;
 };
 
@@ -300,6 +331,9 @@ struct nfcs_nci_emul_rf_stats {
 	 */
 	uint32_t slp_reqs;
 	uint32_t presence_cmds;
+	/** RF_T3T_POLLING_CMD received, and those answered with STATUS_OK. */
+	uint32_t t3t_poll_cmds;
+	uint32_t t3t_poll_ok;
 	/** RF_SET_LISTEN_MODE_ROUTING_CMD received. */
 	uint32_t routing_cmds;
 };
@@ -341,6 +375,8 @@ struct nfcs_nci_emul_rf {
 	uint8_t ans[NFCS_NCI_EMUL_RF_FRAME_MAX + 1U];
 	/* Listen side. */
 	bool poll_a;
+	/* NFC_F_PASSIVE_POLL_MODE in the discovery. */
+	bool poll_f;
 	/* Listen modes of RF_DISCOVER_CMD, a bit per RF Technology (Table 130). */
 	uint8_t listen_techs;
 	uint8_t isodep_listen_intf;

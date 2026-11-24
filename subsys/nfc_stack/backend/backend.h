@@ -192,6 +192,14 @@ struct nfcs_backend_api {
 	 * backend that cannot, which the core reports as -ENOTSUP.
 	 */
 	int (*reactivate)(const struct nfcs_backend *be, struct nfcs_backend_event *evt);
+
+	/**
+	 * Type 3 polling while an NFC-F Type 3 target is active (rw.h,
+	 * nfcs_rw_t3t_poll()). The core has checked the arguments and the
+	 * target. Optional: NULL for a backend without it (-ENOTSUP).
+	 */
+	int (*t3t_poll)(const struct nfcs_backend *be, uint16_t sc, uint8_t rc, uint8_t tsn,
+			uint8_t *res, size_t res_cap, size_t *res_count);
 };
 
 /**

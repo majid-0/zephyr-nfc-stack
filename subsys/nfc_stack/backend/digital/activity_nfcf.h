@@ -91,4 +91,20 @@ int nfcs_act_nfcf_resolve(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint
 			  struct nfcs_dig_nfcf_sensf *devs, size_t max, size_t *count,
 			  bool *coll_pend);
 
+/**
+ * @brief One SENSF_REQ with @p sc, @p rc and @p tsn, as the poll of a Type 3
+ *        target (rw.h, nfcs_rw_t3t_poll()): the same frame, wait and slot
+ *        window as detection's (Digital 2.3 Req 8.7.2.1), at @p rate.
+ *
+ * @param res   Out: the answer, decoded; written only with *@p valid.
+ * @param valid Out: a Valid SENSF_RES came (section 8.6.2); false for none,
+ *              a damaged one or one that is not valid.
+ *
+ * @retval 0       Done.
+ * @retval -EINVAL An RC or TSN Tables 43 and 44 do not define.
+ * @retval other   The radio's error but -ETIMEDOUT, unchanged.
+ */
+int nfcs_act_nfcf_poll(const struct nfcs_rf *rf, enum nfcs_bitrate rate, uint16_t sc, uint8_t rc,
+		       uint8_t tsn, struct nfcs_dig_nfcf_sensf *res, bool *valid);
+
 #endif /* NFC_STACK_BACKEND_ACTIVITY_NFCF_H_ */

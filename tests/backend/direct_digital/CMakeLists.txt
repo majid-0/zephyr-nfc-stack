@@ -22,8 +22,10 @@ target_sources(app PRIVATE
   src/fixture.c
   src/test_tap.c
   src/test_reactivate.c
+  src/test_t3t_poll.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
   ${NFC_STACK_ROOT}/tests/support/isodep_card.c
   ${NFC_STACK_ROOT}/tests/support/isodep_card_emul.c
+  ${NFC_STACK_ROOT}/tests/support/nfcf_card.c
 )

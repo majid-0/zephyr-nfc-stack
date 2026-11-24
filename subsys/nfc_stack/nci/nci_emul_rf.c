@@ -34,6 +34,7 @@
 #define OID_DISCOVER_SELECT 0x04U
 #define OID_DEACTIVATE      0x06U
 #define OID_NAK_PRESENCE    0x10U
+#define OID_T3T_POLLING     0x08U
 
 /* Core opcodes. NCI 2.0 Table 139. */
 #define OID_GENERIC_ERROR   0x07U
@@ -54,6 +55,7 @@
 
 /* RF Protocols. NCI 2.0 Table 133. */
 #define PROTO_T2T        0x02U
+#define PROTO_T3T        0x03U
 #define PROTO_ISO_DEP    0x04U
 /* The proprietary range. NCI 2.0 Table 133. */
 #define PROTO_PROP_FIRST 0x80U
@@ -67,6 +69,8 @@
 
 /* NFC_A_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
 #define MODE_A_POLL 0x00U
+/* NFC_F_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
+#define MODE_F_POLL 0x02U
 
 /* NFC_A_PASSIVE_LISTEN_MODE, NFC_B_PASSIVE_LISTEN_MODE. NCI 2.0 Table 131. */
 #define MODE_A_LISTEN 0x80U
@@ -77,7 +81,12 @@
 #define TECH_B 0x01U
 
 /* Bit rate 106 kbit/s. NCI 2.0 Table 132. */
-#define BIT_RATE_106 0x00U
+#define BIT_RATE_106      0x00U
+/* 212 kbit/s: NCI 2.0 Table 132, and the Bit Rate of Table 72. */
+#define BIT_RATE_212      0x01U
+/* SENSF_RES Response Length of Table 72, and its longest in Table 93. */
+#define SENSF_RES_LEN     16U
+#define SENSF_RES_LEN_MAX 18U
 
 /* Mode octet of a mapping: b0 Poll Mode. NCI 2.0 Table 49. */
 #define MAP_MODE_POLL   BIT(0)
@@ -149,10 +158,30 @@ static void target_event(struct nfcs_nci_emul_rf *rf, uint8_t slot, enum nfcs_nc
 	}
 }
 
-/* Table 68: SENS_RES, NFCID1 Length, NFCID1, SEL_RES Length, SEL_RES, HRx Length. */
+static bool is_f(const struct nfcs_nci_emul_rf_target *t)
+{
+	return t->kind == NFCS_NCI_EMUL_RF_T3T;
+}
+
+static uint8_t mode_of(const struct nfcs_nci_emul_rf_target *t)
+{
+	return is_f(t) ? MODE_F_POLL : MODE_A_POLL;
+}
+
+/*
+ * Table 68: SENS_RES, NFCID1 Length, NFCID1, SEL_RES Length, SEL_RES, HRx
+ * Length; for NFC-F Table 72: Bit Rate, SENSF_RES Response Length, SENSF_RES.
+ */
 static size_t put_tech_params(const struct nfcs_nci_emul_rf_target *t, uint8_t *out)
 {
 	size_t n = 0U;
+
+	if (is_f(t)) {
+		out[n++] = BIT_RATE_212;
+		out[n++] = SENSF_RES_LEN;
+		memcpy(&out[n], t->sensf_res, SENSF_RES_LEN);
+		return n + SENSF_RES_LEN;
+	}
 
 	out[n++] = t->sens_res[0];
 	out[n++] = t->sens_res[1];
@@ -170,6 +199,10 @@ static uint8_t proto_of(const struct nfcs_nci_emul_rf_target *t)
 {
 	if (t->kind == NFCS_NCI_EMUL_RF_PROP) {
 		return t->protocol;
+	}
+
+	if (is_f(t)) {
+		return PROTO_T3T;
 	}
 
 	return (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) ? PROTO_ISO_DEP : PROTO_T2T;
@@ -205,15 +238,15 @@ static void activate_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, uint8_t i
 	p[n++] = (uint8_t)(slot + 1U);
 	p[n++] = intf;
 	p[n++] = proto_of(t);
-	p[n++] = MODE_A_POLL;
+	p[n++] = mode_of(t);
 	p[n++] = rf->max_payload;
 	p[n++] = rf->credits;
 	tl = put_tech_params(t, &p[n + 1U]);
 	p[n] = (uint8_t)tl;
 	n += 1U + tl;
-	p[n++] = MODE_A_POLL;
-	p[n++] = BIT_RATE_106;
-	p[n++] = BIT_RATE_106;
+	p[n++] = mode_of(t);
+	p[n++] = is_f(t) ? BIT_RATE_212 : BIT_RATE_106;
+	p[n++] = is_f(t) ? BIT_RATE_212 : BIT_RATE_106;
 	if (intf == INTF_ISO_DEP) {
 		p[n++] = (uint8_t)(1U + t->rats_res_len);
 		p[n++] = t->rats_res_len;
@@ -245,7 +278,7 @@ static void poll_locked(struct nfcs_nci_emul_rf *rf)
 
 	rf->stats.polls++;
 	for (uint8_t i = 0U; i < NFCS_NCI_EMUL_RF_TARGETS_MAX; i++) {
-		if (!rf->present[i]) {
+		if (!rf->present[i] || (is_f(&rf->targets[i]) ? !rf->poll_f : !rf->poll_a)) {
 			continue;
 		}
 		/* The field was off during the Idle Duration before: power-up. */
@@ -276,7 +309,7 @@ static void poll_locked(struct nfcs_nci_emul_rf *rf)
 		/* RF_DISCOVER_NTF. NCI 2.0 Table 66. */
 		p[n++] = (uint8_t)(found[k] + 1U);
 		p[n++] = proto_of(t);
-		p[n++] = MODE_A_POLL;
+		p[n++] = mode_of(t);
 		tl = put_tech_params(t, &p[n + 1U]);
 		p[n] = (uint8_t)tl;
 		n += 1U + tl;
@@ -428,7 +461,7 @@ static void poll_work_fn(struct k_work *work)
 	    (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
 		reader_try_locked(rf);
 	}
-	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) && rf->poll_a) {
+	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) && (rf->poll_a || rf->poll_f)) {
 		poll_locked(rf);
 	}
 	k_spin_unlock(&rf->lock, key);
@@ -478,6 +511,7 @@ static void cmd_map_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t
 static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
 {
 	bool poll_a = false;
+	bool poll_f = false;
 	uint8_t listen = 0U;
 
 	rf->stats.discover_cmds++;
@@ -492,6 +526,8 @@ static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 	for (uint8_t i = 0U; i < p[0]; i++) {
 		if (p[1U + 2U * i] == MODE_A_POLL) {
 			poll_a = true;
+		} else if (p[1U + 2U * i] == MODE_F_POLL) {
+			poll_f = true;
 		} else if (p[1U + 2U * i] == MODE_A_LISTEN) {
 			listen |= (uint8_t)BIT(TECH_A);
 		} else if (p[1U + 2U * i] == MODE_B_LISTEN) {
@@ -500,13 +536,14 @@ static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 			/* Another mode: not modelled, left out. */
 		}
 	}
-	if (!poll_a && (listen == 0U)) {
-		/* The model polls NFC-A and listens on NFC-A and NFC-B only. */
+	if (!poll_a && !poll_f && (listen == 0U)) {
+		/* The model polls NFC-A and NFC-F and listens on NFC-A and NFC-B only. */
 		reply_status(rf, OID_DISCOVER, ST_REJECTED);
 		return;
 	}
 	reply_status(rf, OID_DISCOVER, ST_OK);
 	rf->poll_a = poll_a;
+	rf->poll_f = poll_f;
 	rf->listen_techs = listen;
 	rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
 	schedule_poll_locked(rf);
@@ -730,6 +767,47 @@ static void cmd_presence_locked(struct nfcs_nci_emul_rf *rf)
 				      rf->answer_delay_us);
 }
 
+/* RF_T3T_POLLING_CMD and its notification. NCI 2.0 section 8.2.2.2, Table 93. */
+static void cmd_t3t_poll_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
+{
+	uint8_t ntf[2U + NFCS_NCI_EMUL_RF_TARGETS_MAX * (1U + SENSF_RES_LEN_MAX)];
+	size_t n = 2U;
+	uint8_t count = 0U;
+
+	rf->stats.t3t_poll_cmds++;
+	if ((rf->state != NFCS_NCI_EMUL_RFST_POLL_ACTIVE) || (rf->active_intf != INTF_FRAME) ||
+	    !is_f(&rf->targets[rf->active])) {
+		reply_status(rf, OID_T3T_POLLING, ST_SEMANTIC_ERROR);
+		return;
+	}
+	if (len != 4U) {
+		reply_status(rf, OID_T3T_POLLING, NFCS_NCI_EMUL_STATUS_SYNTAX_ERROR);
+		return;
+	}
+	reply_status(rf, OID_T3T_POLLING, ST_OK);
+	rf->stats.t3t_poll_ok++;
+	for (uint8_t i = 0U; i < NFCS_NCI_EMUL_RF_TARGETS_MAX; i++) {
+		const struct nfcs_nci_emul_rf_target *t = &rf->targets[i];
+		size_t m;
+
+		if (!rf->present[i] || !is_f(t) || (t->sensf == NULL)) {
+			continue;
+		}
+		m = t->sensf(t->ctx, p, &ntf[n + 1U], SENSF_RES_LEN_MAX);
+		if ((m != SENSF_RES_LEN) && (m != SENSF_RES_LEN_MAX)) {
+			continue;
+		}
+		ntf[n] = (uint8_t)m;
+		n += 1U + m;
+		count++;
+	}
+	/* Status, Number of Responses, the Responses; or STATUS_FAILED alone. */
+	ntf[0] = (count > 0U) ? ST_OK : ST_FAILED;
+	ntf[1] = count;
+	(void)nfcs_nci_emul_queue_ntf(rf->emul, NFCS_NCI_EMUL_GID_RF, OID_T3T_POLLING, ntf,
+				      (count > 0U) ? n : 1U, rf->answer_delay_us);
+}
+
 void nfcs_nci_emul_rf_cmd(struct nfcs_nci_emul *emul, uint8_t oid, const uint8_t *payload,
 			  size_t len)
 {
@@ -754,6 +832,9 @@ void nfcs_nci_emul_rf_cmd(struct nfcs_nci_emul *emul, uint8_t oid, const uint8_t
 		break;
 	case OID_NAK_PRESENCE:
 		cmd_presence_locked(rf);
+		break;
+	case OID_T3T_POLLING:
+		cmd_t3t_poll_locked(rf, payload, len);
 		break;
 	default:
 		/* Not modelled: an unknown command. NCI 2.0 section 3.2.2. */
@@ -943,6 +1024,7 @@ void nfcs_nci_emul_rf_reset(struct nfcs_nci_emul *emul)
 	rf->isodep_intf = INTF_ISO_DEP;
 	rf->prop_map_count = 0U;
 	rf->poll_a = false;
+	rf->poll_f = false;
 	rf->listen_techs = 0U;
 	k_spin_unlock(&rf->lock, key);
 }
@@ -1072,7 +1154,8 @@ int nfcs_nci_emul_rf_add(struct nfcs_nci_emul *emul, uint8_t slot,
 	k_spinlock_key_t key;
 
 	if (slot >= NFCS_NCI_EMUL_RF_TARGETS_MAX || target == NULL || target->frame == NULL ||
-	    (target->nfcid1_len != 4U && target->nfcid1_len != 7U && target->nfcid1_len != 10U) ||
+	    (target->kind != NFCS_NCI_EMUL_RF_T3T && target->nfcid1_len != 4U &&
+	     target->nfcid1_len != 7U && target->nfcid1_len != 10U) ||
 	    target->rats_res_len > NFCS_NCI_EMUL_RF_RATS_MAX ||
 	    (target->kind == NFCS_NCI_EMUL_RF_PROP &&
 	     (target->prop_data == NULL || target->protocol < PROTO_PROP_FIRST ||

@@ -456,3 +456,47 @@ int nfcs_rw_reactivate(struct nfcs_stack *stack)
 
 	return 0;
 }
+
+/* TSN values of Digital 2.3 Table 44. */
+static bool tsn_valid(uint8_t tsn)
+{
+	return (tsn == 0x00U) || (tsn == 0x01U) || (tsn == 0x03U) || (tsn == 0x07U) ||
+	       (tsn == 0x0FU);
+}
+
+int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t request_code,
+		     uint8_t time_slots, uint8_t *res, size_t res_cap, size_t *res_count)
+{
+	const struct nfcs_backend *be;
+	int ret;
+
+	/* RC 00h to 02h, Digital 2.3 Table 43. */
+	if ((stack == NULL) || (res == NULL) || (res_count == NULL) || (res_cap == 0U) ||
+	    (request_code > 0x02U) || !tsn_valid(time_slots)) {
+		return -EINVAL;
+	}
+	*res_count = 0U;
+
+	if (!has_target(stack)) {
+		return -ENOTCONN;
+	}
+
+	be = stack->backend;
+	if ((be->api->t3t_poll == NULL) || (stack->target.tech != NFCS_TECH_F) ||
+	    (stack->target.protocol != NFCS_PROTO_T3T)) {
+		LOG_DBG("T3T poll: target tech %d protocol %d, backend op %s", stack->target.tech,
+			stack->target.protocol, (be->api->t3t_poll != NULL) ? "set" : "absent");
+		return -ENOTSUP;
+	}
+
+	ret = nfcs_backend_enter(stack);
+	if (ret != 0) {
+		return ret;
+	}
+
+	ret = be->api->t3t_poll(be, system_code, request_code, time_slots, res, res_cap, res_count);
+
+	nfcs_backend_leave(stack);
+
+	return ret;
+}
