@@ -35,9 +35,10 @@ tables; this page is the short form of its decision steps.
 5. **Shared helpers.** Reuse `tests/support`, `tests/rf/conformance/lib` and
    `tests/nci/src`. Before you change one of those files, look it up in the
    guide's helper tables: several suites compile it, so run all of them.
-6. **Run.** While you work: `nfcs gate` and `nfcs verify --scope <dirs>`.
-   `scripts/verify.sh` with no scope, on a clean checkout of the commit, is
-   the final check.
+6. **Run.** Only what the change touches: `nfcs gate` (changed files and the
+   suites they map to) and `nfcs verify --scope <dirs>`. A full
+   `scripts/verify.sh` with no scope runs once, at a release verification,
+   never for an ordinary change.
 
 ## Common mappings
 

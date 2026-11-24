@@ -89,9 +89,10 @@ These rules say how much to test and where.
    suite. No suite has one today, so the first one is new work.
 7. Hardware has one suite, where each radio is the other's card. It does not
    exist yet; until it does, do not add a second hardware suite.
-8. While you work, run only `nfcs gate` and `nfcs verify --scope <dirs>`.
-   `scripts/verify.sh` with no scope, on a clean checkout of the commit, is
-   the final check.
+8. Run only what the change touches: `nfcs gate` (changed files and the
+   suites they map to) and `nfcs verify --scope <dirs>`. A full
+   `scripts/verify.sh` with no scope runs once, at a release verification,
+   never for an ordinary change.
 
 ## Variants
 
