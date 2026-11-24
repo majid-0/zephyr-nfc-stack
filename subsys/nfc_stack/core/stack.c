@@ -7,8 +7,11 @@
 /*
  * Discovery and the stop protocol.
  *
- * Threads. The pump thread owns `state` and `target`. Two atomics are shared
- * with a thread that calls nfcs_stop(): `flags` and `in_backend`.
+ * Threads. The pump owns `target`. Three fields are shared with a thread that
+ * calls nfcs_stop(): the atomics `flags` and `in_backend`, and `state`, which
+ * only nfcs_state_set() (state.c) writes, under its lock. The pump makes its
+ * transitions inside the backend, where no stop can finish; FAULT, set after
+ * the backend is left, is refused once the state is STOPPING or STOPPED.
  *
  * Stopping. nfcs_stop() sets STOPPING, aborts the backend, and waits until
  * `in_backend` is zero before it calls the backend's stop op. A thread that
@@ -107,7 +110,9 @@ static int start_poll(struct nfcs_stack *stack, const struct nfcs_discovery_cfg 
 		ret = be->api->discovery_start(be, cfg);
 	}
 	if (ret == 0) {
-		stack->state = NFCS_STATE_DISCOVERY;
+		ret = nfcs_pump_set(stack, NFCS_STATE_DISCOVERING);
+	}
+	if (ret == 0) {
 		LOG_DBG("discovery started, poll techs 0x%x", cfg->poll_techs);
 	}
 	return ret;
@@ -130,7 +135,7 @@ static int start_listen(struct nfcs_stack *stack, const struct nfcs_discovery_cf
 #endif
 	}
 	if (ret == 0) {
-		stack->state = NFCS_STATE_LISTEN;
+		ret = nfcs_pump_set(stack, NFCS_STATE_LISTENING);
 	}
 	return ret;
 #else
@@ -162,6 +167,11 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 #if defined(NFCS_CE_RADIO)
 	release_owed(stack);
 #endif
+
+	/* FAULT and STOPPING are started states: the call is -EALREADY there. */
+	if (!nfcs_state_allows(stack, NFCS_CALL_START)) {
+		return -EALREADY;
+	}
 
 	if (atomic_test_and_set_bit(&stack->flags, NFCS_FLAG_STARTED)) {
 		return -EALREADY;
@@ -249,16 +259,29 @@ int nfcs_stop(struct nfcs_stack *stack)
 		return -EALREADY;
 	}
 
+	/* Refused only while a start is in progress (the state is still STOPPED). */
+	(void)nfcs_state_set(stack, NFCS_STATE_STOPPING);
+
 	abort_all(stack);
 
 	while (atomic_get(&stack->in_backend) != 0) {
 		(void)k_sem_take(stack->idle, NFCS_STOP_POLL);
 	}
 
+	/*
+	 * A start that was inside the backend may have moved the state on
+	 * meanwhile, and the pump can no longer enter, so this one holds. It is
+	 * refused only when the state is still STOPPED: a start that failed.
+	 */
+	(void)nfcs_state_set(stack, NFCS_STATE_STOPPING);
+
 	ret = stop_idle(stack);
 	if (ret != 0) {
 		LOG_ERR("backend stop failed (%d)", ret);
 	}
+
+	/* From STOPPING; a no-op when the state is STOPPED. */
+	(void)nfcs_state_set(stack, NFCS_STATE_STOPPED);
 
 	k_sem_reset(stack->idle);
 
@@ -301,7 +324,8 @@ int nfcs_set_event_cb(struct nfcs_stack *stack, nfcs_event_cb cb, void *user)
 	if (stack == NULL) {
 		return -EINVAL;
 	}
-	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
+	    !nfcs_state_allows(stack, NFCS_CALL_CONFIG)) {
 		return -EBUSY;
 	}
 	stack->event_cb = cb;
@@ -318,7 +342,8 @@ int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user)
 	if (stack == NULL) {
 		return -EINVAL;
 	}
-	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
+	    !nfcs_state_allows(stack, NFCS_CALL_CONFIG)) {
 		return -EBUSY;
 	}
 	be = stack->backend;
@@ -340,7 +365,7 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 
 int nfcs_process(struct nfcs_stack *stack, struct nfcs_event *event, k_timeout_t timeout)
 {
-	int ret = process_one(stack, event, timeout);
+	int ret = nfcs_fault_on_eio(stack, process_one(stack, event, timeout));
 
 	/* Outside the backend, in the pump, with the event as it is returned (stack.h). */
 	if ((ret == 0) && (stack->event_cb != NULL)) {
@@ -355,6 +380,8 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 	const struct nfcs_backend *be;
 	struct nfcs_backend_event be_evt = {0};
 	k_timepoint_t end;
+	/* Read only where card emulation is built. */
+	__maybe_unused enum nfcs_state state;
 	int ret;
 
 	if ((stack == NULL) || (event == NULL)) {
@@ -376,15 +403,17 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 	event->target = NULL;
 	event->field_present = false;
 
+	/* Read once: a stop may move the state on, and only a poll state has a backend to poll. */
+	state = nfcs_state_get(stack);
+	if (!nfcs_state_allows(stack, NFCS_CALL_PROCESS)) {
+		return -EBUSY;
+	}
+
 #if defined(CONFIG_NFC_STACK_CE)
-	if (stack->state == NFCS_STATE_LISTEN) {
+	if ((state == NFCS_STATE_LISTENING) || (state == NFCS_STATE_CE_ACTIVE)) {
 		return process_listen(stack, event, timeout);
 	}
 #endif
-
-	if (stack->state != NFCS_STATE_DISCOVERY) {
-		return -EBUSY;
-	}
 
 	be = stack->backend;
 	end = sys_timepoint_calc(timeout);
@@ -402,6 +431,17 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 			ret = (be_evt.count > 0U) ? be->api->select(be, 0U) : -EIO;
 		}
 
+		if ((ret == 0) && (be_evt.type == NFCS_BE_EVT_ACTIVATED)) {
+			/* Inside the backend: no stop can finish before ACTIVE is set. */
+			ret = nfcs_pump_set(stack, NFCS_STATE_ACTIVE);
+			if (ret == 0) {
+				stack->target = be_evt.target;
+				stack->nfca = be_evt.nfca;
+				stack->iso_dep = be_evt.iso_dep;
+				stack->vendor = be_evt.vendor;
+			}
+		}
+
 		nfcs_backend_leave(stack);
 
 		if (ret != 0) {
@@ -410,11 +450,6 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 
 		switch (be_evt.type) {
 		case NFCS_BE_EVT_ACTIVATED:
-			stack->target = be_evt.target;
-			stack->nfca = be_evt.nfca;
-			stack->iso_dep = be_evt.iso_dep;
-			stack->vendor = be_evt.vendor;
-			stack->state = NFCS_STATE_POLL_ACTIVE;
 			event->type = NFCS_EVT_TARGET_FOUND;
 			event->target = &stack->target;
 			LOG_DBG("target found, tech %d protocol %d", stack->target.tech,
@@ -442,7 +477,7 @@ static const struct nfcs_stack *stack_of_target(const struct nfcs_target *t)
 	/* The target of an event is the stack's own (nfcs_process()); stack.h says so. */
 	stack = CONTAINER_OF(t, struct nfcs_stack, target);
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
-	    (stack->state != NFCS_STATE_POLL_ACTIVE)) {
+	    !nfcs_state_allows(stack, NFCS_CALL_RW)) {
 		return NULL;
 	}
 

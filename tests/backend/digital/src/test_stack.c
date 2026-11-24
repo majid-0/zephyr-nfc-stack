@@ -163,10 +163,10 @@ ZTEST(digital_stack, test_stack_stop_from_thread)
 }
 
 /*
- * After -EIO, per call (stack.h): nfcs_process() leaves the stack started
- * and discovering with no target; nfcs_rw_exchange() and nfcs_rw_release()
- * leave the target active; nfcs_stop() stops all the same and nfcs_start()
- * may follow. Each followed by what the header says to call.
+ * After -EIO, per call (stack.h): nfcs_process(), nfcs_rw_exchange() and
+ * nfcs_rw_release() leave the stack in FAULT, where only nfcs_stop() is
+ * legal and nfcs_start() then works; nfcs_stop() stops all the same and
+ * nfcs_start() may follow. Each followed by what the header says to call.
  */
 ZTEST(digital_stack, test_stack_after_eio)
 {
@@ -190,7 +190,7 @@ ZTEST(digital_stack, test_stack_after_eio)
 	/* nfcs_rw_exchange(): the chip fails on the frame. */
 	st25r3916_emul_fail_cmd(test_emul, ST25R3916_CMD_TRANSMIT_WITH_CRC, 0, 1);
 	zassert_equal(read_block(0, rx), -EIO);
-	zassert_equal(nfcs_rw_presence(&stack), -EAGAIN, "the target is no longer active");
+	zassert_equal(nfcs_rw_presence(&stack), -ENOTCONN, "refused in FAULT");
 	zassert_equal(nfcs_process(&stack, &event, K_NO_WAIT), -EBUSY);
 	zassert_ok(nfcs_stop(&stack));
 	zassert_ok(nfcs_start(&stack, &cfg));
@@ -200,7 +200,7 @@ ZTEST(digital_stack, test_stack_after_eio)
 	st25r3916_emul_fail_write(test_emul, ST25R3916_REG_OPERATION_CONTROL,
 				  ST25R3916_BIT_EN | ST25R3916_BIT_TX_EN, ST25R3916_BIT_EN, 0, 1);
 	zassert_equal(nfcs_rw_release(&stack, NFCS_RELEASE_DROP), -EIO);
-	zassert_equal(nfcs_rw_presence(&stack), -EAGAIN, "the target is no longer active");
+	zassert_equal(nfcs_rw_presence(&stack), -ENOTCONN, "refused in FAULT");
 	zassert_ok(nfcs_stop(&stack));
 	zassert_ok(nfcs_start(&stack, &cfg));
 	zassert_ok(nfcs_process(&stack, &event, TEST_EVENT_TIMEOUT));

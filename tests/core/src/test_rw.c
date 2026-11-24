@@ -149,15 +149,24 @@ ZTEST(rw, test_release_resumes_discovery)
 	zassert_equal(nfcs_process(&test_stack, &event, K_NO_WAIT), -EAGAIN);
 }
 
-ZTEST(rw, test_a_failed_release_keeps_the_target)
+/* stack.h, "After -EIO": only nfcs_stop() is legal, then nfcs_start(). */
+ZTEST(rw, test_a_release_that_fails_with_eio_leaves_only_stop)
 {
+	struct nfcs_event event;
+
 	test_start_with_target();
 
 	test_fake->deactivate_ret = -EIO;
 	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -EIO);
-	zassert_equal(nfcs_rw_presence(&test_stack), 0);
+	zassert_equal(test_fake->deactivates, 1U);
+	zassert_equal(nfcs_rw_presence(&test_stack), -ENOTCONN);
+	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), -ENOTCONN);
+	zassert_equal(test_fake->deactivates, 1U, "refused before the backend");
+	zassert_equal(nfcs_process(&test_stack, &event, K_NO_WAIT), -EBUSY);
 
-	test_fake->deactivate_ret = 0;
+	zassert_equal(nfcs_stop(&test_stack), 0);
+	fake_backend_reset(test_fake);
+	test_start_with_target();
 	zassert_equal(nfcs_rw_release(&test_stack, NFCS_RELEASE_DROP), 0);
 	zassert_equal(test_fake->last_release, NFCS_RELEASE_DROP);
 }

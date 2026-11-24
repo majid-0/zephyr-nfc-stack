@@ -7,6 +7,7 @@ zephyr_library()
 zephyr_library_include_directories(backend core tag ce rf)
 zephyr_library_sources(
   core/stack.c
+  core/state.c
   core/xfer_check.c
 )
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_RW core/rw.c)

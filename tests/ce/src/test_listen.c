@@ -274,6 +274,20 @@ ZTEST(ce_listen, test_a_frame_longer_than_the_buffer_is_dropped)
 	zassert_not_null(s);
 }
 
+/*
+ * A radio error is returned; after -EIO only nfcs_stop() is legal, then
+ * nfcs_start() works (stack.h, "After -EIO").
+ */
+static void expect_only_stop(void)
+{
+	struct nfcs_event evt;
+
+	zassert_equal(nfcs_process(&ce_stack, &evt, K_NO_WAIT), -EBUSY, "refused after -EIO");
+	zassert_equal(nfcs_start(&ce_stack, &cfg), -EALREADY);
+	zassert_equal(nfcs_stop(&ce_stack), 0);
+	start();
+}
+
 ZTEST(ce_listen, test_radio_errors_are_returned)
 {
 	struct nfcs_event evt;
@@ -282,17 +296,18 @@ ZTEST(ce_listen, test_radio_errors_are_returned)
 	start();
 	fake_rf_fail_next(&ce_fake, FAKE_RF_OP_LISTEN_WAIT, -EIO);
 	zassert_equal(nfcs_process(&ce_stack, &evt, K_NO_WAIT), -EIO);
+	expect_only_stop();
 	ce_activate(&ce_stack);
 	fake_rf_fail_next(&ce_fake, FAKE_RF_OP_LISTEN_SKIP, -EIO);
 	ce_step(FAKE_RF_STEP_FRAME, unknown, 16U);
 	zassert_equal(nfcs_process(&ce_stack, &evt, K_NO_WAIT), -EIO);
 	zassert_equal(ce_fake.calls[FAKE_RF_OP_LISTEN_SKIP], 1U, "the engine's skip failed");
+	expect_only_stop();
+	ce_activate(&ce_stack);
 	fake_rf_fail_next(&ce_fake, FAKE_RF_OP_LISTEN_SEND, -EIO);
 	ce_step(FAKE_RF_STEP_FRAME, read4, 16U);
 	zassert_equal(nfcs_process(&ce_stack, &evt, K_NO_WAIT), -EIO);
-	/* Still started: stop, then start again. */
-	zassert_equal(nfcs_stop(&ce_stack), 0);
-	start();
+	expect_only_stop();
 	ce_activate(&ce_stack);
 	zassert_not_null(ce_frame(&ce_stack, read4, 16U, &left));
 }

@@ -42,6 +42,10 @@
  * A frame profile on NFC-B, NFC-F or NFC-V listens on that technology and
  * takes every frame to its handler: none of the NFC-A rules above applies.
  *
+ * The stack's state follows activation and deactivation through
+ * nfcs_state_set(): CE_ACTIVE once a reader activates the card, LISTENING
+ * once it leaves.
+ *
  * Every answer the engine sends, or does not send for being late, is
  * recorded in the stack's latency record when one is attached (ce.h).
  */
@@ -594,12 +598,21 @@ int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_ti
 		case NFCS_RF_LISTEN_FIELD:
 			if (!evt.field_present) {
 				stack->ce.asleep = false;
+				/* No field, no activated card. */
+				ret = nfcs_pump_set(stack, NFCS_STATE_LISTENING);
+				if (ret != 0) {
+					return ret;
+				}
 			}
 			event->type = NFCS_EVT_FIELD;
 			event->field_present = evt.field_present;
 			LOG_DBG("field %s", evt.field_present ? "on" : "off");
 			return 0;
 		case NFCS_RF_LISTEN_ACTIVATED:
+			ret = nfcs_pump_set(stack, NFCS_STATE_CE_ACTIVE);
+			if (ret != 0) {
+				return ret;
+			}
 			stack->ce.from_sleep = stack->ce.asleep;
 			stack->ce.asleep = false;
 #if defined(CONFIG_NFC_STACK_CE_ISODEP)
@@ -612,11 +625,19 @@ int nfcs_listen_process(struct nfcs_stack *stack, struct nfcs_event *event, k_ti
 			return 0;
 		case NFCS_RF_LISTEN_DEACTIVATED:
 			left(stack, evt.to_sleep);
+			ret = nfcs_pump_set(stack, NFCS_STATE_LISTENING);
+			if (ret != 0) {
+				return ret;
+			}
 			event->type = NFCS_EVT_CE_DEACTIVATED;
 			return 0;
 		case NFCS_RF_LISTEN_DATA:
 			ret = on_frame(stack, evt.rx_bits, t0);
 			if (ret == LEFT) {
+				ret = nfcs_pump_set(stack, NFCS_STATE_LISTENING);
+				if (ret != 0) {
+					return ret;
+				}
 				event->type = NFCS_EVT_CE_DEACTIVATED;
 				return 0;
 			}

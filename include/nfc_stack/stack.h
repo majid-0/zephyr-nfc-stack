@@ -96,14 +96,14 @@
  *
  * After -EIO, per call:
  *
+ * - nfcs_process() and every nfcs_rw_*() call: the stack is in FAULT, and
+ *   only nfcs_stop() is legal. Every other call is refused and reaches no
+ *   chip: nfcs_process() with @c -EBUSY, the reader/writer calls with
+ *   @c -ENOTCONN, nfcs_start() with @c -EALREADY. Call nfcs_stop(), which
+ *   drops any target, then nfcs_start(). This holds on the listen side
+ *   (card emulation) too.
  * - nfcs_start(): the stack is not started. Call nfcs_start() again; there
  *   is nothing to stop.
- * - nfcs_process(): the stack is started and discovering, no target is
- *   active. Call nfcs_stop(), then nfcs_start().
- * - nfcs_rw_exchange(), nfcs_rw_ndef_len(), nfcs_rw_read_ndef(),
- *   nfcs_rw_read_ndef_range(), nfcs_rw_write_ndef() and nfcs_rw_release():
- *   the target stays active and the stack started.
- *   Call nfcs_stop(), which drops the target, then nfcs_start().
  * - nfcs_stop(): the stack is stopped all the same, but the chip may not be
  *   idle: its field may still be on, or it may not have been put into its
  *   low-power state. nfcs_start() may be called again; the next stop, and

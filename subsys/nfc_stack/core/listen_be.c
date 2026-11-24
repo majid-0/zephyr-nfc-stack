@@ -18,6 +18,10 @@
  * nfcs_backend_leave(), as the poll path does: nfcs_stop() ends a wait with
  * the backend's abort and stops it with its stop op.
  *
+ * The stack's state follows activation and deactivation through
+ * nfcs_state_set(): CE_ACTIVE once a reader activates the card, LISTENING
+ * once it leaves.
+ *
  * The log module of card emulation is registered here: this file is built
  * whenever card emulation is.
  */
@@ -274,6 +278,10 @@ int nfcs_listen_be_process(struct nfcs_stack *stack, struct nfcs_event *event, k
 		}
 		switch (evt.type) {
 		case NFCS_BE_EVT_LISTEN_ACTIVATED:
+			ret = nfcs_pump_set(stack, NFCS_STATE_CE_ACTIVE);
+			if (ret != 0) {
+				return ret;
+			}
 #if defined(CONFIG_NFC_STACK_CE_T4T)
 			if (p->kind == NFCS_CE_T4T) {
 				nfcs_ce_t4t_reset(p);
@@ -283,6 +291,10 @@ int nfcs_listen_be_process(struct nfcs_stack *stack, struct nfcs_event *event, k
 			LOG_DBG("activated");
 			return 0;
 		case NFCS_BE_EVT_DEACTIVATED:
+			ret = nfcs_pump_set(stack, NFCS_STATE_LISTENING);
+			if (ret != 0) {
+				return ret;
+			}
 			event->type = NFCS_EVT_CE_DEACTIVATED;
 			LOG_DBG("deactivated");
 			return 0;
@@ -290,6 +302,10 @@ int nfcs_listen_be_process(struct nfcs_stack *stack, struct nfcs_event *event, k
 			ret = on_command(stack, &evt, end, t0);
 			if (ret == -ENOTCONN) {
 				/* The reader left before the answer. */
+				ret = nfcs_pump_set(stack, NFCS_STATE_LISTENING);
+				if (ret != 0) {
+					return ret;
+				}
 				event->type = NFCS_EVT_CE_DEACTIVATED;
 				return 0;
 			}

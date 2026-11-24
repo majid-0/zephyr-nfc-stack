@@ -22,11 +22,23 @@
 
 LOG_MODULE_DECLARE(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);
 
-/* True when a polled target is active on a running stack. */
-static bool has_target(struct nfcs_stack *stack)
+/*
+ * 0 when a polled target is active on a started stack; -ECANCELED when a stop
+ * has begun (nfcs_backend_enter() says so too); else -ENOTCONN.
+ */
+static int rw_allowed(struct nfcs_stack *stack)
 {
-	return atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) &&
-	       (stack->state == NFCS_STATE_POLL_ACTIVE);
+	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+		return -ENOTCONN;
+	}
+	if (nfcs_state_allows(stack, NFCS_CALL_RW)) {
+		return 0;
+	}
+	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
+		return -ECANCELED;
+	}
+
+	return -ENOTCONN;
 }
 
 int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
@@ -38,8 +50,9 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
-		return -ENOTCONN;
+	ret = rw_allowed(stack);
+	if (ret != 0) {
+		return ret;
 	}
 
 	ret = nfcs_xfer_check(xfer, stack->target.max_xfer);
@@ -57,7 +70,7 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
 
 	nfcs_backend_leave(stack);
 
-	return ret;
+	return nfcs_fault_on_eio(stack, ret);
 }
 
 #if defined(CONFIG_NFC_STACK_TAG_T2T) || defined(CONFIG_NFC_STACK_TAG_T4T) ||                      \
@@ -68,7 +81,8 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
  * stop decided before the exchange instead of after it.
  *
  * The NDEF call found a target on entry, and only the pump thread, which is
- * inside this call, writes `state` and `target`. So the only way the target
+ * inside this call, writes `target`; `state` is written by nfcs_state_set()
+ * from the pump and from nfcs_stop(). So the only way the target
  * can be gone when the next exchange is due is a stop: STARTED is cleared by
  * nfcs_stop() only. That case is -ECANCELED, decided by nfcs_backend_enter()
  * before the backend is called, whether the stop is still running or has
@@ -168,19 +182,22 @@ static bool t5t_fits(struct nfcs_stack *stack, const char *what)
 
 int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t *len)
 {
+	int ret;
+
 	if ((stack == NULL) || (msg == NULL) || (cap == 0U) || (len == NULL)) {
 		LOG_DBG("read NDEF: bad argument");
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
+	ret = rw_allowed(stack);
+	if (ret != 0) {
 		LOG_DBG("read NDEF: no active target");
-		return -ENOTCONN;
+		return ret;
 	}
 
 #ifdef CONFIG_NFC_STACK_TAG_T2T
 	if (stack->target.protocol == NFCS_PROTO_T2T) {
-		return nfcs_t2t_read_ndef(tag_xfer, stack, msg, cap, len);
+		return nfcs_fault_on_eio(stack, nfcs_t2t_read_ndef(tag_xfer, stack, msg, cap, len));
 	}
 #endif
 
@@ -189,7 +206,7 @@ int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t
 		if (!t4t_fits(stack, "read")) {
 			return -ENOTSUP;
 		}
-		return nfcs_t4t_read_ndef(tag_xfer, stack, msg, cap, len);
+		return nfcs_fault_on_eio(stack, nfcs_t4t_read_ndef(tag_xfer, stack, msg, cap, len));
 	}
 #endif
 
@@ -198,7 +215,9 @@ int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t
 		if (!t5t_fits(stack, "read")) {
 			return -ENOTSUP;
 		}
-		return nfcs_t5t_read_ndef(tag_xfer, stack, stack->target.id, msg, cap, len);
+		return nfcs_fault_on_eio(
+			stack,
+			nfcs_t5t_read_ndef(tag_xfer, stack, stack->target.id, msg, cap, len));
 	}
 #endif
 
@@ -209,19 +228,22 @@ int nfcs_rw_read_ndef(struct nfcs_stack *stack, uint8_t *msg, size_t cap, size_t
 
 int nfcs_rw_ndef_len(struct nfcs_stack *stack, size_t *len)
 {
+	int ret;
+
 	if ((stack == NULL) || (len == NULL)) {
 		LOG_DBG("NDEF length: bad argument");
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
+	ret = rw_allowed(stack);
+	if (ret != 0) {
 		LOG_DBG("NDEF length: no active target");
-		return -ENOTCONN;
+		return ret;
 	}
 
 #ifdef CONFIG_NFC_STACK_TAG_T2T
 	if (stack->target.protocol == NFCS_PROTO_T2T) {
-		return nfcs_t2t_ndef_len(tag_xfer, stack, len);
+		return nfcs_fault_on_eio(stack, nfcs_t2t_ndef_len(tag_xfer, stack, len));
 	}
 #endif
 
@@ -230,7 +252,7 @@ int nfcs_rw_ndef_len(struct nfcs_stack *stack, size_t *len)
 		if (!t4t_fits(stack, "length")) {
 			return -ENOTSUP;
 		}
-		return nfcs_t4t_ndef_len(tag_xfer, stack, len);
+		return nfcs_fault_on_eio(stack, nfcs_t4t_ndef_len(tag_xfer, stack, len));
 	}
 #endif
 
@@ -242,19 +264,23 @@ int nfcs_rw_ndef_len(struct nfcs_stack *stack, size_t *len)
 int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *buf, size_t cap,
 			    size_t *len, size_t *msg_len)
 {
+	int ret;
+
 	if ((stack == NULL) || (buf == NULL) || (cap == 0U) || (len == NULL)) {
 		LOG_DBG("read NDEF range: bad argument");
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
+	ret = rw_allowed(stack);
+	if (ret != 0) {
 		LOG_DBG("read NDEF range: no active target");
-		return -ENOTCONN;
+		return ret;
 	}
 
 #ifdef CONFIG_NFC_STACK_TAG_T2T
 	if (stack->target.protocol == NFCS_PROTO_T2T) {
-		return nfcs_t2t_read_ndef_range(tag_xfer, stack, offset, buf, cap, len, msg_len);
+		return nfcs_fault_on_eio(stack, nfcs_t2t_read_ndef_range(tag_xfer, stack, offset,
+									 buf, cap, len, msg_len));
 	}
 #endif
 
@@ -263,7 +289,8 @@ int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *bu
 		if (!t4t_fits(stack, "range read")) {
 			return -ENOTSUP;
 		}
-		return nfcs_t4t_read_ndef_range(tag_xfer, stack, offset, buf, cap, len, msg_len);
+		return nfcs_fault_on_eio(stack, nfcs_t4t_read_ndef_range(tag_xfer, stack, offset,
+									 buf, cap, len, msg_len));
 	}
 #endif
 
@@ -274,19 +301,22 @@ int nfcs_rw_read_ndef_range(struct nfcs_stack *stack, size_t offset, uint8_t *bu
 
 int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len)
 {
+	int ret;
+
 	if ((stack == NULL) || (msg == NULL) || (len == 0U)) {
 		LOG_DBG("write NDEF: bad argument");
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
+	ret = rw_allowed(stack);
+	if (ret != 0) {
 		LOG_DBG("write NDEF: no active target");
-		return -ENOTCONN;
+		return ret;
 	}
 
 #ifdef CONFIG_NFC_STACK_TAG_T2T
 	if (stack->target.protocol == NFCS_PROTO_T2T) {
-		return nfcs_t2t_write_ndef(tag_xfer, stack, msg, len);
+		return nfcs_fault_on_eio(stack, nfcs_t2t_write_ndef(tag_xfer, stack, msg, len));
 	}
 #endif
 
@@ -295,7 +325,7 @@ int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len)
 		if (!t4t_fits(stack, "write")) {
 			return -ENOTSUP;
 		}
-		return nfcs_t4t_write_ndef(tag_xfer, stack, msg, len);
+		return nfcs_fault_on_eio(stack, nfcs_t4t_write_ndef(tag_xfer, stack, msg, len));
 	}
 #endif
 
@@ -304,7 +334,8 @@ int nfcs_rw_write_ndef(struct nfcs_stack *stack, const uint8_t *msg, size_t len)
 		if (!t5t_fits(stack, "write")) {
 			return -ENOTSUP;
 		}
-		return nfcs_t5t_write_ndef(tag_xfer, stack, stack->target.id, msg, len);
+		return nfcs_fault_on_eio(
+			stack, nfcs_t5t_write_ndef(tag_xfer, stack, stack->target.id, msg, len));
 	}
 #endif
 
@@ -325,8 +356,9 @@ int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
-		return -ENOTCONN;
+	ret = rw_allowed(stack);
+	if (ret != 0) {
+		return ret;
 	}
 
 	be = stack->backend;
@@ -345,7 +377,7 @@ int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t
 
 	nfcs_backend_leave(stack);
 
-	return ret;
+	return nfcs_fault_on_eio(stack, ret);
 }
 
 int nfcs_rw_presence(struct nfcs_stack *stack)
@@ -357,8 +389,9 @@ int nfcs_rw_presence(struct nfcs_stack *stack)
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
-		return -ENOTCONN;
+	ret = rw_allowed(stack);
+	if (ret != 0) {
+		return ret;
 	}
 
 	ret = nfcs_backend_enter(stack);
@@ -371,7 +404,7 @@ int nfcs_rw_presence(struct nfcs_stack *stack)
 
 	nfcs_backend_leave(stack);
 
-	return ret;
+	return nfcs_fault_on_eio(stack, ret);
 }
 
 int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode)
@@ -384,8 +417,9 @@ int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode)
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
-		return -ENOTCONN;
+	ret = rw_allowed(stack);
+	if (ret != 0) {
+		return ret;
 	}
 
 	ret = nfcs_backend_enter(stack);
@@ -396,13 +430,17 @@ int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode)
 	be = stack->backend;
 	ret = be->api->deactivate(be, mode);
 
+	if (ret == 0) {
+		/* Inside the backend: no stop can finish before DISCOVERING is set. */
+		ret = nfcs_pump_set(stack, NFCS_STATE_DISCOVERING);
+	}
+
 	nfcs_backend_leave(stack);
 
 	if (ret != 0) {
-		return ret;
+		return nfcs_fault_on_eio(stack, ret);
 	}
 
-	stack->state = NFCS_STATE_DISCOVERY;
 	LOG_DBG("target released, mode %d", mode);
 
 	return 0;
@@ -418,8 +456,9 @@ int nfcs_rw_reactivate(struct nfcs_stack *stack)
 		return -EINVAL;
 	}
 
-	if (!has_target(stack)) {
-		return -ENOTCONN;
+	ret = rw_allowed(stack);
+	if (ret != 0) {
+		return ret;
 	}
 
 	be = stack->backend;
@@ -435,16 +474,20 @@ int nfcs_rw_reactivate(struct nfcs_stack *stack)
 
 	ret = be->api->reactivate(be, &evt);
 
-	nfcs_backend_leave(stack);
-
 	if (ret == -ENOTCONN) {
 		/* Released by the backend: discovery resumes (backend.h). */
-		stack->state = NFCS_STATE_DISCOVERY;
+		if (nfcs_pump_set(stack, NFCS_STATE_DISCOVERING) != 0) {
+			ret = -ECANCELED;
+		}
+		nfcs_backend_leave(stack);
 		LOG_DBG("reactivate: the target did not come back, released");
 		return ret;
 	}
+
+	nfcs_backend_leave(stack);
+
 	if (ret != 0) {
-		return ret;
+		return nfcs_fault_on_eio(stack, ret);
 	}
 
 	/* The same handle; the data of the new activation. */
@@ -477,8 +520,9 @@ int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t req
 	}
 	*res_count = 0U;
 
-	if (!has_target(stack)) {
-		return -ENOTCONN;
+	ret = rw_allowed(stack);
+	if (ret != 0) {
+		return ret;
 	}
 
 	be = stack->backend;
@@ -498,5 +542,5 @@ int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t req
 
 	nfcs_backend_leave(stack);
 
-	return ret;
+	return nfcs_fault_on_eio(stack, ret);
 }
