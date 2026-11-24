@@ -264,6 +264,41 @@ ZTEST(ce_apdu, test_silent_leaves_the_block_unanswered_and_it_comes_again)
 	zassert_equal(len, 2U);
 }
 
+ZTEST(ce_apdu, test_silent_on_a_chained_command_keeps_the_chain_for_the_resend)
+{
+	static uint8_t cmd[CONFIG_NFC_STACK_CE_APDU_MAX];
+	uint8_t blk[FAKE_RF_FRAME_MAX];
+	const struct fake_rf_sent *s;
+	uint8_t rsp[8];
+	size_t len;
+	size_t inf;
+	size_t last;
+	struct t4p r;
+
+	for (size_t i = 0; i < sizeof(cmd); i++) {
+		cmd[i] = (uint8_t)(0x5AU ^ i);
+	}
+	start_4a(&r, &apdu_card);
+	h.action = NFCS_CE_SILENT;
+	/* The whole chain; the card leaves its last block unanswered. */
+	zassert_equal(t4p_apdu(&r, cmd, sizeof(cmd), rsp, sizeof(rsp), &len), -ETIMEDOUT);
+	zassert_true(r.reader_chained > 0U, "the command was not chained");
+	zassert_equal(h.calls, 1U);
+	zassert_equal(h.cmd_len, sizeof(cmd));
+	/* The reader sends its last block again (the same number); now the handler answers. */
+	inf = MIN((size_t)r.fsc - 2U, sizeof(blk)) - 1U;
+	last = ((sizeof(cmd) - 1U) / inf) * inf;
+	blk[0] = T4P_I | r.bn;
+	memcpy(&blk[1], &cmd[last], sizeof(cmd) - last);
+	h.action = NFCS_CE_SEND;
+	s = t4p_frame(&r, blk, 1U + sizeof(cmd) - last);
+	zassert_not_null(s, "no answer to the resent block");
+	zassert_equal(s->tx[0], T4P_I | r.bn, "PCB %02x", s->tx[0]);
+	zassert_equal(h.calls, 2U);
+	zassert_equal(h.cmd_len, sizeof(cmd), "the handler got %zu bytes", h.cmd_len);
+	zassert_mem_equal(h.cmd, cmd, MIN(sizeof(cmd), sizeof(h.cmd)));
+}
+
 static void expect_leaves(enum nfcs_ce_action action, enum fake_rf_listener listener)
 {
 	uint8_t blk[16];

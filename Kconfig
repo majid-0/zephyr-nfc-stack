@@ -107,9 +107,12 @@ config NFC_STACK_CE
 	  Card emulation (include/nfc_stack/ce.h). Over a radio of
 	  include/nfc_stack/rf.h that answers NFC-A collision resolution
 	  itself: a Type 2 tag answered from a memory image, a Type 4 tag
-	  (NFC_STACK_CE_T4T), or a frame handler of the application. Over an
-	  NCI controller (NFC_STACK_NCI_BACKEND), which runs ISO-DEP itself: a
-	  Type 4 tag only, on NFC-A and NFC-B. Runs in the thread that calls
+	  (NFC_STACK_CE_T4T), an ISO-DEP card with an APDU handler
+	  (NFC_STACK_CE_APDU), or a frame handler of the application, the
+	  last also on NFC-B, NFC-F and NFC-V where the radio listens there.
+	  Over an NCI controller (NFC_STACK_NCI_BACKEND), which runs ISO-DEP
+	  itself: a Type 4 tag or an APDU handler only, answered on NFC-A and
+	  NFC-B. Runs in the thread that calls
 	  nfcs_process(); allocates nothing at run time. Needs the frame-level
 	  radio interface or the NCI backend. Without it nfcs_start() returns
 	  -ENOTSUP for a profile to emulate.
@@ -126,7 +129,8 @@ config NFC_STACK_CE_FRAME_MAX
 	  emulation: the frame received, without CRC_A, and the answer a frame
 	  handler writes. A longer frame is dropped by the radio unanswered. At
 	  least 16, the READ Response of a Type 2 tag; at least 30 with Type 4
-	  tags, the smallest frame size a Type 4A listener may announce, 32
+	  tags or the APDU handler (ISO-DEP), the smallest frame size a Type
+	  4A listener may announce, 32
 	  bytes with CRC_A (NFC Forum Digital 2.3 Table 114). A Type 4 tag
 	  announces the largest frame size of Digital 2.3 Table 60 that fits.
 	  The default is chosen, not taken from a document.

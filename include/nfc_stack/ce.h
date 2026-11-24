@@ -107,8 +107,9 @@
  * resolution, RATS (on NFC-A) or ATTRIB (on NFC-B) and every ISO-DEP block
  * with values of its own, and the stack the commands of the NDEF Tag
  * Application below, unchanged. It answers on NFC-A with the profile's
- * identity, and on NFC-B too, as a Type 4B tag with an NFCID0 the controller
- * chooses (chosen: the profile has no NFC-B identity). What "Type 4 tag,
+ * identity, and on NFC-B too, as a Type 4B tag (or an NFC-B ISO-DEP card for
+ * an NFCS_CE_APDU_A_DEFINE() profile) with an NFCID0 the controller chooses
+ * (chosen: the profile has no NFC-B identity). What "Type 4 tag,
  * activation and ISO-DEP" below says of RATS, ATS, FSCI, FWI, DID, PPS and
  * the blocks is then the controller's, not the stack's; an S(DESELECT) or
  * a field that goes reports @ref NFCS_EVT_CE_DEACTIVATED, as does a reader
@@ -439,21 +440,23 @@ enum nfcs_ce_action {
  * @brief A frame handler.
  *
  * Called in the pump thread, inside nfcs_process(), once per frame of whole
- * bytes the reader sends after activation, SLP_REQ excepted. Must not call
+ * bytes the reader sends after activation, SLP_REQ excepted on NFC-A (ce.h,
+ * Listen states). Must not call
  * the stack. Its time counts against the radio's reply time
  * (@ref NFCS_RF_LIMIT_REPLY_US); an answer ready later is not sent.
  *
- * @param user     The pointer given to NFCS_CE_FRAME_A_DEFINE().
- * @param cmd      The frame's payload, CRC_A checked and removed. Valid
- *                 during the call.
+ * @param user     The pointer given to the profile's NFCS_CE_FRAME_*_DEFINE().
+ * @param cmd      The frame's payload, its EoD (CRC_A, CRC_B, CRC_F or
+ *                 CRC_V) checked and removed. Valid during the call.
  * @param cmd_len  Bytes at @p cmd, at least 1.
  * @param rsp      Where to write the answer; the stack's buffer.
  * @param rsp_cap  Bytes at @p rsp: CONFIG_NFC_STACK_CE_FRAME_MAX.
  * @param rsp_bits Out, with @ref NFCS_CE_SEND: bits of the answer at @p rsp.
- *                 8 or more, a multiple of 8: whole bytes, sent with CRC_A
- *                 added. 1 to 7: a short frame without CRC_A (a 4-bit ACK
- *                 or NACK), bit 0 of rsp[0] first; it needs
- *                 @ref NFCS_TIER_RF in listen NFC-A. Any other count, or
+ *                 8 or more, a multiple of 8: whole bytes, sent with the
+ *                 technology's EoD added. 1 to 7, on NFC-A only: a short
+ *                 frame without CRC_A (a 4-bit ACK or NACK), bit 0 of
+ *                 rsp[0] first; it needs @ref NFCS_TIER_RF in listen
+ *                 NFC-A. Any other count, or
  *                 more than @p rsp_cap bytes, sends nothing, as
  *                 @ref NFCS_CE_SILENT does.
  *

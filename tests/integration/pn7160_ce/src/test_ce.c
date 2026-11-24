@@ -412,6 +412,23 @@ ZTEST(pn7160_ce, test_apdu_card_over_nfc_a)
 	zassert_ok(nfcs_ce_latency_attach(&card, NULL));
 }
 
+/* ce.h, Controller: the controller listens on NFC-B too, with an NFCID0 of its own. */
+ZTEST(pn7160_ce, test_apdu_card_over_nfc_b)
+{
+	static const struct nfcs_nci_emul_rf_apdu cmds[] = {{sel_app, sizeof(sel_app)}};
+	const struct nfcs_discovery_cfg cfg = {.listen = &apdu_card};
+	static const uint8_t sel_ins[] = {INS_SELECT};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_CE_APDU);
+	apdu_calls = 0U;
+	reader(0x01U, cmds, ARRAY_SIZE(cmds), NFCS_NCI_EMUL_RF_READER_FIELD_OFF);
+	zassert_ok(nfcs_start(&card, &cfg));
+	expect_ce_evt(NFCS_EVT_CE_ACTIVATED);
+	expect_ce_evt(NFCS_EVT_CE_DEACTIVATED);
+	zassert_equal(apdu_calls, 1U);
+	expect_answer(0U, sel_ins, sizeof(sel_ins));
+}
+
 static const struct nfcs_listen_b id_b = {.nfcid0 = {0x01U, 0x02U, 0x03U, 0x04U}};
 static const struct nfcs_listen_f id_f = {.system_code = {0x12U, 0xFCU}, .nfcid2 = {0x02U, 0xFEU}};
 static const struct nfcs_listen_v id_v = {.uid = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 0xE0U}};

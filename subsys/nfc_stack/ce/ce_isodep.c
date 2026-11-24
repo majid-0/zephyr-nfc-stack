@@ -373,6 +373,9 @@ static enum nfcs_ce_isodep_result i_block(const struct nfcs_ce_profile *p, const
 	struct nfcs_ce_isodep_data *d = iso_of(p);
 	const uint8_t pcb = rx[0];
 	const size_t inf = len - pro;
+	bool was_chain;
+	size_t was_len;
+	enum nfcs_ce_isodep_result res;
 	size_t room;
 
 	if (((pcb & I_FIXED_MASK) != I_FIXED) || ((pcb & PCB_NAD) != 0U)) {
@@ -387,6 +390,9 @@ static enum nfcs_ce_isodep_result i_block(const struct nfcs_ce_profile *p, const
 	/* Toggle before answering (Req 16.2.4.4). */
 	d->bn ^= 1U;
 	d->tx_chain = false;
+	/* The chain as it was before this block, should the block be left unanswered. */
+	was_chain = d->rx_chain;
+	was_len = d->apdu_len;
 	if (!d->rx_chain) {
 		d->apdu_len = 0U;
 		d->overflow = false;
@@ -408,7 +414,17 @@ static enum nfcs_ce_isodep_result i_block(const struct nfcs_ce_profile *p, const
 		d->rsp_off = 0U;
 		return next_rsp_block(d, with_did, tx, out);
 	}
-	return command(p, d, with_did, tx, out);
+	res = command(p, d, with_did, tx, out);
+	if (res == NFCS_CE_ISODEP_IGNORE) {
+		/*
+		 * Unanswered, as if it never came (ce.h, APDU handler): the chain
+		 * goes back to before this block, so the reader's resend of it
+		 * completes the same command.
+		 */
+		d->rx_chain = was_chain;
+		d->apdu_len = was_chain ? was_len : 0U;
+	}
+	return res;
 }
 
 static enum nfcs_ce_isodep_result r_block(struct nfcs_ce_isodep_data *d, uint8_t pcb, size_t len,
