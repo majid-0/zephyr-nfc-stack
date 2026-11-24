@@ -3,3 +3,5 @@ build-*/
 twister-out*/
 __pycache__/
 !/tests/build/
+.worktrees/
+.DS_Store
