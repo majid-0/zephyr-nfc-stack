@@ -11,6 +11,8 @@ and says where something is missing. A port starts from one of the two
 skeleton chips in the tree (section 2), which are built and run with every
 other suite, so they keep working as the code changes.
 
+The steps in short are in the skill `doc/skills/add-nfc-radio`.
+
 ## 1. Choosing the path
 
 - **A register-level front end** (ST25R3916, the nRF54 NFCT peripheral) only
