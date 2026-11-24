@@ -88,6 +88,23 @@
 /* om value of ISO14443A passive target mode. DS12484 Table 24; DS13541 Table 25. */
 #define LT_OM_PT_A 1U
 
+/* om of FeliCa passive target mode; Bit rate definition fc/64 and fc/32 both ways (Table 26). */
+#define LT_OM_PT_F   4U
+#define LT_RATE_F212 0x11U
+#define LT_RATE_F424 0x22U
+
+/* NFC-F area of the passive target memory: NFCF_SC at 15, the SENSF_RES format at 17 (Table 7). */
+#define PT_F_SC    15U
+#define PT_F_RES   17U
+/* SENSF_RES: 01h, NFCID2, PAD (17 bytes), and RD (2) when RC is not 00h. Digital 2.3 Table 45. */
+#define F_RES_LEN  17U
+#define F_RD_LEN   2U
+/* SENSF_REQ: LEN 06h, 00h, SC, RC, TSN. Digital 2.3 section 8.6.1, Table 42. */
+#define F_REQ_LEN  6U
+#define F_REQ_CODE 0x00U
+/* CRC_F: preset 0000h, polynomial 1021h, MSB first, CRC_F1 first. Digital 2.3 Req 8.4.1.7. */
+#define CRC_F_POLY 0x1021U
+
 /* en_fd_c 11b, the detector switched on automatically. DS12484 Table 21; DS13541 Table 22. */
 #define LT_FD_AUTO 3U
 
@@ -130,6 +147,8 @@ struct lt_inst {
 	bool ext_field;
 	bool detected;
 	bool listening;
+	/* NFC-F: the chip sent SENSF_RES; frames go to the host. */
+	bool f_active;
 	/* The chip drives a field of its own (own_field()). */
 	bool own_field;
 	enum st25r3916_emul_pta state;
@@ -201,16 +220,43 @@ static void state_set(struct lt_inst *in, uint8_t *regs, enum st25r3916_emul_pta
 	regs[ST25R3916_REG_PASSIVE_TARGET_DISPLAY] = FIELD_PREP(ST25R3916_FIELD_PTA_STATE, s);
 }
 
+/* The technology the target mode registers select (Tables 24, 26), or none modelled. */
+enum lt_tech {
+	LT_TECH_NONE,
+	LT_TECH_A,
+	LT_TECH_F,
+};
+
+static enum lt_tech tech_of(const uint8_t *regs)
+{
+	uint8_t mode = regs[ST25R3916_REG_MODE_DEFINITION];
+	uint8_t rate = regs[ST25R3916_REG_BIT_RATE_DEFINITION];
+
+	if (FIELD_GET(ST25R3916_FIELD_OM, mode) == LT_OM_PT_A && rate == 0U) {
+		return LT_TECH_A;
+	}
+	if (FIELD_GET(ST25R3916_FIELD_OM, mode) == LT_OM_PT_F &&
+	    (rate == LT_RATE_F212 || rate == LT_RATE_F424)) {
+		return LT_TECH_F;
+	}
+	return LT_TECH_NONE;
+}
+
 static bool regs_listen(const uint8_t *regs)
 {
 	uint8_t op = regs[ST25R3916_REG_OPERATION_CONTROL];
 	uint8_t mode = regs[ST25R3916_REG_MODE_DEFINITION];
 
-	return (mode & ST25R3916_BIT_TARG) != 0U &&
-	       FIELD_GET(ST25R3916_FIELD_OM, mode) == LT_OM_PT_A &&
-	       regs[ST25R3916_REG_BIT_RATE_DEFINITION] == 0U && (op & ST25R3916_BIT_EN) != 0U &&
-	       (op & ST25R3916_BIT_RX_EN) != 0U &&
+	return (mode & ST25R3916_BIT_TARG) != 0U && tech_of(regs) != LT_TECH_NONE &&
+	       (op & ST25R3916_BIT_EN) != 0U && (op & ST25R3916_BIT_RX_EN) != 0U &&
 	       FIELD_GET(ST25R3916_FIELD_EN_FD_C, op) == LT_FD_AUTO;
+}
+
+/* A selected passive target: NFC-A ACTIVE or ACTIVE*, or NFC-F after its SENSF_RES. */
+static bool selected(const struct lt_inst *in)
+{
+	return in->f_active || in->state == ST25R3916_EMUL_PTA_ACTIVE ||
+	       in->state == ST25R3916_EMUL_PTA_ACTIVE_STAR;
 }
 
 /* PT res High Z. DS12484 Table 81. */
@@ -249,6 +295,9 @@ static void sync(struct lt_inst *in, uint8_t *regs)
 		regs[ST25R3916_REG_AUXILIARY_DISPLAY] &= (uint8_t)~ST25R3916_BIT_EFD_O;
 	}
 
+	if (lis != in->listening) {
+		in->f_active = false;
+	}
 	if (lis && !in->listening) {
 		state_set(in, regs, ST25R3916_EMUL_PTA_IDLE);
 	} else if (!lis && in->state != ST25R3916_EMUL_PTA_POWER_OFF) {
@@ -386,7 +435,7 @@ static int send_locked(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size
 		(flags & (ST25R3916_EMUL_READER_BAD_CRC | ST25R3916_EMUL_READER_BAD_PARITY)) == 0U;
 	uint8_t v = f[0] & 0x7FU;
 
-	if (!in->ext_field || !in->listening) {
+	if (!in->ext_field || !in->listening || tech_of(regs) != LT_TECH_A) {
 		return -ENODEV;
 	}
 	switch (in->state) {
@@ -456,6 +505,112 @@ int st25r3916_emul_reader_send(const struct emul *target, const uint8_t *data, s
 	st25r3916_emul_lt_unlock(target, key);
 	if (resp_bits != NULL) {
 		*resp_bits = got;
+	}
+	return ret;
+}
+
+static uint16_t crc_f(const uint8_t *buf, size_t len)
+{
+	uint16_t crc = 0U;
+
+	for (size_t i = 0; i < len; i++) {
+		crc ^= (uint16_t)buf[i] << 8;
+		for (int b = 0; b < 8; b++) {
+			crc = (crc & 0x8000U) != 0U ? (uint16_t)((crc << 1) ^ CRC_F_POLY)
+						    : (uint16_t)(crc << 1);
+		}
+	}
+	return crc;
+}
+
+/*
+ * An NFC-F frame from the reader (LEN first, CRC_F after: @p len bytes in
+ * @p f), in FeliCa passive target mode. SENSF_REQ is answered by the chip
+ * with the automatic SENSF_RES (Table 32, d_212/424_1r 0) when its System
+ * Code is NFCF_SC or FFFFh (Table 7 note 1), with RD when RC is not 00h
+ * (Table 7 note 2); I_wu_f then (Table 65). After it every frame goes to the
+ * FIFO as received, LEN to CRC_F (the reading of st25r3916_poll.c on the
+ * reader side), with I_rxs and I_rxe; I_crc only with no_crc_rx 0 and a
+ * wrong CRC_F. SENSF_REQ is answered by the chip also after that (ASSUMED).
+ */
+static int f_frame(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size_t len, uint32_t flags,
+		   uint8_t *resp, size_t resp_cap, size_t *resp_len)
+{
+	const uint8_t *pt = st25r3916_emul_lt_pt_memory(in->target);
+	bool sound = (flags & ST25R3916_EMUL_READER_BAD_CRC) == 0U;
+	bool crc_good =
+		(len > 2U) && (crc_f(f, len - 2U) == (((uint16_t)f[len - 2U] << 8) | f[len - 1U]));
+	bool sensf = sound && crc_good && (len == F_REQ_LEN + 2U) && (f[0] == F_REQ_LEN) &&
+		     (f[1] == F_REQ_CODE);
+
+	if (sensf && (regs[ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION] &
+		      ST25R3916_BIT_D_212_424_1R) == 0U) {
+		bool any = (f[2] == 0xFFU) && (f[3] == 0xFFU);
+		size_t n = F_RES_LEN + ((f[4] != 0U) ? F_RD_LEN : 0U);
+
+		regs[ST25R3916_REG_PASSIVE_TARGET_INTERRUPT] |= ST25R3916_BIT_I_RXE_PTA;
+		if (!any && ((f[2] != pt[PT_F_SC]) || (f[3] != pt[PT_F_SC + 1U]))) {
+			return 0;
+		}
+		if (resp != NULL && resp_cap > 0U) {
+			resp[0] = (uint8_t)(n + 1U);
+			memcpy(&resp[1], &pt[PT_F_RES], MIN(n, resp_cap - 1U));
+		}
+		*resp_len = n + 1U;
+		in->f_active = true;
+		in->rx_armed = true;
+		regs[ST25R3916_REG_PASSIVE_TARGET_INTERRUPT] |= ST25R3916_BIT_I_WU_F;
+		return 0;
+	}
+	if (!in->f_active) {
+		return 0;
+	}
+	if (!in->rx_armed) {
+		in->lost++;
+		return -EBUSY;
+	}
+	in->rx_armed = false;
+	st25r3916_emul_lt_rx(in->target, f, len, 0U);
+	if ((regs[ST25R3916_REG_AUXILIARY_DEFINITION] & ST25R3916_BIT_NO_CRC_RX) == 0U &&
+	    !crc_good) {
+		regs[ST25R3916_REG_ERROR_AND_WAKE_UP_INTERRUPT] |= ST25R3916_BIT_I_CRC;
+	}
+	regs[ST25R3916_REG_MAIN_INTERRUPT] |= ST25R3916_BIT_I_RXS | ST25R3916_BIT_I_RXE;
+	return 0;
+}
+
+int st25r3916_emul_reader_send_f(const struct emul *target, const uint8_t *data, size_t len,
+				 uint32_t flags, uint8_t *resp, size_t resp_cap, size_t *resp_len)
+{
+	struct lt_inst *in = inst_get(target);
+	uint8_t f[ST25R3916_EMUL_READER_FRAME_MAX + 2U];
+	size_t got = 0U;
+	k_spinlock_key_t key;
+	uint8_t *regs;
+	int ret = -ENODEV;
+
+	if (data == NULL || len == 0U || len > ST25R3916_EMUL_READER_FRAME_MAX) {
+		return -EINVAL;
+	}
+	memcpy(f, data, len);
+	if ((flags & ST25R3916_EMUL_READER_CRC) != 0U) {
+		uint16_t crc = crc_f(f, len);
+
+		if ((flags & ST25R3916_EMUL_READER_BAD_CRC) != 0U) {
+			crc ^= 0xFFFFU;
+		}
+		f[len] = (uint8_t)(crc >> 8);
+		f[len + 1U] = (uint8_t)crc;
+		len += 2U;
+	}
+	key = st25r3916_emul_lt_lock(target);
+	regs = st25r3916_emul_lt_regs(target);
+	if (in->ext_field && in->listening && tech_of(regs) == LT_TECH_F) {
+		ret = f_frame(in, regs, f, len, flags, resp, resp_cap, &got);
+	}
+	st25r3916_emul_lt_unlock(target, key);
+	if (resp_len != NULL) {
+		*resp_len = got;
 	}
 	return ret;
 }
@@ -530,12 +685,20 @@ bool st25r3916_emul_reader_rx_ready(const struct emul *target)
 {
 	struct lt_inst *in = inst_get(target);
 	k_spinlock_key_t key = st25r3916_emul_lt_lock(target);
-	bool ready = in->listening && in->rx_armed &&
-		     (in->state == ST25R3916_EMUL_PTA_ACTIVE ||
-		      in->state == ST25R3916_EMUL_PTA_ACTIVE_STAR);
+	bool ready = in->listening && in->rx_armed && selected(in);
 
 	st25r3916_emul_lt_unlock(target, key);
 	return ready;
+}
+
+bool st25r3916_emul_reader_f_active(const struct emul *target)
+{
+	struct lt_inst *in = inst_get(target);
+	k_spinlock_key_t key = st25r3916_emul_lt_lock(target);
+	bool on = in->f_active;
+
+	st25r3916_emul_lt_unlock(target, key);
+	return on;
 }
 
 uint32_t st25r3916_emul_reader_frame_count(const struct emul *target)
@@ -575,14 +738,9 @@ uint32_t st25r3916_emul_reader_lost(const struct emul *target)
 
 const char *st25r3916_emul_lt_mode_check(const uint8_t *regs)
 {
-	uint8_t mode = regs[ST25R3916_REG_MODE_DEFINITION];
-
-	if (FIELD_GET(ST25R3916_FIELD_OM, mode) != LT_OM_PT_A) {
-		return "transmit command in a target mode other than ISO14443A passive target is "
-		       "not modelled";
-	}
-	if (regs[ST25R3916_REG_BIT_RATE_DEFINITION] != 0U) {
-		return "passive target at a bit rate other than fc/128 is not modelled";
+	if (tech_of(regs) == LT_TECH_NONE) {
+		return "transmit command in a target mode other than ISO14443A passive target at "
+		       "fc/128 or FeliCa passive target at fc/64 or fc/32 is not modelled";
 	}
 	return NULL;
 }
@@ -591,7 +749,7 @@ void st25r3916_emul_lt_sent(const struct emul *target, const struct st25r3916_em
 {
 	struct lt_inst *in = inst_get(target);
 
-	if (in->state != ST25R3916_EMUL_PTA_ACTIVE && in->state != ST25R3916_EMUL_PTA_ACTIVE_STAR) {
+	if (!selected(in)) {
 		st25r3916_emul_lt_violation(target,
 					    "transmission in target mode while not selected");
 	}
@@ -615,8 +773,7 @@ void st25r3916_emul_lt_tx_end(const struct emul *target)
 	if (in->listening && in->ext_field) {
 		in->log[in->log_count % ST25R3916_EMUL_READER_LOG_DEPTH] = in->tx;
 		in->log_count++;
-		in->rx_armed = in->state == ST25R3916_EMUL_PTA_ACTIVE ||
-			       in->state == ST25R3916_EMUL_PTA_ACTIVE_STAR;
+		in->rx_armed = selected(in);
 	}
 }
 
@@ -637,8 +794,7 @@ void st25r3916_emul_lt_cmd(const struct emul *target, uint8_t cmd)
 		}
 		break;
 	case ST25R3916_CMD_UNMASK_RECEIVE_DATA:
-		in->rx_armed = in->state == ST25R3916_EMUL_PTA_ACTIVE ||
-			       in->state == ST25R3916_EMUL_PTA_ACTIVE_STAR;
+		in->rx_armed = selected(in);
 		break;
 	case ST25R3916_CMD_SET_DEFAULT:
 	case ST25R3916_CMD_SET_DEFAULT + 1:

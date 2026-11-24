@@ -123,6 +123,29 @@ int st25r3916_emul_reader_send(const struct emul *target, const uint8_t *data, s
 int st25r3916_emul_reader_activate(const struct emul *target, bool wake, uint8_t *sel_res,
 				   uint8_t *nfcid1, uint8_t *nfcid1_len);
 
+/**
+ * @brief The reader sends an NFC-F frame, in FeliCa passive target mode.
+ *
+ * @param target   The emulator.
+ * @param data     The frame, LEN first, without CRC_F.
+ * @param len      Bytes at @p data, 1 to ST25R3916_EMUL_READER_FRAME_MAX.
+ * @param flags    ST25R3916_EMUL_READER_CRC (CRC_F appended), _BAD_CRC.
+ * @param resp     Where the chip's automatic SENSF_RES goes, LEN first, without CRC_F; may be
+ *                 NULL.
+ * @param resp_cap Bytes at @p resp.
+ * @param resp_len Out: bytes of that answer, 0 when the chip did not answer by itself.
+ *
+ * @retval 0       The chip heard the frame.
+ * @retval -EINVAL Bad arguments.
+ * @retval -ENODEV No field, or the chip does not listen on NFC-F.
+ * @retval -EBUSY  Selected, but the receiver is not armed: the frame is lost.
+ */
+int st25r3916_emul_reader_send_f(const struct emul *target, const uint8_t *data, size_t len,
+				 uint32_t flags, uint8_t *resp, size_t resp_cap, size_t *resp_len);
+
+/** @return true when the chip answered a SENSF_REQ and frames go to the host. */
+bool st25r3916_emul_reader_f_active(const struct emul *target);
+
 /** @return The NFC-A passive target state. */
 enum st25r3916_emul_pta st25r3916_emul_pta_state(const struct emul *target);
 

@@ -37,6 +37,7 @@
 #include "rf_provider.h"
 #include "st25r3916_emul.h"
 #include "st25r3916_emul_bfv.h"
+#include "st25r3916_emul_listen.h"
 #include "st25r3916_reg.h"
 #include "target.h"
 
@@ -177,11 +178,20 @@ ZTEST(rf_st25r3916, test_capabilities)
 	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
 		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_POLL, t), NFCS_TIER_RF, "tech %d", t);
 	}
-	/* Listen NFC-A only: the chip has no NFC-B target mode (DS12484 Table 24). */
+	/* Listen NFC-A, and NFC-F with its option: target modes ISO14443A and FeliCa only. */
 	zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A), NFCS_TIER_RF);
-	for (int t = NFCS_TECH_B; t < NFCS_TECH_COUNT; t++) {
-		zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, t), 0U, "tech %d", t);
-	}
+	zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_B), 0U);
+	zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_V), 0U);
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
+	zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_F), NFCS_TIER_RF);
+	/* FeliCa at fc/64 and fc/32 (DS12484 Table 26). */
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, NFCS_TECH_F),
+		      BIT(NFCS_BITRATE_212) | BIT(NFCS_BITRATE_424));
+#else
+	/* Without the option the table offers no NFC-F listen. */
+	zassert_equal(nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_F), 0U);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_LISTEN_BITRATES, NFCS_TECH_F), 0U);
+#endif
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_DIRECT_CLAIM));
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_COLLISION_POS));
 	zassert_true(nfcs_rf_has(rf, NFCS_RF_FEAT_POLL_CALLER_PARITY));
@@ -195,8 +205,20 @@ ZTEST(rf_st25r3916, test_capabilities)
 	zassert_false(nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_CALLER_PARITY));
 	/* HLTA is the host's (section 4.2.14): no automatic sleep. */
 	zassert_false(nfcs_rf_has(rf, NFCS_RF_FEAT_LISTEN_AUTO_SLEEP));
-	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A), DOC_MAX_FRAME);
-	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_B), DOC_MAX_FRAME);
+	/* The size is NFC_STACK_RF_FRAME_MAX; at its default it is the 512-byte FIFO. */
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A),
+		      CONFIG_NFC_STACK_RF_FRAME_MAX);
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_B),
+		      CONFIG_NFC_STACK_RF_FRAME_MAX);
+	zassert_equal(CONFIG_NFC_STACK_RF_FRAME_MAX, DOC_MAX_FRAME);
+	/* The frame image holds a frame of the limit with its CRC, the NFC-F and NFC-V frames too.
+	 */
+	zassert_true(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_A) <=
+		     ST25R3916_FRAME_IMAGE_SIZE);
+	zassert_true(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_F) + 2U <=
+		     ST25R3916_FRAME_IMAGE_SIZE);
+	zassert_true(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_V) + 2U <=
+		     ST25R3916_POLL_V_FRAME_MAX);
 	/* NFC-F: the largest LEN, 255 (Digital 2.3 Req 8.4.1.3); NFC-V: 127 less CRC_V. */
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_F), 255U);
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, NFCS_TECH_V), 125U);
@@ -298,6 +320,59 @@ ZTEST(rf_st25r3916, test_poll_after_listen_is_a_reader_again)
 	zassert_equal(st25r3916_emul_violations(target_emul), violations, "%s",
 		      st25r3916_emul_violation_reason(target_emul));
 }
+
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
+ZTEST(rf_st25r3916, test_listen_f_needs_one_rate_both_ways)
+{
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_equal(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_F, NFCS_BITRATE_212,
+				       NFCS_BITRATE_424),
+		      -ENOTSUP);
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_F, NFCS_BITRATE_424,
+				    NFCS_BITRATE_424));
+	zassert_ok(nfcs_rf_release(rf));
+}
+
+/* CRC_F is compared by the provider (Digital 2.3 Req 8.4.1.8): a frame that fails is dropped. */
+ZTEST(rf_st25r3916, test_listen_f_frame_with_bad_crc_f_is_dropped)
+{
+	static const struct nfcs_listen_f id = {
+		.system_code = {0x12, 0xFC},
+		.nfcid2 = {0x02, 0xFE, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60},
+		.pad = {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
+	};
+	/* SENSF_REQ for any System Code, one slot (Digital 2.3 Table 42). */
+	static const uint8_t sensf_req[6] = {0x06, 0x00, 0xFF, 0xFF, 0x00, 0x00};
+	static const uint8_t good[4] = {0x04, 0x06, 0xAA, 0xBB};
+	struct nfcs_rf_listen_evt evt = {.rx = rx, .rx_cap = sizeof(rx)};
+
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_F, NFCS_BITRATE_212,
+				    NFCS_BITRATE_212));
+	zassert_ok(nfcs_rf_listen_start_f(rf, &id));
+	st25r3916_emul_reader_field(target_emul, true);
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_equal(evt.type, NFCS_RF_LISTEN_FIELD);
+	zassert_ok(st25r3916_emul_reader_send_f(target_emul, sensf_req, sizeof(sensf_req),
+						ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_equal(evt.type, NFCS_RF_LISTEN_ACTIVATED);
+
+	zassert_ok(st25r3916_emul_reader_send_f(
+		target_emul, good, sizeof(good),
+		ST25R3916_EMUL_READER_CRC | ST25R3916_EMUL_READER_BAD_CRC, NULL, 0U, NULL));
+	zassert_equal(nfcs_rf_listen_wait(rf, &evt, K_MSEC(50)), -EAGAIN);
+
+	/* The receiver is armed again: a frame with the right CRC_F is delivered, CRC_F off. */
+	zassert_ok(st25r3916_emul_reader_send_f(target_emul, good, sizeof(good),
+						ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_equal(evt.type, NFCS_RF_LISTEN_DATA);
+	zassert_equal(evt.rx_bits, 8U * sizeof(good));
+	zassert_mem_equal(rx, good, sizeof(good));
+	zassert_ok(nfcs_rf_release(rf));
+}
+#endif
 
 ZTEST(rf_st25r3916, test_release_after_listen_leaves_a_reader)
 {

@@ -42,6 +42,16 @@ tests:
   nfc_stack.drivers.st25r3916.listen_trace:
     extra_configs:
       - CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE=y
+  # Build only, with the smallest frame size: the frame image and the NFC-V and NFC-F limits that
+  # follow it are the smallest the range allows, and the chip layer builds with them.
+  nfc_stack.drivers.st25r3916.small_frames:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_RF_FRAME_MAX=16
+  # NFC-F passive target mode on, which is off by default: its cases build and run.
+  nfc_stack.drivers.st25r3916.listen_f:
+    extra_configs:
+      - CONFIG_NFC_STACK_ST25R3916_LISTEN_F=y
   # The chip layer's debug log on: its NFC-V observation lines are built and run.
   nfc_stack.drivers.st25r3916.log_dbg:
     extra_configs:

@@ -576,8 +576,51 @@ static bool rx_ready(void)
 	return st25r3916_emul_reader_rx_ready(target_emul);
 }
 
+/* The chip is in FeliCa passive target mode (DS12484 Table 24, om 0100b). */
+static bool listening_f(void)
+{
+	uint8_t mode = 0U;
+
+	(void)st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION, &mode);
+	return FIELD_GET(ST25R3916_FIELD_OM, mode) == 4U;
+}
+
+/* SENSF_REQ for any System Code, RC 00h, one slot. Digital 2.3 Table 42. */
+static const uint8_t sensf_req[6] = {0x06, 0x00, 0xFF, 0xFF, 0x00, 0x00};
+
+static void play_f(const struct step *s)
+{
+	uint32_t crc = ST25R3916_EMUL_READER_CRC;
+
+	switch (s->kind) {
+	case RF_CONF_STEP_ACTIVATE:
+		if (until(activatable, s->gen)) {
+			(void)st25r3916_emul_reader_send_f(target_emul, sensf_req,
+							   sizeof(sensf_req), crc, NULL, 0U, NULL);
+		}
+		break;
+	case RF_CONF_STEP_FRAME:
+	case RF_CONF_STEP_FRAME_DAMAGED:
+		if (s->kind == RF_CONF_STEP_FRAME_DAMAGED) {
+			crc |= ST25R3916_EMUL_READER_BAD_CRC;
+		}
+		if (until(rx_ready, s->gen)) {
+			(void)st25r3916_emul_reader_send_f(target_emul, s->data, s->bits / 8U, crc,
+							   NULL, 0U, NULL);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
 static void play(const struct step *s)
 {
+	if ((s->kind != RF_CONF_STEP_FIELD_ON) && (s->kind != RF_CONF_STEP_FIELD_OFF) &&
+	    listening_f()) {
+		play_f(s);
+		return;
+	}
 	switch (s->kind) {
 	case RF_CONF_STEP_FIELD_ON:
 		st25r3916_emul_reader_field(target_emul, true);
@@ -662,6 +705,9 @@ static enum rf_conf_listener peer_listener(void)
 	case ST25R3916_EMUL_PTA_ACTIVE:
 	case ST25R3916_EMUL_PTA_ACTIVE_STAR:
 		return RF_CONF_LISTENER_ACTIVE;
+	case ST25R3916_EMUL_PTA_IDLE:
+		return st25r3916_emul_reader_f_active(target_emul) ? RF_CONF_LISTENER_ACTIVE
+								   : RF_CONF_LISTENER_IDLE;
 	case ST25R3916_EMUL_PTA_HALT:
 	case ST25R3916_EMUL_PTA_READY_L1_STAR:
 	case ST25R3916_EMUL_PTA_READY_L2_STAR:
@@ -679,11 +725,18 @@ static enum rf_conf_listener peer_listener(void)
 static const void *peer_identity(enum nfcs_tech tech)
 {
 	static struct nfcs_listen_a id;
+	static struct nfcs_listen_f idf;
 	uint8_t pt[ST25R3916_PT_MEMORY_SIZE];
 	uint8_t aux = 0U;
 
-	ARG_UNUSED(tech);
 	st25r3916_emul_pt_memory_get(target_emul, pt);
+	if (tech == NFCS_TECH_F) {
+		/* NFCF_SC at 15, NFCID2 at 18, PAD at 26 (DS12484 Table 7, Table 8). */
+		memcpy(idf.system_code, &pt[15], sizeof(idf.system_code));
+		memcpy(idf.nfcid2, &pt[18], sizeof(idf.nfcid2));
+		memcpy(idf.pad, &pt[26], sizeof(idf.pad));
+		return &idf;
+	}
 	(void)st25r3916_emul_reg_get(target_emul, ST25R3916_REG_AUXILIARY_DEFINITION, &aux);
 	memset(&id, 0, sizeof(id));
 	id.nfcid1_len = (FIELD_GET(ST25R3916_FIELD_NFC_ID, aux) == 1U) ? 7U : 4U;

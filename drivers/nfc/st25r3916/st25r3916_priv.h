@@ -83,9 +83,17 @@ struct st25r3916_data {
 	 * bring-up of a resume is owed (st25r3916_wake_up_finish()).
 	 */
 	bool resume_due;
-	/** The FIFO image of an NFC-V frame, coded or received (st25r3916_poll.c). */
-	uint8_t poll_img[ST25R3916_FIFO_SIZE];
-	/** An NFC-V answer decoded from poll_img. */
+	/**
+	 * The frame image (ST25R3916_FRAME_IMAGE_SIZE): the FIFO's bytes where they are not the
+	 * caller's own. One buffer for uses that never overlap: a poll frame's coded NFC-V stream
+	 * or NFC-F frame, built and read back inside st25r3916_poll_transceive(); a listen frame
+	 * read with st25r3916_listen_read() into the buffer that st25r3916_frame_image() lends and
+	 * copied out in the same call; and an NFC-F listen answer with its CRC_F, built inside
+	 * st25r3916_listen_send_f(). A poll mode set ends the listen mode first
+	 * (rf_st25r3916.c), and the chip has one holder.
+	 */
+	uint8_t image[ST25R3916_FRAME_IMAGE_SIZE];
+	/** An NFC-V answer decoded from image (st25r3916_poll.c). */
 	uint8_t poll_dec[ST25R3916_POLL_V_FRAME_MAX];
 };
 

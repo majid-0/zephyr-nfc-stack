@@ -88,6 +88,7 @@
 
 #include "st25r3916_bus.h"
 #include "st25r3916_irq.h"
+#include "st25r3916_priv.h"
 #include "st25r3916_reg.h"
 
 LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
@@ -128,11 +129,71 @@ LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 #define IRQ_EOF       ST25R3916_IRQ_TIMER_NFC(ST25R3916_BIT_I_EOF)
 #define IRQ_WU_A      ST25R3916_IRQ_PT(ST25R3916_BIT_I_WU_A)
 #define IRQ_WU_A_STAR ST25R3916_IRQ_PT(ST25R3916_BIT_I_WU_A_STAR)
+#define IRQ_WU_F      ST25R3916_IRQ_PT(ST25R3916_BIT_I_WU_F)
+#define IRQ_SL_WL     ST25R3916_IRQ_PT(ST25R3916_BIT_I_SL_WL)
 
-/* What a wait takes; the end of transmission is waited for by st25r3916_listen_send() alone. */
+/*
+ * What a wait takes; the end of transmission is waited for by st25r3916_listen_send() alone. The
+ * NFC-F interrupts only with the NFC-F option: without it the provider has no branch for them, so
+ * they must never reach it.
+ */
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
+#define LISTEN_EVENTS_F (IRQ_WU_F | IRQ_SL_WL)
+#else
+#define LISTEN_EVENTS_F 0U
+#endif
 #define LISTEN_EVENTS                                                                              \
-	(IRQ_EON | IRQ_EOF | IRQ_WU_A | IRQ_WU_A_STAR | ST25R3916_IRQ_RXE | LISTEN_DAMAGE)
-#define LISTEN_IRQS (LISTEN_EVENTS | ST25R3916_IRQ_TXE)
+	(IRQ_EON | IRQ_EOF | IRQ_WU_A | IRQ_WU_A_STAR | ST25R3916_IRQ_RXE | LISTEN_DAMAGE |        \
+	 LISTEN_EVENTS_F)
+/* The interrupts each set-up enables. */
+#define LISTEN_IRQS                                                                                \
+	(IRQ_EON | IRQ_EOF | IRQ_WU_A | IRQ_WU_A_STAR | ST25R3916_IRQ_RXE | LISTEN_DAMAGE |        \
+	 ST25R3916_IRQ_TXE)
+#define LISTEN_IRQS_F                                                                              \
+	(IRQ_EON | IRQ_EOF | IRQ_WU_F | IRQ_SL_WL | ST25R3916_IRQ_RXE | LISTEN_DAMAGE |            \
+	 ST25R3916_IRQ_TXE)
+
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
+
+/* om of FeliCa passive target mode. DS12484 Table 24; DS13541 Table 25. */
+#define OM_PT_FELICA 4U
+
+/* tx_rate and rx_rate fc/64 (212 kbit/s) and fc/32 (424). DS12484 Table 26; DS13541 Table 27. */
+#define RATE_FC_64 1U
+#define RATE_FC_32 2U
+
+/*
+ * NFC-F area of the passive target memory, 21 bytes from location 15
+ * (DS12484 Table 7, DS13541 Table 8): NFCF_SC at 15 and 16, then the
+ * SENSF_RES of Table 8 (B Table 9) at 17 to 35: 01h, NFCID2, PAD0, PAD1,
+ * MRTI_check, MRTI_update, PAD2, RD. Offsets within the area.
+ */
+#define PTF_SC         0U
+#define PTF_CODE       2U
+#define PTF_NFCID2     3U
+#define PTF_PAD        11U
+#define PTF_RD         19U
+/* Byte 1 of that SENSF_RES format, 01h (Table 8; Digital 2.3 Table 45, the response code). */
+#define SENSF_RES_CODE 0x01U
+
+/*
+ * The time slot numbers, 24 nibbles at 36 to 47 (Table 7 notes 3 and 4),
+ * used in turn. CHOSEN, not random: 0 to Fh and 0 to 7h, so that a reader
+ * that gives 16 slots sees each slot once before one repeats. Digital 2.3
+ * has each listener select its slot "randomly" (section 8.6.1, TSN); a departure,
+ * kept deterministic for the tests. Refilled at I_sl_wl.
+ */
+static const uint8_t tsn_fill[ST25R3916_PT_MEMORY_TSN_LEN] = {0x10, 0x32, 0x54, 0x76, 0x98, 0xBA,
+							      0xDC, 0xFE, 0x10, 0x32, 0x54, 0x76};
+
+/*
+ * CRC_F: preset 0000h, polynomial 1021h, most significant bit first, CRC_F1
+ * first (Digital 2.3 Req 8.4.1.7).
+ */
+#define CRC_F_PRESET 0x0000U
+#define CRC_F_POLY   0x1021U
+
+#endif /* CONFIG_NFC_STACK_ST25R3916_LISTEN_F */
 
 /* CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE: the registers again after this long without an event. */
 #define TRACE_SLICE_MS 1000
@@ -251,6 +312,132 @@ int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_li
 	return (ret < 0) ? -EIO : 0;
 }
 
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
+
+int st25r3916_listen_setup_f(const struct device *dev, bool rate_424)
+{
+	uint8_t rate = rate_424 ? RATE_FC_32 : RATE_FC_64;
+	const uint8_t mode[] = {
+		ST25R3916_BIT_TARG | FIELD_PREP(ST25R3916_FIELD_OM, OM_PT_FELICA),
+		FIELD_PREP(ST25R3916_FIELD_TX_RATE, rate) |
+			FIELD_PREP(ST25R3916_FIELD_RX_RATE, rate),
+		0U,
+	};
+	int ret;
+
+	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
+	if (ret == 0) {
+		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_MODE_DEFINITION, mode,
+						sizeof(mode));
+	}
+	/*
+	 * The preamble at its reset length, 48 bits (f_p 00b, Table 30; the SoS of
+	 * Digital 2.3 section 8.1.2).
+	 */
+	if (ret == 0) {
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_ISO14443B_AND_FELICA_SETTINGS, 0U);
+	}
+	/* Automatic SENSF_RES on, AP2P frames and the NFC-A anticollision off (Table 32). */
+	if (ret == 0) {
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION,
+					  ST25R3916_BIT_D_AC_AP2P | ST25R3916_BIT_D_106_AC_A);
+	}
+	if (ret == 0) {
+		ret = st25r3916_irq_set_enabled(dev, LISTEN_IRQS_F);
+	}
+	if (ret == 0) {
+		trace_regs(dev, "set up F");
+	}
+	return (ret < 0) ? -EIO : 0;
+}
+
+int st25r3916_listen_tsn_refill(const struct device *dev)
+{
+	return (st25r3916_pt_memory_load(dev, ST25R3916_PT_AREA_TSN, tsn_fill, sizeof(tsn_fill)) <
+		0)
+		       ? -EIO
+		       : 0;
+}
+
+int st25r3916_listen_start_f(const struct device *dev, const struct st25r3916_listen_f *id)
+{
+	uint8_t pt[ST25R3916_PT_MEMORY_F_CONFIG_LEN];
+	int ret;
+
+	if (id == NULL) {
+		return -EINVAL;
+	}
+	memcpy(&pt[PTF_SC], id->system_code, sizeof(id->system_code));
+	pt[PTF_CODE] = SENSF_RES_CODE;
+	memcpy(&pt[PTF_NFCID2], id->nfcid2, sizeof(id->nfcid2));
+	memcpy(&pt[PTF_PAD], id->pad, sizeof(id->pad));
+	/* RD: the System Code (Digital 2.3 section 8.6.2.17). */
+	memcpy(&pt[PTF_RD], id->system_code, sizeof(id->system_code));
+
+	ret = st25r3916_pt_memory_load(dev, ST25R3916_PT_AREA_F_CONFIG, pt, sizeof(pt));
+	if (ret == 0) {
+		ret = st25r3916_listen_tsn_refill(dev);
+	}
+	/* CRC_F is checked here, not by the chip (as on the reader side, st25r3916_poll.c). */
+	if (ret == 0) {
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_AUXILIARY_DEFINITION,
+					  ST25R3916_BIT_NO_CRC_RX);
+	}
+	if (ret == 0) {
+		ret = st25r3916_irq_clear(dev);
+	}
+	if (ret == 0) {
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL,
+					  ST25R3916_BIT_EN | ST25R3916_BIT_RX_EN |
+						  FIELD_PREP(ST25R3916_FIELD_EN_FD_C, FD_AUTO));
+	}
+	if (ret == 0) {
+		trace_regs(dev, "started F");
+	}
+	return (ret < 0) ? -EIO : 0;
+}
+
+uint16_t st25r3916_listen_crc_f(const uint8_t *buf, size_t len)
+{
+	uint16_t crc = CRC_F_PRESET;
+
+	for (size_t i = 0; i < len; i++) {
+		crc ^= (uint16_t)buf[i] << 8;
+		for (int b = 0; b < 8; b++) {
+			crc = ((crc & 0x8000U) != 0U) ? (uint16_t)((crc << 1) ^ CRC_F_POLY)
+						      : (uint16_t)(crc << 1);
+		}
+	}
+	return crc;
+}
+
+int st25r3916_listen_send_f(const struct device *dev, const uint8_t *tx, size_t tx_len, bool crc)
+{
+	size_t cap = 0U;
+	uint8_t *buf = st25r3916_frame_image(dev, &cap);
+	uint16_t c;
+
+	if ((tx == NULL) || (tx_len == 0U) || (tx_len + (crc ? 2U : 0U) > cap)) {
+		return -EINVAL;
+	}
+	/*
+	 * As on the reader side (st25r3916_poll.c): Transmit without CRC sends
+	 * "the raw FIFO content" after the preamble and Sync (section 4.4.4), so
+	 * LEN is the caller's and CRC_F is added here, in the frame image, which
+	 * holds no received frame by now: the provider has copied it out.
+	 */
+	memcpy(buf, tx, tx_len);
+	if (crc) {
+		c = st25r3916_listen_crc_f(buf, tx_len);
+		buf[tx_len] = (uint8_t)(c >> 8);
+		buf[tx_len + 1U] = (uint8_t)c;
+		tx_len += 2U;
+	}
+	return st25r3916_listen_send(dev, buf, tx_len, 0U, false);
+}
+
+#endif /* CONFIG_NFC_STACK_ST25R3916_LISTEN_F */
+
 int st25r3916_listen_off(const struct device *dev)
 {
 	int ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
@@ -290,6 +477,14 @@ static uint32_t events_of(uint32_t seen)
 	if ((seen & IRQ_WU_A_STAR) != 0U) {
 		ev |= ST25R3916_LISTEN_ACTIVE_STAR;
 	}
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
+	if ((seen & IRQ_WU_F) != 0U) {
+		ev |= ST25R3916_LISTEN_ACTIVE_F;
+	}
+	if ((seen & IRQ_SL_WL) != 0U) {
+		ev |= ST25R3916_LISTEN_SLOTS_LOW;
+	}
+#endif
 	if ((seen & ST25R3916_IRQ_RXE) != 0U) {
 		ev |= ST25R3916_LISTEN_FRAME;
 		if ((seen & LISTEN_DAMAGE) != 0U) {
@@ -336,6 +531,14 @@ int st25r3916_listen_wait(const struct device *dev, k_timeout_t timeout, uint32_
 		}
 		damage = seen & LISTEN_DAMAGE;
 	}
+}
+
+uint8_t *st25r3916_frame_image(const struct device *dev, size_t *size)
+{
+	struct st25r3916_data *data = dev->data;
+
+	*size = sizeof(data->image);
+	return data->image;
 }
 
 int st25r3916_listen_read(const struct device *dev, uint8_t *rx, size_t rx_cap, size_t *len,

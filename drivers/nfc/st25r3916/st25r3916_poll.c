@@ -142,16 +142,20 @@ LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /*
  * The longest NFC-V frame either way, EoD included. TX: the coded frame
- * fits the 512-byte FIFO (section 4.3.1): 4 FIFO bytes per byte, 12 bits of
- * SoF and EoF, so (4096 - 12) / 32 = 127. RX: 2 report periods per bit,
- * 16 per byte, plus 5 for the SoF's loaded part and its last bit and 8 for
- * the EoF (Digital 2.3 Reqs 9.1.2.7, 9.1.2.9): (4096 - 13) / 16 = 255. The
- * smaller one holds both ways.
+ * fits the frame image, at most the 512-byte FIFO (section 4.3.1): 4 image
+ * bytes per byte, 12 bits of SoF and EoF, so (4096 - 12) / 32 = 127 with the
+ * whole FIFO. RX: 2 report periods per bit, 16 per byte, plus 5 for the SoF's
+ * loaded part and its last bit and 8 for the EoF (Digital 2.3 Reqs 9.1.2.7,
+ * 9.1.2.9): (4096 - 13) / 16 = 255 with the whole FIFO, and the image holds
+ * the stream as received, so the TX limit is the smaller one and holds both
+ * ways.
  */
 #define ST_V_FRAME_MAX                                                                             \
-	((ST25R3916_FIFO_SIZE * 8U - ST_V_SOF_STEPS - ST_V_EOF_STEPS) / ST_V_BYTE_STEPS)
+	((ST25R3916_FRAME_IMAGE_SIZE * 8U - ST_V_SOF_STEPS - ST_V_EOF_STEPS) / ST_V_BYTE_STEPS)
 BUILD_ASSERT(ST_V_FRAME_MAX == ST25R3916_POLL_V_FRAME_MAX);
-BUILD_ASSERT(DIV_ROUND_UP(ST_V_TX_BITS(ST_V_FRAME_MAX), 8U) <= ST25R3916_FIFO_SIZE);
+BUILD_ASSERT(DIV_ROUND_UP(ST_V_TX_BITS(ST_V_FRAME_MAX), 8U) <= ST25R3916_FRAME_IMAGE_SIZE);
+/* The EoD of a frame must fit with at least one byte of data. */
+BUILD_ASSERT(ST_V_FRAME_MAX > 2U);
 
 /*
  * The SoF of an answer in report periods of 256/fc: 3/2 bd unloaded, 3/2 bd
@@ -632,8 +636,13 @@ static int frame_check(const struct st25r3916_poll_frame *frame, enum poll_kind 
 		if (!eof_only && (len > ST_V_FRAME_MAX)) {
 			return -EMSGSIZE;
 		}
-	} else if (frame->tx_len + ((kind == POLL_KIND_F) ? POLL_CRC_LEN : 0U) >
-		   ST25R3916_FIFO_SIZE) {
+	} else if (kind == POLL_KIND_F) {
+		/* NFC-F goes through the frame image, CRC_F included. */
+		if (frame->tx_len + POLL_CRC_LEN > ST25R3916_FRAME_IMAGE_SIZE) {
+			return -EMSGSIZE;
+		}
+	} else if (frame->tx_len > ST25R3916_FIFO_SIZE) {
+		/* NFC-B is loaded from the caller's buffer. */
 		return -EMSGSIZE;
 	}
 
@@ -712,7 +721,7 @@ static int frame_load(const struct device *dev, const struct st25r3916_poll_fram
 			sys_put_le16(crc_v(data, len), &data[len]);
 			len += POLL_CRC_LEN;
 		}
-		memset(img, 0, ST25R3916_FIFO_SIZE);
+		memset(img, 0, ST25R3916_FRAME_IMAGE_SIZE);
 		*bits = v_code(data, len, eof_only, img);
 		src = img;
 		len = DIV_ROUND_UP(*bits, 8U);
@@ -834,6 +843,10 @@ static int answer_read(const struct device *dev, struct st25r3916_poll_frame *fr
 		if (lb != 0U) {
 			bits = (count - 1U) * 8U + lb;
 		}
+		if (count > ST25R3916_FRAME_IMAGE_SIZE) {
+			/* More stream than the frame image holds: no frame of this chip layer. */
+			return -EMSGSIZE;
+		}
 		ret = st25r3916_fifo_read(dev, img, count);
 		if (ret < 0) {
 			return ret;
@@ -893,6 +906,9 @@ static int answer_read(const struct device *dev, struct st25r3916_poll_frame *fr
 	 */
 	len = rx_crc ? (count - POLL_CRC_LEN) : count;
 	if (kind == POLL_KIND_F) {
+		if (count > ST25R3916_FRAME_IMAGE_SIZE) {
+			return -EMSGSIZE;
+		}
 		ret = st25r3916_fifo_read(dev, img, count);
 		if (ret < 0) {
 			return ret;
@@ -926,7 +942,7 @@ static int answer_read(const struct device *dev, struct st25r3916_poll_frame *fr
 int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_frame *frame)
 {
 	struct st25r3916_data *data = dev->data;
-	uint8_t *img = data->poll_img;
+	uint8_t *img = data->image;
 	struct poll_timers t;
 	enum poll_kind kind;
 	uint32_t reports = 0U;

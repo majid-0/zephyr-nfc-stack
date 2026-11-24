@@ -348,4 +348,161 @@ TEST_BUS(st25r3916_listen, test_emulator_tx_en_in_target_mode_jams_the_reader)
 	zassert_ok(st25r3916_emul_reader_activate(chip->emul, false, NULL, NULL, NULL));
 }
 
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
+
+/* NFC-F. */
+
+/* The NFC-F listen interrupts: field, I_wu_f, I_sl_wl, frames, damage, end of transmission. */
+#define LISTEN_IRQS_F                                                                              \
+	(ST25R3916_IRQ_TIMER_NFC(ST25R3916_BIT_I_EON | ST25R3916_BIT_I_EOF) |                      \
+	 ST25R3916_IRQ_PT(ST25R3916_BIT_I_WU_F | ST25R3916_BIT_I_SL_WL) | ST25R3916_IRQ_RXE |      \
+	 ST25R3916_IRQ_TXE | ST25R3916_IRQ_CRC | ST25R3916_IRQ_PAR | ST25R3916_IRQ_ERR1)
+
+/* System Code 12FCh (NDEF), an NFCID2 of the Type 3 Tag Platform (Digital 2.3 Table 46). */
+static const struct st25r3916_listen_f idf = {
+	.system_code = {0x12, 0xFC},
+	.nfcid2 = {0x02, 0xFE, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60},
+	.pad = {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
+};
+
+/* SENSF_REQ: LEN 06h, 00h, SC, RC, TSN 00h. Digital 2.3 Table 42. */
+static void sensf_req(uint8_t req[6], uint8_t sc1, uint8_t sc2, uint8_t rc)
+{
+	req[0] = 0x06;
+	req[1] = 0x00;
+	req[2] = sc1;
+	req[3] = sc2;
+	req[4] = rc;
+	req[5] = 0x00;
+}
+
+static void listening_f(const struct test_chip *chip, bool rate_424)
+{
+	power_up(chip);
+	zassert_ok(st25r3916_listen_setup_f(chip->dev, rate_424), "%s", chip->name);
+	zassert_ok(st25r3916_listen_start_f(chip->dev, &idf), "%s", chip->name);
+}
+
+TEST_BUS(st25r3916_listen, test_setup_f_writes_felica_passive_target_mode)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+
+		power_up(chip);
+		zassert_ok(st25r3916_listen_setup_f(chip->dev, false));
+		/* targ, om 0100b FeliCa passive target (Table 24); fc/64 both ways (Table 26). */
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_MODE_DEFINITION), 0xA0);
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_BIT_RATE_DEFINITION), 0x11);
+		/* AP2P and the NFC-A anticollision off, the automatic SENSF_RES on (Table 32). */
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION),
+			      0x09);
+		test_expect_enabled_irqs(chip, LISTEN_IRQS_F);
+		zassert_ok(st25r3916_listen_setup_f(chip->dev, true));
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_BIT_RATE_DEFINITION), 0x22);
+	}
+}
+
+TEST_BUS(st25r3916_listen, test_start_f_loads_the_identity)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint8_t pt[ST25R3916_PT_MEMORY_SIZE];
+
+		listening_f(chip, false);
+		st25r3916_emul_pt_memory_get(chip->emul, pt);
+		/* NFCF_SC at 15; the SENSF_RES format at 17: 01h, NFCID2, PAD, RD (Table 7, 8). */
+		zassert_mem_equal(&pt[15], idf.system_code, 2U);
+		zassert_equal(pt[17], 0x01);
+		zassert_mem_equal(&pt[18], idf.nfcid2, 8U);
+		zassert_mem_equal(&pt[26], idf.pad, 8U);
+		zassert_mem_equal(&pt[34], idf.system_code, 2U);
+		/* Time slot numbers loaded, not all zero (Table 7 note 3). */
+		zassert_equal(pt[36], 0x10);
+		/* CRC_F is the host's: no_crc_rx (Table 36). */
+		zassert_true((test_emul_reg(chip, ST25R3916_REG_AUXILIARY_DEFINITION) &
+			      ST25R3916_BIT_NO_CRC_RX) != 0U);
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_OPERATION_CONTROL),
+			      ST25R3916_BIT_EN | ST25R3916_BIT_RX_EN | 0x03);
+	}
+}
+
+TEST_BUS(st25r3916_listen, test_f_sensf_res_frame_and_answer)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		static const uint8_t cmd_f[4] = {0x04, 0x06, 0xAA, 0xBB};
+		static const uint8_t reply_f[3] = {0x03, 0x07, 0xCC};
+		struct st25r3916_emul_reader_frame fr;
+		uint8_t req[6];
+		uint8_t resp[24];
+		uint8_t rx[16];
+		size_t n = 0U;
+		uint8_t last = 0xFF;
+		uint16_t crc;
+
+		listening_f(chip, false);
+		st25r3916_emul_reader_field(chip->emul, true);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FIELD_ON);
+
+		/* Another System Code: no answer (Table 7 note 1). */
+		sensf_req(req, 0x88, 0xB4, 0x00);
+		zassert_ok(st25r3916_emul_reader_send_f(
+			chip->emul, req, 6U, ST25R3916_EMUL_READER_CRC, resp, sizeof(resp), &n));
+		zassert_equal(n, 0U);
+		/* FFFFh with RC 01h: SENSF_RES with RD, LEN 14h (Digital 2.3 Table 45). */
+		sensf_req(req, 0xFF, 0xFF, 0x01);
+		zassert_ok(st25r3916_emul_reader_send_f(
+			chip->emul, req, 6U, ST25R3916_EMUL_READER_CRC, resp, sizeof(resp), &n));
+		zassert_equal(n, 20U);
+		zassert_equal(resp[0], 0x14);
+		zassert_equal(resp[1], 0x01);
+		zassert_mem_equal(&resp[2], idf.nfcid2, 8U);
+		zassert_mem_equal(&resp[10], idf.pad, 8U);
+		zassert_mem_equal(&resp[18], idf.system_code, 2U);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_ACTIVE_F, "%s", chip->name);
+
+		zassert_ok(st25r3916_emul_reader_send_f(chip->emul, cmd_f, sizeof(cmd_f),
+							ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME);
+		zassert_ok(st25r3916_listen_read(chip->dev, rx, sizeof(rx), &n, &last));
+		/* LEN, the payload, CRC_F as received. */
+		zassert_equal(n, 6U);
+		zassert_mem_equal(rx, cmd_f, sizeof(cmd_f));
+		crc = st25r3916_listen_crc_f(rx, 4U);
+		zassert_equal(rx[4], (uint8_t)(crc >> 8));
+		zassert_equal(rx[5], (uint8_t)crc);
+
+		zassert_ok(st25r3916_listen_send_f(chip->dev, reply_f, sizeof(reply_f), true));
+		zassert_ok(st25r3916_emul_reader_frame_get(chip->emul, 0U, &fr));
+		zassert_false(fr.crc);
+		zassert_equal(fr.len, 5U);
+		zassert_mem_equal(fr.data, reply_f, sizeof(reply_f));
+		crc = st25r3916_listen_crc_f(reply_f, sizeof(reply_f));
+		zassert_equal(fr.data[3], (uint8_t)(crc >> 8));
+		zassert_equal(fr.data[4], (uint8_t)crc);
+		zassert_true(st25r3916_emul_reader_rx_ready(chip->emul));
+	}
+}
+
+TEST_BUS(st25r3916_listen, test_f_crc_f_of_the_standard)
+{
+	/* CRC-16/XMODEM check value of "123456789" is 31C3h: preset 0, polynomial 1021h. */
+	static const char check[] = "123456789";
+
+	zassert_equal(st25r3916_listen_crc_f((const uint8_t *)check, sizeof(check) - 1U), 0x31C3);
+}
+
+TEST_BUS(st25r3916_listen, test_f_slots_refill)
+{
+	const struct test_chip *chip = &test_chip_b;
+	uint8_t pt[ST25R3916_PT_MEMORY_SIZE];
+
+	listening_f(chip, true);
+	zassert_ok(st25r3916_listen_tsn_refill(chip->dev));
+	st25r3916_emul_pt_memory_get(chip->emul, pt);
+	zassert_equal(pt[47], 0x76);
+}
+
+#endif /* CONFIG_NFC_STACK_ST25R3916_LISTEN_F */
+
 ZTEST_SUITE(st25r3916_listen, NULL, test_setup, test_before, test_after, NULL);

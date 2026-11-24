@@ -83,6 +83,26 @@
 #define ST25R3916_FIFO_SIZE 512
 
 /**
+ * Size of the chip layer's frame image, in bytes: the one buffer that holds
+ * what is read from or written to the FIFO in a different form than the
+ * caller's (the coded NFC-V stream, an NFC-F frame, a frame received while
+ * listening, with its CRC_A). Two uses, never at the same time: a poll frame
+ * is built and read back inside st25r3916_poll_transceive(), a listen frame is
+ * read and copied out inside one call of the radio provider, and a poll mode
+ * set ends the listen mode first. The radio layer's largest frame plus the
+ * two bytes of its CRC (NFC_STACK_RF_FRAME_MAX), at most the FIFO. Without the
+ * radio layer the whole FIFO.
+ */
+#ifdef CONFIG_NFC_STACK_RF_FRAME_MAX
+#define ST25R3916_FRAME_IMAGE_SIZE                                                                 \
+	(((CONFIG_NFC_STACK_RF_FRAME_MAX + 2) < ST25R3916_FIFO_SIZE)                               \
+		 ? (CONFIG_NFC_STACK_RF_FRAME_MAX + 2)                                             \
+		 : ST25R3916_FIFO_SIZE)
+#else
+#define ST25R3916_FRAME_IMAGE_SIZE ST25R3916_FIFO_SIZE
+#endif
+
+/**
  * Longest no-response time, in carrier periods: 65535 steps of 4096 periods.
  * DS12484 and DS13541 Tables 49 and 50.
  */
@@ -699,9 +719,10 @@ enum st25r3916_poll_tech {
 
 /**
  * Longest NFC-V frame, in bytes, the EoD included, either way: what the
- * coded frame leaves of the FIFO (st25r3916_poll.c, ST_V_FRAME_MAX).
+ * coded frame leaves of the frame image, 4 bytes per byte and 12 bits of SoF
+ * and EoF (st25r3916_poll.c, ST_V_FRAME_MAX): 127 with the whole FIFO.
  */
-#define ST25R3916_POLL_V_FRAME_MAX 127U
+#define ST25R3916_POLL_V_FRAME_MAX ((ST25R3916_FRAME_IMAGE_SIZE * 8U - 12U) / 32U)
 
 /*
  * Why an answer was damaged, st25r3916_poll_frame.damage: the NFC-A bits
@@ -829,6 +850,10 @@ struct st25r3916_listen_a {
 #define ST25R3916_LISTEN_FRAME       BIT(4)
 /** With it, a CRC, parity or hard framing error (I_crc, I_par, I_err1). */
 #define ST25R3916_LISTEN_DAMAGED     BIT(5)
+/** NFC-F: the chip sent SENSF_RES by itself (I_wu_f, Table 65). */
+#define ST25R3916_LISTEN_ACTIVE_F    BIT(6)
+/** NFC-F: four unused time slot numbers left (I_sl_wl); st25r3916_listen_tsn_refill(). */
+#define ST25R3916_LISTEN_SLOTS_LOW   BIT(7)
 /** @} */
 
 /** Where the passive target goes after a frame (st25r3916_listen_go()). */
@@ -863,6 +888,54 @@ int st25r3916_listen_setup_a(const struct device *dev);
  */
 int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_listen_a *id);
 
+/** An NFC-F identity: the 18 octets of struct nfcs_listen_f (rf.h). */
+struct st25r3916_listen_f {
+	/** System Code, most significant byte first; also RD. */
+	uint8_t system_code[2];
+	/** NFCID2. */
+	uint8_t nfcid2[8];
+	/** PAD0, PAD1, MRTI_check, MRTI_update, PAD2. */
+	uint8_t pad[8];
+};
+
+/**
+ * @brief Set the chip up as an NFC-F (FeliCa) passive target, not yet listening.
+ *
+ * As st25r3916_listen_setup_a(), with FeliCa passive target mode (Table 24,
+ * om 0100b) at 212 or 424 kbit/s both ways and the automatic SENSF_RES on
+ * (Table 32). The chip answers a SENSF_REQ whose System Code equals the one
+ * presented or is FFFFh (Table 7 note 1), narrower than the match of rf.h.
+ *
+ * @param dev      Chip device.
+ * @param rate_424 424 kbit/s (fc/32) instead of 212 (fc/64).
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_listen_setup_f(const struct device *dev, bool rate_424);
+
+/**
+ * @brief Start presenting @p id. After st25r3916_listen_setup_f().
+ *
+ * @retval 0 on success.
+ * @retval -EINVAL if @p id is NULL.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_listen_start_f(const struct device *dev, const struct st25r3916_listen_f *id);
+
+/** @brief Load the time slot numbers again, after ST25R3916_LISTEN_SLOTS_LOW. */
+int st25r3916_listen_tsn_refill(const struct device *dev);
+
+/**
+ * @brief Answer an NFC-F frame: @p tx is LEN and the payload; CRC_F added with @p crc.
+ *
+ * @retval 0 once sent; otherwise as st25r3916_listen_send().
+ */
+int st25r3916_listen_send_f(const struct device *dev, const uint8_t *tx, size_t tx_len, bool crc);
+
+/** @brief CRC_F of @p len bytes (Digital 2.3 Req 8.4.1.7). */
+uint16_t st25r3916_listen_crc_f(const uint8_t *buf, size_t len);
+
 /**
  * @brief Stop presenting: receiver, transmitter and field detector off.
  * The passive target mode stays set.
@@ -893,6 +966,24 @@ int st25r3916_listen_field(const struct device *dev, bool *present);
  * @retval -EIO on a bus error.
  */
 int st25r3916_listen_wait(const struct device *dev, k_timeout_t timeout, uint32_t *events);
+
+/**
+ * @brief Lend the chip layer's frame image for st25r3916_listen_read().
+ *
+ * The image is the buffer the chip layer builds poll frames in
+ * (ST25R3916_FRAME_IMAGE_SIZE). It holds a listen frame only between
+ * st25r3916_listen_read() and the end of the caller's copy of it, in the same
+ * call: a call that sets up or runs a poll frame, reads another listen frame
+ * or sends an NFC-F listen answer (st25r3916_listen_send_f(), which builds
+ * the answer with its CRC_F in the image) overwrites it. Only the holder of
+ * the chip may use it.
+ *
+ * @param dev  Chip device.
+ * @param size Out: ST25R3916_FRAME_IMAGE_SIZE.
+ *
+ * @return The image.
+ */
+uint8_t *st25r3916_frame_image(const struct device *dev, size_t *size);
 
 /**
  * @brief Take the frame of ST25R3916_LISTEN_FRAME from the FIFO, as received.

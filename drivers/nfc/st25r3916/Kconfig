@@ -22,8 +22,46 @@ config NFC_STACK_ST25R3916_INIT_PRIORITY
 	  Device init priority, in the POST_KERNEL level. It must come after
 	  the SPI controller and the GPIO controller of the IRQ pin.
 
+config NFC_STACK_ST25R3916_LISTEN
+	bool "Passive target mode (listen) of the chip layer"
+	default y
+	help
+	  Builds the chip layer's passive target mode: listen NFC-A at 106 kbit/s
+	  (DS12484 section 4.2.14, DS13541 section 4.2.14) and the calls
+	  st25r3916_listen_*() of <nfc_stack/drivers/st25r3916.h>. The radio
+	  provider offers listen at the RF tier with it. Without it
+	  st25r3916_listen.c is not built, the provider's listen operations are
+	  NULL and its capability table has no listen tier and no listen feature.
+
+config NFC_STACK_ST25R3916_LISTEN_F
+	bool "NFC-F passive target mode (listen) of the chip layer"
+	depends on NFC_STACK_ST25R3916_LISTEN
+	help
+	  Builds the chip layer's FeliCa passive target mode: listen NFC-F at
+	  212 and 424 kbit/s, the chip answering SENSF_REQ itself from its
+	  passive target memory (DS12484 Table 24 and section 4.2.14, DS13541
+	  Table 25) and the calls st25r3916_listen_setup_f(),
+	  st25r3916_listen_start_f() and st25r3916_listen_send_f() of
+	  <nfc_stack/drivers/st25r3916.h>. The radio provider offers listen
+	  NFC-F at the RF tier with it. Off by default: it has run on the
+	  emulated chip only, and no reader has activated it on a chip yet; the
+	  hardware matrix says where that stands. Without it the capability
+	  table has no listen NFC-F.
+
+config NFC_STACK_ST25R3916_WAKE_UP
+	bool "Wake-up mode (low-power card detection) of the chip layer"
+	default y
+	help
+	  Builds the chip layer's Wake-up mode, st25r3916_wake_up_wait() and
+	  st25r3916_wake_up_finish() (DS12484 section 4.2.5, DS13541 section
+	  4.2.4; ST AN5320). The radio provider offers low-power card detection
+	  with it. Without it st25r3916_wake_up.c is not built, the provider's
+	  lpcd_wait is NULL and its capability table has no low-power card
+	  detection.
+
 config NFC_STACK_ST25R3916_LISTEN_TRACE
 	bool "Bench trace of the listen side"
+	depends on NFC_STACK_ST25R3916_LISTEN
 	help
 	  Logs at info level the registers of passive target mode (Operation
 	  control, Mode and Bit rate definition, passive target definition,

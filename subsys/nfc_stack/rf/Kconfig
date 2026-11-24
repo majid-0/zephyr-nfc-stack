@@ -35,6 +35,25 @@ config NFC_STACK_RF_ST25R3916
 
 if NFC_STACK_RF_ST25R3916
 
+config NFC_STACK_RF_FRAME_MAX
+	int "Largest frame of the ST25R3916 radio, in bytes"
+	default 512
+	range 16 512
+	help
+	  The largest frame the radio takes or gives either way, the number it
+	  advertises as its largest frame for NFC-A and NFC-B; NFC-F and NFC-V
+	  frames are also kept to what the chip layer's frame image holds, the
+	  image being this size plus the two bytes of a CRC. That image is the
+	  chip layer's one buffer for the NFC-V coded stream, an NFC-F frame
+	  and a frame received while listening, with its CRC_A; the three
+	  never overlap. The chip's FIFO holds 512 bytes (DS12484 and DS13541
+	  section 4.3.1), the default. At least 16, the READ Response of a
+	  Type 2 tag (NFC Forum T2T 1.1). A Type 4A reader must take frames
+	  of 256 bytes (Digital 2.3 Appendix B.6, FSDT4AT,MIN), a Type 4A tag
+	  announces 32 at the least, so a smaller value leaves out Type 4A
+	  reading and, with card emulation, the frames beyond it, which the
+	  radio drops unanswered.
+
 module = NFC_STACK_RF_ST25R3916
 module-str = nfc_stack_rf_st25r3916
 source "subsys/logging/Kconfig.template.log_config"

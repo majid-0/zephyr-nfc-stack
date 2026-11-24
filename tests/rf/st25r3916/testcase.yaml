@@ -13,8 +13,11 @@ common:
     - mps2/an385
   timeout: 600
 tests:
-  # No device PM: the chip stays in Ready mode between claims.
-  nfc_stack.rf.st25r3916: {}
+  # No device PM: the chip stays in Ready mode between claims. NFC-F listen is off, as by default:
+  # the capability table offers none.
+  nfc_stack.rf.st25r3916:
+    extra_configs:
+      - CONFIG_NFC_STACK_ST25R3916_LISTEN_F=n
   # Device PM without runtime PM: the device ACTIVE from init.
   nfc_stack.rf.st25r3916.pm_device:
     extra_configs:
@@ -36,3 +39,16 @@ tests:
   nfc_stack.rf.st25r3916.tick_100hz:
     extra_configs:
       - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # NFC-F passive target mode on, which is off by default: the provider offers listen NFC-F and the
+  # conformance listen cases run on it too.
+  nfc_stack.rf.st25r3916.listen_f:
+    extra_configs:
+      - CONFIG_NFC_STACK_ST25R3916_LISTEN_F=y
+  # Build only, without passive target mode and Wake-up mode, and with the smallest frame size:
+  # the provider's operations are NULL and its capability table offers neither.
+  nfc_stack.rf.st25r3916.no_listen_no_wake_up:
+    build_only: true
+    extra_configs:
+      - CONFIG_NFC_STACK_ST25R3916_LISTEN=n
+      - CONFIG_NFC_STACK_ST25R3916_WAKE_UP=n
+      - CONFIG_NFC_STACK_RF_FRAME_MAX=16
