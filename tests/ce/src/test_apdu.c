@@ -53,7 +53,8 @@ static enum nfcs_ce_action handler(void *user, const uint8_t *cmd, size_t cmd_le
 
 /* Historical bytes: any values do (the test's own choice). */
 static const uint8_t hist[4] = {0x80, 0x31, 0x80, 0x65};
-static const uint8_t hist15[15] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+static const uint8_t hist15[15] = {0x4E, 0x46, 0x43, 0x2D, 0x73, 0x74, 0x61, 0x63,
+				   0x6B, 0x2D, 0x68, 0x69, 0x73, 0x74, 0x21};
 
 NFCS_CE_APDU_A_DEFINE(apdu_card, &t4p_id, hist, sizeof(hist), handler, &user_token);
 NFCS_CE_APDU_A_DEFINE(apdu_card_bare, &t4p_id, NULL, 0U, handler, NULL);
