@@ -89,11 +89,35 @@
  * | ACTIVE     | RFST_POLL_ACTIVE         | wait_event() reporting ACTIVATED    |
  * | SLEPT      | RFST_W4_HOST_SELECT      | deactivate() with NFCS_RELEASE_SLEEP|
  *
+ * Manual selection. With NFCS_DISCOVERY_SELECT_MANUAL (stack.h) wait_event() reports
+ * DISCOVERED, with a count of 1 or more, and never ACTIVATED before select(), so
+ * that an application sees one shape. Several targets are the controller's
+ * RF_DISCOVER_NTF series and the choice is RF_DISCOVER_SELECT_CMD (NCI 2.0 sections
+ * 5.2.3, 7.2, 7.3). One target is activated by the controller itself, with no
+ * series (RF_INTF_ACTIVATED_NTF in RFST_DISCOVERY, sections 5.2.2, 7.3): it is held
+ * as a list of one, with its one protocol, and a select() of index 0 with that
+ * protocol sends nothing and lets the next wait_event() hand it out. A choice not
+ * made by the next wait_event() returns the controller to discovery: RF_DEACTIVATE_CMD
+ * (Idle Mode) from RFST_W4_HOST_SELECT, RF_DEACTIVATE_CMD (Discovery) and its
+ * notification from the held activation (RFST_POLL_ACTIVE, section 5.2.5). A target
+ * the controller activated whose protocol or interface is not reported is
+ * deactivated as in automatic mode and is not listed.
+ *
  * Restart. Where the controller waits for the host to select a target
  * (RFST_W4_HOST_SELECT) and the backend has none to report, it sends
  * RF_DEACTIVATE_CMD (Idle Mode) and RF_DISCOVER_CMD again (NCI 2.0 section
  * 5.2.4: from that state a deactivation goes to RFST_IDLE whatever its
  * type), and so is back in DISCOVERY.
+ *
+ * The floor. A controller may not poll for an RF_DISCOVER_CMD sent soon after the
+ * response to an RF_DEACTIVATE_CMD; the chip part gives the least time in the
+ * description's rf_discover_floor_ms (nci.h; 0 for none). The backend keeps it where
+ * every discovery after a deactivation starts, in the one place that sends
+ * RF_DISCOVER_CMD (Restart, the return to discovery, sleep, deactivate,
+ * reactivate, field reset): it waits out what is left, in the caller's thread
+ * and without regard to abort(), so each of those ops lasts up to that time
+ * longer than the bounds below say. A session start waits for none: it resets
+ * the controller first.
  *
  * The sleep list. NFCS_RELEASE_SLEEP (stack.h) keeps a target from being
  * reported again while it stays in the field, but the controller switches
@@ -268,6 +292,20 @@ enum nfcs_nci_backend_state {
 	NFCS_NCI_BE_LISTEN_ACTIVE,
 };
 
+/**
+ * An activation the controller made by itself, which manual discovery holds as a
+ * list of one (file comment, Manual selection): what on_activated() needs to hand
+ * it out after select().
+ */
+struct nfcs_nci_backend_held {
+	/** RF Interface of the activation. NCI 2.0 Table 78. */
+	uint8_t intf;
+	/** Max Data Packet Payload Size of the activation. NCI 2.0 Table 78. */
+	uint8_t max_payload;
+	/** The RATS Response of an ISO-DEP activation; zero otherwise. */
+	struct nfcs_iso_dep_params ats;
+};
+
 /** Constant part of an NCI backend. */
 struct nfcs_nci_backend_config {
 	/** The NCI controller: a chip part's device (nci.h, Instance). */
@@ -322,6 +360,22 @@ struct nfcs_nci_backend_data {
 	bool isodep;
 	/** Technologies discovery_start() was asked to poll: NFCS_TECH_BIT() values. */
 	uint8_t poll_techs;
+	/**
+	 * The time before which no RF_DISCOVER_CMD goes out: the response to the last
+	 * RF_DEACTIVATE_CMD plus the description's rf_discover_floor_ms (nci.h). Set by
+	 * every RF_DEACTIVATE_CMD, reset at a session start; discover() waits it out.
+	 */
+	k_timepoint_t discover_not_before;
+	/** discovery_start() was given NFCS_DISCOVERY_SELECT_MANUAL. */
+	bool manual;
+	/**
+	 * CANDIDATES holds one activation the controller made by itself (RFST_POLL_ACTIVE,
+	 * no RF_DISCOVER_NTF series): its list is @c cands[0] and @c held. Cleared by
+	 * select(), by the return to discovery and by stop().
+	 */
+	bool held_valid;
+	/** The held activation. */
+	struct nfcs_nci_backend_held held;
 	/**
 	 * ISO-DEP: an exchange failed with -ETIMEDOUT, -EBADMSG or -EPROTO
 	 * since the target was activated (xfer.h).
@@ -477,8 +531,10 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   Bound: that of nfcs_nci_init() and two waits of rsp.
  *   0          started.
  *   -EINVAL    @p cfg is NULL.
- *   -ENOTSUP   cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A);
- *              cfg->flags has NFCS_DISCOVERY_SELECT_MANUAL (not built on NCI).
+ *   -ENOTSUP   cfg->poll_techs is 0 or has a technology other than NFC-A and NFC-F
+ *              (NFCS_TECH_BIT(NFCS_TECH_A), NFCS_TECH_BIT(NFCS_TECH_F)).
+ *   With cfg->flags NFCS_DISCOVERY_SELECT_MANUAL the backend activates nothing by
+ *   itself (Manual selection above).
  *   -ENODEV    the controller's device is not ready.
  *   -EBUSY     not IDLE.
  *   -ECANCELED cancelled.
@@ -527,7 +583,11 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *     an ISO-DEP target on the ISO-DEP RF Interface, not remembered:
  *     ACTIVATED, -> ACTIVE; any other: RF_DEACTIVATE_CMD (Discovery) and the
  *     wait goes on. Other notifications and data messages are dropped.
- *   - CANDIDATES (select() was not called): Restart, then as DISCOVERY.
+ *     In manual discovery an RF_INTF_ACTIVATED_NTF not selected is held, not
+ *     reported as ACTIVATED: DISCOVERED, count 1, -> CANDIDATES.
+ *   - CANDIDATES (select() was not called): Restart, then as DISCOVERY; for a held
+ *     activation RF_DEACTIVATE_CMD (Discovery) and its notification instead.
+ *   - SELECTING a held activation: ACTIVATED, -> ACTIVE; nothing is read.
  *   - SELECTING: RF_INTF_ACTIVATED_NTF: ACTIVATED, -> ACTIVE.
  *     CORE_GENERIC_ERROR_NTF (DISCOVERY_TARGET_ACTIVATION_FAILED, NCI 2.0
  *     section 5.2.4): Restart, then as DISCOVERY.
@@ -580,7 +640,7 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   ISO-DEP, its vendor interface for a vendor protocol; NCI 2.0 section 7.2,
  *   Table 77).
  *   -> SELECTING; the ACTIVATED event comes from wait_event(). Bound: one
- *   wait of rsp.
+ *   wait of rsp. A held activation (Manual selection) sends nothing.
  *   0, -EINVAL (@p index, or @p protocol is not the candidate's; nothing is
  *   sent), -EBUSY (state), -ECANCELED, -EIO (a Status other than STATUS_OK).
  *

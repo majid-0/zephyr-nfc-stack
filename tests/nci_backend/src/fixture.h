@@ -16,6 +16,7 @@
 #include <zephyr/ztest.h>
 
 #include "backend.h"
+#include "cand_proto.h"
 #include "conformance.h"
 #include "nci_backend.h"
 #include "nci_emul.h"
@@ -38,9 +39,6 @@ extern struct nci_rf_t4t fx_t4t_join[4];
 
 /** Start discovery for NFC-A; asserts 0. */
 void fx_start(void);
-
-/** After DISCOVERED: the lowest-numbered protocol candidate @p index offers; asserts it has one. */
-enum nfcs_protocol fx_proto_of(uint8_t index);
 
 /** wait_event() until ACTIVATED, selecting index 0 after DISCOVERED; returns the target. */
 struct nfcs_target fx_find(void);

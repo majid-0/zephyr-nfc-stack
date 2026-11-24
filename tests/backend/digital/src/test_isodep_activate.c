@@ -407,7 +407,7 @@ DTEST(digital_isodep_activation, test_mixed_antenna)
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 		zassert_equal(evt.count, 2);
-		zassert_ok(BE_API->select(&test_be, pick, test_proto_of(pick)));
+		zassert_ok(BE_API->select(&test_be, pick, test_cand_proto(&test_be, pick)));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 		iso = memcmp(evt.target.id, id4, 4) == 0;
@@ -443,7 +443,7 @@ DTEST(digital_isodep_activation, test_two_isodep_cards)
 		test_start();
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-		zassert_ok(BE_API->select(&test_be, pick, test_proto_of(pick)));
+		zassert_ok(BE_API->select(&test_be, pick, test_cand_proto(&test_be, pick)));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.target.protocol, NFCS_PROTO_ISO_DEP);
 		zassert_ok(iso_xchg((const uint8_t[]){0x44}, 1, rx, 1, NULL, K_MSEC(100)));
@@ -487,7 +487,7 @@ DTEST(digital_isodep_activation, test_candidate_sel_res_changes)
 	zassert_not_equal(pick, UINT8_MAX, "no candidate asleep");
 	iso_ncfg[memcmp(d->devs[pick].nfcid1, id4, sizeof(id4)) == 0 ? 0 : 1].sel_res =
 		NFCA_CARD_SEL_RES_T2T;
-	zassert_ok(BE_API->select(&test_be, pick, test_proto_of(pick)));
+	zassert_ok(BE_API->select(&test_be, pick, test_cand_proto(&test_be, pick)));
 	mark = test_air_count();
 	evt = test_wait(K_MSEC(TEST_PERIOD_MS / 2), 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED);

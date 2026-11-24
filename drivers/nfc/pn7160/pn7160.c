@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 7, 11.1.2.1, 11.2.1, 11.2.2,
  *          11.5.4, 15.2.1, Tables 2, 15, 36, 39; NXP UM11495 Rev 1.8 sections 4.2.1, 4.2.4,
- *          4.3.4, 5.3.1, 5.4.9, 10.7, 13.2.1, Tables 5, 19, 24, 25; NFC Forum NCI 2.0 Table 139
+ *          4.3.4, 5.3.1, 5.4.9, 10.7, 13.2.1, Tables 5, 19, 24, 25; NFC Forum NCI 2.0 Table 139;
+ *          NXP RN00185 Rev 3.0 section 4
  */
 
 /*
@@ -71,6 +72,13 @@ LOG_MODULE_REGISTER(pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
  */
 #define PN7160_SPI_OPERATION (SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) | SPI_TRANSFER_MSB)
 
+/*
+ * An RF_DISCOVER_CMD sent less than 25 ms after the RF_DEACTIVATE_RSP may not
+ * poll (NXP RN00185 Rev 3.0 section 4, firmware 12.50.10); the host waits at least
+ * that long.
+ */
+#define PN7160_RF_DISCOVER_FLOOR_MS 25U
+
 const struct nfcs_nci_chip_desc pn7160_desc = {
 	.boot_time_us = PN7160_BOOT_US,
 	.rsp_timeout_ms = PN7160_RSP_TIMEOUT_MS,
@@ -82,6 +90,7 @@ const struct nfcs_nci_chip_desc pn7160_desc = {
 	.poll_devices_max = PN7160_POLL_DEVICES_MAX,
 	.nak_presence_ok = PN7160_NAK_PRESENCE_OK,
 	.discovery_period_ms = PN7160_DISCOVERY_PERIOD_MS,
+	.rf_discover_floor_ms = PN7160_RF_DISCOVER_FLOOR_MS,
 #ifdef CONFIG_NFC_STACK_PN7160_TAGCMD
 	.vendor_intfs = &pn7160_tagcmd_intf,
 	.vendor_intf_count = 1U,

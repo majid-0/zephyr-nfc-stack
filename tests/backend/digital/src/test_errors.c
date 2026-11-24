@@ -299,7 +299,7 @@ static void activation_error(const struct nfca_card_fault *f, bool both, const c
 	if (both) {
 		test_card_fault(1, f);
 	}
-	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
+	zassert_ok(BE_API->select(&test_be, 0, test_cand_proto(&test_be, 0)));
 	mark = test_air_count();
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED, "%s: event %d", what, evt.type);
@@ -357,7 +357,7 @@ DTEST(digital_errors, test_activation_after_colliding_sens_res)
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 3);
 	mark = test_air_count();
-	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
+	zassert_ok(BE_API->select(&test_be, 0, test_cand_proto(&test_be, 0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 	for (size_t i = 0; i < 3; i++) {
@@ -623,7 +623,7 @@ DTEST(digital_errors, test_activation_lies)
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 		test_card_fault(0, &lies[i]);
-		zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
+		zassert_ok(BE_API->select(&test_be, 0, test_cand_proto(&test_be, 0)));
 		mark = test_air_count();
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED, "lie %u: event %d", i, evt.type);

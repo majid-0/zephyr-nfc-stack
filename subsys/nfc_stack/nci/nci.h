@@ -421,6 +421,13 @@ struct nfcs_nci_chip_desc {
 	 */
 	uint8_t nak_presence_ok;
 	/**
+	 * Backend. The least time, in milliseconds, between the response to an
+	 * RF_DEACTIVATE_CMD and the next RF_DISCOVER_CMD: a discovery started sooner
+	 * may not poll. A rule of the chip, not of NCI 2.0, which gives none; the
+	 * chip part states its document. 0 for a controller without such a rule.
+	 */
+	uint32_t rf_discover_floor_ms;
+	/**
 	 * Backend. One discovery period in ms: the controller's TOTAL_DURATION
 	 * (NCI 2.0 section 7.1) as it leaves it. A target in the field is found
 	 * again at least once in each period.

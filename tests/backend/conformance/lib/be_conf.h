@@ -46,6 +46,7 @@
 #include <nfc_stack/xfer.h>
 
 #include "backend.h"
+#include "cand_proto.h"
 #include "t2t_tag.h"
 #include "t4t_tag.h"
 
@@ -182,9 +183,6 @@ extern const uint8_t be_conf_select_app[13];
 
 /** Start discovery for NFC-A; asserts 0. */
 void be_conf_start(void);
-
-/** After DISCOVERED: the lowest-numbered protocol candidate @p index offers; asserts it has one. */
-enum nfcs_protocol be_conf_proto_of(uint8_t index);
 
 /** wait_event() until ACTIVATED, selecting @p index after DISCOVERED; returns the target. */
 struct nfcs_target be_conf_find_index(uint8_t index);

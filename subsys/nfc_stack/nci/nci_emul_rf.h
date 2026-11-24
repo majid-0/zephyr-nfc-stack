@@ -353,6 +353,16 @@ struct nfcs_nci_emul_rf {
 	uint32_t answer_delay_us;
 	/* nfcs_nci_emul_rf_link_loss_before_deactivate() is armed. */
 	bool loss_before_deact;
+	/* Milliseconds after an RF_DEACTIVATE_RSP in which a discovery does not poll; 0 for none.
+	 */
+	uint32_t discover_floor_ms;
+	/*
+	 * Uptime tick before which an RF_DISCOVER_CMD does not poll (the last
+	 * RF_DEACTIVATE_RSP plus discover_floor_ms); 0 for none.
+	 */
+	int64_t discover_floor_end;
+	/* The discovery runs, but polling is not executed (see above). */
+	bool no_polling;
 	/* Field. */
 	struct nfcs_nci_emul_rf_target targets[NFCS_NCI_EMUL_RF_TARGETS_MAX];
 	bool present[NFCS_NCI_EMUL_RF_TARGETS_MAX];
@@ -422,6 +432,17 @@ void nfcs_nci_emul_rf_restart(struct nfcs_nci_emul *emul);
 void nfcs_nci_emul_rf_config(struct nfcs_nci_emul *emul, uint8_t devices_limit, uint32_t period_us,
 			     uint8_t presence_ok, uint8_t presence_gone, uint8_t max_payload,
 			     uint8_t credits);
+
+/**
+ * @brief A rule of a chip: an RF_DISCOVER_CMD sent less than @p ms milliseconds
+ * after an RF_DEACTIVATE_RSP is answered STATUS_OK and does not poll. Default
+ * 0, none; the rule of a controller is given again after every
+ * nfcs_nci_emul_rf_restart().
+ *
+ * @param emul The controller.
+ * @param ms   The floor.
+ */
+void nfcs_nci_emul_rf_discover_floor(struct nfcs_nci_emul *emul, uint32_t ms);
 
 /**
  * @brief Put a target in the field at @p slot.

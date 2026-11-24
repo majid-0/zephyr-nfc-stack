@@ -149,7 +149,7 @@ ZTEST(nci_backend, test_select_command)
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 2U);
-	zassert_ok(fx_be->api->select(fx_be, 1U, fx_proto_of(1U)));
+	zassert_ok(fx_be->api->select(fx_be, 1U, test_cand_proto(fx_be, 1U)));
 	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 	zassert_equal(n, 3U);
 	zassert_equal(buf[0], 2U, "RF Discovery ID %u", buf[0]);
@@ -164,7 +164,7 @@ ZTEST(nci_backend, test_select_command)
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(evt.count, 1U);
-	zassert_ok(fx_be->api->select(fx_be, 0U, fx_proto_of(0U)));
+	zassert_ok(fx_be->api->select(fx_be, 0U, test_cand_proto(fx_be, 0U)));
 	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 	zassert_equal(buf[0], 1U);
 	zassert_equal(buf[1], DOC_PROTO_T2T);
@@ -222,14 +222,169 @@ ZTEST(nci_backend, test_select_protocol_checked)
 	zassert_equal(evt.target.protocol, NFCS_PROTO_T2T);
 }
 
-/* Manual selection is not built on NCI yet: -ENOTSUP, and nothing is sent. */
-ZTEST(nci_backend, test_manual_select_unsupported)
+static void start_manual(void)
 {
 	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
 					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
 
-	zassert_equal(fx_be->api->discovery_start(fx_be, &cfg), -ENOTSUP);
-	zassert_equal(fx_rf_cmds(DOC_OID_DISCOVER), 0U);
+	zassert_ok(fx_be->api->discovery_start(fx_be, &cfg));
+}
+
+/*
+ * NXP RN00185 section 4, as the emulated PN7160 models it: an RF_DISCOVER_CMD sent
+ * less than 25 ms after an RF_DEACTIVATE_RSP is answered STATUS_OK and does not
+ * poll; sent after 25 ms it does. Raw commands, no backend in between.
+ */
+ZTEST(nci_backend, test_emulator_floor_after_deactivate)
+{
+	static const uint8_t idle[] = {DOC_IDLE};
+	static const uint8_t disc[] = {1, 0x00, 0x01};
+	uint8_t rsp[8];
+	size_t n = 0U;
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	zassert_ok(nfcs_nci_cmd(fx_dev, NFCS_NCI_EMUL_GID_RF, DOC_OID_DEACTIVATE, idle,
+				sizeof(idle), rsp, sizeof(rsp), &n));
+	zassert_ok(nfcs_nci_cmd(fx_dev, NFCS_NCI_EMUL_GID_RF, DOC_OID_DISCOVER, disc, sizeof(disc),
+				rsp, sizeof(rsp), &n));
+	zassert_equal(rsp[0], 0x00U, "RF_DISCOVER_RSP Status 0x%02x", rsp[0]);
+	k_sleep(K_MSEC(100));
+	zassert_equal(rf_stats().polls, 0U, "polling was not executed");
+
+	zassert_ok(nfcs_nci_cmd(fx_dev, NFCS_NCI_EMUL_GID_RF, DOC_OID_DEACTIVATE, idle,
+				sizeof(idle), rsp, sizeof(rsp), &n));
+	k_sleep(K_MSEC(30));
+	zassert_ok(nfcs_nci_cmd(fx_dev, NFCS_NCI_EMUL_GID_RF, DOC_OID_DISCOVER, disc, sizeof(disc),
+				rsp, sizeof(rsp), &n));
+	k_sleep(K_MSEC(100));
+	zassert_true(rf_stats().polls > 0U, "polling after the floor");
+}
+
+/*
+ * The floor on every path that starts discovery again after an RF_DEACTIVATE_CMD:
+ * the controller polls, so the target is found again. Restart: candidates not
+ * selected (NCI 2.0 section 5.2.4).
+ */
+ZTEST(nci_backend, test_floor_restart)
+{
+	struct nfcs_backend_event evt = {0};
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 1, &fx_t4t_join[1], &conf_t4t[1], conf_id7, 7));
+	fx_start();
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "listed again after the restart");
+	zassert_equal(evt.count, 2U);
+	zassert_equal(fx_rf_cmds(DOC_OID_DISCOVER), 2U);
+}
+
+/* Field reset: tFIELD_OFF is 5.1 ms, the floor 25 ms; the target is found again. */
+ZTEST(nci_backend, test_floor_field_reset)
+{
+	struct nfcs_backend_event evt = {0};
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_FIELD_RESET));
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(rf_stats().deactivate_cmds[DOC_IDLE], 1U);
+}
+
+/*
+ * Manual selection, several targets (NCI 2.0 section 7.3): the series of
+ * RF_DISCOVER_NTFs is the list, nothing is activated until the choice, and the
+ * choice is RF_DISCOVER_SELECT_CMD with its RF Discovery ID, RF Protocol and
+ * RF Interface (Table 77).
+ */
+ZTEST(nci_backend, test_manual_several_targets)
+{
+	struct nfcs_backend_event evt = {0};
+	uint8_t buf[8];
+	size_t n;
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 1, &fx_t4t_join[1], &conf_t4t[1], conf_id7, 7));
+	start_manual();
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(evt.count, 2U);
+	zassert_equal(rf_stats().activations, 0U, "nothing is activated before the choice");
+	zassert_ok(fx_be->api->select(fx_be, 1U, test_cand_proto(fx_be, 1U)));
+	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
+	zassert_equal(n, 3U);
+	zassert_equal(buf[0], 2U, "RF Discovery ID %u", buf[0]);
+	zassert_equal(buf[1], DOC_PROTO_ISO_DEP);
+	zassert_equal(buf[2], DOC_INTF_ISO_DEP);
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.protocol, NFCS_PROTO_ISO_DEP);
+	zassert_equal(evt.target.id_len, 7U);
+	zassert_ok(xchg(select_app, sizeof(select_app), K_MSEC(100)));
+}
+
+/*
+ * Manual selection, one target: the controller activates it by itself, with
+ * no RF_DISCOVER_NTF series (NCI 2.0 sections 5.2.2, 7.3). The backend holds
+ * it as a list of one, so that the application sees one shape: select(0) with
+ * its protocol sends nothing and hands the activation out.
+ */
+ZTEST(nci_backend, test_manual_one_target)
+{
+	struct nfcs_candidate c[2] = {0};
+	struct nfcs_backend_event evt = {0};
+	uint8_t n = 0U;
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	start_manual();
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(evt.count, 1U);
+	zassert_ok(fx_be->api->candidates(fx_be, c, ARRAY_SIZE(c), &n));
+	zassert_equal(n, 1U);
+	zassert_equal(c[0].tech, NFCS_TECH_A);
+	zassert_equal(c[0].id_len, 4U);
+	zassert_mem_equal(c[0].id, conf_id4, 4U);
+	zassert_equal(c[0].protocols, BIT(NFCS_PROTO_T2T));
+	zassert_equal(fx_be->api->select(fx_be, 1U, NFCS_PROTO_T2T), -EINVAL);
+	zassert_equal(fx_be->api->select(fx_be, 0U, NFCS_PROTO_ISO_DEP), -EINVAL);
+	zassert_ok(fx_be->api->select(fx_be, 0U, NFCS_PROTO_T2T));
+	zassert_equal(fx_rf_cmds(DOC_OID_SELECT), 0U, "the controller activated it already");
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.protocol, NFCS_PROTO_T2T);
+	zassert_equal(evt.target.id_len, 4U);
+	zassert_mem_equal(evt.target.id, conf_id4, 4U);
+	zassert_ok(xchg(read0, sizeof(read0), K_MSEC(100)));
+	zassert_ok(fx_be->api->deactivate(fx_be, NFCS_RELEASE_DROP));
+}
+
+/*
+ * A choice not made by the next wait_event() (the next nfcs_process()) sends the
+ * controller back to discovery: RF_DEACTIVATE_CMD (Discovery) for the target the
+ * controller had activated, NCI 2.0 section 5.2.5, Table 80; it is listed again.
+ */
+ZTEST(nci_backend, test_manual_unselected_goes_back)
+{
+	struct nfcs_backend_event evt = {0};
+
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	start_manual();
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(rf_stats().deactivate_cmds[DOC_DISCOVERY], 0U);
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "listed again");
+	zassert_equal(evt.count, 1U);
+	zassert_equal(rf_stats().deactivate_cmds[DOC_DISCOVERY], 1U);
+	zassert_equal(rf_stats().activations, 2U);
+	/* stop() from there ends the activation the controller holds. */
+	zassert_ok(fx_be->api->stop(fx_be));
+	zassert_equal(nfcs_nci_emul_rf_state(fx_nci()), NFCS_NCI_EMUL_RFST_IDLE);
 }
 
 /*
@@ -250,7 +405,8 @@ ZTEST(nci_backend, test_drop_two_targets_rounds)
 		zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "round %u", round);
 		zassert_equal(evt.count, 2U, "round %u: %u candidates", round, evt.count);
-		zassert_ok(fx_be->api->select(fx_be, round % 2U, fx_proto_of(round % 2U)));
+		zassert_ok(
+			fx_be->api->select(fx_be, round % 2U, test_cand_proto(fx_be, round % 2U)));
 		fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 		zassert_true(buf[0] == 1U || buf[0] == 2U, "RF Discovery ID %u", buf[0]);
 		zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
@@ -591,7 +747,7 @@ ZTEST(nci_backend, test_activation_failed)
 	fx_start();
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-	zassert_ok(fx_be->api->select(fx_be, 0U, fx_proto_of(0U)));
+	zassert_ok(fx_be->api->select(fx_be, 0U, test_cand_proto(fx_be, 0U)));
 	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
 	idx = buf[0] - 1U;
 	zassert_ok(fx_be->api->stop(fx_be));
@@ -600,7 +756,7 @@ ZTEST(nci_backend, test_activation_failed)
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	nfcs_nci_emul_rf_remove(fx_nci(), idx);
-	zassert_ok(fx_be->api->select(fx_be, 0U, fx_proto_of(0U)));
+	zassert_ok(fx_be->api->select(fx_be, 0U, test_cand_proto(fx_be, 0U)));
 	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(1)));
 	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
 	zassert_equal(evt.target.id_len, (idx == 0U) ? 7U : 4U);

@@ -28,6 +28,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
+#include "cand_proto.h"
 #include "digital_backend.h"
 #include "digital_nfca.h"
 #include "digital_t2t.h"
@@ -278,12 +279,6 @@ void test_card_present(size_t i, bool present);
 
 /** @brief Start discovery for NFC-A; asserts 0. */
 void test_start(void);
-
-/**
- * @brief The first protocol candidate @p index offers (candidates() of test_be); asserts
- *        that the state is CANDIDATES and that the candidate exists.
- */
-enum nfcs_protocol test_proto_of(uint8_t index);
 
 /** @brief wait_event() that must return @p expect; returns the event. */
 struct nfcs_backend_event test_wait(k_timeout_t timeout, int expect);

@@ -109,7 +109,7 @@ ZTEST(be_conf_activation, test_the_selected_one_of_two_has_its_own_data)
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED, "event %d", evt.type);
 	zassert_equal(evt.count, 2U);
 	for (uint8_t i = 0U; i < 2U; i++) {
-		zassert_ok(BE_CONF_API->select(BE_CONF_BE, i, be_conf_proto_of(i)));
+		zassert_ok(BE_CONF_API->select(BE_CONF_BE, i, test_cand_proto(BE_CONF_BE, i)));
 		evt = wait_activated();
 		if (evt.target.protocol == NFCS_PROTO_ISO_DEP) {
 			zassert_mem_equal(evt.target.id, be_conf_id4, sizeof(be_conf_id4));

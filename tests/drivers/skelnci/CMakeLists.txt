@@ -4,7 +4,7 @@
 
 # SKELETON: the suites an NCI chip part passes (doc/porting.md, "NCI path",
 # step 7), on the emulated skelnci: the core suite of tests/nci/src on two
-# chips, and the backend conformance cases of tests/nci_backend on a third,
+# chips, and the backend conformance cases of tests/backend/conformance on a third,
 # through the backend nci_dt.c defines for it. A port copies this directory
 # to tests/drivers/<chip>/ and rewrites src/fixture.c for its emulator.
 
@@ -21,10 +21,13 @@ target_include_directories(app PRIVATE
   ${NFC_STACK_ROOT}/subsys/nfc_stack/backend
   ${NFC_STACK_ROOT}/subsys/nfc_stack/nci
   ${NFC_STACK_ROOT}/tests/nci/src
-  ${NFC_STACK_ROOT}/tests/nci_backend/src
   ${NFC_STACK_ROOT}/tests/support
   src
 )
+
+# The backend conformance cases, shared with every backend (the Type 2 and
+# Type 4 tag models come with them); src/fixture.c is this chip's fixture.
+include(${NFC_STACK_ROOT}/tests/backend/conformance/lib/be_conf.cmake)
 
 set(NCI_TESTS ${NFC_STACK_ROOT}/tests/nci/src)
 target_sources(app PRIVATE
@@ -36,10 +39,7 @@ target_sources(app PRIVATE
   ${NCI_TESTS}/test_init.c
   ${NCI_TESTS}/test_msg.c
   ${NCI_TESTS}/test_state.c
-  # The backend conformance cases and the tag models they put in the field.
-  ${NFC_STACK_ROOT}/tests/nci_backend/src/test_conformance.c
+  # What the conformance fixture puts in the field of the emulated controller.
   ${NFC_STACK_ROOT}/tests/support/log_capture.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
-  ${NFC_STACK_ROOT}/tests/support/t2t_tag.c
-  ${NFC_STACK_ROOT}/tests/support/t4t_tag.c
 )

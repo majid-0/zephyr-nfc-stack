@@ -38,64 +38,69 @@
 #include "pn7160_priv.h"
 
 /* tWL(VEN), shortest VEN low that resets the chip, us. Data sheet Table 36. */
-#define EMUL_VEN_LOW_MIN_US  10U
+#define EMUL_VEN_LOW_MIN_US    10U
 /* tboot, VEN high to host communication possible, us. Data sheet Table 36. */
-#define EMUL_BOOT_US         2500U
+#define EMUL_BOOT_US           2500U
 /* SPI clock limit, Hz. Data sheet section 11.2.2.1, Table 42 (Tclk >= 142 ns). */
-#define EMUL_SPI_MAX_HZ      7000000U
+#define EMUL_SPI_MAX_HZ        7000000U
 /* SPI direction bytes and idle MISO. UM11495 sections 4.3.1, 4.3.2, Table 7. */
-#define EMUL_SPI_READ        0xFFU
-#define EMUL_SPI_IDLE        0xFFU
-#define EMUL_SPI_WRITE       BIT(7) /* bit that must be clear for a write */
+#define EMUL_SPI_READ          0xFFU
+#define EMUL_SPI_IDLE          0xFFU
+#define EMUL_SPI_WRITE         BIT(7) /* bit that must be clear for a write */
 /* First MISO byte of a refused write: anything but 0xFF (UM11495 section 4.3.3). Chosen. */
-#define EMUL_SPI_NOT_READY   0x00U
+#define EMUL_SPI_NOT_READY     0x00U
 /* Proprietary group and NCI_PROPRIETARY_ACT. UM11495 section 6.3.1, Table 36. */
-#define EMUL_GID_PROP        0xFU
-#define EMUL_OID_PROP_ACT    0x02U
+#define EMUL_GID_PROP          0xFU
+#define EMUL_OID_PROP_ACT      0x02U
 /* CORE_SET_POWER_MODE and its Mode values. UM11495 section 10.6.1, Tables 92 to 95. */
-#define EMUL_OID_POWER_MODE  0x00U
-#define EMUL_POWER_MODE_MAX  0x03U
-#define EMUL_STATUS_INVALID  0x09U
+#define EMUL_OID_POWER_MODE    0x00U
+#define EMUL_POWER_MODE_MAX    0x03U
+#define EMUL_STATUS_INVALID    0x09U
 /* Reset Trigger "assert" of the chip. UM11495 section 5.4.9, Table 24. */
-#define EMUL_TRIGGER_ASSERT  0xA0U
+#define EMUL_TRIGGER_ASSERT    0xA0U
 /* First octet of a proprietary configuration tag. UM11495 section 5.4.7. */
-#define EMUL_TAG_PREFIX      0xA0U
+#define EMUL_TAG_PREFIX        0xA0U
 /* PA_DEVICES_LIMIT, default 0x02. UM11495 section 5.3.5, Table 14. */
-#define EMUL_DEVICES_LIMIT   2U
+#define EMUL_DEVICES_LIMIT     2U
 /*
  * One discovery period of the model, in us: 5 ms, a test value. The chip's
  * TOTAL_DURATION is 1 s by default (UM11495 Table 14); a period shorter than
  * that only finds a target sooner.
  */
-#define EMUL_PERIOD_US       5000U
+#define EMUL_PERIOD_US         5000U
+/*
+ * An RF_DISCOVER_CMD less than 25 ms after an RF_DEACTIVATE_RSP does not poll
+ * (NXP RN00185 Rev 3.0 section 4).
+ */
+#define EMUL_DISCOVER_FLOOR_MS 25U
 /* RF_ISO_DEP_NACK_PRESENCE_NTF: 0x01 card still in the field, 0x00 gone. UM11495 Table 73. */
-#define EMUL_PRESENCE_OK     0x01U
-#define EMUL_PRESENCE_GONE   0x00U
+#define EMUL_PRESENCE_OK       0x01U
+#define EMUL_PRESENCE_GONE     0x00U
 /* Static RF Connection: Max Data Packet Payload Size 255, 1 credit. UM11495 5.3.1, Table 10. */
-#define EMUL_RF_MAX_PAYLOAD  255U
-#define EMUL_RF_CREDITS      1U
+#define EMUL_RF_MAX_PAYLOAD    255U
+#define EMUL_RF_CREDITS        1U
 /* TAG-CMD: RF Protocol and RF Interface 0x80. UM11495 Tables 15, 18. */
-#define EMUL_TAGCMD_PROTO    0x80U
+#define EMUL_TAGCMD_PROTO      0x80U
 /* REQ/RSP IDs: XCHG_DATA, authenticate. UM11495 Table 49. */
-#define EMUL_TAGCMD_XCHG     0x10U
-#define EMUL_TAGCMD_AUTH     0x40U
+#define EMUL_TAGCMD_XCHG       0x10U
+#define EMUL_TAGCMD_AUTH       0x40U
 /* Status octets. UM11495 Tables 47, 58. */
-#define EMUL_TAGCMD_OK       0x00U
-#define EMUL_TAGCMD_FAILED   0x03U
-#define EMUL_TAGCMD_TIMEOUT  0xB2U
+#define EMUL_TAGCMD_OK         0x00U
+#define EMUL_TAGCMD_FAILED     0x03U
+#define EMUL_TAGCMD_TIMEOUT    0xB2U
 /* Key selector b4: key embedded in the request. UM11495 Table 56. */
-#define EMUL_TAGCMD_KEY_EMB  BIT(4)
+#define EMUL_TAGCMD_KEY_EMB    BIT(4)
 /* RF_DISCOVER_CMD and RF_TXLDO_ERROR_NTF. NCI 2.0 Table 139; UM11495 Table 97. */
-#define EMUL_GID_RF          0x1U
-#define EMUL_OID_RF_DISCOVER 0x03U
-#define EMUL_OID_TXLDO_ERR   0x23U
+#define EMUL_GID_RF            0x1U
+#define EMUL_OID_RF_DISCOVER   0x03U
+#define EMUL_OID_TXLDO_ERR     0x23U
 /* PMU_CFG byte 9, the TXLDO check: b7 for VUP at 5 V, b6 at 3.6 V. UM11495 Table 98. */
-#define EMUL_PMU_CHECK_BYTE  9U
-#define EMUL_PMU_CHECK_MASK  (BIT(7) | BIT(6))
+#define EMUL_PMU_CHECK_BYTE    9U
+#define EMUL_PMU_CHECK_MASK    (BIT(7) | BIT(6))
 /* The TXLDO check passes only at 3.6 V or 5 V, in uV. AN12988 Rev 1.6 section 7.5. */
-#define EMUL_CHECK_3V6_UV    3600000U
+#define EMUL_CHECK_3V6_UV      3600000U
 /* CORE_SET_POWER_MODE Mode 0x01: Standby mode enabled. UM11495 Table 93. */
-#define EMUL_STANDBY_ON      0x01U
+#define EMUL_STANDBY_ON        0x01U
 /*
  * The crystal stops in Hard Power Down (data sheet section 11.1.2.1) and in
  * Standby (section 11.1.2.2, "most blocks ... disconnected"), and the next
@@ -104,21 +109,21 @@
  * reset pulse (also 10 us), so a reset pulse never counts, and far below any
  * gap in which a host powers the chip down. Chosen, not in the documents.
  */
-#define EMUL_XTAL_STOP_US    1000U
+#define EMUL_XTAL_STOP_US      1000U
 /* CORE_GENERIC_ERROR_NTF, and the Status of a retried start-up kick (bench). UM11495 Table 98. */
-#define EMUL_OID_GENERIC_ERR 0x07U
-#define EMUL_STATUS_XTAL_RTY 0xE9U
+#define EMUL_OID_GENERIC_ERR   0x07U
+#define EMUL_STATUS_XTAL_RTY   0xE9U
 /* Retried kicks one cold start reports with ENABLE_OTHER_NTF_CFG = 0x01. Measured on the bench. */
-#define EMUL_XTAL_RETRIES    6U
+#define EMUL_XTAL_RETRIES      6U
 /* ENABLE_OTHER_NTF_CFG (0xA06F), 1 byte, default 0x00. UM11495 Table 98. */
-#define EMUL_TAG_OTHER_NTF   0xA06FU
-#define EMUL_OTHER_NTF_XTAL  0x01U
+#define EMUL_TAG_OTHER_NTF     0xA06FU
+#define EMUL_OTHER_NTF_XTAL    0x01U
 /*
  * Discovery periods in which a cold start without CLOCK_SEL_CFG b4 brings up
  * no field. On the bench it is "often k periods, sometimes 3 s": the model
  * takes a fixed count, chosen well above the tick rounding of a 100 Hz test.
  */
-#define EMUL_COLD_PERIODS    20U
+#define EMUL_COLD_PERIODS      20U
 
 enum {
 	DIR_NONE,
@@ -1056,6 +1061,7 @@ void pn7160_emul_restart(const struct emul *target)
 	nfcs_nci_emul_rf_restart(&data->nci);
 	nfcs_nci_emul_rf_config(&data->nci, EMUL_DEVICES_LIMIT, EMUL_PERIOD_US, EMUL_PRESENCE_OK,
 				EMUL_PRESENCE_GONE, EMUL_RF_MAX_PAYLOAD, EMUL_RF_CREDITS);
+	nfcs_nci_emul_rf_discover_floor(&data->nci, EMUL_DISCOVER_FLOOR_MS);
 	data->ven = pin_level(&cfg->ven);
 	data->hpd = !data->ven;
 	data->ven_low_cyc = k_cycle_get_32();

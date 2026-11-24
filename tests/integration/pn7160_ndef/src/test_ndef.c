@@ -168,4 +168,66 @@ ZTEST(pn7160_ndef, test_two_tags)
 	zassert_equal(it_t2t.writes + it_t4t.updates, 0U);
 }
 
+/*
+ * stack.h, NFCS_DISCOVERY_SELECT_MANUAL, on the NCI backend: both tags are listed,
+ * the application chooses the Type 4 tag, reads its message, writes a new one and
+ * releases it with SLEEP; the next poll lists the Type 2 tag alone (one candidate
+ * is listed too), which is chosen and read. Nothing is activated before the choice.
+ */
+ZTEST(pn7160_ndef, test_manual_choose_second_then_first)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+	struct nfcs_candidate cands[2] = {0};
+	const struct nfcs_target *t = NULL;
+	struct nfcs_event evt = {0};
+	uint8_t m2[30];
+	uint8_t m4[200];
+	uint8_t fresh[60];
+	size_t count = 0;
+	size_t second = 0;
+
+	it_msg_fill(10, m2, sizeof(m2));
+	it_msg_fill(11, m4, sizeof(m4));
+	it_msg_fill(12, fresh, sizeof(fresh));
+	it_t2t_add(64U, m2, sizeof(m2));
+	it_t4t_add(0x0400U, m4, sizeof(m4));
+
+	zassert_ok(nfcs_start(&it_stack, &cfg));
+	zassert_ok(nfcs_process(&it_stack, &evt, IT_FIND_TIMEOUT));
+	zassert_equal(evt.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(evt.count, 2);
+	zassert_ok(nfcs_targets(&it_stack, cands, ARRAY_SIZE(cands), &count));
+	zassert_equal(count, 2);
+	for (size_t i = 0; i < count; i++) {
+		if (cands[i].id_len == sizeof(it_id_t4t)) {
+			second = i;
+			zassert_equal(cands[i].protocols, BIT(NFCS_PROTO_ISO_DEP));
+		} else {
+			zassert_equal(cands[i].protocols, BIT(NFCS_PROTO_T2T));
+		}
+	}
+	zassert_mem_equal(cands[second].id, it_id_t4t, sizeof(it_id_t4t), "Type 4 tag not listed");
+
+	zassert_ok(
+		nfcs_select(&it_stack, (uint8_t)second, NFCS_PROTO_ISO_DEP, IT_FIND_TIMEOUT, &t));
+	zassert_mem_equal(t->id, it_id_t4t, sizeof(it_id_t4t));
+	it_read_expect(m4, sizeof(m4));
+	zassert_ok(nfcs_rw_write_ndef(&it_stack, fresh, sizeof(fresh)));
+	it_read_expect(fresh, sizeof(fresh));
+	zassert_equal(it_t2t.writes, 0U, "the Type 2 tag was written");
+	zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_SLEEP));
+
+	zassert_ok(nfcs_process(&it_stack, &evt, IT_FIND_TIMEOUT));
+	zassert_equal(evt.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(evt.count, 1, "the released tag is not listed again");
+	zassert_ok(nfcs_targets(&it_stack, cands, ARRAY_SIZE(cands), &count));
+	zassert_equal(count, 1);
+	zassert_mem_equal(cands[0].id, it_id_t2t, sizeof(it_id_t2t));
+	zassert_ok(nfcs_select(&it_stack, 0, NFCS_PROTO_T2T, IT_FIND_TIMEOUT, &t));
+	zassert_mem_equal(t->id, it_id_t2t, sizeof(it_id_t2t));
+	it_read_expect(m2, sizeof(m2));
+	zassert_ok(nfcs_stop(&it_stack));
+}
+
 ZTEST_SUITE(pn7160_ndef, NULL, NULL, it_before, it_after, NULL);

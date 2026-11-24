@@ -135,22 +135,6 @@ void fx_start(void)
 	zassert_ok(fx_be->api->discovery_start(fx_be, &cfg));
 }
 
-enum nfcs_protocol fx_proto_of(uint8_t index)
-{
-	struct nfcs_candidate cands[4] = {0};
-	uint8_t n = 0U;
-	uint8_t p = 0U;
-
-	zassert_ok(fx_be->api->candidates(fx_be, cands, ARRAY_SIZE(cands), &n));
-	zassert_true(index < n, "candidate %u of %u", index, n);
-	zassert_not_equal(cands[index].protocols, 0U, "candidate %u offers no protocol", index);
-	while ((cands[index].protocols & BIT(p)) == 0U) {
-		p++;
-	}
-
-	return (enum nfcs_protocol)p;
-}
-
 struct nfcs_target fx_find(void)
 {
 	struct nfcs_backend_event evt = {0};
@@ -162,7 +146,7 @@ struct nfcs_target fx_find(void)
 		zassert_ok(ret, "wait_event: %d", ret);
 		if (evt.type == NFCS_BE_EVT_DISCOVERED) {
 			zassert_true(evt.count > 0U);
-			zassert_ok(fx_be->api->select(fx_be, 0U, fx_proto_of(0U)));
+			zassert_ok(fx_be->api->select(fx_be, 0U, test_cand_proto(fx_be, 0U)));
 			continue;
 		}
 		zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED, "event %d", evt.type);

@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: none
+ * Sources: NFC Forum NCI 2.0 sections 3.4, 5.2, 7.1 and 8.3.2, Tables 68, 78, 95, 129 and 139;
+ *          NFC Forum Digital Protocol 2.3 (2021-08-03) Table 20 (SEL_RES)
  */
 
 /*
@@ -11,12 +12,14 @@
  * - Core suite (tests/nci/src, nci_test.h): two targets, nci_targets[], each
  *   a device, its generic emulated controller, its chip description and two
  *   hooks. Chips nci_a and nci_b.
- * - Backend conformance (tests/nci_backend/src/conformance.h): one struct
- *   conf_desc, through which the cases put tags in the field of chip nfc and
- *   reach the backend that subsys/nfc_stack/backend/nci_dt.c defines for it.
+ * - Backend conformance (tests/backend/conformance/lib/be_conf.h): one struct
+ *   be_conf_desc, be_conf_target, through which the cases put tags in the
+ *   field of chip nfc and reach the backend that
+ *   subsys/nfc_stack/backend/nci_dt.c defines for it.
  */
 
 #include <errno.h>
+#include <string.h>
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -28,7 +31,7 @@
 #include <nfc_stack/stack.h>
 
 #include "backend.h"
-#include "conformance.h"
+#include "be_conf.h"
 #include "log_capture.h"
 #include "nci_backend.h"
 #include "nci_emul.h"
@@ -101,16 +104,22 @@ ZTEST_SUITE(nci_core, NULL, NULL, nci_core_before, nci_core_after, NULL);
 #define NODE_BACKEND NFCS_BACKEND_DT_NAME(NODE)
 extern const struct nfcs_backend NODE_BACKEND;
 
+/* Packet header of a response of the RF group and the opcodes. NCI 2.0 section 3.4, Table 139. */
+#define RSP_RF          0x41U
+#define OID_RF_DISCOVER 0x03U
+#define OID_INTF_ERROR  0x08U
+/* Status codes. NCI 2.0 Table 129: FAILED, and a status of the chip (E0h) it does not define. */
+#define ST_FAILED       0x03U
+#define ST_CHIP_FAULT   0xE0U
+/* SEL_RES of a Type 4A device. Digital 2.3 Table 20. */
+#define DOC_SEL_RES_T4A 0x20U
+
 static const struct emul *const conf_emul = EMUL_DT_GET(NODE);
 
-struct t2t_tag conf_t2t[4];
-struct t4t_tag conf_t4t[4];
-static struct nci_rf_t2t t2t_join[4];
-static struct nci_rf_t4t t4t_join[4];
-
-const uint8_t conf_id4[4] = {0x12, 0x34, 0x56, 0x78};
-const uint8_t conf_id7[7] = {0x04, 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6};
-const uint8_t conf_id10[10] = {0x05, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99};
+static struct t2t_tag conf_t2t[BE_CONF_SLOTS];
+static struct t4t_tag conf_t4t[BE_CONF_SLOTS];
+static struct nci_rf_t2t t2t_join[BE_CONF_SLOTS];
+static struct nci_rf_t4t t4t_join[BE_CONF_SLOTS];
 
 static struct nfcs_nci_emul *conf_nci(void)
 {
@@ -123,6 +132,15 @@ static void conf_reset(void)
 	skelnci_emul_restart(conf_emul);
 }
 
+static void conf_finish(void)
+{
+	struct nfcs_nci_emul_stats st;
+
+	(void)NODE_BACKEND.api->stop(&NODE_BACKEND);
+	nfcs_nci_emul_stats_get(conf_nci(), &st);
+	zassert_equal(st.violations, 0U, "emulator: %s", nfcs_nci_emul_violation(conf_nci()));
+}
+
 static int conf_add_t2t(uint8_t slot, struct t2t_tag *tag, const uint8_t *id, uint8_t len)
 {
 	return nci_rf_t2t_add(conf_nci(), slot, &t2t_join[slot], tag, id, len);
@@ -131,6 +149,49 @@ static int conf_add_t2t(uint8_t slot, struct t2t_tag *tag, const uint8_t *id, ui
 static int conf_add_t4t(uint8_t slot, struct t4t_tag *tag, const uint8_t *id, uint8_t len)
 {
 	return nci_rf_t4t_add(conf_nci(), slot, &t4t_join[slot], tag, id, len);
+}
+
+/* A card that never answers a command: the activation data cases only activate it. */
+static enum nfcs_nci_emul_rf_result silent(void *ctx, const uint8_t *cmd, size_t len, uint8_t *ans,
+					   size_t cap, size_t *ans_len, uint8_t *last_bits)
+{
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(len);
+	ARG_UNUSED(ans);
+	ARG_UNUSED(cap);
+	ARG_UNUSED(ans_len);
+	ARG_UNUSED(last_bits);
+
+	return NFCS_NCI_EMUL_RF_SILENT;
+}
+
+/*
+ * An ISO-DEP card with SENS_RES 04h 03h (byte 1 single-size NFCID1 and bit
+ * frame SDD, byte 2 a value unlike byte 1, so that the order shows) and a
+ * RATS Response of @p n bytes from T0 on.
+ */
+static int conf_add_isodep(uint8_t slot, const uint8_t *id, uint8_t len, const uint8_t *ats,
+			   size_t n, uint8_t sens_res[2])
+{
+	struct nfcs_nci_emul_rf_target t = {
+		.kind = NFCS_NCI_EMUL_RF_ISO_DEP,
+		.sens_res = {0x04, 0x03},
+		.nfcid1_len = len,
+		.sel_res = DOC_SEL_RES_T4A,
+		.rats_res_len = (uint8_t)n,
+		.frame = silent,
+	};
+
+	if ((len > sizeof(t.nfcid1)) || (n > sizeof(t.rats_res))) {
+		return -EINVAL;
+	}
+	memcpy(t.nfcid1, id, len);
+	memcpy(t.rats_res, ats, n);
+	sens_res[0] = t.sens_res[0];
+	sens_res[1] = t.sens_res[1];
+
+	return nfcs_nci_emul_rf_add(conf_nci(), slot, &t);
 }
 
 static void conf_remove(uint8_t slot)
@@ -143,64 +204,107 @@ static void conf_give_back(uint8_t slot)
 	nfcs_nci_emul_rf_return(conf_nci(), slot);
 }
 
-static void conf_fault(uint8_t slot, enum conf_fault fault)
+static void conf_fault(uint8_t slot, enum be_conf_fault fault)
 {
 	static const enum nfcs_nci_emul_rf_fault map[] = {
-		[CONF_FAULT_SILENT] = NFCS_NCI_EMUL_RF_FAULT_SILENT,
-		[CONF_FAULT_CORRUPT] = NFCS_NCI_EMUL_RF_FAULT_CORRUPT,
-		[CONF_FAULT_HANG] = NFCS_NCI_EMUL_RF_FAULT_NO_NTF,
+		[BE_CONF_FAULT_NONE] = NFCS_NCI_EMUL_RF_FAULT_NONE,
+		[BE_CONF_FAULT_SILENT] = NFCS_NCI_EMUL_RF_FAULT_SILENT,
+		[BE_CONF_FAULT_CORRUPT] = NFCS_NCI_EMUL_RF_FAULT_CORRUPT,
+		[BE_CONF_FAULT_HANG] = NFCS_NCI_EMUL_RF_FAULT_NO_NTF,
 	};
 
 	nfcs_nci_emul_rf_fault(conf_nci(), slot, map[fault], 0U, 1U);
 }
 
-static uint32_t conf_violations(void)
+/*
+ * Two faults of a controller: the Status FAILED to the command that starts
+ * the discovery (NCI 2.0 Table 129, a chip fault), and a
+ * CORE_INTERFACE_ERROR_NTF with a status of the chip in place of the answer of
+ * the target the next exchange waits for. The emulated skelnci cannot reset
+ * itself: that case is skipped.
+ */
+static bool conf_chip_fault(enum be_conf_chip kind)
 {
-	struct nfcs_nci_emul_stats st;
+	switch (kind) {
+	case BE_CONF_CHIP_DISCOVERY: {
+		static const uint8_t rsp[] = {RSP_RF, OID_RF_DISCOVER, 1U, ST_FAILED};
+		static const struct nfcs_nci_emul_pkt pkt[] = {{rsp, sizeof(rsp)}};
+		const struct nfcs_nci_emul_script s = {
+			.gid = 0x1U,
+			.oid = OID_RF_DISCOVER,
+			.mode = NFCS_NCI_EMUL_RAW,
+			.raw = pkt,
+			.raw_count = 1U,
+		};
 
-	nfcs_nci_emul_stats_get(conf_nci(), &st);
-	return st.violations;
-}
+		zassert_ok(nfcs_nci_emul_script(conf_nci(), &s));
+		return true;
+	}
+	case BE_CONF_CHIP_EXCHANGE: {
+		const uint8_t p[2] = {ST_CHIP_FAULT, 0x00U};
 
-static const struct conf_desc skelnci_conf = {
-	.name = "nci/skelnci",
-	.be = &NODE_BACKEND,
-	.reset = conf_reset,
-	.add_t2t = conf_add_t2t,
-	.add_t4t = conf_add_t4t,
-	.remove = conf_remove,
-	.give_back = conf_give_back,
-	.fault = conf_fault,
-	.violations = conf_violations,
-	.find_timeout = K_SECONDS(2),
-	.quiet_timeout = K_MSEC(100),
-	/* What the NCI backend documents (nci_backend.h). */
-	.isodep_max_xfer = NFCS_NCI_BACKEND_APDU_MAX,
-	.t2t_retries = false,
-	.isodep_no_rx_einval = true,
-};
-
-const struct conf_desc *conf = &skelnci_conf;
-
-void conf_before(void *f)
-{
-	ARG_UNUSED(f);
-
-	conf->reset();
-	for (size_t i = 0; i < ARRAY_SIZE(conf_t2t); i++) {
-		t2t_tag_init(&conf_t2t[i], 16U);
-		t2t_tag_load_b1(&conf_t2t[i]);
-		t4t_tag_load(&conf_t4t[i], &t4t_spec_b, 0U);
+		nfcs_nci_emul_rf_fault(conf_nci(), 0, NFCS_NCI_EMUL_RF_FAULT_NO_NTF, 0U, 1U);
+		zassert_ok(nfcs_nci_emul_queue_ntf(conf_nci(), 0x0U, OID_INTF_ERROR, p, sizeof(p),
+						   2000U));
+		return true;
+	}
+	default:
+		return false;
 	}
 }
 
-void conf_after(void *f)
-{
-	ARG_UNUSED(f);
+/* A hard reset and a CORE_RESET make one reset: the controller is reset by hardware and by NCI. */
+static struct nfcs_nci_emul_stats mark;
 
-	(void)NODE_BACKEND.api->stop(&NODE_BACKEND);
-	zassert_equal(conf->violations(), 0U, "emulator: %s", nfcs_nci_emul_violation(conf_nci()));
+static void conf_resets_mark(void)
+{
+	nfcs_nci_emul_stats_get(conf_nci(), &mark);
 }
+
+static uint32_t conf_resets_seen(void)
+{
+	struct nfcs_nci_emul_stats now;
+
+	nfcs_nci_emul_stats_get(conf_nci(), &now);
+	zassert_equal(now.hard_resets - mark.hard_resets, now.resets - mark.resets,
+		      "%u hard resets, %u CORE_RESET", now.hard_resets - mark.hard_resets,
+		      now.resets - mark.resets);
+
+	return now.resets - mark.resets;
+}
+
+const struct be_conf_desc be_conf_target = {
+	.name = "nci/skelnci",
+	.be = &NODE_BACKEND,
+	.t2t = conf_t2t,
+	.t4t = conf_t4t,
+	.reset = conf_reset,
+	.finish = conf_finish,
+	.add_t2t = conf_add_t2t,
+	.add_t4t = conf_add_t4t,
+	.add_isodep = conf_add_isodep,
+	.remove = conf_remove,
+	.give_back = conf_give_back,
+	.fault = conf_fault,
+	.chip_fault = conf_chip_fault,
+	.resets_mark = conf_resets_mark,
+	.resets_seen = conf_resets_seen,
+	.find_timeout = K_SECONDS(2),
+	.quiet_timeout = K_MSEC(100),
+	.recover_ms = 5000U,
+	/* What the NCI backend documents (nci_backend.h). */
+	.isodep_max_xfer = NFCS_NCI_BACKEND_APDU_MAX,
+	.ats_longest = NFCS_NCI_EMUL_RF_RATS_MAX,
+	.presence_asks = true,
+	.fault_layer = NFCS_FAULT_NCI,
+	/* In the order of enum be_conf_chip: discovery, exchange, the chip resetting itself. */
+	.fault_detail = {ST_FAILED, ST_CHIP_FAULT, BE_CONF_DETAIL_ANY},
+	.sens_res_of_selected = true,
+};
+
+ZTEST_SUITE(be_conf, NULL, NULL, be_conf_before, be_conf_after, NULL);
+ZTEST_SUITE(be_conf_errors, NULL, NULL, be_conf_before, be_conf_after, NULL);
+ZTEST_SUITE(be_conf_activation, NULL, NULL, be_conf_before, be_conf_after, NULL);
 
 /* After every driver's init: the descriptions, and the core's answer before any init. */
 static int fixture_init(void)

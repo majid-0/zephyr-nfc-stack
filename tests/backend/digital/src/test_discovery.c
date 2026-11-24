@@ -310,7 +310,7 @@ static void discover_all(size_t n, size_t expect_count)
 		zassert_true(st25r3916_emul_field_is_on(test_emul), "CANDIDATES: field on");
 		zassert_equal(BE_API->select(&test_be, expect_count, NFCS_PROTO_T2T), -EINVAL);
 		zassert_equal(BE_API->exchange(&test_be, &(struct nfcs_xfer){0}), -ENOTCONN);
-		zassert_ok(BE_API->select(&test_be, idx, test_proto_of(idx)));
+		zassert_ok(BE_API->select(&test_be, idx, test_cand_proto(&test_be, idx)));
 		zassert_equal(BE_API->select(&test_be, idx, NFCS_PROTO_T2T), -EBUSY,
 			      "not CANDIDATES");
 
@@ -503,7 +503,7 @@ DTEST(digital_discovery, test_type2_among_others)
 		zassert_equal(iso_rats_on_air(0, false), 0, "RATS before a select");
 		mark = test_air_count();
 		zassert_ok(BE_API->select(&test_be, iso_candidate(true),
-					  test_proto_of(iso_candidate(true))));
+					  test_cand_proto(&test_be, iso_candidate(true))));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DEACTIVATED, "the Type 4A card reported");
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
@@ -514,7 +514,7 @@ DTEST(digital_discovery, test_type2_among_others)
 		zassert_true(test_air_events(mark, ST25R3916_EMUL_AIR_FIELD_OFF) >= 1,
 			     "no field-off after the failed activation");
 		zassert_ok(BE_API->select(&test_be, iso_candidate(false),
-					  test_proto_of(iso_candidate(false))));
+					  test_cand_proto(&test_be, iso_candidate(false))));
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		test_expect_activated(&evt, id7, 7);
 		zassert_equal(nfca_card_state(&test_cards[1]), NFCA_CARD_ACTIVE);
@@ -723,7 +723,7 @@ DTEST(digital_discovery, test_read_in_active_a_star)
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	/* Index 0, a, was put to sleep during Collision Resolution. */
-	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
+	zassert_ok(BE_API->select(&test_be, 0, test_cand_proto(&test_be, 0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, a, 4);
 	zassert_equal(nfca_card_state(&test_cards[0]), NFCA_CARD_ACTIVE);

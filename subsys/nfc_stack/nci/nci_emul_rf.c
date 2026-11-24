@@ -461,7 +461,8 @@ static void poll_work_fn(struct k_work *work)
 	    (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
 		reader_try_locked(rf);
 	}
-	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) && (rf->poll_a || rf->poll_f)) {
+	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) && (rf->poll_a || rf->poll_f) &&
+	    !rf->no_polling) {
 		poll_locked(rf);
 	}
 	k_spin_unlock(&rf->lock, key);
@@ -542,6 +543,8 @@ static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 		return;
 	}
 	reply_status(rf, OID_DISCOVER, ST_OK);
+	rf->no_polling =
+		(rf->discover_floor_end != 0) && (k_uptime_ticks() < rf->discover_floor_end);
 	rf->poll_a = poll_a;
 	rf->poll_f = poll_f;
 	rf->listen_techs = listen;
@@ -686,6 +689,12 @@ static void cmd_deactivate_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p,
 	type = p[0];
 	rf->stats.deactivate_cmds[MIN(type, 3U)]++;
 	rf->stats.last_deactivate = type;
+	/* The floor runs from the response; one that leaves the state is no matter. */
+	if (rf->discover_floor_ms != 0U) {
+		rf->discover_floor_end =
+			k_uptime_ticks() + k_ms_to_ticks_ceil64(rf->discover_floor_ms);
+	}
+	rf->no_polling = false;
 	if (rf->loss_before_deact && (rf->state == NFCS_NCI_EMUL_RFST_POLL_ACTIVE)) {
 		/* nfcs_nci_emul_rf_link_loss_before_deactivate(): lost first. */
 		rf->loss_before_deact = false;
@@ -1020,6 +1029,9 @@ void nfcs_nci_emul_rf_reset(struct nfcs_nci_emul *emul)
 	(void)k_work_cancel_delayable(&rf->poll_work);
 	rf->state = NFCS_NCI_EMUL_RFST_IDLE;
 	rf->series = 0U;
+	/* A reset starts the controller afresh: no deactivation counts any more. */
+	rf->discover_floor_end = 0;
+	rf->no_polling = false;
 	/* The mapping is lost with the configuration. NCI 2.0 section 6.2. */
 	rf->isodep_intf = INTF_ISO_DEP;
 	rf->prop_map_count = 0U;
@@ -1144,6 +1156,15 @@ void nfcs_nci_emul_rf_config(struct nfcs_nci_emul *emul, uint8_t devices_limit, 
 	rf->presence_gone = presence_gone;
 	rf->max_payload = max_payload;
 	rf->credits = credits;
+	k_spin_unlock(&rf->lock, key);
+}
+
+void nfcs_nci_emul_rf_discover_floor(struct nfcs_nci_emul *emul, uint32_t ms)
+{
+	struct nfcs_nci_emul_rf *rf = rf_of(emul);
+	k_spinlock_key_t key = k_spin_lock(&rf->lock);
+
+	rf->discover_floor_ms = ms;
 	k_spin_unlock(&rf->lock, key);
 }
 

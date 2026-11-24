@@ -184,6 +184,10 @@ static const struct nfcs_nci_chip_desc *desc_of(const struct device *dev)
 
 static void set_state(struct nfcs_nci_backend_data *d, enum nfcs_nci_backend_state s)
 {
+	if ((s == NFCS_NCI_BE_DISCOVERY) || (s == NFCS_NCI_BE_IDLE)) {
+		/* The held activation (nci_backend.h, Manual selection) ends with its list. */
+		d->held_valid = false;
+	}
 	if (d->state != (uint8_t)s) {
 		LOG_DBG("state %u -> %u", d->state, s);
 		nfcs_nci_tracef("backend: state %u -> %u", d->state, s);
@@ -296,6 +300,11 @@ static int rf_cmd_status(const struct nfcs_backend *be, uint8_t oid, const uint8
 		LOG_DBG("RF command 0x%02x: %d", oid, ret);
 		return core_err(d, ret);
 	}
+	if (oid == OID_RF_DEACTIVATE) {
+		/* The floor runs from the response (nci.h, rf_discover_floor_ms). */
+		d->discover_not_before =
+			sys_timepoint_calc(K_MSEC(desc_of(dev_of(be))->rf_discover_floor_ms));
+	}
 	if (rlen < 1U) {
 		LOG_DBG("RF command 0x%02x: response without a Status", oid);
 		fault_note(d, -EIO, 0U);
@@ -330,8 +339,15 @@ static int discover(const struct nfcs_backend *be)
 	struct nfcs_nci_backend_data *d = be->data;
 	uint8_t cmd[5];
 	size_t n = 1U;
+	k_timeout_t floor_left = sys_timepoint_timeout(d->discover_not_before);
 	int st;
 
+	if (!K_TIMEOUT_EQ(floor_left, K_NO_WAIT)) {
+		/* A discovery started too soon after a deactivation may not poll (nci.h). */
+		LOG_DBG("discovery waits out the floor after the deactivation");
+		nfcs_nci_tracef("backend: discovery waits out the floor after the deactivation");
+		k_sleep(floor_left);
+	}
 	if ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_F)) == 0U) {
 		/* NFC-A, also for a backend started before it knew any other. */
 		d->poll_techs |= NFCS_TECH_BIT(NFCS_TECH_A);
@@ -1027,7 +1043,87 @@ static int report_open(const struct nfcs_backend *be, struct nfcs_backend_event 
 	return 1;
 }
 
-/* An RF_INTF_ACTIVATED_NTF. Returns 1 with ACTIVATED, 0 when the target is not reported. */
+/*
+ * The activation @p act, with its Max Data Packet Payload Size and, on the
+ * ISO-DEP RF Interface, its RATS Response, as the active target: returns 1 with
+ * ACTIVATED in @p evt.
+ */
+static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend_cand *act,
+		    uint8_t max_payload, const struct nfcs_iso_dep_params *ats,
+		    struct nfcs_backend_event *evt)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	const struct nfcs_nci_backend_cand c = *act;
+	const struct nfcs_nci_vendor_intf *vnd = vendor_of(be, c.protocol);
+	uint8_t overhead = (vnd != NULL) ? vnd->xchg_overhead : 0U;
+
+	d->active = c;
+	d->isodep = c.protocol == PROTO_ISO_DEP;
+	d->isodep_broken = false;
+	d->vnd = vnd;
+	d->vnd_owed = false;
+	memset(&d->target, 0, sizeof(d->target));
+	d->target.tech = c.nfcf ? NFCS_TECH_F : NFCS_TECH_A;
+	d->target.protocol = proto_of(be, &c);
+	if (c.nfcf) {
+		/* The data messages carry LEN, which an exchange does not (header, Scope). */
+		d->target.max_xfer = (uint16_t)(MIN(max_payload, NFCF_LEN_MAX) - 1U);
+	} else if (vnd != NULL) {
+		d->target.max_xfer = (uint16_t)(max_payload - overhead);
+	} else {
+		d->target.max_xfer = d->isodep ? NFCS_NCI_BACKEND_APDU_MAX : max_payload;
+	}
+	memcpy(d->target.id, c.nfcid1, c.nfcid1_len);
+	d->target.id_len = c.nfcid1_len;
+	evt->type = NFCS_BE_EVT_ACTIVATED;
+	evt->target = d->target;
+	memcpy(evt->nfca.sens_res, c.sens_res, sizeof(evt->nfca.sens_res));
+	evt->nfca.sel_res = c.sel_res;
+	if (c.nfcf) {
+		evt->nfca = (struct nfcs_nfca_params){0};
+	}
+	evt->iso_dep = d->isodep ? *ats : (struct nfcs_iso_dep_params){0};
+	evt->vendor = (vnd != NULL) ? (struct nfcs_vendor_params){.protocol = vnd->protocol,
+								  .intf = vnd->intf}
+				    : (struct nfcs_vendor_params){0};
+	LOG_DBG("activated: protocol 0x%02x, NFCID1 of %u bytes, max_xfer %u", c.protocol,
+		c.nfcid1_len, d->target.max_xfer);
+	nfcs_nci_tracef("backend: activated and reported: protocol 0x%02x, NFCID1 of %u bytes",
+			c.protocol, c.nfcid1_len);
+
+	return 1;
+}
+
+/*
+ * Manual selection, one target: the controller activated it by itself (no
+ * RF_DISCOVER_NTF series). Keeps it as a list of one, with its one protocol, and
+ * reports DISCOVERED; select(0) with that protocol hands it out.
+ */
+static int hold(struct nfcs_nci_backend_data *d, const struct nfcs_nci_backend_cand *c,
+		uint8_t intf, uint8_t max_payload, const struct nfcs_iso_dep_params *ats,
+		struct nfcs_backend_event *evt)
+{
+	d->cands[0] = *c;
+	d->cands[0].open = true;
+	d->cand_count = 1U;
+	d->report[0] = 0U;
+	d->report_count = 1U;
+	d->held = (struct nfcs_nci_backend_held){
+		.intf = intf, .max_payload = max_payload, .ats = *ats};
+	set_state(d, NFCS_NCI_BE_CANDIDATES);
+	d->held_valid = true;
+	evt->type = NFCS_BE_EVT_DISCOVERED;
+	evt->count = 1U;
+	LOG_DBG("activation of protocol 0x%02x held as the one candidate", c->protocol);
+	nfcs_nci_tracef("backend: activation held as one candidate: protocol 0x%02x", c->protocol);
+
+	return 1;
+}
+
+/*
+ * An RF_INTF_ACTIVATED_NTF. Returns 1 with ACTIVATED (DISCOVERED in manual
+ * discovery, unless the target was selected), 0 when the target is not reported.
+ */
 static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 			struct nfcs_backend_event *evt, bool selected)
 {
@@ -1058,42 +1154,11 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 		ret = to_discovery(be);
 		return (ret < 0) ? ret : 0;
 	}
-
-	d->active = c;
-	d->isodep = c.protocol == PROTO_ISO_DEP;
-	d->isodep_broken = false;
-	d->vnd = vnd;
-	d->vnd_owed = false;
-	memset(&d->target, 0, sizeof(d->target));
-	d->target.tech = c.nfcf ? NFCS_TECH_F : NFCS_TECH_A;
-	d->target.protocol = proto_of(be, &c);
-	if (c.nfcf) {
-		/* The data messages carry LEN, which an exchange does not (header, Scope). */
-		d->target.max_xfer = (uint16_t)(MIN(max_payload, NFCF_LEN_MAX) - 1U);
-	} else if (vnd != NULL) {
-		d->target.max_xfer = (uint16_t)(max_payload - overhead);
-	} else {
-		d->target.max_xfer = d->isodep ? NFCS_NCI_BACKEND_APDU_MAX : max_payload;
+	if (d->manual && !selected) {
+		return hold(d, &c, (uint8_t)intf, max_payload, &ats, evt);
 	}
-	memcpy(d->target.id, c.nfcid1, c.nfcid1_len);
-	d->target.id_len = c.nfcid1_len;
-	evt->type = NFCS_BE_EVT_ACTIVATED;
-	evt->target = d->target;
-	memcpy(evt->nfca.sens_res, c.sens_res, sizeof(evt->nfca.sens_res));
-	evt->nfca.sel_res = c.sel_res;
-	if (c.nfcf) {
-		evt->nfca = (struct nfcs_nfca_params){0};
-	}
-	evt->iso_dep = d->isodep ? ats : (struct nfcs_iso_dep_params){0};
-	evt->vendor = (vnd != NULL) ? (struct nfcs_vendor_params){.protocol = vnd->protocol,
-								  .intf = vnd->intf}
-				    : (struct nfcs_vendor_params){0};
-	LOG_DBG("activated: protocol 0x%02x, NFCID1 of %u bytes, max_xfer %u", c.protocol,
-		c.nfcid1_len, d->target.max_xfer);
-	nfcs_nci_tracef("backend: activated and reported: protocol 0x%02x, NFCID1 of %u bytes",
-			c.protocol, c.nfcid1_len);
 
-	return 1;
+	return hand_out(be, &c, max_payload, &ats, evt);
 }
 
 /* One message in DISCOVERY or SELECTING. Returns 1 with an event, 0 to go on, or an error. */
@@ -1690,10 +1755,6 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	if (cfg == NULL) {
 		return -EINVAL;
 	}
-	if ((cfg->flags & NFCS_DISCOVERY_SELECT_MANUAL) != 0U) {
-		LOG_DBG("start: manual selection is not built on NCI");
-		return -ENOTSUP;
-	}
 	/*
 	 * A new session: a reset owed by a start that failed, or by a stop that
 	 * failed, is no longer owed, since no stop() followed to make it and this
@@ -1715,6 +1776,9 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		LOG_DBG("start: %s not ready", dev->name);
 		return -ENODEV;
 	}
+	d->manual = (cfg->flags & NFCS_DISCOVERY_SELECT_MANUAL) != 0U;
+	/* The reset below starts the controller afresh: no deactivation counts any more. */
+	d->discover_not_before = sys_timepoint_calc(K_NO_WAIT);
 	ret = session_take(d, dev, "start");
 	if (ret < 0) {
 		return ret;
@@ -1819,9 +1883,21 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 			return ret;
 		}
 	}
+	if ((d->state == NFCS_NCI_BE_SELECTING) && d->held_valid) {
+		/* The controller activated it already: select() sent nothing. */
+		d->held_valid = false;
+		set_state(d, NFCS_NCI_BE_ACTIVE);
+		(void)hand_out(be, &d->cands[0], d->held.max_payload, &d->held.ats, evt);
+		return 0;
+	}
 	if (d->state == NFCS_NCI_BE_CANDIDATES) {
 		/* select() was not called: the candidates are no longer valid (backend.h). */
-		ret = restart(be, "candidates not selected");
+		if (d->held_valid) {
+			/* RFST_POLL_ACTIVE: back to RFST_DISCOVERY. NCI 2.0 section 5.2.5. */
+			ret = to_discovery(be);
+		} else {
+			ret = restart(be, "candidates not selected");
+		}
 		if (ret < 0) {
 			return ret;
 		}
@@ -1900,13 +1976,15 @@ static int nci_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_pr
 			protocol);
 		return -EINVAL;
 	}
-	/* RF Discovery ID, RF Protocol, RF Interface. NCI 2.0 Table 77. */
-	cmd[0] = c->disc_id;
-	cmd[1] = c->protocol;
-	cmd[2] = intf_for(be, c->protocol);
-	ret = rf_cmd(be, OID_RF_DISCOVER_SELECT, cmd, sizeof(cmd));
-	if (ret < 0) {
-		return ret;
+	if (!d->held_valid) {
+		/* RF Discovery ID, RF Protocol, RF Interface. NCI 2.0 Table 77. */
+		cmd[0] = c->disc_id;
+		cmd[1] = c->protocol;
+		cmd[2] = intf_for(be, c->protocol);
+		ret = rf_cmd(be, OID_RF_DISCOVER_SELECT, cmd, sizeof(cmd));
+		if (ret < 0) {
+			return ret;
+		}
 	}
 	c->open = false;
 	set_state(d, NFCS_NCI_BE_SELECTING);
@@ -2641,8 +2719,8 @@ static int nci_stop(const struct nfcs_backend *be)
 	/* After a fault the controller is not asked to deactivate: it is reset. */
 	if ((d->state != NFCS_NCI_BE_IDLE) && !d->rf_idle && !d->reset_owed) {
 		r = rf_cmd(be, OID_RF_DEACTIVATE, idle, sizeof(idle));
-		if ((r == 0) &&
-		    ((d->state == NFCS_NCI_BE_ACTIVE) || (d->state == NFCS_NCI_BE_LISTEN_ACTIVE))) {
+		if ((r == 0) && ((d->state == NFCS_NCI_BE_ACTIVE) ||
+				 (d->state == NFCS_NCI_BE_LISTEN_ACTIVE) || d->held_valid)) {
 			r = wait_deactivate_ntf(be, &reason);
 			r = (r == -EAGAIN) ? 0 : r;
 		}
@@ -2671,6 +2749,7 @@ static int nci_stop(const struct nfcs_backend *be)
 	d->isodep_broken = false;
 	d->vnd = NULL;
 	d->vnd_owed = false;
+	d->manual = false;
 	set_state(d, NFCS_NCI_BE_IDLE);
 
 	return ret;

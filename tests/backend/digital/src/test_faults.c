@@ -239,7 +239,7 @@ ZTEST(digital_faults, test_failed_activation)
 		test_start();
 		evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 		zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-		zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
+		zassert_ok(BE_API->select(&test_be, 0, test_cand_proto(&test_be, 0)));
 		st25r3916_emul_fail_cmd(test_emul, cmds[i], 0, 1);
 		expect_eio_then(NEXT_DISCOVERED, NULL, 0, true);
 		test_stop();
@@ -454,7 +454,7 @@ ZTEST(digital_faults, test_cancel_in_activation)
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	abort_armed = true;
-	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
+	zassert_ok(BE_API->select(&test_be, 0, test_cand_proto(&test_be, 0)));
 	test_wait(TEST_EVENT_TIMEOUT, -ECANCELED);
 	abort_armed = false;
 	zassert_true(st25r3916_emul_field_is_on(test_emul), "the field was switched off");
@@ -483,7 +483,7 @@ ZTEST(digital_faults, test_sleep_list_after_forget)
 	test_start();
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
-	zassert_ok(BE_API->select(&test_be, 0, test_proto_of(0)));
+	zassert_ok(BE_API->select(&test_be, 0, test_cand_proto(&test_be, 0)));
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
 	test_expect_activated(&evt, a, 4);
 	zassert_ok(BE_API->deactivate(&test_be, NFCS_RELEASE_SLEEP));
@@ -621,7 +621,7 @@ ZTEST(digital_faults, test_data_fields)
 	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
 	zassert_equal(test_data()->state, NFCS_DIGITAL_CANDIDATES);
 	zassert_equal(test_data()->count, evt.count);
-	zassert_ok(BE_API->select(&test_be, 1, test_proto_of(1)));
+	zassert_ok(BE_API->select(&test_be, 1, test_cand_proto(&test_be, 1)));
 	zassert_equal(test_data()->state, NFCS_DIGITAL_SELECTED);
 	zassert_equal(test_data()->index, 1);
 	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
