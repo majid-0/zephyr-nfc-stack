@@ -431,6 +431,9 @@ static const struct poll_param poll_params[] = {
 	{0x44U, true, "POLL_PROFILE_SEL_CFG"},
 	{0x47U, true, "GT_NFC-AP_CFG"},
 	{0x61U, true, "TechDet_AFTER_LPCD_CFG"},
+	/* UM11495 section 11.1, Table 98: read only, never written here. */
+	{0x09U, true, "TO_BEFORE_STDBY_CFG"},
+	{0xA7U, true, "XTAL_SETTINGS_CFG"},
 };
 
 /* TAG_DETECTOR_CFG b0: tag detector on. UM11495 Table 99. */
@@ -452,6 +455,10 @@ static void poll_cfg_one(const struct device *dev, const uint8_t *tlv, size_t ta
 	} else if (vlen == 2U) {
 		/* Little endian on the wire. NCI 2.0 section 1.11. */
 		LOG_INF("%s: stored %s = 0x%04x", dev->name, name, sys_get_le16(v));
+	} else if (vlen == 4U) {
+		/* XTAL_SETTINGS_CFG: kick, start (LSB, MSB), stop, us. UM11495 Table 98. */
+		LOG_INF("%s: stored %s = %02x %02x %02x %02x", dev->name, name, v[0], v[1], v[2],
+			v[3]);
 	} else {
 		LOG_INF("%s: stored %s, %u octets", dev->name, name, (unsigned int)vlen);
 	}

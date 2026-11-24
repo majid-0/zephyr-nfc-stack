@@ -995,6 +995,13 @@ static int on_frame(const struct device *dev, struct nfct_evt *evt, uint8_t *rx,
 	    (bits != 0U) || (bytes <= CRC_A_LEN)) {
 		LOG_DBG("frame dropped: status 0x%x, %u bytes and %u bits", status,
 			(unsigned int)bytes, (unsigned int)bits);
+		/* What arrived, to tell a frame sent without CRC_A from a damaged one. */
+		LOG_DBG("dropped frame: ERRORSTATUS 0x%x, NFCTAGSTATE %u",
+			rd(dev, NFCT_ERRORSTATUS),
+			(unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK));
+		/* One line, not a dump; only the first `bytes` octets were received. */
+		LOG_DBG("dropped frame, first octets %02x %02x %02x %02x", data->buf[0],
+			data->buf[1], data->buf[2], data->buf[3]);
 		TRACE("trace: frame dropped, FRAMESTATUS 0x%x, %u bytes %u bits",
 		      (unsigned int)status, (unsigned int)bytes, (unsigned int)bits);
 		arm_rx(dev);
