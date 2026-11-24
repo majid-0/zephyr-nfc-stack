@@ -864,6 +864,49 @@ int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t
 int nfcs_rw_presence(struct nfcs_stack *stack);
 
 /**
+ * @brief Activate the active target again, in place.
+ *
+ * For a target that stopped answering after an error (a refused or
+ * unanswered command that sent it back to its idle state, a failed
+ * authentication, an ISO-DEP session that failed): the field stays on, no
+ * new discovery runs, and only the target with the identifier it was found
+ * with is selected. On the digital backend (Activity 2.3 section 9.4,
+ * Device Activation): for an ISO-DEP target first an S(DESELECT), whose
+ * answer is not needed (Digital 2.3 section 16.2.7); then ALL_REQ, which
+ * wakes a card in its idle or sleep state, a SEL_REQ for each cascade level
+ * of its NFCID1, and for an ISO-DEP target RATS (Digital 2.3 sections
+ * 6.6.2, 6.8, 14.6). On an NCI controller: RF_DEACTIVATE_CMD to Sleep Mode,
+ * then RF_DISCOVER_SELECT_CMD with the target's RF Discovery ID, RF
+ * Protocol and RF Interface (NCI 2.0 sections 5.2.5, 5.2.4, 7.2), after an
+ * SLP_REQ from the host on the Frame RF Interface (section 8.2.3.3).
+ *
+ * The target handle stays valid and keeps its identifier; its activation
+ * data is that of the new activation (a new RATS Response). On a Type 2 tag
+ * the tag is taken to be in sector 0 again ("Sectors, on a Type 2 tag"
+ * above). An ISO-DEP target whose exchanges returned @c -EPROTO since an
+ * earlier failure (struct nfcs_xfer) takes exchanges again. NFC-A only: a
+ * target of NFC-B, NFC-F or NFC-V gets @c -ENOTSUP and stays active
+ * (NFC-F has no sleep state to wake from, Digital 2.3 section 8; NCI 2.0
+ * section 5.2.4 NOTE). Thread only; blocks for the frames above, each with
+ * the waits of its activity.
+ *
+ * @param stack The stack.
+ *
+ * @retval 0           Active again.
+ * @retval -EINVAL     @p stack is NULL.
+ * @retval -ENOTCONN   There is no active target; or the card did not come
+ *                     back, and the target is released: discovery resumes
+ *                     as after nfcs_rw_release() with
+ *                     @ref NFCS_RELEASE_DROP.
+ * @retval -ENOTSUP    The target is not NFC-A, or the backend cannot
+ *                     activate a target again.
+ * @retval -EBUSY      Another thread is inside the stack.
+ * @retval -ECANCELED  nfcs_stop() was called.
+ * @retval -EIO        The chip did not behave. The target stays active.
+ */
+int nfcs_rw_reactivate(struct nfcs_stack *stack);
+
+/**
  * @brief Release the active target.
  *
  * @param stack The stack.

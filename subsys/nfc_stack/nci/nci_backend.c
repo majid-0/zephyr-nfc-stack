@@ -1989,12 +1989,40 @@ static int sleep_active(const struct nfcs_backend *be)
 	return 0;
 }
 
+/*
+ * NFCS_RELEASE_FIELD_RESET: Idle Mode, in which the controller has no field
+ * (NCI 2.0 section 5.2.1), for at least tFIELD_OFF, then discovery again.
+ */
+static int field_reset(const struct nfcs_backend *be)
+{
+	static const uint8_t idle[] = {DEACT_IDLE};
+	struct nfcs_nci_backend_data *d = be->data;
+	uint8_t reason = 0U;
+	int ret;
+
+	ret = rf_cmd(be, OID_RF_DEACTIVATE, idle, sizeof(idle));
+	if (ret < 0) {
+		return ret;
+	}
+	ret = wait_deactivate_ntf(be, &reason);
+	if ((ret < 0) && (ret != -EAGAIN)) {
+		return ret;
+	}
+	/* RFST_IDLE either way: after the notification, or without one from RFST_DISCOVERY. */
+	d->rf_idle = true;
+	set_state(d, NFCS_NCI_BE_DISCOVERY);
+	k_sleep(K_USEC(NFCS_NCI_BACKEND_FIELD_RESET_US));
+
+	return discover(be);
+}
+
 static int nci_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	int ret;
 
-	if ((mode != NFCS_RELEASE_SLEEP) && (mode != NFCS_RELEASE_DROP)) {
+	if ((mode != NFCS_RELEASE_SLEEP) && (mode != NFCS_RELEASE_DROP) &&
+	    (mode != NFCS_RELEASE_FIELD_RESET)) {
 		return -EINVAL;
 	}
 	if (listening(d)) {
@@ -2020,6 +2048,8 @@ static int nci_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 
 	if (mode == NFCS_RELEASE_DROP) {
 		ret = to_discovery(be);
+	} else if (mode == NFCS_RELEASE_FIELD_RESET) {
+		ret = field_reset(be);
 	} else {
 		ret = sleep_active(be);
 		if (ret == 0) {
@@ -2032,6 +2062,100 @@ static int nci_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 	}
 
 	return ret;
+}
+
+/*
+ * The active target again, in place (nci_backend.h, reactivate()): Sleep
+ * Mode, then RF_DISCOVER_SELECT_CMD with its RF Discovery ID (NCI 2.0
+ * sections 5.2.5, 5.2.4, 7.2), and its RF_INTF_ACTIVATED_NTF or
+ * CORE_GENERIC_ERROR_NTF DISCOVERY_TARGET_ACTIVATION_FAILED.
+ */
+static int nci_reactivate(const struct nfcs_backend *be, struct nfcs_backend_event *evt)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	struct nfcs_nci_backend_cand was;
+	k_timepoint_t end;
+	struct nfcs_nci_msg m;
+	uint8_t cmd[3];
+	int ret;
+
+	if (listening(d)) {
+		return -ENOTCONN;
+	}
+	if (d->state == NFCS_NCI_BE_ACTIVE) {
+		ret = drain(be);
+		if ((ret < 0) && (ret != -ENOTCONN)) {
+			return ret;
+		}
+	}
+	if (d->state != NFCS_NCI_BE_ACTIVE) {
+		/* The controller let it go already: released, discovery on. */
+		if (d->rf_idle) {
+			ret = discover(be);
+			if (ret < 0) {
+				return ret;
+			}
+		}
+		return -ENOTCONN;
+	}
+
+	was = d->active;
+	ret = sleep_active(be);
+	if (ret < 0) {
+		return ret;
+	}
+	if (d->state != NFCS_NCI_BE_SLEPT) {
+		LOG_DBG("reactivate: Sleep Mode failed, released");
+		return -ENOTCONN;
+	}
+
+	/* RF Discovery ID, RF Protocol, RF Interface. NCI 2.0 Table 77. */
+	cmd[0] = was.disc_id;
+	cmd[1] = was.protocol;
+	cmd[2] = intf_for(be, was.protocol);
+	ret = rf_cmd_status(be, OID_RF_DISCOVER_SELECT, cmd, sizeof(cmd));
+	if (ret < 0) {
+		return ret;
+	}
+	if (ret != ST_OK) {
+		LOG_DBG("reactivate: RF_DISCOVER_SELECT_RSP Status 0x%02x, released", ret);
+		ret = restart(be, "reactivation refused");
+		return (ret < 0) ? ret : -ENOTCONN;
+	}
+	set_state(d, NFCS_NCI_BE_SELECTING);
+
+	end = sys_timepoint_calc(K_MSEC(NFCS_NCI_BACKEND_REACTIVATE_TIMEOUT_MS));
+	for (;;) {
+		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		if (ret == -EMSGSIZE) {
+			continue;
+		}
+		if (ret == -EAGAIN) {
+			LOG_DBG("reactivate: no activation in time");
+			return -EIO;
+		}
+		if (ret < 0) {
+			return ret;
+		}
+		ret = on_msg(be, &m, evt);
+		if (ret < 0) {
+			return ret;
+		}
+		if ((ret > 0) && (evt->type == NFCS_BE_EVT_ACTIVATED)) {
+			if (!nfcid1_eq(d->active.nfcid1, d->active.nfcid1_len, was.nfcid1,
+				       was.nfcid1_len)) {
+				LOG_DBG("reactivate: another NFCID1 came back");
+				return -EIO;
+			}
+			LOG_DBG("reactivate: active again");
+			return 0;
+		}
+		if (d->state != NFCS_NCI_BE_SELECTING) {
+			/* Activation failed: discovery started again (on_msg()). */
+			LOG_DBG("reactivate: the target did not come back, released");
+			return -ENOTCONN;
+		}
+	}
 }
 
 static int nci_presence(const struct nfcs_backend *be)
@@ -2150,4 +2274,5 @@ const struct nfcs_backend_api nfcs_nci_backend_api = {
 	.stop = nci_stop,
 	.vendor = nci_vendor,
 	.set_tap = nci_set_tap,
+	.reactivate = nci_reactivate,
 };

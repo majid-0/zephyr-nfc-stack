@@ -137,7 +137,9 @@ struct nfcs_backend_api {
 
 	/**
 	 * Release the active target and resume discovery. A target that has
-	 * already left the field is not an error.
+	 * already left the field is not an error. @p mode is one of enum
+	 * nfcs_release; NFCS_RELEASE_FIELD_RESET keeps the field off for at
+	 * least tFIELD_OFF before the next poll.
 	 */
 	int (*deactivate)(const struct nfcs_backend *be, enum nfcs_release mode);
 
@@ -180,6 +182,16 @@ struct nfcs_backend_api {
 	 * with no tap, which the core reports as -ENOTSUP.
 	 */
 	int (*set_tap)(const struct nfcs_backend *be, nfcs_frame_tap tap, void *user);
+
+	/**
+	 * Activate the active target again in place (rw.h,
+	 * nfcs_rw_reactivate()). On 0 @p evt is filled as for
+	 * @ref NFCS_BE_EVT_ACTIVATED, with the same identifier. -ENOTCONN when
+	 * the target did not come back: it is released, as with
+	 * NFCS_RELEASE_DROP, and discovery resumes. Optional: NULL for a
+	 * backend that cannot, which the core reports as -ENOTSUP.
+	 */
+	int (*reactivate)(const struct nfcs_backend *be, struct nfcs_backend_event *evt);
 };
 
 /**

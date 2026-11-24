@@ -215,6 +215,20 @@ extern "C" {
 #define NFCS_NCI_BACKEND_NFCID1_MAX 10U
 
 /**
+ * tFIELD_OFF, Poll Mode, 5.1 ms: how long a field reset keeps the controller
+ * in RFST_IDLE, without a field, before discovery again. Activity 2.3 Req
+ * 7.1.1.1, Appendix C Table 26.
+ */
+#define NFCS_NCI_BACKEND_FIELD_RESET_US 5100U
+
+/**
+ * CHOSEN, not from a document: how long reactivate() waits for the
+ * activation after RF_DISCOVER_SELECT_RSP; NCI 2.0 section 7.2 bounds it
+ * nowhere. Beyond it the controller is taken to misbehave (-EIO).
+ */
+#define NFCS_NCI_BACKEND_REACTIVATE_TIMEOUT_MS 1000U
+
+/**
  * Longest data message the backend builds for a vendor RF interface, in
  * bytes. CHOSEN: one data packet, whose payload length is one octet (NCI 2.0
  * section 3.4.3).
@@ -547,11 +561,30 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   goes on the sleep list either way. Not ACTIVE (the controller already
  *   deactivated the target): 0, nothing sent; from IDLE (an Idle Mode
  *   deactivation by the controller) discovery is started again with
- *   RF_DISCOVER_CMD. Messages left from the target are dropped.
+ *   RF_DISCOVER_CMD. Messages left from the target are dropped. With
+ *   NFCS_RELEASE_FIELD_RESET: RF_DEACTIVATE_CMD (Idle Mode) and its
+ *   notification, RFST_IDLE, where the controller turns its field off (NCI
+ *   2.0 section 5.2.1), for NFCS_NCI_BACKEND_FIELD_RESET_US, then
+ *   RF_DISCOVER_CMD -> DISCOVERY; nothing goes on the sleep list.
  *   Bound: at most 3 commands and one data message, a wait of rsp each,
- *   plus one wait of rsp for the notification.
+ *   plus one wait of rsp for the notification (with a field reset, plus
+ *   NFCS_NCI_BACKEND_FIELD_RESET_US).
  *   0, -EINVAL (@p mode), -ECANCELED, -EIO (the target stays active).
  *   LISTEN or LISTEN_ACTIVE: -ENOTCONN, nothing sent; no polled target.
+ *
+ * reactivate(be, evt)
+ *   ACTIVE: the Sleep Mode deactivation of deactivate() (SLP_REQ first on
+ *   the Frame RF Interface), the NFCID1 not put on the sleep list, -> SLEPT;
+ *   then RF_DISCOVER_SELECT_CMD with the active target's RF Discovery ID, RF
+ *   Protocol and RF Interface (NCI 2.0 sections 5.2.5, 5.2.4, 7.2) ->
+ *   SELECTING, and up to NFCS_NCI_BACKEND_REACTIVATE_TIMEOUT_MS for its
+ *   RF_INTF_ACTIVATED_NTF -> ACTIVE, @p evt as for wait_event(); another
+ *   NFCID1 is -EIO. CORE_GENERIC_ERROR_NTF DISCOVERY_TARGET_ACTIVATION_FAILED,
+ *   a Status other than STATUS_OK in the response, or a failed Sleep Mode:
+ *   the target is released, discovery started again (Restart), -ENOTCONN.
+ *   Not ACTIVE (the controller let it go): -ENOTCONN. -ECANCELED when
+ *   cancelled; -EIO otherwise. Bound: deactivate()'s for Sleep Mode, one
+ *   command and NFCS_NCI_BACKEND_REACTIVATE_TIMEOUT_MS.
  *
  * presence(be)
  *   ACTIVE ISO-DEP target: RF_ISO_DEP_NAK_PRESENCE_CMD (NCI 2.0 section

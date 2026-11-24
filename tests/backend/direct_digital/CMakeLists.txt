@@ -21,6 +21,9 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/fixture.c
   src/test_tap.c
+  src/test_reactivate.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
+  ${NFC_STACK_ROOT}/tests/support/isodep_card.c
+  ${NFC_STACK_ROOT}/tests/support/isodep_card_emul.c
 )

@@ -1211,6 +1211,17 @@ static int dig_send(const struct nfcs_backend *be, const uint8_t *tx, size_t tx_
 	return -ENOTSUP;
 }
 
+/*
+ * The wait from a release to the next poll: the poll period, or after a
+ * field reset tFIELD_OFF alone, as close to it as the tick allows (Activity
+ * 2.3 Req 7.1.1.1 and the NOTE to Symbol 2 of section 9.2.3: a reset time
+ * near tFIELD_OFF is recommended).
+ */
+static uint64_t release_gap_us(enum nfcs_release mode)
+{
+	return (mode == NFCS_RELEASE_FIELD_RESET) ? (uint64_t)NFCS_ACT_FIELD_OFF_US : POLL_GAP_US;
+}
+
 static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 {
 	const struct nfcs_digital_config *cfg = be->config;
@@ -1224,7 +1235,8 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 		return -ECANCELED;
 	}
 
-	if ((mode != NFCS_RELEASE_SLEEP) && (mode != NFCS_RELEASE_DROP)) {
+	if ((mode != NFCS_RELEASE_SLEEP) && (mode != NFCS_RELEASE_DROP) &&
+	    (mode != NFCS_RELEASE_FIELD_RESET)) {
 		LOG_DBG("deactivate: mode %d", mode);
 		return -EINVAL;
 	}
@@ -1254,7 +1266,7 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 			return -EIO;
 		}
 		data->active_tech = NFCS_TECH_A;
-		to_polling(data, "released", POLL_GAP_US);
+		to_polling(data, "released", release_gap_us(mode));
 		return 0;
 	}
 
@@ -1313,8 +1325,83 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 	}
 
 	to_polling(data,
-		   (mode == NFCS_RELEASE_SLEEP) ? "released with SLEEP" : "released with DROP",
-		   POLL_GAP_US);
+		   (mode == NFCS_RELEASE_SLEEP)  ? "released with SLEEP"
+		   : (mode == NFCS_RELEASE_DROP) ? "released with DROP"
+						 : "released with a field reset",
+		   release_gap_us(mode));
+
+	return 0;
+}
+
+/*
+ * Device Activation of the active NFC-A target, in place (header,
+ * reactivate()). One ALL_REQ more when the first gets no answer: a card
+ * still in ACTIVE_A takes the first as OTHER, does not answer and returns to
+ * IDLE (Activity 2.3 Req 6.6.1.5), from where the second wakes it.
+ */
+#define REACTIVATE_TRIES 2
+
+static int dig_reactivate(const struct nfcs_backend *be, struct nfcs_backend_event *evt)
+{
+	const struct nfcs_digital_config *cfg = be->config;
+	struct nfcs_digital_data *data = be->data;
+	struct nfcs_act_nfca_device *dev = &data->devs[data->index];
+	int ret = -ETIMEDOUT;
+
+	if (atomic_get(&data->cancelled) != 0) {
+		LOG_DBG("reactivate: cancelled");
+		return -ECANCELED;
+	}
+	if (data->state != NFCS_DIGITAL_ACTIVE) {
+		LOG_DBG("reactivate: in %s, no active target", state_name[data->state]);
+		return -ENOTCONN;
+	}
+	if (data->active_tech != NFCS_TECH_A) {
+		LOG_DBG("reactivate: technology %u", data->active_tech);
+		return -ENOTSUP;
+	}
+
+	if (IS_ISODEP(dev)) {
+		/* Its answer is not needed: the card may be the one that stopped answering. */
+		ret = nfcs_dig_isodep_deselect(cfg->rf, &data->cancelled, data->buf,
+					       sizeof(data->buf));
+		LOG_DBG("reactivate: S(DESELECT) (%d)", ret);
+		if ((ret == -EIO) || (ret == -ECANCELED)) {
+			return ret;
+		}
+	}
+
+	for (int i = 0; i < REACTIVATE_TRIES; i++) {
+		dev->asleep = true;
+		ret = nfcs_act_nfca_activate(cfg->rf, &data->cancelled, dev);
+		if (ret != -ETIMEDOUT) {
+			break;
+		}
+		LOG_DBG("reactivate: no answer to the activation, try %d", i + 1);
+	}
+	if (IS_ISODEP(dev) && (ret == 0)) {
+		ret = nfcs_dig_isodep_activate(cfg->rf, &data->cancelled, cfg->wake, &data->isodep,
+					       data->buf, sizeof(data->buf));
+	}
+	if ((ret == -EIO) || (ret == -ECANCELED)) {
+		LOG_DBG("reactivate: %d, still active", ret);
+		return ret;
+	}
+	if (ret != 0) {
+		LOG_DBG("reactivate: the device did not come back (%d), released", ret);
+		if ((field_off(cfg, data) != 0) || (give_radio(cfg, data) != 0)) {
+			return -EIO;
+		}
+		to_polling(data, "device did not come back", POLL_GAP_US);
+		return -ENOTCONN;
+	}
+
+	/* A new activation: sector 0, no SECTOR SELECT started (header, exchange()). */
+	data->t2t_ss_started = false;
+	data->t2t_ss_p2_due = false;
+	data->t2t_sector = 0U;
+	fill_activated(evt, dev, &data->isodep);
+	LOG_DBG("reactivate: device active again");
 
 	return 0;
 }
@@ -1425,4 +1512,5 @@ const struct nfcs_backend_api nfcs_digital_api = {
 	.abort = dig_abort,
 	.stop = dig_stop,
 	.set_tap = dig_set_tap,
+	.reactivate = dig_reactivate,
 };

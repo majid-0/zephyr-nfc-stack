@@ -186,6 +186,18 @@ enum nfcs_release {
 	 * and reported again.
 	 */
 	NFCS_RELEASE_DROP,
+	/**
+	 * Forget the target, as with @ref NFCS_RELEASE_DROP, and reset the
+	 * operating field: it is switched off, nothing is sent to the target
+	 * first, and it stays off for at least tFIELD_OFF, 5.1 ms (Activity
+	 * 2.3 Req 7.1.1.1, Appendix C Table 26), before discovery resumes.
+	 * Every card in the field then starts from power-off. The targets
+	 * released earlier with @ref NFCS_RELEASE_SLEEP stay remembered: they
+	 * are reported again only once they have missed one complete poll, as
+	 * that value says. Discovery resumes as soon as the field may go on
+	 * again, without waiting for the backend's poll period.
+	 */
+	NFCS_RELEASE_FIELD_RESET,
 };
 
 /**

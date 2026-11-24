@@ -379,7 +379,8 @@ int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode)
 	const struct nfcs_backend *be;
 	int ret;
 
-	if ((stack == NULL) || ((mode != NFCS_RELEASE_SLEEP) && (mode != NFCS_RELEASE_DROP))) {
+	if ((stack == NULL) || ((mode != NFCS_RELEASE_SLEEP) && (mode != NFCS_RELEASE_DROP) &&
+				(mode != NFCS_RELEASE_FIELD_RESET))) {
 		return -EINVAL;
 	}
 
@@ -403,6 +404,55 @@ int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode)
 
 	stack->state = NFCS_STATE_DISCOVERY;
 	LOG_DBG("target released, mode %d", mode);
+
+	return 0;
+}
+
+int nfcs_rw_reactivate(struct nfcs_stack *stack)
+{
+	const struct nfcs_backend *be;
+	struct nfcs_backend_event evt = {0};
+	int ret;
+
+	if (stack == NULL) {
+		return -EINVAL;
+	}
+
+	if (!has_target(stack)) {
+		return -ENOTCONN;
+	}
+
+	be = stack->backend;
+	if ((be->api->reactivate == NULL) || (stack->target.tech != NFCS_TECH_A)) {
+		LOG_DBG("reactivate: not for technology %d on this backend", stack->target.tech);
+		return -ENOTSUP;
+	}
+
+	ret = nfcs_backend_enter(stack);
+	if (ret != 0) {
+		return ret;
+	}
+
+	ret = be->api->reactivate(be, &evt);
+
+	nfcs_backend_leave(stack);
+
+	if (ret == -ENOTCONN) {
+		/* Released by the backend: discovery resumes (backend.h). */
+		stack->state = NFCS_STATE_DISCOVERY;
+		LOG_DBG("reactivate: the target did not come back, released");
+		return ret;
+	}
+	if (ret != 0) {
+		return ret;
+	}
+
+	/* The same handle; the data of the new activation. */
+	stack->target = evt.target;
+	stack->nfca = evt.nfca;
+	stack->iso_dep = evt.iso_dep;
+	stack->vendor = evt.vendor;
+	LOG_DBG("reactivate: target active again");
 
 	return 0;
 }

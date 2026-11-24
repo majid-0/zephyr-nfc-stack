@@ -702,9 +702,11 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *   SLP_REQ or S(DESELECT), the field-off and the radio's release. With DROP a device still
  *   in the field is found again at the next poll; with SLEEP it is not
  *   reported while it stays (the sleep list), unless its NFCID1 is random
- *   or non-unique.
+ *   or non-unique. NFCS_RELEASE_FIELD_RESET: as DROP, but @c next_poll =
+ *   now + tFIELD_OFF only, the least the field stays off (Activity 2.3 Req
+ *   7.1.1.1); the sleep list is kept.
  *   0          released.
- *   -EINVAL    @p mode is neither value.
+ *   -EINVAL    @p mode is none of the three values.
  *   -ENOTCONN  not ACTIVE.
  *   -EIO       the radio misbehaved; still ACTIVE (rw.h: "the target stays
  *              active"), the field may already be off; nothing remembered;
@@ -714,6 +716,20 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *              S(DESELECT) (the frame then ran to its end); state unchanged:
  *              still ACTIVE, field on, radio held; nothing remembered;
  *              only stop() follows.
+ *
+ * reactivate(be, evt)
+ *   ACTIVE NFC-A device only (another technology -ENOTSUP, not ACTIVE
+ *   -ENOTCONN). ISO-DEP: nfcs_dig_isodep_deselect() first, its air errors
+ *   ignored. Then the device's sleep flag set and nfcs_act_nfca_activate()
+ *   (ALL_REQ, a SEL_REQ per cascade level of its NFCID1; Activity 2.3
+ *   section 9.4), once more after a -ETIMEDOUT (a card still in ACTIVE_A
+ *   takes the first ALL_REQ as OTHER and returns to IDLE, Req 6.6.1.5); for
+ *   ISO-DEP then nfcs_dig_isodep_activate() (RATS), a new session. The field
+ *   stays on. 0: @p evt as for ACTIVATED; the Type 2 sector taken to be 0,
+ *   no SECTOR SELECT started. An air error left: field off, the radio given
+ *   back, nothing remembered, ACTIVE -> POLLING after the poll period,
+ *   -ENOTCONN. -EIO, -ECANCELED: still ACTIVE, as for deactivate(). Blocks
+ *   for at most an S(DESELECT), two activations and a RATS.
  *
  * presence(be)
  *   No frame, does not block. -EAGAIN when ACTIVE (a Type 2 device can only
