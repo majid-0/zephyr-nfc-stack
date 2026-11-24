@@ -192,6 +192,16 @@ int st25r3916_nfca_setup(const struct device *dev)
 	}
 
 	/*
+	 * corr_s8 0, for all standards but 424 kHz sub-carrier stream mode,
+	 * which NFC-V sets (DS12484 and DS13541 Table 47); corr_s9 at its
+	 * reset value 0.
+	 */
+	ret = st25r3916_reg_write(dev, ST25R3916_REG_CORRELATOR_CONFIGURATION_2, 0U);
+	if (ret < 0) {
+		return ret;
+	}
+
+	/*
 	 * The frame's interrupts replace those of the resume. Older ones are
 	 * dropped at the start of each frame, and each frame writes the
 	 * Auxiliary definition register for itself.

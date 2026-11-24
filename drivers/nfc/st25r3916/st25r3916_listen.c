@@ -197,6 +197,10 @@ int st25r3916_listen_setup_a(const struct device *dev)
 						sizeof(mode));
 	}
 	if (ret == 0) {
+		/* corr_s8 0 outside 424 kHz sub-carrier stream mode (DS12484, DS13541 Table 47). */
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_CORRELATOR_CONFIGURATION_2, 0U);
+	}
+	if (ret == 0) {
 		ret = st25r3916_reg_write(dev, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION,
 					  FIELD_PREP(ST25R3916_FIELD_FDEL, FDEL_CHOSEN) |
 						  ST25R3916_BIT_D_AC_AP2P |

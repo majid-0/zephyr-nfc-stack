@@ -506,3 +506,31 @@ ZTEST(st25r3916_poll_bfv, test_v_answer_at_t1_max)
 	zassert_equal(f.rx_len, sizeof(res));
 	zassert_mem_equal(rx, res, sizeof(res));
 }
+
+/*
+ * corr_s8 is 1 in Sub-carrier stream mode at 424 kHz only, 0 for every other
+ * standard (DS12484 and DS13541 Table 47): set by the NFC-V set-up, cleared
+ * again by NFC-B, NFC-F and NFC-A.
+ */
+ZTEST(st25r3916_poll_bfv, test_corr_s8_per_technology)
+{
+	static const enum st25r3916_poll_tech others[] = {ST25R3916_POLL_B, ST25R3916_POLL_F212,
+							  ST25R3916_POLL_F424};
+
+	for (size_t c = 0; c < ARRAY_SIZE(test_chips); c++) {
+		const struct test_chip *chip = test_chips[c];
+
+		for (size_t i = 0; i < ARRAY_SIZE(others); i++) {
+			reader(chip, ST25R3916_POLL_V);
+			zassert_equal(test_emul_reg(chip, ST25R3916_REG_CORRELATOR_CONFIGURATION_2),
+				      ST25R3916_BIT_CORR_S8, "%s", chip->name);
+			zassert_ok(st25r3916_poll_setup(chip->dev, others[i]));
+			zassert_equal(test_emul_reg(chip, ST25R3916_REG_CORRELATOR_CONFIGURATION_2),
+				      0U, "%s row %u", chip->name, i);
+		}
+		reader(chip, ST25R3916_POLL_V);
+		zassert_ok(st25r3916_nfca_setup(chip->dev));
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_CORRELATOR_CONFIGURATION_2), 0U,
+			      "%s", chip->name);
+	}
+}

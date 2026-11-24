@@ -37,6 +37,10 @@
  * NFC-B, NFC-F and NFC-V readers: the cards of st25r3916_emul_bfv.h answer
  * in ISO14443B, FeliCa and Sub-carrier stream mode (st25r3916_emul_bfv.c).
  *
+ * corr_s8 (Correlator configuration register 2, DS12484 and DS13541 Table 47)
+ * "must be set to 1 for 424 kHz subcarrier stream mode" and is 0 for "all other
+ * standards": a transmit command with it otherwise is a violation.
+ *
  * Target mode: the NFC-A passive target and its reader model are in
  * st25r3916_emul_listen.c (st25r3916_emul_listen.h); a transmit command with
  * targ set goes there.
@@ -1038,6 +1042,9 @@ static void cmd_timer_expired(struct k_timer *timer)
  */
 static const uint8_t emul_initiator_modes[] = {0, 1, 2, 3, 4, 14, 15};
 
+/* om of Sub-carrier stream mode (DS12484 Table 23; DS13541 Table 24). */
+#define EMUL_OM_SUBC_STREAM 14U
+
 /* The time of @p fc carrier periods, rounded up to a microsecond, and never zero. */
 static k_timeout_t fc_timeout(uint64_t fc)
 {
@@ -1840,7 +1847,18 @@ static const char *rf_check_mode(const struct st25r3916_emul_data *data, uint8_t
 	uint8_t mode = data->regs[0][ST25R3916_REG_MODE_DEFINITION];
 	unsigned int om = FIELD_GET(ST25R3916_FIELD_OM, mode);
 	bool known = false;
+	bool stream = ((mode & ST25R3916_BIT_TARG) == 0) && (om == EMUL_OM_SUBC_STREAM);
+	bool corr_s8 =
+		(data->regs[1][ST25R3916_REG_CORRELATOR_CONFIGURATION_2 & ST25R3916_SPI_ADDR_MASK] &
+		 ST25R3916_BIT_CORR_S8) != 0;
 
+	/* corr_s8: 1 for 424 kHz sub-carrier stream mode, 0 for all other standards (Table 47). */
+	if (stream && !corr_s8) {
+		return "Sub-carrier stream mode at 424 kHz without corr_s8";
+	}
+	if (!stream && corr_s8) {
+		return "corr_s8 set outside 424 kHz sub-carrier stream mode";
+	}
 	if ((mode & ST25R3916_BIT_TARG) != 0) {
 		return st25r3916_emul_lt_mode_check(data->regs[0]);
 	}

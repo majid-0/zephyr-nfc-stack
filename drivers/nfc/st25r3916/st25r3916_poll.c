@@ -309,7 +309,8 @@ static uint8_t poll_mode_value(uint8_t om, bool am)
  * - NFC-V: Sub-carrier stream, OOK (Req 9.1.1.3), the stream mode
  *   definition above; modulation pulse 128/fc (p_len 0000b, DS13541
  *   Table 29 column fc), the correlator (dis_corr 0, Table 37/38, the row
- *   for scf 01b and scp 11b).
+ *   for scf 01b and scp 11b), corr_s8 set for the 424 kHz sub-carrier
+ *   (Table 47); cleared for NFC-B and NFC-F.
  * The Mode definition register takes a write only while the oscillator is
  * stable (Table 22/23 note 1); the device is resumed.
  */
@@ -348,6 +349,17 @@ int st25r3916_poll_setup(const struct device *dev, enum st25r3916_poll_tech tech
 	}
 
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_ISO14443A_AND_NFC_106KB_S_SETTINGS, 0U);
+	if (ret < 0) {
+		return ret;
+	}
+
+	/*
+	 * corr_s8: "must be set to 1 for 424 kHz subcarrier stream mode", 0
+	 * for all other standards (DS12484 and DS13541 Table 47); corr_s9 at
+	 * its reset value 0.
+	 */
+	ret = st25r3916_reg_write(dev, ST25R3916_REG_CORRELATOR_CONFIGURATION_2,
+				  (tech == ST25R3916_POLL_V) ? ST25R3916_BIT_CORR_S8 : 0U);
 	if (ret < 0) {
 		return ret;
 	}

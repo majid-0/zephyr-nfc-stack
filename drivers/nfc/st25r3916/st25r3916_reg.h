@@ -592,6 +592,7 @@
 /* Correlator configuration register 2. DS12484 Table 47; DS13541 Table 47. */
 #define ST25R3916_REG_CORRELATOR_CONFIGURATION_2 (ST25R3916_RS_B | 0x0D)
 #define ST25R3916_FIELD_CORR_S_9_8               GENMASK(1, 0)
+#define ST25R3916_BIT_CORR_S8                    BIT(0)
 
 /* Squelch timer register. DS12484 Table 56; DS13541 Table 56. */
 #define ST25R3916_REG_SQUELCH_TIMER (ST25R3916_RS_B | 0x0F)
