@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.4, 10.5.1, 10.6.1, 11
  *          (preamble), 11.2.1, Tables 22, 34-38, 92-95, 98, 99; NXP PN7160/PN7161 data sheet
- *          Rev 4.2 section 6.1; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11, 12, 46
+ *          Rev 4.2 sections 6.1, 11.4.3.1, 11.4.3.4, Tables 20, 30; NXP AN12988 Rev 1.6
+ *          section 7.5; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11, 12, 46
  */
 
 /*
@@ -216,26 +217,101 @@ static int config_read(const struct device *dev, uint8_t want, struct cfg_now *n
 struct cfg_diff {
 	struct cfg_now want;
 	/* BIT(enum cfg_param) of the parameters that differ. */
-	uint8_t txldo;
+	uint8_t pmu;
 	uint8_t clock;
+	/* The transmitter voltage derived from nxp,vdd-up-microvolt, in uV; 0 when not derived. */
+	uint32_t tx_uv;
 };
+
+/*
+ * The voltage codes of PMU_CFG byte 7, one nibble each for the DC/DC bypassed
+ * and used, in rising order of voltage. UM11495 Table 98, byte 7.
+ */
+static const struct {
+	uint32_t uv;
+	uint8_t code;
+} txldo_code[] = {
+	{2700000U, 0x8U}, {3000000U, 0x0U}, {3300000U, 0x1U}, {3600000U, 0x2U},
+	{3900000U, 0x9U}, {4200000U, 0xAU}, {4500000U, 0x3U}, {4700000U, 0xBU},
+	{4750000U, 0x4U}, {5000000U, 0xFU}, {5250000U, 0x5U},
+};
+
+/*
+ * The transmitter voltage and the TXLDO check for a VDD(UP) of @p vdd_up_uv,
+ * into @p pmu, which holds PMU_CFG as it is to be written; only byte 7 and
+ * byte 9 change.
+ *
+ * VDD(TX) is the highest code at least PN7160_TXLDO_DROP_UV below VDD(UP) (data
+ * sheet Rev 4.2 section 11.4.3.4, Table 20 note 1), and at most
+ * PN7160_TXLDO_CFG1_MAX_UV in supply configuration 1 (Table 20). The code goes
+ * in the nibble of the DC/DC state in reader mode with the device on (byte 2).
+ * The TXLDO check stays on only at the VDD(UP) it is made for; at any other it
+ * is off, or the transmitter does not start (AN12988 section 7.5).
+ */
+static uint32_t pmu_derive(uint32_t vdd_up_uv, uint8_t *pmu)
+{
+	uint32_t limit =
+		(vdd_up_uv > PN7160_TXLDO_DROP_UV) ? (vdd_up_uv - PN7160_TXLDO_DROP_UV) : 0U;
+	uint32_t uv = txldo_code[0].uv;
+	uint8_t code = txldo_code[0].code;
+	unsigned int shift;
+
+	if ((pmu[PN7160_PMU_VUP_BYTE_ON] & PN7160_PMU_VUP_MASK) == 1U) {
+		limit = MIN(limit, PN7160_TXLDO_CFG1_MAX_UV);
+	}
+	for (size_t i = 0U; i < ARRAY_SIZE(txldo_code); i++) {
+		if (txldo_code[i].uv <= limit) {
+			uv = txldo_code[i].uv;
+			code = txldo_code[i].code;
+		}
+	}
+
+	shift = ((pmu[PN7160_PMU_VUP_BYTE_ON] & PN7160_PMU_DCDC_READER) != 0U)
+			? PN7160_PMU_TXLDO_DCDC_SHIFT
+			: PN7160_PMU_TXLDO_BYPASS_SHIFT;
+	pmu[PN7160_PMU_TXLDO_BYTE] =
+		(uint8_t)((pmu[PN7160_PMU_TXLDO_BYTE] & ~(PN7160_PMU_TXLDO_CODE_MASK << shift)) |
+			  ((unsigned int)code << shift));
+
+	if (vdd_up_uv == PN7160_CHECK_5V_UV) {
+		pmu[PN7160_PMU_CHECK_BYTE] |= (uint8_t)PN7160_PMU_CHECK_5V;
+	} else if (vdd_up_uv == PN7160_CHECK_3V6_UV) {
+		pmu[PN7160_PMU_CHECK_BYTE] |= (uint8_t)PN7160_PMU_CHECK_3V6;
+	} else {
+		pmu[PN7160_PMU_CHECK_BYTE] &=
+			(uint8_t)~(PN7160_PMU_CHECK_5V | PN7160_PMU_CHECK_3V6);
+	}
+
+	return uv;
+}
 
 static void config_compare(const struct pn7160_config *cfg, struct cfg_now *now,
 			   struct cfg_diff *diff)
 {
-	diff->txldo = 0U;
+	diff->pmu = 0U;
 	diff->clock = 0U;
+	diff->tx_uv = 0U;
+
+	if ((cfg->txldo != 0U) || (cfg->vdd_up_uv != 0U)) {
+		memcpy(diff->want.pmu, now->pmu, PMU_LEN);
+	}
 
 	if (cfg->txldo != 0U) {
-		/* Only the VUP fields of bytes 2 and 3 change. UM11495 Table 98. */
-		memcpy(diff->want.pmu, now->pmu, PMU_LEN);
+		/* The VUP fields of bytes 2 and 3 change. UM11495 Table 98. */
 		for (unsigned int b = PN7160_PMU_VUP_BYTE_ON; b <= PN7160_PMU_VUP_BYTE_OFF; b++) {
 			diff->want.pmu[b] = (uint8_t)((now->pmu[b] & ~PN7160_PMU_VUP_MASK) |
 						      (cfg->txldo & PN7160_PMU_VUP_MASK));
 		}
-		if (memcmp(diff->want.pmu, now->pmu, PMU_LEN) != 0) {
-			diff->txldo = BIT(PARAM_PMU);
-		}
+	}
+
+	if (cfg->vdd_up_uv != 0U) {
+		/* After the VUP field: the limit in configuration 1 depends on it. */
+		diff->tx_uv = pmu_derive(cfg->vdd_up_uv, diff->want.pmu);
+	}
+
+	if (((cfg->txldo != 0U) || (cfg->vdd_up_uv != 0U)) &&
+	    (memcmp(diff->want.pmu, now->pmu, PMU_LEN) != 0)) {
+		diff->pmu = BIT(PARAM_PMU);
 	}
 
 	if (cfg->clock >= 0) {
@@ -482,7 +558,7 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		return ret;
 	}
 
-	if (cfg->txldo != 0U) {
+	if ((cfg->txldo != 0U) || (cfg->vdd_up_uv != 0U)) {
 		want |= BIT(PARAM_PMU);
 	}
 	if (cfg->clock >= 0) {
@@ -500,11 +576,23 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		config_compare(cfg, &now, &diff);
 	}
 
+	if ((pass == 0U) && (diff.tx_uv != 0U)) {
+		uint8_t check = diff.want.pmu[PN7160_PMU_CHECK_BYTE];
+
+		/* So that a transmitter that does not start has its cause in the log. */
+		LOG_INF("%s: VDD(UP) %u mV: transmitter %u mV, TXLDO check %s", dev->name,
+			cfg->vdd_up_uv / 1000U, diff.tx_uv / 1000U,
+			((check & PN7160_PMU_CHECK_5V) != 0U)
+				? "on for 5 V"
+				: (((check & PN7160_PMU_CHECK_3V6) != 0U) ? "on for 3.6 V"
+									  : "off"));
+	}
+
 	if (pass > 0U) {
 		/* What pass 0 wrote must now be in place. */
-		if ((diff.txldo != 0U) ||
+		if ((diff.pmu != 0U) ||
 		    (IS_ENABLED(CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG) && (diff.clock != 0U))) {
-			log_diff(dev, diff.txldo | diff.clock, "still after the write");
+			log_diff(dev, diff.pmu | diff.clock, "still after the write");
 			return -EIO;
 		}
 	}
@@ -516,8 +604,8 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		diff.clock = 0U;
 	}
 
-	if ((pass == 0U) && ((diff.txldo | diff.clock) != 0U)) {
-		ret = config_write(dev, diff.txldo | diff.clock, &diff.want);
+	if ((pass == 0U) && ((diff.pmu | diff.clock) != 0U)) {
+		ret = config_write(dev, diff.pmu | diff.clock, &diff.want);
 		if (ret < 0) {
 			return ret;
 		}

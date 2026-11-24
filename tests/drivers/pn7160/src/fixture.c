@@ -50,6 +50,8 @@ CHIP_DEFINE(chip_i2c_cfg, pn7160_i2c_cfg, false);
 CHIP_DEFINE(chip_spi_cfg, pn7160_spi_cfg, true);
 CHIP_DEFINE(chip_i2c_pll, pn7160_i2c_pll, false);
 CHIP_DEFINE(chip_spi_pll, pn7160_spi_pll, true);
+CHIP_DEFINE(chip_spi_3v3, pn7160_spi_3v3, true);
+CHIP_DEFINE(chip_spi_5v, pn7160_spi_5v, true);
 CHIP_DEFINE(chip_i2c_raw, pn7160_i2c_raw, false);
 CHIP_DEFINE(chip_spi_raw, pn7160_spi_raw, true);
 
@@ -58,6 +60,7 @@ struct chip *const cfg_chips[2] = {&chip_i2c_cfg, &chip_spi_cfg};
 struct chip *const pll_chips[2] = {&chip_i2c_pll, &chip_spi_pll};
 struct chip *const all_driver_chips[6] = {&chip_i2c,     &chip_spi,     &chip_i2c_cfg,
 					  &chip_spi_cfg, &chip_i2c_pll, &chip_spi_pll};
+struct chip *const vdd_chips[2] = {&chip_spi_3v3, &chip_spi_5v};
 static struct chip *const raw_chips[2] = {&chip_i2c_raw, &chip_spi_raw};
 
 /* The core suite runs on the PN7160 on each bus. */
@@ -69,6 +72,12 @@ void chip_before(void)
 	nci_fixture_before();
 	ARRAY_FOR_EACH(all_driver_chips, _k) {
 		struct chip *c = all_driver_chips[_k];
+
+		pn7160_emul_restart(c->emul);
+		nfcs_nci_abort_clear(c->t.dev);
+	}
+	ARRAY_FOR_EACH(vdd_chips, _k) {
+		struct chip *c = vdd_chips[_k];
 
 		pn7160_emul_restart(c->emul);
 		nfcs_nci_abort_clear(c->t.dev);
@@ -113,6 +122,12 @@ static int fixture_init(void)
 		c->t.emul = pn7160_emul_nci(c->emul);
 		c->ven_at_boot = pn7160_emul_ven(c->emul);
 	}
+	ARRAY_FOR_EACH(vdd_chips, _k) {
+		struct chip *c = vdd_chips[_k];
+
+		c->t.emul = pn7160_emul_nci(c->emul);
+		c->ven_at_boot = pn7160_emul_ven(c->emul);
+	}
 	ARRAY_FOR_EACH(raw_chips, _k) {
 		struct chip *c = raw_chips[_k];
 
@@ -127,6 +142,11 @@ static int fixture_init(void)
 #ifdef CONFIG_PM_DEVICE_RUNTIME
 	ARRAY_FOR_EACH(all_driver_chips, _k) {
 		struct chip *c = all_driver_chips[_k];
+
+		(void)pm_device_runtime_get(c->t.dev);
+	}
+	ARRAY_FOR_EACH(vdd_chips, _k) {
+		struct chip *c = vdd_chips[_k];
 
 		(void)pm_device_runtime_get(c->t.dev);
 	}

@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.3, 4.3.3, 5.3.1, 5.3.5, 5.4.5, 5.4.7, 5.4.9, 6.1-6.5,
  *          7.3.3, 10.6.1, 10.6.2, 10.7, 11 (preamble), 13.2.1, Tables 14, 19, 24, 25, 35-38, 73,
- *          92-95, 98; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.5.4,
- *          15.2.1, Tables 35, 36, 39; NFC Forum NCI 2.0 Tables 5, 11, 12
+ *          92-95, 98; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.4.3,
+ *          11.5.4, 13, 15.2.1, Tables 19, 20, 30, 35, 36, 39; NXP AN12988 Rev 1.6 section 7.5;
+ *          NFC Forum NCI 2.0 Tables 5, 11, 12
  */
 
 /*
@@ -137,23 +138,62 @@
 #define PN7160_RESET_TRIGGER_PROP_FIRST 0xA0U
 
 /** Byte of a proprietary configuration tag: tags are 0xA0 then one byte. UM11495 section 5.4.7. */
-#define PN7160_CFG_TAG_PREFIX   0xA0U
+#define PN7160_CFG_TAG_PREFIX         0xA0U
 /** CLOCK_SEL_CFG, 1 byte. UM11495 Table 98. */
-#define PN7160_CFG_CLOCK_SEL    0x03U
+#define PN7160_CFG_CLOCK_SEL          0x03U
 /** PMU_CFG, 11 bytes. UM11495 Table 98. */
-#define PN7160_CFG_PMU          0x0EU
+#define PN7160_CFG_PMU                0x0EU
 /** PLL_SETTING, 8 bytes. UM11495 Table 98. */
-#define PN7160_CFG_PLL_SETTING  0x20U
+#define PN7160_CFG_PLL_SETTING        0x20U
 /** DPLL_SETTING, 8 bytes. UM11495 Table 98. */
-#define PN7160_CFG_DPLL_SETTING 0x26U
+#define PN7160_CFG_DPLL_SETTING       0x26U
 /** CLOCK_SEL_CFG bit 3: 1 XTAL mode, 0 PLL mode. UM11495 Table 98. */
-#define PN7160_CLOCK_SEL_XTAL   BIT(3)
+#define PN7160_CLOCK_SEL_XTAL         BIT(3)
 /** PMU_CFG bytes holding the VUP input for device on and device off. UM11495 Table 98. */
-#define PN7160_PMU_VUP_BYTE_ON  2U
+#define PN7160_PMU_VUP_BYTE_ON        2U
 /** See PN7160_PMU_VUP_BYTE_ON. */
-#define PN7160_PMU_VUP_BYTE_OFF 3U
+#define PN7160_PMU_VUP_BYTE_OFF       3U
 /** PMU_CFG VUP input field, bits 1-0: 01b CFG1, 10b CFG2. UM11495 Table 98. */
-#define PN7160_PMU_VUP_MASK     0x03U
+#define PN7160_PMU_VUP_MASK           0x03U
+/** PMU_CFG byte 2 bit 6: the DC/DC is used in reader mode, device on. UM11495 Table 98. */
+#define PN7160_PMU_DCDC_READER        BIT(6)
+/** PMU_CFG byte with the TXLDO output voltage codes. UM11495 Table 98, byte 7. */
+#define PN7160_PMU_TXLDO_BYTE         7U
+/** Byte 7 bits 7-4: TXLDO output voltage code with the DC/DC bypassed. UM11495 Table 98. */
+#define PN7160_PMU_TXLDO_BYPASS_SHIFT 4U
+/** Byte 7 bits 3-0: TXLDO output voltage code with the DC/DC used. UM11495 Table 98. */
+#define PN7160_PMU_TXLDO_DCDC_SHIFT   0U
+/** Width of one byte 7 voltage code. UM11495 Table 98. */
+#define PN7160_PMU_TXLDO_CODE_MASK    0x0FU
+/** PMU_CFG byte with the TXLDO check. UM11495 Table 98, byte 9. */
+#define PN7160_PMU_CHECK_BYTE         9U
+/** Byte 9 bit 7: TXLDO check for VUP expected at 5 V. UM11495 Table 98. */
+#define PN7160_PMU_CHECK_5V           BIT(7)
+/** Byte 9 bit 6: TXLDO check for VUP expected at 3.6 V. UM11495 Table 98. */
+#define PN7160_PMU_CHECK_3V6          BIT(6)
+/** VUP voltages at which the TXLDO check may be on, in uV. NXP AN12988 Rev 1.6 section 7.5. */
+#define PN7160_CHECK_5V_UV            5000000U
+/** See PN7160_CHECK_5V_UV. */
+#define PN7160_CHECK_3V6_UV           3600000U
+/** VDD(UP) range in reader mode, in uV. Data sheet Rev 4.2 section 13, Table 30. */
+#define PN7160_VDD_UP_MIN_UV          2800000U
+/** See PN7160_VDD_UP_MIN_UV. */
+#define PN7160_VDD_UP_MAX_UV          5800000U
+/**
+ * VBAT maximum, in uV: in configuration 1 VDD(UP) is VBAT. Data sheet Rev 4.2
+ * section 13, Table 30; section 11.4.3.1.
+ */
+#define PN7160_VBAT_MAX_UV            5500000U
+/**
+ * Headroom between VDD(UP) and the TXLDO output VDD(TX), in uV: VDD(TX) is
+ * set at most VDD(UP) minus this. Data sheet Rev 4.2 Table 19 (drop at most
+ * 0.3 V) and Table 20 note 1.
+ */
+#define PN7160_TXLDO_DROP_UV          300000U
+/**
+ * Highest TXLDO output in configuration 1, in uV. Data sheet Rev 4.2 Table 20.
+ */
+#define PN7160_TXLDO_CFG1_MAX_UV      3600000U
 
 /** The chip's constant part of an instance, from devicetree. */
 struct pn7160_config {
@@ -174,9 +214,14 @@ struct pn7160_config {
 	int8_t clock;
 	/**
 	 * nxp,txldo-config: 1 for "cfg1", 2 for "cfg2" (the VUP field values),
-	 * or 0 when absent: PMU_CFG is then not read.
+	 * or 0 when absent.
 	 */
 	uint8_t txldo;
+	/**
+	 * nxp,vdd-up-microvolt, or 0 when absent. PMU_CFG is read only when
+	 * this or @p txldo is set.
+	 */
+	uint32_t vdd_up_uv;
 };
 
 /** The chip's state of an instance. */
@@ -270,12 +315,20 @@ int pn7160_hard_reset(const struct device *dev);
  *    the Status is read (UM11495 Tables 37 and 38 disagree on the length of
  *    the rest). After it the chip may send its own notifications (UM11495
  *    section 6.3.1, Figures 34 and 35).
- * 3. If the devicetree names nxp,clock or nxp,txldo-config: one
- *    CORE_GET_CONFIG_CMD for CLOCK_SEL_CFG (and PLL_SETTING and DPLL_SETTING
- *    for a PLL clock) and PMU_CFG. The configuration is never written
- *    blindly:
- *    - PMU_CFG: if the VUP field of byte 2 or 3 differs from nxp,txldo-config,
- *      PMU_CFG is written back as read with only those two fields changed.
+ * 3. If the devicetree names nxp,clock, nxp,txldo-config or
+ *    nxp,vdd-up-microvolt: one CORE_GET_CONFIG_CMD for CLOCK_SEL_CFG (and
+ *    PLL_SETTING and DPLL_SETTING for a PLL clock) and PMU_CFG (for the last
+ *    two properties). With none of the three named, nothing is read or
+ *    written. The configuration is never written blindly:
+ *    - PMU_CFG: starting from what was read, the VUP field of bytes 2 and 3
+ *      is set from nxp,txldo-config; then, from nxp,vdd-up-microvolt, byte 7
+ *      gets the TXLDO output voltage (the highest code at least
+ *      PN7160_TXLDO_DROP_UV below VDD(UP), and at most
+ *      PN7160_TXLDO_CFG1_MAX_UV with VUP field cfg1; the nibble of the DC/DC
+ *      bit of byte 2) and byte 9 the TXLDO check (on only at 5 V or 3.6 V).
+ *      If the result differs from what was read, PMU_CFG is written back with
+ *      only those fields changed. The derived voltage and the check are
+ *      logged once at info level.
  *    - Clock: if a clock parameter differs, it is written only with
  *      CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG; without it a warning names
  *      the difference and the option, and nothing is written.
@@ -353,7 +406,8 @@ int pn7160_session_end(const struct device *dev);
  *   clock configuration; names nxp,clock and
  *   CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG (UM11495 section 10.7).
  * - RF_TXLDO_ERROR_NTF: error level, the transmitter supply does not match
- *   PMU_CFG; names nxp,txldo-config (UM11495 section 10.7).
+ *   PMU_CFG; names nxp,txldo-config and nxp,vdd-up-microvolt (UM11495
+ *   section 10.7).
  * Everything else: nothing.
  *
  * @param dev     Chip device.

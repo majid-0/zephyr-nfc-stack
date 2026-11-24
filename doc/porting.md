@@ -1,7 +1,8 @@
 <!--
 Copyright (c) 2026 zephyr-nfc-stack contributors
 SPDX-License-Identifier: Apache-2.0
-Sources: none
+Sources: NXP PN7160/PN7161 data sheet Rev 4.2 Tables 19, 20, 30; NXP UM11495 Rev 1.8
+         Table 98; NXP AN12988 Rev 1.6 section 7.5
 -->
 
 # Adding an NFC chip
@@ -341,6 +342,64 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
    `nci_targets[]` and the `struct conf_desc`, and declares the core suite
    (`ZTEST_SUITE(nci_core, ...)`), which the shared cases leave to the
    application.
+
+### Declaring the supply voltage
+
+The transmitter takes its supply from the chip's VDD(UP) pin. Declare the
+voltage on that pin with `nxp,vdd-up-microvolt`, in microvolts. The driver
+does not switch any supply.
+
+- Give the board's supply voltage. With a DC-DC converter in reader mode,
+  give the converter's output.
+- With `nxp,txldo-config = "cfg1"`, VDD(UP) is tied to VBAT, so the same
+  value is also VBAT.
+- Allowed range: 2.8 V to 5.8 V (data sheet Table 30, reader mode). With
+  `"cfg1"` the upper limit is 5.5 V. A value outside the range fails the build.
+
+When the property is set, the driver reads the power configuration (PMU_CFG,
+UM11495 Table 98) at initialisation and does three things:
+
+1. It sets the transmitter voltage to the highest level the chip offers that
+   is at most VDD(UP) minus 0.3 V (data sheet Tables 19 and 20, note 1). With
+   `"cfg1"` the level is capped at 3.6 V. The level goes in the DC-DC field or
+   the bypass field, whichever the chip's configuration uses in reader mode.
+2. It turns the TXLDO check on only at exactly 3.6 V or 5 V, and off at any
+   other voltage. With the check on at another voltage, the chip does not
+   start the field (AN12988 section 7.5).
+3. It writes only the values that differ. They go in one EEPROM write, with
+   `nxp,txldo-config` if that differs too. The driver logs a warning, resets
+   the chip and reads the settings back to check them.
+
+Leave the property out and the driver does not read or write these settings.
+
+A 3.3 V board:
+
+```dts
+&i2c0 {
+	nfc: pn7160@28 {
+		compatible = "nxp,pn7160";
+		nxp,vdd-up-microvolt = <3300000>;
+		/* irq-gpios, ven-gpios and the other properties as usual */
+	};
+};
+```
+
+The transmitter gets 3.0 V and the TXLDO check is off.
+
+A 5 V board whose VDD(UP) comes from a separate supply or a DC-DC converter:
+
+```dts
+&i2c0 {
+	nfc: pn7160@28 {
+		compatible = "nxp,pn7160";
+		nxp,txldo-config = "cfg2";
+		nxp,vdd-up-microvolt = <5000000>;
+		/* irq-gpios, ven-gpios and the other properties as usual */
+	};
+};
+```
+
+The transmitter gets 4.7 V and the TXLDO check is on.
 
 ## 6. Common to both paths
 

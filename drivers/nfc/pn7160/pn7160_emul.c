@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.3.5, 5.4.4,
  *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 10.6.1, 11.2.1, 13.2.1, Tables 5, 7, 10, 13, 14, 18,
- *          34-38, 73, 92-95, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1,
- *          11.1.2.1, 11.2.2.1, 11.5.4, 15.2.1, Tables 15, 36, 42; NFC Forum NCI 2.0 sections
- *          1.11, 3.4, 4.1, Tables 5, 8
+ *          34-38, 73, 92-95, 97-99; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1,
+ *          11.1.2.1, 11.2.2.1, 11.5.4, 15.2.1, Tables 15, 36, 42; NXP AN12988 Rev 1.6 section
+ *          7.5; NFC Forum NCI 2.0 sections 1.11, 3.4, 4.1, Tables 5, 8, 139
  */
 
 #define DT_DRV_COMPAT nxp_pn7160
@@ -37,53 +37,62 @@
 #include "pn7160_emul.h"
 
 /* tWL(VEN), shortest VEN low that resets the chip, us. Data sheet Table 36. */
-#define EMUL_VEN_LOW_MIN_US 10U
+#define EMUL_VEN_LOW_MIN_US  10U
 /* tboot, VEN high to host communication possible, us. Data sheet Table 36. */
-#define EMUL_BOOT_US        2500U
+#define EMUL_BOOT_US         2500U
 /* SPI clock limit, Hz. Data sheet section 11.2.2.1, Table 42 (Tclk >= 142 ns). */
-#define EMUL_SPI_MAX_HZ     7000000U
+#define EMUL_SPI_MAX_HZ      7000000U
 /* SPI direction bytes and idle MISO. UM11495 sections 4.3.1, 4.3.2, Table 7. */
-#define EMUL_SPI_READ       0xFFU
-#define EMUL_SPI_IDLE       0xFFU
-#define EMUL_SPI_WRITE      BIT(7) /* bit that must be clear for a write */
+#define EMUL_SPI_READ        0xFFU
+#define EMUL_SPI_IDLE        0xFFU
+#define EMUL_SPI_WRITE       BIT(7) /* bit that must be clear for a write */
 /* First MISO byte of a refused write: anything but 0xFF (UM11495 section 4.3.3). Chosen. */
-#define EMUL_SPI_NOT_READY  0x00U
+#define EMUL_SPI_NOT_READY   0x00U
 /* Proprietary group and NCI_PROPRIETARY_ACT. UM11495 section 6.3.1, Table 36. */
-#define EMUL_GID_PROP       0xFU
-#define EMUL_OID_PROP_ACT   0x02U
+#define EMUL_GID_PROP        0xFU
+#define EMUL_OID_PROP_ACT    0x02U
 /* CORE_SET_POWER_MODE and its Mode values. UM11495 section 10.6.1, Tables 92 to 95. */
-#define EMUL_OID_POWER_MODE 0x00U
-#define EMUL_POWER_MODE_MAX 0x03U
-#define EMUL_STATUS_INVALID 0x09U
+#define EMUL_OID_POWER_MODE  0x00U
+#define EMUL_POWER_MODE_MAX  0x03U
+#define EMUL_STATUS_INVALID  0x09U
 /* Reset Trigger "assert" of the chip. UM11495 section 5.4.9, Table 24. */
-#define EMUL_TRIGGER_ASSERT 0xA0U
+#define EMUL_TRIGGER_ASSERT  0xA0U
 /* First octet of a proprietary configuration tag. UM11495 section 5.4.7. */
-#define EMUL_TAG_PREFIX     0xA0U
+#define EMUL_TAG_PREFIX      0xA0U
 /* PA_DEVICES_LIMIT, default 0x02. UM11495 section 5.3.5, Table 14. */
-#define EMUL_DEVICES_LIMIT  2U
+#define EMUL_DEVICES_LIMIT   2U
 /*
  * One discovery period of the model, in us: 5 ms, a test value. The chip's
  * TOTAL_DURATION is 1 s by default (UM11495 Table 14); a period shorter than
  * that only finds a target sooner.
  */
-#define EMUL_PERIOD_US      5000U
+#define EMUL_PERIOD_US       5000U
 /* RF_ISO_DEP_NACK_PRESENCE_NTF: 0x01 card still in the field, 0x00 gone. UM11495 Table 73. */
-#define EMUL_PRESENCE_OK    0x01U
-#define EMUL_PRESENCE_GONE  0x00U
+#define EMUL_PRESENCE_OK     0x01U
+#define EMUL_PRESENCE_GONE   0x00U
 /* Static RF Connection: Max Data Packet Payload Size 255, 1 credit. UM11495 5.3.1, Table 10. */
-#define EMUL_RF_MAX_PAYLOAD 255U
-#define EMUL_RF_CREDITS     1U
+#define EMUL_RF_MAX_PAYLOAD  255U
+#define EMUL_RF_CREDITS      1U
 /* TAG-CMD: RF Protocol and RF Interface 0x80. UM11495 Tables 15, 18. */
-#define EMUL_TAGCMD_PROTO   0x80U
+#define EMUL_TAGCMD_PROTO    0x80U
 /* REQ/RSP IDs: XCHG_DATA, authenticate. UM11495 Table 49. */
-#define EMUL_TAGCMD_XCHG    0x10U
-#define EMUL_TAGCMD_AUTH    0x40U
+#define EMUL_TAGCMD_XCHG     0x10U
+#define EMUL_TAGCMD_AUTH     0x40U
 /* Status octets. UM11495 Tables 47, 58. */
-#define EMUL_TAGCMD_OK      0x00U
-#define EMUL_TAGCMD_FAILED  0x03U
-#define EMUL_TAGCMD_TIMEOUT 0xB2U
+#define EMUL_TAGCMD_OK       0x00U
+#define EMUL_TAGCMD_FAILED   0x03U
+#define EMUL_TAGCMD_TIMEOUT  0xB2U
 /* Key selector b4: key embedded in the request. UM11495 Table 56. */
-#define EMUL_TAGCMD_KEY_EMB BIT(4)
+#define EMUL_TAGCMD_KEY_EMB  BIT(4)
+/* RF_DISCOVER_CMD and RF_TXLDO_ERROR_NTF. NCI 2.0 Table 139; UM11495 Table 97. */
+#define EMUL_GID_RF          0x1U
+#define EMUL_OID_RF_DISCOVER 0x03U
+#define EMUL_OID_TXLDO_ERR   0x23U
+/* PMU_CFG byte 9, the TXLDO check: b7 for VUP at 5 V, b6 at 3.6 V. UM11495 Table 98. */
+#define EMUL_PMU_CHECK_BYTE  9U
+#define EMUL_PMU_CHECK_MASK  (BIT(7) | BIT(6))
+/* The TXLDO check passes only at 3.6 V or 5 V, in uV. AN12988 Rev 1.6 section 7.5. */
+#define EMUL_CHECK_3V6_UV    3600000U
 
 enum {
 	DIR_NONE,
@@ -97,6 +106,8 @@ struct pn7160_emul_cfg {
 	struct gpio_dt_spec ven;
 	struct gpio_dt_spec dwl_req;
 	bool on_spi;
+	/* VDD(UP) of the board in uV, from the node; 0 when not modelled (never refuses). */
+	uint32_t vdd_up_uv;
 };
 
 struct pn7160_emul_data {
@@ -192,6 +203,27 @@ static uint8_t cfg_id_len(uint8_t first)
 	return (first == EMUL_TAG_PREFIX) ? 2U : 1U;
 }
 
+/*
+ * The transmitter does not start when the TXLDO check is on and VDD(UP) is
+ * not one the check expects. UM11495 Table 98, byte 9; AN12988 section 7.5.
+ * Only voltages below 3.6 V are modelled; 5 V and 3.6 V pass.
+ */
+static bool txldo_check_fails(struct nfcs_nci_emul *nci, const struct pn7160_emul_cfg *cfg)
+{
+	uint8_t pmu[NFCS_NCI_EMUL_CFG_VAL_MAX];
+	size_t n = 0U;
+
+	if ((cfg->vdd_up_uv == 0U) || (cfg->vdd_up_uv >= EMUL_CHECK_3V6_UV)) {
+		return false;
+	}
+	if (nfcs_nci_emul_cfg_get(nci, PN7160_EMUL_TAG_PMU, pmu, sizeof(pmu), &n) != 0) {
+		return false;
+	}
+
+	return (n > EMUL_PMU_CHECK_BYTE) &&
+	       ((pmu[EMUL_PMU_CHECK_BYTE] & EMUL_PMU_CHECK_MASK) != 0U);
+}
+
 static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const uint8_t *payload,
 		    size_t len)
 {
@@ -216,6 +248,14 @@ static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const u
 
 		data->stats.prop_acts++;
 		nfcs_nci_emul_reply(nci, gid, oid, rsp, sizeof(rsp));
+		return 0;
+	}
+	if (gid == EMUL_GID_RF && oid == EMUL_OID_RF_DISCOVER && txldo_check_fails(nci, cfg)) {
+		/* Accepted, then the transmitter fails: no field. UM11495 Table 97. */
+		uint8_t st = 0x00U;
+
+		nfcs_nci_emul_reply(nci, gid, oid, &st, 1U);
+		(void)nfcs_nci_emul_queue_ntf(nci, EMUL_GID_RF, EMUL_OID_TXLDO_ERR, NULL, 0U, 0U);
 		return 0;
 	}
 	if (gid == 0x0U && oid == 0x00U) {
@@ -1047,6 +1087,7 @@ int pn7160_emul_assert_reset(const struct emul *target, uint8_t cfg_status, uint
 		.ven = GPIO_DT_SPEC_INST_GET(inst, ven_gpios),                                     \
 		.dwl_req = GPIO_DT_SPEC_INST_GET_OR(inst, dwl_req_gpios, {0}),                     \
 		.on_spi = DT_INST_ON_BUS(inst, spi),                                               \
+		.vdd_up_uv = DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0),                       \
 	};                                                                                         \
 	EMUL_DT_INST_DEFINE(                                                                       \
 		inst, pn7160_emul_init, &pn7160_emul_data_##inst, &pn7160_emul_cfg_##inst,         \

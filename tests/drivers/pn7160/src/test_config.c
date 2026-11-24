@@ -1,8 +1,9 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.4, 6.5, 11 (preamble), Table 98; NFC Forum NCI 2.0
- *          sections 1.11, 4.3, Tables 11, 12
+ * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.4, 6.5, 11 (preamble), Tables 97, 98; NXP PN7160
+ *          data sheet Rev 4.2 Table 20; NXP AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0
+ *          sections 1.11, 4.3, 7.1, Tables 11, 12
  */
 
 /*
@@ -322,6 +323,111 @@ ZTEST(pn7160_config, test_config_clock_equal)
 		zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), PN7160_EMUL_TAG_PMU), 0U);
 		chip_assert_clean(c);
 	}
+}
+
+/*
+ * A board's VDD(UP) named, not the TXLDO configuration: the driver derives the
+ * TX output voltage (PMU_CFG byte 7) and the TXLDO check (byte 9) from it, and
+ * writes both in one CORE_SET_CONFIG_CMD. @p want is what the chip must hold
+ * after init; nothing is written on the next start with it.
+ */
+static void vdd_derives(struct chip *c, const uint8_t *want)
+{
+	uint8_t got[16];
+	size_t len;
+
+	nci_test_init(&c->t, NULL);
+	zassert_equal(cfg_sets(c), 1U, "%s: %u configuration writes", c->t.name, cfg_sets(c));
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x02U), 1U,
+		      "%s: CORE_SET_CONFIG_CMD count", c->t.name);
+	get_param(c, PN7160_EMUL_TAG_PMU, got, sizeof(got), &len);
+	zassert_equal(len, sizeof(pmu_default));
+	zassert_mem_equal(got, want, sizeof(pmu_default), "%s: PMU_CFG written wrong", c->t.name);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), PN7160_EMUL_TAG_CLOCK_SEL), 0U,
+		      "%s: the clock was written with the supply", c->t.name);
+	/* Second pass: reset, init, activation again, and the check. */
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 2U);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x01U), 2U);
+	zassert_true(chip_warnings_with("PMU") >= 1U, "%s: write not logged by name", c->t.name);
+	chip_assert_clean(c);
+
+	/* Once written, the next init writes nothing. */
+	pn7160_emul_restart(c->emul);
+	zassert_ok(
+		nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_PMU, want, sizeof(pmu_default)));
+	nci_test_init(&c->t, NULL);
+	zassert_equal(cfg_sets(c), 0U, "%s: written again", c->t.name);
+}
+
+/*
+ * 3.3 V, no nxp,txldo-config, from the default PMU_CFG. Byte 7 0x14 -> 0x10:
+ * the DC/DC code (bits 3-0, byte 2 bit 6 is set) 0x4 -> 0x0, 3.0 V, the
+ * highest output at least 0.3 V below 3.3 V (UM11495 Table 98; data sheet
+ * Table 20 note 1). Byte 9 0xD0 -> 0x10: the TXLDO check off, as AN12988
+ * section 7.5 requires at a VDD(UP) other than 3.6 V or 5 V.
+ */
+ZTEST(pn7160_config, test_config_vdd_3v3_derives)
+{
+	static const uint8_t want[] = {0x11U, 0x01U, 0xC2U, 0xB2U, 0x00U, 0xDAU,
+				       0x1EU, 0x10U, 0x00U, 0x10U, 0x0CU};
+
+	vdd_derives(&chip_spi_3v3, want);
+}
+
+/*
+ * 5 V with supply configuration 2. Byte 7 0x14 -> 0x1B: DC/DC code 0xB, 4.7 V
+ * (UM11495 Table 98; data sheet Table 20 note 1). Byte 9 stays 0xD0: the
+ * check is for 5 V (AN12988 section 7.5).
+ */
+ZTEST(pn7160_config, test_config_vdd_5v_derives)
+{
+	static const uint8_t want[] = {0x11U, 0x01U, 0xC2U, 0xB2U, 0x00U, 0xDAU,
+				       0x1EU, 0x1BU, 0x00U, 0xD0U, 0x0CU};
+
+	vdd_derives(&chip_spi_5v, want);
+}
+
+/* RF_DISCOVER_CMD: one configuration, NFC-A Poll Mode, every period. NCI 2.0 section 7.1. */
+static void rf_discover(const struct chip *c)
+{
+	static const uint8_t cmd[] = {0x01U, 0x00U, 0x01U};
+	uint8_t rsp[4];
+	size_t len;
+
+	zassert_ok(
+		nfcs_nci_cmd(c->t.dev, T_GID_RF, 0x03U, cmd, sizeof(cmd), rsp, sizeof(rsp), &len),
+		"%s", c->t.name);
+	zassert_equal(len, 1U);
+	zassert_equal(rsp[0], 0x00U, "%s: discovery refused", c->t.name);
+}
+
+/* After the driver's init on a 3.3 V board the transmitter starts: no RF_TXLDO_ERROR_NTF. */
+ZTEST(pn7160_config, test_config_vdd_3v3_field_starts)
+{
+	struct chip *c = &chip_spi_3v3;
+
+	nci_test_init(&c->t, NULL);
+	rf_discover(c);
+	nci_test_expect_no_msg(&c->t, 50U);
+}
+
+/*
+ * The chip on its own: the TXLDO check on (the default PMU_CFG, byte 9 0xD0)
+ * at 3.3 V, so the transmitter does not start and RF_TXLDO_ERROR_NTF follows
+ * the response. UM11495 Tables 97, 98; AN12988 section 7.5.
+ */
+ZTEST(pn7160_config, test_config_txldo_check_refuses)
+{
+	struct chip *c = &chip_spi_3v3;
+	uint8_t buf[4];
+	size_t len;
+
+	nci_test_init(&c->t, NULL);
+	zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_PMU, pmu_default,
+					 sizeof(pmu_default)));
+	rf_discover(c);
+	nci_test_expect_ntf(&c->t, T_GID_RF, 0x23U, buf, sizeof(buf), &len);
+	zassert_equal(len, 0U);
 }
 
 /* With the option, a clock value that does not stick: -EIO after the check. */

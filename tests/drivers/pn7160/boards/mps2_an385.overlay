@@ -1,8 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 section 4.2.1, Table 5; NXP PN7160/PN7161 data sheet Rev 4.2
- *          section 11.2.2.1
+ * Sources: NXP UM11495 Rev 1.8 section 4.2.1, Tables 5, 98; NXP PN7160/PN7161 data sheet Rev 4.2
+ *          section 11.2.2.1; NXP AN12988 Rev 1.6 section 7.5
  */
 
 /*
@@ -12,7 +12,9 @@
  * On each bus: the chip the core suite and the chip tests use; one with a
  * crystal and supply configuration 2 named; one with a 26 MHz PLL clock;
  * one whose driver is never initialised, for tests of the emulated chip on
- * its own bus.
+ * its own bus. On the SPI bus only, two chips with the supply voltage named:
+ * a 3.3 V board and a 5 V board with supply configuration 2 (AN12988
+ * section 7.5, UM11495 Table 98), for the TXLDO setting the driver derives.
  */
 
 #include <zephyr/dt-bindings/i2c/i2c.h>
@@ -109,5 +111,28 @@
 		ven-gpios = <&emul_gpio 22 GPIO_ACTIVE_HIGH>;
 		dwl-req-gpios = <&emul_gpio 23 GPIO_ACTIVE_HIGH>;
 		zephyr,deferred-init;
+	};
+
+	/* A board whose VDD(UP) is 3.3 V; no txldo-config. */
+	pn7160_spi_3v3: pn7160@4 {
+		compatible = "nxp,pn7160";
+		reg = <4>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio 24 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 25 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 26 GPIO_ACTIVE_HIGH>;
+		nxp,vdd-up-microvolt = <3300000>;
+	};
+
+	/* A board whose VDD(UP) is 5 V, supply configuration 2. */
+	pn7160_spi_5v: pn7160@5 {
+		compatible = "nxp,pn7160";
+		reg = <5>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio 27 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio 28 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio 29 GPIO_ACTIVE_HIGH>;
+		nxp,vdd-up-microvolt = <5000000>;
+		nxp,txldo-config = "cfg2";
 	};
 };

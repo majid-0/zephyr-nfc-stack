@@ -1,8 +1,8 @@
 # Copyright (c) 2026 zephyr-nfc-stack contributors
 # SPDX-License-Identifier: Apache-2.0
 # Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 10, 11.3, 11.4.3, 11.5, 15.2.1,
-#          15.3.2, 15.3.3, 15.3.6, Tables 7, 18, 20, 36; NXP UM11495 Rev 1.8 sections 4.1,
-#          6.4, 6.5, 13.2.1, Table 98
+#          15.3.2, 15.3.3, 15.3.6, Tables 7, 18, 19, 20, 30, 36; NXP UM11495 Rev 1.8 sections
+#          4.1, 6.4, 6.5, 13.2.1, Table 98; NXP AN12988 Rev 1.6 section 7.5
 
 # Properties of the PN7160 and PN7161 on either bus.
 
@@ -69,6 +69,28 @@ properties:
       "cfg1", VDD(UP) connected to VBAT; "cfg2", VDD(UP) from a separate
       supply or a DC-DC converter. When set, the driver compares the chip's
       setting with it at initialisation and writes it only if it differs, an
-      EEPROM cycle. Only that setting is written: the transmitter voltage and
-      the DC-DC settings stay as the chip holds them. When left out, the
-      driver does not touch the power configuration.
+      EEPROM cycle. The DC-DC settings stay as the chip holds them; the
+      transmitter voltage follows nxp,vdd-up-microvolt. When both are left
+      out, the driver does not touch the power configuration.
+
+  nxp,vdd-up-microvolt:
+    type: int
+    description: |
+      The voltage on the chip's VDD(UP) pin while the transmitter runs, in
+      microvolts: the board's supply, or the DC-DC converter's output when
+      the chip's power configuration uses one in reader mode. With
+      "cfg1" it is also VBAT. A plain number, not a phandle to a regulator:
+      the driver only needs the value, it switches no supply.
+      When set, the driver reads the chip's power configuration (PMU_CFG) at
+      initialisation and derives two settings from it:
+      - the transmitter voltage VDD(TX): the highest the chip offers that is
+        at most VDD(UP) minus 0.3 V, and at most 3.6 V with "cfg1" (data
+        sheet Tables 19 and 20), set for the DC-DC case the chip's
+        configuration uses;
+      - the TXLDO check: on only for 3.6 V or 5 V; at any other voltage it
+        is off, or the chip refuses to start the field (AN12988 section 7.5).
+      Only a value that differs is written, together with nxp,txldo-config
+      in one EEPROM cycle, and logged. The build fails for a value outside
+      2800000 to 5800000 (data sheet Table 30, reader mode), or above 5500000
+      with "cfg1" (VBAT). Typical values: 3300000 for a 3.3 V board,
+      5000000 for a 5 V board.

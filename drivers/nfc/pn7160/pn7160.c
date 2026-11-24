@@ -248,7 +248,7 @@ void pn7160_ntf_hook(const struct device *dev, uint8_t gid, uint8_t oid, const u
 			dev->name);
 	} else if ((gid == GID_RF) && (oid == PN7160_OID_RF_TXLDO_ERROR_NTF)) {
 		LOG_ERR("%s: transmitter supply error: the supply does not match PMU_CFG; "
-			"check nxp,txldo-config",
+			"check nxp,txldo-config and nxp,vdd-up-microvolt",
 			dev->name);
 	} else {
 		/* Nothing of the chip's own. */
@@ -359,11 +359,32 @@ static int pn7160_init(const struct device *dev)
 #define PN7160_API(inst) COND_CODE_1(DT_INST_ON_BUS(inst, i2c), (&pn7160_api_i2c), (&pn7160_api_spi))
 
 /*
+ * The supply of instance @p inst: nxp,vdd-up-microvolt within the VDD(UP) range
+ * of the data sheet Rev 4.2 Table 30, and at most VBAT's maximum with "cfg1"
+ * (the first of the nxp,txldo-config enum), where VDD(UP) is VBAT (section
+ * 11.4.3.1).
+ */
+#define PN7160_SUPPLY(inst)                                                                        \
+	BUILD_ASSERT(                                                                              \
+		(DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0) ==                                 \
+		 0) || ((DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0) >=                         \
+			 PN7160_VDD_UP_MIN_UV) &&                                                  \
+			(DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0) <= PN7160_VDD_UP_MAX_UV)), \
+		"nxp,vdd-up-microvolt is outside 2.8 V to 5.8 V, the VDD(UP) range of the "        \
+		"data sheet, Table 30");                                                           \
+	BUILD_ASSERT(                                                                              \
+		DT_INST_ENUM_IDX_OR(inst, nxp_txldo_config, -1) != 0 ||                            \
+			DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0) <= PN7160_VBAT_MAX_UV,      \
+		"nxp,vdd-up-microvolt is above 5.5 V with nxp,txldo-config \"cfg1\": VDD(UP) "     \
+		"is VBAT then, at most 5.5 V (data sheet, Table 30)");
+
+/*
  * One device for instance @p inst. nxp,clock is kept as its enum index;
  * nxp,txldo-config as the VUP field value it names, 1 for "cfg1" and 2 for
  * "cfg2" (UM11495 Table 98), so its enum index plus one.
  */
 #define PN7160_DEFINE(inst)                                                                        \
+	PN7160_SUPPLY(inst)                                                                        \
 	COND_CODE_1(DT_INST_ON_BUS(inst, i2c), (PN7160_BUS_I2C(inst)), (PN7160_BUS_SPI(inst)))                                                                                \
 	static const struct pn7160_config pn7160_config_##inst = {                                 \
 		.nci = {.desc = &pn7160_desc},                                                     \
@@ -373,6 +394,7 @@ static int pn7160_init(const struct device *dev)
 		.dwl_req = GPIO_DT_SPEC_INST_GET_OR(inst, dwl_req_gpios, {0}),                     \
 		.clock = DT_INST_ENUM_IDX_OR(inst, nxp_clock, -1),                                 \
 		.txldo = DT_INST_ENUM_IDX_OR(inst, nxp_txldo_config, -1) + 1,                      \
+		.vdd_up_uv = DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0),                       \
 	};                                                                                         \
 	static struct pn7160_data pn7160_data_##inst;                                              \
 	PM_DEVICE_DT_INST_DEFINE(inst, pn7160_pm_action);                                          \
