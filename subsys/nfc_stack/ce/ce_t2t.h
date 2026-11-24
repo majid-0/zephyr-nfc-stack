@@ -10,7 +10,7 @@
  * @file
  * @brief The Type 2 tag of card emulation: one command in, one answer out.
  *
- * Internal to the stack. Knows no radio: the listen engine (core/listen.c)
+ * Internal to the stack. Knows no radio: the listen engine (ce/ce_engine.c)
  * hands it the payload of each frame after activation and sends what it
  * returns. The rules it applies are those of ce.h, "Type 2 tag".
  */

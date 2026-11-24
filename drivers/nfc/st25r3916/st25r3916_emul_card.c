@@ -16,6 +16,7 @@
 #include <zephyr/sys/util.h>
 
 #include "st25r3916_emul.h"
+#include "st25r3916_emul_bfv.h"
 #include "st25r3916_emul_card.h"
 
 /* FDT_A,LISTEN at n = 9: n x 128 + 84 after a last bit 1, + 20 after a 0. Tables 22, 23. */
@@ -120,10 +121,89 @@ static void swap_run(void *arg)
 	}
 }
 
+/* The NFC-B or NFC-V card of the emulator's card path (st25r3916_emul_bfv.h). */
+static void bv_field(void *ctx, bool on)
+{
+	nfcs_card_model_field(ctx, on);
+}
+
+/*
+ * A frame as the emulator hands it to a card: without its EoD. A frame whose
+ * EoD is wrong, or whose NFC-V coding is broken, is not one the card takes.
+ */
+static bool bv_frame(void *ctx, const struct st25r3916_emul_card_rx *rx,
+		     struct st25r3916_emul_card_tx *tx)
+{
+	struct nfcs_card_model *card = ctx;
+	size_t len = 0U;
+	bool bad = false;
+	bool ok;
+
+	if (!rx->eof_only && (!rx->eod_ok || rx->coding_error || (rx->data == NULL))) {
+		return false;
+	}
+	if (card->tech == NFCS_CARD_MODEL_TECH_V) {
+		ok = nfcs_card_model_rf_v(card, rx->data, rx->len, rx->eof_only, false, tx->data,
+					  sizeof(tx->data), &len, &bad);
+	} else {
+		ok = !rx->eof_only && nfcs_card_model_rf_b(card, rx->data, rx->len, tx->data,
+							   sizeof(tx->data), &len, &bad);
+	}
+	if (!ok || (len == 0U) || (len > sizeof(tx->data))) {
+		return false;
+	}
+	tx->len = len;
+	tx->bad_eod = bad;
+	return true;
+}
+
+/* The NFC-A listener leaves the field with its card, and the antenna is told so. */
+static void a_out(struct st25r3916_emul_antenna *c)
+{
+	struct swap s = {.c = c, .card = NULL};
+
+	if (st25r3916_emul_listener_strength(c->emul, c, 0U) == -ENOENT) {
+		/* The emulator was reset, so no card is in its field. */
+		c->card = NULL;
+		return;
+	}
+	st25r3916_emul_listeners_run(c->emul, swap_run, &s);
+}
+
+static int place_bv(struct st25r3916_emul_antenna *c, struct nfcs_card_model *card)
+{
+	const struct st25r3916_emul_card ec = {
+		.tech = (card->tech == NFCS_CARD_MODEL_TECH_V) ? ST25R3916_EMUL_CARD_V
+							       : ST25R3916_EMUL_CARD_B,
+		.field = bv_field,
+		.frame = bv_frame,
+		.ctx = card,
+	};
+
+	a_out(c);
+	/* A card placed again starts from power-up; the emulator tells it the field's state. */
+	nfcs_card_model_field(card, false);
+	if (st25r3916_emul_card_add(c->emul, &ec) != 0) {
+		return -ENOMEM;
+	}
+	c->bv = card;
+	return 0;
+}
+
 static int place(void *ctx, struct nfcs_card_model *card)
 {
 	struct st25r3916_emul_antenna *c = ctx;
 	struct swap s = {.c = c, .card = card};
+
+	/* One card on the antenna: the card path of the emulator is emptied for every placement. */
+	st25r3916_emul_cards_clear(c->emul);
+	if (c->bv != NULL) {
+		nfcs_card_model_field(c->bv, false);
+		c->bv = NULL;
+	}
+	if ((card != NULL) && (card->tech != NFCS_CARD_MODEL_TECH_A)) {
+		return place_bv(c, card);
+	}
 
 	if (st25r3916_emul_listener_strength(c->emul, c, 0U) == -ENOENT) {
 		const struct st25r3916_emul_listener l = {
@@ -143,7 +223,8 @@ static int place(void *ctx, struct nfcs_card_model *card)
 }
 
 static const struct nfcs_card_model_antenna_api api = {
-	.techs = BIT(NFCS_CARD_MODEL_TECH_A),
+	.techs = BIT(NFCS_CARD_MODEL_TECH_A) | BIT(NFCS_CARD_MODEL_TECH_B) |
+		 BIT(NFCS_CARD_MODEL_TECH_V),
 	.place = place,
 };
 
@@ -151,6 +232,7 @@ int st25r3916_emul_antenna_register(struct st25r3916_emul_antenna *c, const stru
 {
 	c->emul = emul;
 	c->card = NULL;
+	c->bv = NULL;
 	c->field = false;
 	c->ant.reader = emul->dev;
 	c->ant.api = &api;

@@ -196,6 +196,47 @@ struct nfcs_nfca_params {
 	uint8_t sel_res;
 };
 
+/** Most bytes of a SENSB_RES from byte 2 on: NFCID0 to the extended byte. */
+#define NFCS_NFCB_SENSB_RES_MAX 12
+
+/** Most bytes of an ATTRIB Response kept. */
+#define NFCS_NFCB_ATTRIB_RES_MAX 16
+
+/**
+ * @brief NFC-B activation data of a target: its SENSB_RES and, when ISO-DEP
+ * was activated, its ATTRIB Response.
+ *
+ * With the protocol of the target, enough to tell a card family from another
+ * (the application data and protocol info of the SENSB_RES). Read with
+ * nfcs_target_nfcb(). The identifier of the target, its NFCID0 (PUPI), is
+ * also in @c id of struct nfcs_target.
+ */
+struct nfcs_nfcb_params {
+	/**
+	 * SENSB_RES from byte 2 on, as on air: NFCID0, Application Data and
+	 * Protocol Info, and the extended byte when the card sent it. NFC Forum
+	 * Digital Protocol 2.3 section 7.6.2, Table 28; on an NCI controller the
+	 * SENSB_RES Response of RF_INTF_ACTIVATED_NTF (NCI 2.0 section 7.1,
+	 * Table 70). On a backend that polls on the host it is the answer the
+	 * device gave when it was resolved.
+	 */
+	uint8_t sensb_res[NFCS_NFCB_SENSB_RES_MAX];
+	/** Number of bytes at @c sensb_res: 11 or 12. 0 in a candidate of a backend that has none.
+	 */
+	uint8_t sensb_res_len;
+	/**
+	 * The ATTRIB Response, as on air. Digital 2.3 section 15.6.2, Table 73;
+	 * on an NCI controller the activation parameter of NCI 2.0 Table 96.
+	 * Empty (@c attrib_res_len 0) in a candidate and for a target that
+	 * offers no ISO-DEP, to which no ATTRIB was sent. Of one longer than
+	 * @ref NFCS_NFCB_ATTRIB_RES_MAX bytes the first
+	 * @ref NFCS_NFCB_ATTRIB_RES_MAX are kept.
+	 */
+	uint8_t attrib_res[NFCS_NFCB_ATTRIB_RES_MAX];
+	/** Number of bytes at @c attrib_res. */
+	uint8_t attrib_res_len;
+};
+
 /**
  * Most bytes of a RATS Response from its format byte T0 on: a TL of at most
  * 20 (NFC Forum Digital Protocol 2.3 Req 14.6.2.6) less the TL byte.
@@ -257,6 +298,8 @@ struct nfcs_candidate {
 	uint8_t id_len;
 	/** SENS_RES and SEL_RES, as struct nfcs_nfca_params says; NFC-A only, else zero. */
 	struct nfcs_nfca_params nfca;
+	/** SENSB_RES, as struct nfcs_nfcb_params says; NFC-B only, else zero. */
+	struct nfcs_nfcb_params nfcb;
 	/**
 	 * The protocols the target offers: a mask of BIT() of enum nfcs_protocol
 	 * values. nfcs_select() takes one of them.
@@ -450,6 +493,7 @@ struct nfcs_stack {
 	uint8_t cand_count;
 	struct nfcs_target target;
 	struct nfcs_nfca_params nfca;
+	struct nfcs_nfcb_params nfcb;
 	struct nfcs_iso_dep_params iso_dep;
 	struct nfcs_vendor_params vendor;
 	nfcs_event_cb event_cb;
@@ -785,6 +829,19 @@ int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user)
  *         active.
  */
 const struct nfcs_nfca_params *nfcs_target_nfca(const struct nfcs_target *t);
+
+/**
+ * @brief The NFC-B activation data of an activated target.
+ *
+ * As nfcs_target_nfca(), for a target found with NFC-B: its SENSB_RES, and
+ * its ATTRIB Response when it was activated with @ref NFCS_PROTO_ISO_DEP.
+ *
+ * @param t The target of the event.
+ *
+ * @return The data, valid as long as the target is. NULL when @p t is NULL,
+ *         the target was not found with NFC-B, or it is no longer active.
+ */
+const struct nfcs_nfcb_params *nfcs_target_nfcb(const struct nfcs_target *t);
 
 /**
  * @brief The ISO-DEP activation data of an activated target.

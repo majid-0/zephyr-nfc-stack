@@ -7,13 +7,17 @@
  *          (NACK, ACK); NFC Forum Activity 2.3 (2023-02-03) sections 6.6, 6.7 and 6.10;
  *          ISO/IEC 14443-3:2018 Annex B (CRC_A); ISO/IEC 14443-4:2018 sections 5 (PPS),
  *          7.6.4 and 7.6.5 (Rules C to E, 2, 10 to 13); NFC Forum Type 2 Tag Operation 1.1
- *          (2011-05-31) sections 5.1 to 5.4
+ *          (2011-05-31) sections 5.1 to 5.4; NFC Forum Digital Protocol 2.3 sections 7.6 to 7.8
+ *          (Tables 25 to 28, 37 to 40), 9.5 and 9.6 (Tables 50 to 52) and 15.6 (Tables 65 to
+ *          73); NFC Forum Activity 2.3 sections 6.11 to 6.14 (NFC-B listen states);
+ *          ISO/IEC 15693-3:2019 clause 8 (anticollision, slots)
  */
 
 /*
  * The card model of <nfc_stack/test/card_model.h>: an NFC-A listener with a
- * Type 2 memory, a frame function or ISO-DEP above it, and the registry of
- * antennas the emulated chips put cards on.
+ * Type 2 memory, a frame function or ISO-DEP above it; an NFC-B listener, with
+ * ISO-DEP or a frame function; an NFC-V listener with a frame function; and
+ * the registry of antennas the emulated chips put cards on.
  */
 
 #include <errno.h>
@@ -31,6 +35,8 @@ enum {
 	ST_READY,
 	ST_ACTIVE,
 	ST_SLEEP,
+	/* NFC-B only: SENSB_RES sent (READY_B_DECL); ST_READY is READY_B_REQU. */
+	ST_READY_DECL,
 };
 
 /* Short frame commands. Digital 2.3 Table 6. */
@@ -77,6 +83,43 @@ enum {
 #define PCB_S_DESEL 0x00U
 /* Bytes of CRC_A after a block. Digital 2.3 section 6.4. */
 #define CRC_LEN     2U
+
+/*
+ * NFC-B commands: REQ byte, PARAM bits, Apn, SLPB_REQ, SENSB_RES, ATTRIB.
+ * Digital 2.3 Tables 25 to 28, 37 to 39, 65.
+ */
+#define B_REQ        0x05U
+#define B_REQ_LEN    3U
+#define B_PARAM_ALLB 0x08U
+#define B_PARAM_EXT  0x10U
+#define B_PARAM_NI   0x07U
+#define B_NI_MAX     4U
+#define B_APN_LOW    0x0FU
+#define B_APN        0x05U
+#define B_SLPB       0x50U
+#define B_SLPB_LEN   5U
+#define B_SENSB_RES  0x50U
+#define B_ATTRIB     0x1DU
+#define B_ATTRIB_MIN 9U
+#define B_ID_LEN     4U
+#define B_PROTO_4B   0x01U
+#define B_DID_MASK   0x0FU
+#define B_FSDI_MASK  0x0FU
+
+/*
+ * NFC-V: INV_FLAG b3 (inventory) and b6 (1 slot), REQ_FLAG b6 (address),
+ * INVENTORY_REQ code, slots of the 16 slot mode. Digital 2.3 Tables 50, 51;
+ * Type 5 Tag 1.0 Table 15.
+ */
+#define V_FLAG_INVENTORY 0x04U
+#define V_FLAG_ONE_SLOT  0x20U
+#define V_FLAG_ADDRESS   0x20U
+#define V_CMD_INVENTORY  0x01U
+#define V_SLOTS          16U
+#define V_UID_LEN        8U
+#define V_MASK_MAX       64U
+#define V_MASK_MAX_16    60U
+#define V_HDR_ADDRESSED  10U
 
 #define FRAME_MAX ((size_t)CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX)
 #define APDU_MAX  ((size_t)CONFIG_NFC_STACK_TEST_CARD_MODEL_APDU_MAX)
@@ -258,18 +301,14 @@ static enum nfcs_card_model_reply t2t_cmd(struct nfcs_card_model *card, const ui
 	return NFCS_CARD_MODEL_REPLY_SEND;
 }
 
-/* A frame after selection on the Frame tier: SLP_REQ, Type 2 or the application's function. */
-static enum nfcs_card_model_reply payload(struct nfcs_card_model *card, const uint8_t *cmd,
+/* A command for the card's own memory or the application's function, a fault played on it. */
+static enum nfcs_card_model_reply app_cmd(struct nfcs_card_model *card, const uint8_t *cmd,
 					  size_t len, uint8_t *rsp, size_t cap, size_t *bits)
 {
 	enum nfcs_card_model_fault_kind f;
 	enum nfcs_card_model_reply r = NFCS_CARD_MODEL_REPLY_NONE;
 
 	*bits = 0U;
-	if ((len == 2U) && (cmd[0] == SLP_REQ_0) && (cmd[1] == SLP_REQ_1)) {
-		leave(card, true);
-		return r;
-	}
 	f = fault_take(card);
 	if (f == NFCS_CARD_MODEL_FAULT_SILENT) {
 		if (card->kind == NFCS_CARD_MODEL_T2T) {
@@ -307,17 +346,34 @@ static enum nfcs_card_model_reply payload(struct nfcs_card_model *card, const ui
 	return r;
 }
 
+/* A frame after selection on the Frame tier: SLP_REQ, Type 2 or the application's function. */
+static enum nfcs_card_model_reply payload(struct nfcs_card_model *card, const uint8_t *cmd,
+					  size_t len, uint8_t *rsp, size_t cap, size_t *bits)
+{
+	*bits = 0U;
+	if ((len == 2U) && (cmd[0] == SLP_REQ_0) && (cmd[1] == SLP_REQ_1)) {
+		leave(card, true);
+		return NFCS_CARD_MODEL_REPLY_NONE;
+	}
+	return app_cmd(card, cmd, len, rsp, cap, bits);
+}
+
 /* ---- ISO-DEP ---- */
 
-static uint8_t fsci_of(const struct nfcs_card_model *card)
+static uint8_t fsci_fit(uint8_t code)
 {
-	uint8_t fsci = (card->a.fsci == 0U) ? 8U : card->a.fsci;
+	uint8_t fsci = (code == 0U) ? 8U : code;
 
-	/* Lowered until FSC, CRC_A included, fits the frame buffer. */
+	/* Lowered until FSC, its CRC included, fits the frame buffer. */
 	while ((fsci > 0U) && (fsx_of[fsci] > (FRAME_MAX + CRC_LEN))) {
 		fsci--;
 	}
 	return fsci;
+}
+
+static uint8_t fsci_of(const struct nfcs_card_model *card)
+{
+	return fsci_fit(card->a.fsci);
 }
 
 /* The ATS from TL. Digital 2.3 Tables 58 to 63. */
@@ -629,6 +685,285 @@ bool nfcs_card_model_rf_a(struct nfcs_card_model *card, const uint8_t *rx, size_
 	return ret;
 }
 
+/* ---- NFC-B ---- */
+
+/* The SENSB_RES, byte 1 on. Digital 2.3 Tables 28 to 35; Protocol Info, Table 29. */
+static size_t b_sensb_res(const struct nfcs_card_model *card, bool ext, uint8_t *tx)
+{
+	const uint8_t type = (card->kind == NFCS_CARD_MODEL_APDU) ? B_PROTO_4B : 0U;
+
+	tx[0] = B_SENSB_RES;
+	(void)memcpy(&tx[1], card->b.nfcid0, B_ID_LEN);
+	(void)memcpy(&tx[5], card->b.app, sizeof(card->b.app));
+	/* 106 kbit/s only, both ways; FSCI and Protocol_Type; FWI, ADC 00b, FO 00b (no DID, NAD).
+	 */
+	tx[9] = 0x00U;
+	tx[10] = (uint8_t)((fsci_fit(card->b.fsci) << 4) | type);
+	tx[11] = (uint8_t)(card->b.fwi << 4);
+	if (ext) {
+		/* SFGI 0. Table 28. */
+		tx[12] = 0x00U;
+		return 13U;
+	}
+	return 12U;
+}
+
+/* Whether the card waits in READY_B_DECL, or is the selected card without ISO-DEP. */
+static bool b_declared(const struct nfcs_card_model *card)
+{
+	return (card->state == ST_READY_DECL) ||
+	       ((card->state == ST_ACTIVE) && (card->kind == NFCS_CARD_MODEL_FRAME));
+}
+
+/* An ALLB_REQ or SENSB_REQ. Activity 2.3 sections 6.11 to 6.13. */
+static bool b_request(struct nfcs_card_model *card, const uint8_t *rx, uint8_t *tx, size_t *n)
+{
+	const bool allb = (rx[2] & B_PARAM_ALLB) != 0U;
+	const uint8_t ni = rx[2] & B_PARAM_NI;
+	const uint8_t slots = (ni > B_NI_MAX) ? 16U : (uint8_t)BIT(ni);
+	const bool was_active = reported_active(card);
+
+	if (((card->state == ST_ACTIVE) && (card->kind == NFCS_CARD_MODEL_APDU)) ||
+	    ((card->state == ST_SLEEP) && !allb)) {
+		return false;
+	}
+	iso_reset(card);
+	if (was_active) {
+		emit(card, NFCS_CARD_MODEL_EV_DEACTIVATED);
+	}
+	if ((rx[1] != 0x00U) && (rx[1] != card->b.afi)) {
+		card->state = ST_IDLE;
+		return false;
+	}
+	/* R, the slot taken: fixed by the identity instead of drawn. */
+	card->level = (uint8_t)(((card->b.slot - 1U) % slots) + 1U);
+	if (card->level == 1U) {
+		*n = b_sensb_res(card, (rx[2] & B_PARAM_EXT) != 0U, tx);
+		card->state = ST_READY_DECL;
+		return true;
+	}
+	card->state = ST_READY;
+	return false;
+}
+
+/* ATTRIB in READY_B_DECL of an ISO-DEP card: the response, and ISO-DEP from here. */
+static bool b_attrib(struct nfcs_card_model *card, const uint8_t *rx, uint8_t *tx, size_t *n)
+{
+	if ((card->state != ST_READY_DECL) || (card->kind != NFCS_CARD_MODEL_APDU)) {
+		return false;
+	}
+	iso_reset(card);
+	card->state = ST_ACTIVE;
+	card->fsd = fsx_of[MIN(rx[6] & B_FSDI_MASK, 8U)]; /* FSDI 9 to F: taken as 8 (chosen) */
+	card->iso = true;
+	card->bn = PCB_BN; /* Rule C */
+	card->stats.activations++;
+	/* MBLI 0 (no information), and the DID received. Table 73. */
+	tx[0] = rx[8] & B_DID_MASK;
+	*n = 1U;
+	emit(card, NFCS_CARD_MODEL_EV_ACTIVATED);
+	return true;
+}
+
+static bool b_frame(struct nfcs_card_model *card, const uint8_t *rx, size_t len, uint8_t *tx,
+		    size_t *n, bool *bad)
+{
+	enum nfcs_card_model_reply r;
+	size_t bits = 0U;
+
+	if (card->kind == NFCS_CARD_MODEL_APDU) {
+		if ((card->state != ST_ACTIVE) || !card->iso) {
+			return false;
+		}
+		r = iso_frame(card, rx, len, tx, n);
+	} else {
+		if (!b_declared(card)) {
+			return false;
+		}
+		if (card->state == ST_READY_DECL) {
+			selected(card);
+		}
+		r = app_cmd(card, rx, len, tx, FRAME_MAX, &bits);
+		/* Whole bytes only: the chip adds the CRC. */
+		*n = ((bits % 8U) == 0U) ? (bits / 8U) : 0U;
+	}
+	*bad = r == NFCS_CARD_MODEL_REPLY_CORRUPT;
+	return (r != NFCS_CARD_MODEL_REPLY_NONE) && (*n > 0U);
+}
+
+static bool rf_b_locked(struct nfcs_card_model *card, const uint8_t *rx, size_t len, uint8_t *tx,
+			size_t *n, bool *bad)
+{
+	if (card->state == ST_OFF) {
+		return false;
+	}
+	card->stats.frames++;
+	if ((len == B_REQ_LEN) && (rx[0] == B_REQ)) {
+		return b_request(card, rx, tx, n);
+	}
+	if ((len == 1U) && ((rx[0] & B_APN_LOW) == B_APN)) {
+		/* SLOT_MARKER of the slot R. Table 38. */
+		if ((card->state == ST_READY) && (((rx[0] >> 4) + 1U) == card->level)) {
+			*n = b_sensb_res(card, false, tx);
+			card->state = ST_READY_DECL;
+			return true;
+		}
+		return false;
+	}
+	if ((len == B_SLPB_LEN) && (rx[0] == B_SLPB) &&
+	    (memcmp(&rx[1], card->b.nfcid0, B_ID_LEN) == 0)) {
+		if (!b_declared(card)) {
+			return false;
+		}
+		leave(card, true);
+		tx[0] = 0x00U; /* SLPB_RES, Table 40 */
+		*n = 1U;
+		return true;
+	}
+	if ((len >= B_ATTRIB_MIN) && (rx[0] == B_ATTRIB)) {
+		if (memcmp(&rx[1], card->b.nfcid0, B_ID_LEN) != 0) {
+			return false;
+		}
+		return b_attrib(card, rx, tx, n);
+	}
+	return b_frame(card, rx, len, tx, n, bad);
+}
+
+bool nfcs_card_model_rf_b(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_len,
+			  uint8_t *tx, size_t tx_cap, size_t *tx_len, bool *bad_eod)
+{
+	k_spinlock_key_t key;
+	bool ret;
+
+	if ((card == NULL) || (rx == NULL) || (tx == NULL) || (tx_len == NULL) ||
+	    (bad_eod == NULL) || (rx_len == 0U) || (tx_cap < FRAME_MAX) ||
+	    (card->tech != NFCS_CARD_MODEL_TECH_B)) {
+		return false;
+	}
+	*tx_len = 0U;
+	*bad_eod = false;
+	key = k_spin_lock(&card->lock);
+	ret = rf_b_locked(card, rx, rx_len, tx, tx_len, bad_eod);
+	k_spin_unlock(&card->lock, key);
+	return ret;
+}
+
+/* ---- NFC-V ---- */
+
+static bool v_uid_bit(const struct nfcs_card_model *card, unsigned int i)
+{
+	return ((card->v.uid[i / 8U] >> (i % 8U)) & 1U) != 0U;
+}
+
+/* INVENTORY_RES: RES_FLAG 00h, DSFID, the UID. Digital 2.3 Table 52. */
+static bool v_inventory_res(const struct nfcs_card_model *card, uint8_t *tx, size_t *n)
+{
+	tx[0] = 0x00U;
+	tx[1] = card->v.dsfid;
+	(void)memcpy(&tx[2], card->v.uid, V_UID_LEN);
+	*n = 2U + V_UID_LEN;
+	return true;
+}
+
+/* INVENTORY_REQ: MASK_LEN least significant UID bits equal the mask (Req 9.6.1.9). */
+static bool v_inventory(struct nfcs_card_model *card, const uint8_t *rx, size_t len, uint8_t *tx,
+			size_t *n)
+{
+	unsigned int mask_len;
+
+	card->v_round = false;
+	if ((len < 3U) || (rx[1] != V_CMD_INVENTORY)) {
+		return false;
+	}
+	mask_len = rx[2];
+	if ((mask_len > V_MASK_MAX) || (len != (3U + DIV_ROUND_UP(mask_len, 8U)))) {
+		return false;
+	}
+	for (unsigned int i = 0U; i < mask_len; i++) {
+		if (v_uid_bit(card, i) != (((rx[3U + (i / 8U)] >> (i % 8U)) & 1U) != 0U)) {
+			return false;
+		}
+	}
+	if ((rx[0] & V_FLAG_ONE_SLOT) != 0U) {
+		return v_inventory_res(card, tx, n);
+	}
+	if (mask_len > V_MASK_MAX_16) {
+		return false;
+	}
+	/* The slot is the next 4 UID bits after the mask. ISO/IEC 15693-3 clause 8. */
+	card->v_round = true;
+	card->v_slot = 0U;
+	card->v_my_slot = 0U;
+	for (unsigned int b = 0U; b < 4U; b++) {
+		card->v_my_slot |= (uint8_t)(v_uid_bit(card, mask_len + b) ? BIT(b) : 0U);
+	}
+	return (card->v_my_slot == 0U) ? v_inventory_res(card, tx, n) : false;
+}
+
+static bool rf_v_locked(struct nfcs_card_model *card, const uint8_t *rx, size_t len, bool eof_only,
+			bool coding_error, uint8_t *tx, size_t *n, bool *bad)
+{
+	enum nfcs_card_model_reply r;
+	size_t bits = 0U;
+
+	if (card->state == ST_OFF) {
+		return false;
+	}
+	card->stats.frames++;
+	if (eof_only) {
+		/* Each Isolated EoF Frame opens the next slot of a round. */
+		if (!card->v_round) {
+			return false;
+		}
+		card->v_slot++;
+		if (card->v_slot >= V_SLOTS) {
+			card->v_round = false;
+			return false;
+		}
+		return (card->v_slot == card->v_my_slot) ? v_inventory_res(card, tx, n) : false;
+	}
+	if (coding_error || (rx == NULL) || (len < 2U)) {
+		return false;
+	}
+	if ((rx[0] & V_FLAG_INVENTORY) != 0U) {
+		return v_inventory(card, rx, len, tx, n);
+	}
+	card->v_round = false;
+	/* Addressed: only for this UID. Not addressed: carried out (Type 5 Tag 1.0, Assumption 1).
+	 */
+	if (((rx[0] & V_FLAG_ADDRESS) != 0U) &&
+	    ((len < V_HDR_ADDRESSED) || (memcmp(&rx[2], card->v.uid, V_UID_LEN) != 0))) {
+		return false;
+	}
+	if (card->state == ST_IDLE) {
+		selected(card);
+	}
+	r = app_cmd(card, rx, len, tx, FRAME_MAX, &bits);
+	*n = ((bits % 8U) == 0U) ? (bits / 8U) : 0U;
+	*bad = r == NFCS_CARD_MODEL_REPLY_CORRUPT;
+	return (r != NFCS_CARD_MODEL_REPLY_NONE) && (*n > 0U);
+}
+
+bool nfcs_card_model_rf_v(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_len,
+			  bool eof_only, bool coding_error, uint8_t *tx, size_t tx_cap,
+			  size_t *tx_len, bool *bad_eod)
+{
+	k_spinlock_key_t key;
+	bool ret;
+
+	if ((card == NULL) || (tx == NULL) || (tx_len == NULL) || (bad_eod == NULL) ||
+	    (!eof_only && (rx == NULL)) || (tx_cap < FRAME_MAX) ||
+	    (card->tech != NFCS_CARD_MODEL_TECH_V)) {
+		return false;
+	}
+	*tx_len = 0U;
+	*bad_eod = false;
+	key = k_spin_lock(&card->lock);
+	ret = rf_v_locked(card, rx, rx_len, eof_only, coding_error, tx, tx_len, bad_eod);
+	k_spin_unlock(&card->lock, key);
+	return ret;
+}
+
 void nfcs_card_model_field(struct nfcs_card_model *card, bool on)
 {
 	k_spinlock_key_t key = k_spin_lock(&card->lock);
@@ -637,6 +972,7 @@ void nfcs_card_model_field(struct nfcs_card_model *card, bool on)
 		card->state = ST_IDLE;
 		card->from_sleep = false;
 		card->level = 0U;
+		card->v_round = false;
 		iso_reset(card);
 		card->stats.field_ons++;
 		emit(card, NFCS_CARD_MODEL_EV_FIELD_ON);
@@ -806,6 +1142,61 @@ int nfcs_card_model_init_apdu(struct nfcs_card_model *card, const struct nfcs_ca
 		card->user = user;
 	}
 	return ret;
+}
+
+static int init_b(struct nfcs_card_model *card, const struct nfcs_card_model_b *b,
+		  enum nfcs_card_model_kind kind)
+{
+	if ((card == NULL) || (b == NULL) || (b->slot < 1U) || (b->slot > 16U) || (b->fsci > 8U) ||
+	    (b->fwi > 14U)) {
+		return -EINVAL;
+	}
+	(void)memset(card, 0, sizeof(*card));
+	card->tech = NFCS_CARD_MODEL_TECH_B;
+	card->kind = kind;
+	card->b = *b;
+	card->state = ST_OFF;
+	return 0;
+}
+
+int nfcs_card_model_init_b_frame(struct nfcs_card_model *card, const struct nfcs_card_model_b *b,
+				 nfcs_card_model_frame_fn fn, void *user)
+{
+	int ret = (fn == NULL) ? -EINVAL : init_b(card, b, NFCS_CARD_MODEL_FRAME);
+
+	if (ret == 0) {
+		card->frame_fn = fn;
+		card->user = user;
+	}
+	return ret;
+}
+
+int nfcs_card_model_init_b_apdu(struct nfcs_card_model *card, const struct nfcs_card_model_b *b,
+				nfcs_card_model_apdu_fn fn, void *user)
+{
+	int ret = (fn == NULL) ? -EINVAL : init_b(card, b, NFCS_CARD_MODEL_APDU);
+
+	if (ret == 0) {
+		card->apdu_fn = fn;
+		card->user = user;
+	}
+	return ret;
+}
+
+int nfcs_card_model_init_v_frame(struct nfcs_card_model *card, const struct nfcs_card_model_v *v,
+				 nfcs_card_model_frame_fn fn, void *user)
+{
+	if ((card == NULL) || (v == NULL) || (fn == NULL) || (v->uid[V_UID_LEN - 1U] != 0xE0U)) {
+		return -EINVAL;
+	}
+	(void)memset(card, 0, sizeof(*card));
+	card->tech = NFCS_CARD_MODEL_TECH_V;
+	card->kind = NFCS_CARD_MODEL_FRAME;
+	card->v = *v;
+	card->frame_fn = fn;
+	card->user = user;
+	card->state = ST_OFF;
+	return 0;
 }
 
 void nfcs_card_model_set_event_fn(struct nfcs_card_model *card, nfcs_card_model_event_fn fn)

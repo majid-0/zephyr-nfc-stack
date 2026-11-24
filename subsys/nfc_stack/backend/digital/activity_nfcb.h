@@ -60,15 +60,32 @@ struct nfcs_act_nfcb_pace {
 	k_timepoint_t next;
 };
 
+/** Bytes 2 to 13 of a SENSB_RES: NFCID0, Application Data, Protocol Info, extended byte. */
+#define NFCS_ACT_NFCB_SENSB_RES_MAX 12U
+
+/**
+ * Bytes of an ATTRIB Response kept: the first byte (MBLI, DID) and what a Higher layer
+ * response adds (Digital 2.3 Table 73), cut at this size.
+ */
+#define NFCS_ACT_NFCB_ATTRIB_RES_MAX 16U
+
 /** A device found by Collision Resolution. */
 struct nfcs_act_nfcb_dev {
 	struct nfcs_dig_nfcb_sensb res;
+	/** The SENSB_RES as received, from byte 2 on (Digital 2.3 Table 28): 11 or 12 bytes. */
+	uint8_t sensb_res[NFCS_ACT_NFCB_SENSB_RES_MAX];
+	/** Bytes at @c sensb_res. */
+	uint8_t sensb_res_len;
 	/** Put to SLEEP_B with a SLPB_REQ that was answered (INT_NFCIDX_SLEEP[]). */
 	bool asleep;
 };
 
 /** A device activated with ATTRIB. */
 struct nfcs_act_nfcb_active {
+	/** The ATTRIB Response as received (Digital 2.3 Table 73), cut at the maximum. */
+	uint8_t res[NFCS_ACT_NFCB_ATTRIB_RES_MAX];
+	/** Bytes at @c res. */
+	uint8_t res_len;
 	/** DID sent and confirmed, 0 when the device does not support DID. */
 	uint8_t did;
 	/** MBLI of the ATTRIB Response. */
@@ -132,11 +149,30 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 			  bool *coll_pend);
 
 /**
+ * @brief Wake the devices in SLEEP_B: ALLB_REQ with N = 1.
+ *
+ * Activity 2.3 section 9.4.5 Symbols 1 and 2. Every device in SLEEP_B answers
+ * in slot 1 and enters READY_B_DECL; the answer, damaged or not, is not
+ * used. The caller clears @c asleep of its devices afterwards.
+ *
+ * @param ext CON_EXT_SENSB_RES.
+ *
+ * @retval 0     Sent, whether or not anything answered.
+ * @retval other The radio's error, unchanged (-EIO, -ECANCELED...).
+ */
+int nfcs_act_nfcb_wake(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, bool ext);
+
+/**
  * @brief Activate a Type 4B Tag Platform device with ATTRIB.
  *
  * Digital 2.3 section 15.6, sent once (nT4BT,RETRY,ATTRIB = 0, Table 115,
- * the poll minimum: chosen). @p dev must be the device left in READY_B_DECL,
- * or one woken again by the caller.
+ * the poll minimum: chosen). A device the resolution left in READY_B_DECL
+ * is activated as it is. A device put to SLEEP_B (@c asleep) is woken first
+ * with ALLB_REQ, N = 1, as Activity 2.3 section 9.4.5 Symbols 0 to 2 say; its
+ * answer, if any, is not used, and the devices that answered with it wait in
+ * READY_B_DECL for the ATTRIB, which only the one named by its NFCID0 takes.
+ * The caller clears @c asleep of every device afterwards (Symbol 2). The
+ * extended SENSB_RES is asked for in the wake when @p dev carried it.
  *
  * @param fsdi FSDI to announce (nfcs_dig_nfcb_attrib()).
  * @param did  DID to assign, used only when the device supports DID.

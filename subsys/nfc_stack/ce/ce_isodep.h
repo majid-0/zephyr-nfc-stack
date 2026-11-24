@@ -11,7 +11,7 @@
  * @file
  * @brief Listen-side ISO-DEP on NFC-A: RATS, PPS, blocks, S(DESELECT).
  *
- * Internal to the stack. Knows no radio: the listen engine (core/listen.c)
+ * Internal to the stack. Knows no radio: the listen engine (ce/ce_engine.c)
  * hands it each frame after activation and does what it returns. The
  * command it assembles goes to the Type 4 tag application (ce_t4t.h) of a
  * Type 4 profile, or to the handler of an APDU profile; the rules it applies

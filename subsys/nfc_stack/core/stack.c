@@ -548,6 +548,7 @@ static int set_active(struct nfcs_stack *stack, const struct nfcs_backend_event 
 	if (ret == 0) {
 		stack->target = evt->target;
 		stack->nfca = evt->nfca;
+		stack->nfcb = evt->nfcb;
 		stack->iso_dep = evt->iso_dep;
 		stack->vendor = evt->vendor;
 	} else {
@@ -872,6 +873,17 @@ const struct nfcs_nfca_params *nfcs_target_nfca(const struct nfcs_target *t)
 	}
 
 	return &stack->nfca;
+}
+
+const struct nfcs_nfcb_params *nfcs_target_nfcb(const struct nfcs_target *t)
+{
+	const struct nfcs_stack *stack = stack_of_target(t);
+
+	if ((stack == NULL) || (t->tech != NFCS_TECH_B)) {
+		return NULL;
+	}
+
+	return &stack->nfcb;
 }
 
 const struct nfcs_iso_dep_params *nfcs_target_iso_dep(const struct nfcs_target *t)

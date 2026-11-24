@@ -13,6 +13,13 @@
  * n = 9 (Digital 2.3 Tables 22 and 23). The listener is registered at the
  * first placement and again at the next one after st25r3916_emul_reset() or
  * st25r3916_emul_listeners_clear(), which remove it.
+ *
+ * A card model of NFC-B or NFC-V goes in through the emulator's card path
+ * instead (st25r3916_emul_bfv.h): the antenna adds one card there, whose
+ * frames, which the emulator hands over without their EoD, it passes to
+ * nfcs_card_model_rf_b() or nfcs_card_model_rf_v(). A placement replaces the
+ * card on the antenna, whatever its technology, and takes every other card
+ * out of the emulator's card path (st25r3916_emul_cards_clear()).
  */
 
 #ifndef NFC_STACK_DRIVERS_NFC_ST25R3916_EMUL_CARD_H_
@@ -31,6 +38,8 @@ struct st25r3916_emul_antenna {
 	const struct emul *emul;
 	/* Under the emulator's lock. */
 	struct nfcs_card_model *card;
+	/* The NFC-B or NFC-V card in the emulator's card path, if any. */
+	struct nfcs_card_model *bv;
 	bool field;
 	uint8_t tx[CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX + 2U];
 };

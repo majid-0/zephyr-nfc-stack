@@ -7,7 +7,8 @@ Sources: none
 # Card models: a card on an emulated reader, for an application's tests
 
 `<nfc_stack/test/card_model.h>`, with `CONFIG_NFC_STACK_TEST_CARD_MODEL=y`,
-puts one NFC-A card on the antenna of an emulated reader chip. The emulated
+puts one card, NFC-A, and on the ST25R3916 also NFC-B or NFC-V, on the
+antenna of an emulated reader chip. The emulated
 ST25R3916 (and ST25R3916B) and the emulated PN7160 present the card to their
 reader, so the application's tag-handling code runs through the whole stack,
 `nfcs_start()` and `nfcs_process()` to `nfcs_rw_exchange()` or
@@ -36,7 +37,8 @@ one NDEF file (`struct nfcs_card_model_t4t`, set up with
 
 A card family the application knows (its own card logic) is a frame card or
 an ISO-DEP card whose function the application writes. The model itself knows
-only NFC-A, Type 2 memory, ISO-DEP and the NDEF Tag Application.
+NFC-A, NFC-B and NFC-V identities, Type 2 memory, ISO-DEP and the NDEF Tag
+Application.
 
 ## Which card is on which antenna
 
@@ -114,8 +116,24 @@ controller powers its targets up at each poll, so the field-on count grows
 with the polls there.
 
 The header's file comment lists the choices the model makes where the
-specifications leave one. Only NFC-A exists; the technology field is where
-NFC-B, NFC-F and NFC-V cards will go.
+specifications leave one.
+
+## NFC-B and NFC-V cards
+
+The emulated ST25R3916 also presents NFC-B and NFC-V cards; the emulated
+PN7160 refuses them (`nfcs_card_model_place()` returns `-ENOTSUP`), and NFC-F
+is not modelled.
+
+| Card | Set up with | What answers |
+|---|---|---|
+| NFC-B, ISO-DEP | `nfcs_card_model_init_b_apdu()` | the model: SENSB_RES (Type 4B Tag Platform), SLPB_RES, the ATTRIB response, the ISO-DEP blocks; the application's APDU function gets each command APDU |
+| NFC-B, no ISO-DEP | `nfcs_card_model_init_b_frame()` | the model: SENSB_RES (Protocol_Type 0) and SLPB_RES; once selected, the application's frame function gets every other frame |
+| NFC-V | `nfcs_card_model_init_v_frame()` | the model: INVENTORY_RES in 1 slot and 16 slot mode; the application's frame function gets every other command that is not addressed to another UID |
+
+The identity is `struct nfcs_card_model_b` (NFCID0, application data, AFI,
+FSCI, FWI, and the slot the card takes, fixed instead of random) or
+`struct nfcs_card_model_v` (UID with E0h as byte 8, DSFID). Frames are without
+their CRC, which the chip adds and checks; an answer is whole bytes.
 
 ## Suites that use it
 
@@ -125,5 +143,6 @@ NFC-B, NFC-F and NFC-V cards will go.
 - `tests/nci_backend/` (`src/test_card_model.c`): the NCI backend's
   operations against the model on the emulated PN7160.
 - `tests/integration/card_model/`: NDEF read and write from the public API on
-  a modelled Type 2 tag and a modelled Type 4 tag through both chips, with
-  public headers only, as an application's test.
+  a modelled Type 2 tag and a modelled Type 4 tag through both chips, and a
+  Type 4B card, a Type B card without ISO-DEP and an NFC-V card through the
+  ST25R3916, with public headers only, as an application's test.

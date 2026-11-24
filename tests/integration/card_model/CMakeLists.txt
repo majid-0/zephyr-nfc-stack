@@ -12,4 +12,4 @@ project(nfc_stack_integration_card_model_test)
 
 # As an application would: the public API and the public card model only,
 # no emulator back door, no file of tests/support.
-target_sources(app PRIVATE src/test_ndef.c)
+target_sources(app PRIVATE src/test_ndef.c src/test_bv.c)

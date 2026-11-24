@@ -43,7 +43,7 @@ then the header, gate, format and style checks.
 
 | Source directory | Suite to extend | Command |
 |---|---|---|
-| `subsys/nfc_stack/core` | `tests/core`; `tests/ce` for `listen.c` and `listen_be.c` | `nfcs verify --scope tests/core --scope tests/ce` |
+| `subsys/nfc_stack/core` | `tests/core`; `tests/ce` for `ce/ce_engine.c` and `core/listen_be.c` | `nfcs verify --scope tests/core --scope tests/ce` |
 | `subsys/nfc_stack/test` | `tests/card_model` | `nfcs verify --scope tests/card_model` |
 | `subsys/nfc_stack/ndef` | `tests/ndef` for `ndef.c`; `tests/ndef_wkt` for `wkt.c` | `nfcs verify --scope tests/ndef --scope tests/ndef_wkt` |
 | `subsys/nfc_stack/backend` | `tests/backend/digital` for `digital_dt.c`; `tests/nci_backend` for `nci_dt.c` | `nfcs verify --scope tests/backend/digital --scope tests/nci_backend` |

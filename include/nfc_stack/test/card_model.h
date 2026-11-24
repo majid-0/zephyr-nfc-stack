@@ -7,7 +7,11 @@
  *          ISO/IEC 14443-3:2018 Annex B (CRC_A); ISO/IEC 14443-4:2018 section 7.6.4 and 7.6.5
  *          (Rules C to E, 9 to 13); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) sections
  *          5.1 to 5.4; NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4 and 5;
- *          ISO/IEC 7816-4:2020 section 5.6 (status bytes)
+ *          ISO/IEC 7816-4:2020 section 5.6 (status bytes); NFC Forum Digital Protocol 2.3
+ *          sections 7.6 to 7.8 (ALLB_REQ, SENSB_REQ, SLOT_MARKER, SLPB_REQ: Tables 25 to 28,
+ *          37 to 40), 9.5 and 9.6 (NFC-V identifiers, INVENTORY_REQ: Tables 50 to 52) and 15.6
+ *          (ATTRIB: Tables 65 to 73); NFC Forum Activity 2.3 sections 6.11 to 6.14 (NFC-B
+ *          listen states); ISO/IEC 15693-3:2019 clause 8 (anticollision, slots)
  */
 
 /**
@@ -52,9 +56,21 @@
  * gives it; the model sees Type 2 frames or whole APDUs. The application's
  * functions see the same commands on both.
  *
- * Technologies. Only NFC-A exists. The technology field and
- * NFCS_CARD_MODEL_TECH_B/_F/_V are the place where NFC-B, NFC-F and NFC-V
- * cards will go; nfcs_card_model_place() refuses them today.
+ * Technologies. NFC-A, NFC-B and NFC-V. An NFC-B card
+ * (struct nfcs_card_model_b) answers ALLB_REQ, SENSB_REQ and SLOT_MARKER with
+ * its SENSB_RES, SLPB_REQ with SLPB_RES, and is of one of two kinds: an
+ * ISO-DEP card (NFCS_CARD_MODEL_APDU), a Type 4B Tag Platform device that
+ * answers ATTRIB itself and runs the ISO-DEP blocks, every command APDU going
+ * to the application's APDU function; or a card without ISO-DEP
+ * (NFCS_CARD_MODEL_FRAME), whose frames, once it is selected by its SENSB_RES,
+ * go to the application's frame function as they are. An NFC-V card
+ * (struct nfcs_card_model_v) answers INVENTORY_REQ in 1 slot and 16 slot mode
+ * itself, and every other command addressed to it, or not addressed, goes to
+ * the application's frame function (NFCS_CARD_MODEL_FRAME). For both, the
+ * frames are without their CRC, which the chip adds and checks, and an answer
+ * is whole bytes. NFC-F is not modelled, and nfcs_card_model_place() refuses
+ * it. Only the emulated ST25R3916 presents NFC-B and NFC-V cards; the
+ * emulated NCI controller refuses them (-ENOTSUP).
  *
  * Interpretations, where the documents leave a choice (chosen):
  * - The card answers SENS_REQ in any state but SLEEP_A and ALL_REQ in any
@@ -127,7 +143,7 @@ struct device;
 /** Longest ATS: TL, T0, TA(1), TB(1), TC(1) and the historical bytes. */
 #define NFCS_CARD_MODEL_ATS_MAX    (5U + NFCS_CARD_MODEL_HIST_MAX)
 
-/** Technologies; only NFC-A exists today (file comment). */
+/** Technologies; NFC-F is not modelled (file comment). */
 enum nfcs_card_model_tech {
 	NFCS_CARD_MODEL_TECH_A,
 	NFCS_CARD_MODEL_TECH_B,
@@ -163,6 +179,39 @@ enum nfcs_card_model_action {
 	NFCS_CARD_MODEL_SEND_GO_IDLE,
 };
 
+/**
+ * @brief An NFC-B identity. NFC Forum Digital Protocol 2.3 section 7.6.2,
+ *        Tables 28 to 36.
+ */
+struct nfcs_card_model_b {
+	/** NFCID0 (PUPI). */
+	uint8_t nfcid0[4];
+	/** Application Data of the SENSB_RES. */
+	uint8_t app[4];
+	/** AFI of the card; a request with AFI 00h or this one is answered. */
+	uint8_t afi;
+	/**
+	 * The slot the card takes, 1 to 16, instead of a random one: of N slots
+	 * it answers in slot ((slot - 1) mod N) + 1.
+	 */
+	uint8_t slot;
+	/** FSCI of the Protocol Info, 0 to 8; 0 is taken as 8 (Table 32). */
+	uint8_t fsci;
+	/** FWI of the Protocol Info, 0 to 14 (Table 35). */
+	uint8_t fwi;
+};
+
+/**
+ * @brief An NFC-V identity. NFC Forum Digital Protocol 2.3 section 9.5.2,
+ *        Tables 50 to 52.
+ */
+struct nfcs_card_model_v {
+	/** UID, least significant byte first as INVENTORY_RES carries it; byte 8 is E0h. */
+	uint8_t uid[8];
+	/** DSFID. */
+	uint8_t dsfid;
+};
+
 /** What happened to a card, for its event function. */
 enum nfcs_card_model_event {
 	/** The field came on, or the card was placed in a field that is on: it powers up. */
@@ -192,7 +241,9 @@ enum nfcs_card_model_fault_kind {
 /**
  * @brief The application's frame function (NFCS_CARD_MODEL_FRAME).
  *
- * Called once per frame of whole bytes after selection, SLP_REQ excepted.
+ * Called once per frame of whole bytes after selection, SLP_REQ excepted. For
+ * an NFC-B or NFC-V card the frame is without its CRC_B or CRC_V and the answer
+ * is whole bytes (the chip adds the CRC; a short answer is dropped).
  *
  * @param user     The pointer given to nfcs_card_model_init_frame().
  * @param cmd      The frame, CRC_A checked and removed; at least 1 byte.
@@ -289,6 +340,12 @@ struct nfcs_card_model {
 	enum nfcs_card_model_tech tech;
 	enum nfcs_card_model_kind kind;
 	struct nfcs_card_model_a a;
+	struct nfcs_card_model_b b;
+	struct nfcs_card_model_v v;
+	/* NFC-V: inside a round of 16 slots, the slot the card answers in, and the one now. */
+	bool v_round;
+	uint8_t v_slot;
+	uint8_t v_my_slot;
 	uint8_t *mem;
 	size_t mem_len;
 	bool read_only;
@@ -358,6 +415,38 @@ int nfcs_card_model_init_frame(struct nfcs_card_model *card, const struct nfcs_c
  */
 int nfcs_card_model_init_apdu(struct nfcs_card_model *card, const struct nfcs_card_model_a *a,
 			      nfcs_card_model_apdu_fn fn, void *user);
+
+/**
+ * @brief Set @p card up as an NFC-B card without ISO-DEP: once selected, @p fn
+ *        answers each frame (CRC_B removed, @p rsp_bits a multiple of 8).
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL for a NULL argument, a @c slot outside 1 to 16, an @c fsci
+ *                 above 8 or an @c fwi above 14, or a NULL @p fn.
+ */
+int nfcs_card_model_init_b_frame(struct nfcs_card_model *card, const struct nfcs_card_model_b *b,
+				 nfcs_card_model_frame_fn fn, void *user);
+
+/**
+ * @brief Set @p card up as an NFC-B ISO-DEP card (Type 4B Tag Platform): the
+ *        model answers ATTRIB and runs the ISO-DEP blocks, @p fn answers each
+ *        command APDU.
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL as nfcs_card_model_init_b_frame().
+ */
+int nfcs_card_model_init_b_apdu(struct nfcs_card_model *card, const struct nfcs_card_model_b *b,
+				nfcs_card_model_apdu_fn fn, void *user);
+
+/**
+ * @brief Set @p card up as an NFC-V card: the model answers INVENTORY_REQ, @p fn
+ *        answers every other command (CRC_V removed, @p rsp_bits a multiple of 8).
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL for a NULL argument, a UID whose byte 8 is not E0h, or a NULL @p fn.
+ */
+int nfcs_card_model_init_v_frame(struct nfcs_card_model *card, const struct nfcs_card_model_v *v,
+				 nfcs_card_model_frame_fn fn, void *user);
 
 /**
  * @brief Give @p card an event function (NULL for none); its context is the
@@ -514,6 +603,41 @@ void nfcs_card_model_field(struct nfcs_card_model *card, bool on);
  */
 bool nfcs_card_model_rf_a(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits,
 			  uint8_t *tx, size_t tx_cap, size_t *tx_bits);
+
+/**
+ * @brief One NFC-B frame at 106 kbit/s as it went on air, CRC_B removed, and the answer.
+ *
+ * @param card    The card.
+ * @param rx      The frame.
+ * @param rx_len  Bytes at @p rx.
+ * @param tx      Out: the answer, CRC_B not included.
+ * @param tx_cap  Bytes at @p tx: at least CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX.
+ * @param tx_len  Out: bytes of the answer, with true.
+ * @param bad_eod Out, with true: the answer is damaged on air (a wrong CRC_B).
+ *
+ * @return true to answer.
+ */
+bool nfcs_card_model_rf_b(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_len,
+			  uint8_t *tx, size_t tx_cap, size_t *tx_len, bool *bad_eod);
+
+/**
+ * @brief One NFC-V frame as it went on air, CRC_V removed, and the answer.
+ *
+ * @param card         The card.
+ * @param rx           The frame; ignored for an Isolated EoF Frame.
+ * @param rx_len       Bytes at @p rx.
+ * @param eof_only     The frame is an Isolated EoF Frame (Digital 2.3 section 9.3.2).
+ * @param coding_error The frame broke the coding of Digital 2.3 section 9.1.1.
+ * @param tx           Out: the answer, CRC_V not included.
+ * @param tx_cap       Bytes at @p tx: at least CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX.
+ * @param tx_len       Out: bytes of the answer, with true.
+ * @param bad_eod      Out, with true: the answer is damaged on air.
+ *
+ * @return true to answer.
+ */
+bool nfcs_card_model_rf_v(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_len,
+			  bool eof_only, bool coding_error, uint8_t *tx, size_t tx_cap,
+			  size_t *tx_len, bool *bad_eod);
 
 /** @brief A controller selected the card (it ran collision resolution, and RATS for APDU). */
 void nfcs_card_model_activated(struct nfcs_card_model *card);

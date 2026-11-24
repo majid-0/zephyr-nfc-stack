@@ -98,6 +98,50 @@ ZTEST(stack, test_process_reports_an_activated_target)
 	zassert_equal(event.target->max_xfer, 64U);
 }
 
+/*
+ * The NFC-B activation data of the active target is read with nfcs_target_nfcb(); a target of
+ * another technology has none.
+ */
+ZTEST(stack, test_the_active_nfc_b_target_has_its_activation_data)
+{
+	static const struct nfcs_backend_event events[] = {{
+		.type = NFCS_BE_EVT_ACTIVATED,
+		.target = {.tech = NFCS_TECH_B, .protocol = NFCS_PROTO_ISO_DEP, .max_xfer = 256U},
+		.nfcb = {.sensb_res = {0x01, 0x02, 0x03, 0x04, 0xA0, 0xA1, 0xA2, 0xA3, 0x00, 0x71,
+				       0x81},
+			 .sensb_res_len = 11U,
+			 .attrib_res = {0x30},
+			 .attrib_res_len = 1U},
+	}};
+	const struct nfcs_nfcb_params *b;
+	struct nfcs_event event = {0};
+
+	test_fake->events = events;
+	test_fake->event_count = ARRAY_SIZE(events);
+
+	zassert_equal(nfcs_start(&test_stack, &test_poll_a), 0);
+	zassert_equal(nfcs_process(&test_stack, &event, K_MSEC(10)), 0);
+	zassert_equal(event.target->tech, NFCS_TECH_B);
+	zassert_equal(event.target->protocol, NFCS_PROTO_ISO_DEP);
+
+	b = nfcs_target_nfcb(event.target);
+	zassert_not_null(b);
+	zassert_equal(b->sensb_res_len, 11U);
+	zassert_equal(b->sensb_res[0], 0x01U);
+	zassert_equal(b->sensb_res[10], 0x81U);
+	zassert_equal(b->attrib_res_len, 1U);
+	zassert_equal(b->attrib_res[0], 0x30U);
+	zassert_is_null(nfcs_target_nfca(event.target));
+	zassert_is_null(nfcs_target_nfcb(NULL));
+}
+
+ZTEST(stack, test_a_target_of_another_technology_has_no_nfc_b_data)
+{
+	test_start_with_target();
+
+	zassert_is_null(nfcs_target_nfcb(&test_stack.target));
+}
+
 ZTEST(stack, test_process_is_refused_while_a_target_is_active)
 {
 	struct nfcs_event event;

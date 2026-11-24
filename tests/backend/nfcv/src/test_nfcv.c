@@ -255,6 +255,47 @@ ZTEST(nfcv, test_type_5_read_and_write)
 	zassert_equal(mem.uid_mismatch, 0U);
 }
 
+/*
+ * Two Type 5 tags in the field, both kept by the resolution: every command carries a UID, so
+ * the second can be read while the first answers none of them.
+ */
+ZTEST(nfcv, test_type_5_second_of_two_is_read_by_its_uid)
+{
+	static const uint8_t tlvs_a[] = {0x03, 0x05, 0xD1, 0x01, 0x01, 0x54, 0x00, 0xFE};
+	static const uint8_t tlvs_b[] = {0x03, 0x04, 0xD1, 0x01, 0x00, 0x54, 0xFE};
+	static struct t5t_tag mem_b;
+	struct nfcs_act_nfcv_result res;
+	uint8_t buf[32];
+	size_t len = 0U;
+
+	t5t_tag_init(&mem, 64U, 4U, uid_a);
+	t5t_tag_cc4(&mem, 0xE1, 0x40, 0x10, 0x00);
+	t5t_tag_put(&mem, 4U, tlvs_a, sizeof(tlvs_a));
+	t5t_tag_init(&mem_b, 64U, 4U, uid_b);
+	t5t_tag_cc4(&mem_b, 0xE1, 0x40, 0x10, 0x00);
+	t5t_tag_put(&mem_b, 4U, tlvs_b, sizeof(tlvs_b));
+	nfcv_tag_init(&tags[0], uid_a, &mem);
+	nfcv_tag_init(&tags[1], uid_b, &mem_b);
+	zassert_ok(nfcv_tag_add(chip, &tags[0]));
+	zassert_ok(nfcv_tag_add(chip, &tags[1]));
+	field_up();
+
+	zassert_ok(nfcs_act_nfcv_resolve(rf, 4U, &res));
+	zassert_equal(res.count, 2U);
+	zassert_ok(nfcs_t5t_read_ndef(nfcs_dig_nfcv_exchange, (void *)rf, res.dev[1].uid, buf,
+				      sizeof(buf), &len));
+	zassert_equal(len, 4U);
+	zassert_mem_equal(buf, ((uint8_t[]){0xD1, 0x01, 0x00, 0x54}), 4);
+	zassert_equal(mem.reads, 0U, "the first tag was not read");
+	zassert_true(mem.uid_mismatch > 0U, "and stayed silent");
+	zassert_true(mem_b.reads > 0U);
+	zassert_equal(mem_b.uid_mismatch, 0U);
+	zassert_ok(nfcs_t5t_read_ndef(nfcs_dig_nfcv_exchange, (void *)rf, res.dev[0].uid, buf,
+				      sizeof(buf), &len));
+	zassert_equal(len, 5U);
+	zassert_true(mem.reads > 0U);
+}
+
 /* Digital 2.3 section 18.6: two resends after a timeout; a third silence is -ETIMEDOUT. */
 ZTEST(nfcv, test_exchange_retries)
 {

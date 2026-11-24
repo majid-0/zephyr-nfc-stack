@@ -60,6 +60,7 @@ Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
 include/nfc_stack/            public API (stack.h, rw.h, xfer.h)
 include/nfc_stack/drivers/    chip-specific public headers
 subsys/nfc_stack/core/        discovery pump, stop protocol, reader/writer path
+subsys/nfc_stack/ce/          card emulation: the listen engine (ce_engine.h is what the core calls) and the Type 2 and Type 4 tags
 subsys/nfc_stack/backend/     backend interface and the backends
 drivers/nfc/<chip>/           chip layers; one chip never includes another's headers
 dts/bindings/nfc/             devicetree bindings

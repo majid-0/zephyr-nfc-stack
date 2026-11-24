@@ -49,6 +49,8 @@ BUILD_ASSERT(NFCS_DIG_NFCF_NFCID2_LEN + 8U == NFCS_T3T_POLL_RD,
 BUILD_ASSERT(NFCS_TARGET_ID_MAX >= NFCS_DIG_NFCA_NFCID1_MAX,
 	     "a target's id must hold a triple-size NFCID1");
 BUILD_ASSERT(NFCS_ACT_NFCA_DEVICES_LIMIT <= 8U, "the sleep list's mask is 8 bits");
+BUILD_ASSERT(NFCS_ACT_NFCA_DEVICES_LIMIT <= NFCS_ACT_NFCV_DEVICES_MAX,
+	     "one NFC-V resolution holds every candidate the backend lists");
 BUILD_ASSERT(!IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP) ||
 		     (SIZEOF_FIELD(struct nfcs_digital_data, buf) >= NFCS_DIG_ISODEP_BUF_SIZE),
 	     "the exchange buffer holds the two blocks of an ISO-DEP frame");
@@ -573,12 +575,16 @@ static int poll_a(const struct nfcs_digital_config *cfg, struct nfcs_digital_dat
  * The other technologies of a poll, in the polling order of Activity 2.3
  * section 9.2.3 (NFC-A, NFC-B, NFC-F, NFC-V), each as a poll of its own:
  * the radio taken, the mode set, the field on, the technology's guard time,
- * detection and collision resolution with a limit of one device, and its
- * activation. CHOSEN: only the first device found is reported, with an
- * ACTIVATED event (no candidates and no sleep list for these technologies).
+ * detection and collision resolution, and the activation. A poll lists the
+ * devices of one technology, the first that answers. NFC-B and NFC-V keep up
+ * to NFCS_ACT_NFCA_DEVICES_LIMIT devices as candidates; a single one is
+ * activated at once (not in manual mode), several are DISCOVERED and
+ * select() chooses (no sleep list for these technologies). NFC-F: the first
+ * device found only, with an ACTIVATED event, or a candidate in manual mode.
  * NFC-B: a Type 4B device activated with ATTRIB (FSDI 8, no DID) is an
  * ISO-DEP target, its identifier the NFCID0; the ISO-DEP exchange runs on
- * the FSC and FWT ATTRIB gives (Digital 2.3 section 15.6). NFC-F: at
+ * the FSC and FWT ATTRIB gives (Digital 2.3 section 15.6); any other device
+ * is activated with NFCS_PROTO_NONE and its frames go as they are. NFC-F: at
  * 212 kbit/s, a Type 3 Tag Platform device (not NFC-DEP), its identifier
  * the NFCID2. NFC-V: a Type 5 target, its identifier the UID in on-air
  * order (stack.h).
@@ -610,45 +616,175 @@ static void __maybe_unused fill_other(struct nfcs_backend_event *evt, enum nfcs_
 	evt->target.id_len = id_len;
 }
 
+/*
+ * The largest command of a Type B target without ISO-DEP: a frame of at most
+ * 256 bytes (FSC, Digital 2.3 Table 32) less its CRC_B (chosen).
+ */
+#define BACKEND_NFCB_MAX_XFER 254U
+
+/*
+ * The protocol an NFC-B device is activated with: ISO-DEP when its SENSB_RES
+ * says Type 4B Tag Platform (Digital 2.3 Table 33) and the build has it,
+ * otherwise none, and its frames go as they are.
+ */
+static enum nfcs_protocol protocol_of_b(const struct nfcs_act_nfcb_dev *dev)
+{
+	return (IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP) && dev->res.t4b) ? NFCS_PROTO_ISO_DEP
+									     : NFCS_PROTO_NONE;
+}
+
+/* The event of an activated NFC-B device: the target and its activation data. */
+static void __maybe_unused fill_b(struct nfcs_backend_event *evt,
+				  const struct nfcs_act_nfcb_dev *dev, enum nfcs_protocol proto,
+				  const struct nfcs_act_nfcb_active *act)
+{
+	fill_other(evt, NFCS_TECH_B, proto,
+		   (proto == NFCS_PROTO_ISO_DEP) ? NFCS_DIG_ISODEP_MAX_XFER : BACKEND_NFCB_MAX_XFER,
+		   dev->res.nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
+	memset(&evt->nfcb, 0, sizeof(evt->nfcb));
+	memcpy(evt->nfcb.sensb_res, dev->sensb_res, dev->sensb_res_len);
+	evt->nfcb.sensb_res_len = dev->sensb_res_len;
+	if (act != NULL) {
+		memcpy(evt->nfcb.attrib_res, act->res, act->res_len);
+		evt->nfcb.attrib_res_len = act->res_len;
+	}
+}
+
 #if defined(CONFIG_NFC_STACK_POLL_B) && defined(CONFIG_NFC_STACK_DIGITAL_ISODEP)
+/* An SLPB_REQ that nobody answered, or answered wrongly, is no failure here. */
+static bool air_error(int err)
+{
+	return (err == -ETIMEDOUT) || (err == -EBADMSG) || (err == -EMSGSIZE) || (err == -EPROTO);
+}
+
+/*
+ * A device without ISO-DEP: nothing is sent to it, but its frames must reach
+ * it alone. One that was put to SLEEP_B is woken with ALLB_REQ (Activity 2.3
+ * section 9.4.5, Symbols 0 to 2), which wakes the others too; those are put
+ * to SLEEP_B again, so that only this one answers (Digital 2.3 section 7.8).
+ */
+static int isolate_b(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
+		     uint8_t i)
+{
+	int ret;
+
+	if (!data->bdevs[i].asleep) {
+		return 0;
+	}
+	ret = nfcs_act_nfcb_wake(cfg->rf, &data->bpace, data->bdevs[i].res.ext);
+	for (uint8_t j = 0U; (ret == 0) && (j < data->count); j++) {
+		if (j != i) {
+			ret = nfcs_act_nfcb_sleep(cfg->rf, &data->bpace, &data->bdevs[j]);
+			ret = air_error(ret) ? 0 : ret;
+		}
+	}
+
+	return ret;
+}
+
+/*
+ * Activate bdevs[@p i] with @p proto and fill @p evt; it becomes bdevs[0], the
+ * only device. The state is the caller's to set. 0; -EIO or -ECANCELED; any
+ * other code is an air error, which the caller treats as a poll that found
+ * nothing.
+ */
+static int activate_b(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
+		      uint8_t i, enum nfcs_protocol proto, struct nfcs_backend_event *evt)
+{
+	struct nfcs_act_nfcb_active act = {0};
+	int ret;
+
+	if (proto == NFCS_PROTO_ISO_DEP) {
+		/* Activity 2.3 section 9.4.5 Symbol 4: ATTRIB (a sleeping device is woken first).
+		 */
+		ret = nfcs_act_nfcb_activate(cfg->rf, &data->bpace, &data->bdevs[i],
+					     NFCS_DIG_NFCB_FSDI_MIN, 0U, &act);
+	} else {
+		ret = isolate_b(cfg, data, i);
+	}
+	if (ret == -EIO) {
+		return radio_error(cfg, data, "NFC-B activation", ret);
+	}
+	if (ret != 0) {
+		LOG_DBG("NFC-B activation of device %u failed (%d)", i, ret);
+		return ret;
+	}
+
+	if (i != 0U) {
+		data->bdevs[0] = data->bdevs[i];
+	}
+	data->bdevs[0].asleep = false;
+	data->count = 1U;
+	data->index = 0U;
+	data->proto = (uint8_t)proto;
+	memset(&data->isodep, 0, sizeof(data->isodep));
+	if (proto == NFCS_PROTO_ISO_DEP) {
+		data->isodep.fwt_fc = act.fwt_fc;
+		data->isodep.fsc = act.fsc;
+	}
+	fill_b(evt, &data->bdevs[0], proto, (proto == NFCS_PROTO_ISO_DEP) ? &act : NULL);
+	if (proto == NFCS_PROTO_ISO_DEP) {
+		/* The guard time after ATTRIB (activity_nfcb.h, guard_fc) before the first block.
+		 */
+		k_busy_wait(
+			(uint32_t)DIV_ROUND_UP((uint64_t)act.guard_fc * USEC_PER_SEC, 13560000U));
+	}
+
+	return 0;
+}
+
+/*
+ * The NFC-B part of a poll: every device the resolution finds, up to
+ * NFCS_ACT_NFCA_DEVICES_LIMIT, kept in bdevs. Several, or manual selection:
+ * DISCOVERED and the devices wait for select(). One: activated at once,
+ * ACTIVATED. 0 with an event; -ETIMEDOUT for nothing; or an error.
+ */
 static int poll_b(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
 		  struct nfcs_backend_event *evt)
 {
-	struct nfcs_act_nfcb_pace pace;
-	struct nfcs_act_nfcb_dev dev;
-	struct nfcs_act_nfcb_active act;
 	size_t count = 0U;
 	bool found = false;
 	bool coll = false;
 	int ret;
 
-	nfcs_act_nfcb_pace_init(&pace);
-	ret = nfcs_act_nfcb_detect(cfg->rf, &pace, false, &found);
+	nfcs_act_nfcb_pace_init(&data->bpace);
+	ret = nfcs_act_nfcb_detect(cfg->rf, &data->bpace, false, &found);
 	if ((ret == 0) && !found) {
 		return -ETIMEDOUT;
 	}
 	if (ret == 0) {
-		ret = nfcs_act_nfcb_resolve(cfg->rf, &pace, false, 1U, &dev, 1U, &count, &coll);
-	}
-	if ((ret == 0) && (count == 0U)) {
-		return -ETIMEDOUT;
-	}
-	if (ret == 0) {
-		ret = nfcs_act_nfcb_activate(cfg->rf, &pace, &dev, NFCS_DIG_NFCB_FSDI_MIN, 0U,
-					     &act);
+		ret = nfcs_act_nfcb_resolve(cfg->rf, &data->bpace, false,
+					    NFCS_ACT_NFCA_DEVICES_LIMIT, data->bdevs,
+					    ARRAY_SIZE(data->bdevs), &count, &coll);
 	}
 	if (ret != 0) {
 		return ret;
 	}
-	memset(&data->isodep, 0, sizeof(data->isodep));
-	data->isodep.fwt_fc = act.fwt_fc;
-	data->isodep.fsc = act.fsc;
-	fill_other(evt, NFCS_TECH_B, NFCS_PROTO_ISO_DEP, NFCS_DIG_ISODEP_MAX_XFER, dev.res.nfcid0,
-		   NFCS_DIG_NFCB_NFCID0_LEN);
-	/* The guard time after ATTRIB (activity_nfcb.h, guard_fc) before the first block. */
-	k_busy_wait((uint32_t)DIV_ROUND_UP((uint64_t)act.guard_fc * USEC_PER_SEC, 13560000U));
+	if (count == 0U) {
+		return -ETIMEDOUT;
+	}
+	data->count = (uint8_t)count;
+	if ((count > 1U) || data->manual) {
+		evt->type = NFCS_BE_EVT_DISCOVERED;
+		evt->count = (uint8_t)count;
+		return 0;
+	}
 
-	return 0;
+	return activate_b(cfg, data, 0U, protocol_of_b(&data->bdevs[0]), evt);
+}
+#else
+/* No NFC-B poll in this build: no device is ever offered, so select() never gets here. */
+static int __maybe_unused activate_b(const struct nfcs_digital_config *cfg,
+				     struct nfcs_digital_data *data, uint8_t i,
+				     enum nfcs_protocol proto, struct nfcs_backend_event *evt)
+{
+	ARG_UNUSED(cfg);
+	ARG_UNUSED(data);
+	ARG_UNUSED(i);
+	ARG_UNUSED(proto);
+	ARG_UNUSED(evt);
+
+	return -ENOTSUP;
 }
 #endif
 
@@ -683,15 +819,24 @@ static int poll_v(const struct nfcs_digital_config *cfg, struct nfcs_digital_dat
 	struct nfcs_act_nfcv_result res;
 	int ret;
 
-	ARG_UNUSED(data);
-	ret = nfcs_act_nfcv_resolve(cfg->rf, 1U, &res);
+	ret = nfcs_act_nfcv_resolve(cfg->rf, NFCS_ACT_NFCA_DEVICES_LIMIT, &res);
 	if (ret != 0) {
 		return ret;
 	}
 	if (res.count == 0U) {
 		return -ETIMEDOUT;
 	}
-	fill_other(evt, NFCS_TECH_V, NFCS_PROTO_T5T, BACKEND_NFCV_MAX_XFER, res.dev[0].uid,
+	/* Nothing goes on air to activate a Type 5 device: its commands carry the UID. */
+	for (size_t i = 0U; i < res.count; i++) {
+		data->vdevs[i] = res.dev[i];
+	}
+	data->count = (uint8_t)res.count;
+	if ((res.count > 1U) || data->manual) {
+		evt->type = NFCS_BE_EVT_DISCOVERED;
+		evt->count = (uint8_t)res.count;
+		return 0;
+	}
+	fill_other(evt, NFCS_TECH_V, NFCS_PROTO_T5T, BACKEND_NFCV_MAX_XFER, data->vdevs[0].uid,
 		   NFCS_DIG_NFCV_UID_LEN);
 
 	return 0;
@@ -755,8 +900,15 @@ static int poll_one_tech(const struct nfcs_digital_config *cfg, struct nfcs_digi
 #endif
 	if (ret == 0) {
 		data->active_tech = (uint8_t)tech;
-		data->count = 1U;
 		data->index = 0U;
+		if (evt->type == NFCS_BE_EVT_DISCOVERED) {
+			/* NFC-B, NFC-V: the devices are in bdevs or vdevs, data->count of them. */
+			set_state(data, NFCS_DIGITAL_CANDIDATES,
+				  (data->count > 1U) ? "several devices"
+						     : "one device, manual choice");
+			return 0;
+		}
+		data->count = 1U;
 		if (data->manual) {
 			data->other = evt->target;
 			set_state(data, NFCS_DIGITAL_CANDIDATES, "one device, manual choice");
@@ -893,6 +1045,32 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 		}
 		break;
 	case NFCS_DIGITAL_SELECTED:
+		if (data->active_tech == NFCS_TECH_B) {
+			ret = activate_b(cfg, data, data->index, (enum nfcs_protocol)data->proto,
+					 evt);
+			if ((ret == -EIO) || (ret == -ECANCELED)) {
+				return ret;
+			}
+			if (ret != 0) {
+				ret = no_event(cfg, data, "activation failed on air");
+				if (ret == -EAGAIN) {
+					LOG_DBG("wait_event: chosen device gone, DEACTIVATED");
+					evt->type = NFCS_BE_EVT_DEACTIVATED;
+					return 0;
+				}
+				return ret;
+			}
+			set_state(data, NFCS_DIGITAL_ACTIVE, "chosen device activated");
+			return 0;
+		}
+		if (data->active_tech == NFCS_TECH_V) {
+			/* A Type 5 device is activated by its UID in every command: nothing on air.
+			 */
+			fill_other(evt, NFCS_TECH_V, NFCS_PROTO_T5T, BACKEND_NFCV_MAX_XFER,
+				   data->vdevs[data->index].uid, NFCS_DIG_NFCV_UID_LEN);
+			set_state(data, NFCS_DIGITAL_ACTIVE, "chosen device reported");
+			return 0;
+		}
 		if (data->active_tech != NFCS_TECH_A) {
 			/* Activated by the poll; nothing goes on air. */
 			evt->type = NFCS_BE_EVT_ACTIVATED;
@@ -952,7 +1130,29 @@ static int dig_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 	}
 
 	n = MIN(cap, data->count);
-	if ((data->active_tech != NFCS_TECH_A) && (n > 0U)) {
+	if (data->active_tech == NFCS_TECH_B) {
+		for (uint8_t i = 0U; i < n; i++) {
+			const struct nfcs_act_nfcb_dev *dev = &data->bdevs[i];
+
+			memset(&out[i], 0, sizeof(out[i]));
+			out[i].tech = NFCS_TECH_B;
+			memcpy(out[i].id, dev->res.nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
+			out[i].id_len = NFCS_DIG_NFCB_NFCID0_LEN;
+			memcpy(out[i].nfcb.sensb_res, dev->sensb_res, dev->sensb_res_len);
+			out[i].nfcb.sensb_res_len = dev->sensb_res_len;
+			out[i].protocols = (uint8_t)BIT(protocol_of_b(dev));
+		}
+		n = 0U;
+	} else if (data->active_tech == NFCS_TECH_V) {
+		for (uint8_t i = 0U; i < n; i++) {
+			memset(&out[i], 0, sizeof(out[i]));
+			out[i].tech = NFCS_TECH_V;
+			memcpy(out[i].id, data->vdevs[i].uid, NFCS_DIG_NFCV_UID_LEN);
+			out[i].id_len = NFCS_DIG_NFCV_UID_LEN;
+			out[i].protocols = (uint8_t)BIT(NFCS_PROTO_T5T);
+		}
+		n = 0U;
+	} else if ((data->active_tech != NFCS_TECH_A) && (n > 0U)) {
 		memset(&out[0], 0, sizeof(out[0]));
 		out[0].tech = data->other.tech;
 		memcpy(out[0].id, data->other.id, data->other.id_len);
@@ -995,7 +1195,19 @@ static int dig_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_pr
 		return -EINVAL;
 	}
 
-	if (data->active_tech != NFCS_TECH_A) {
+	if (data->active_tech == NFCS_TECH_B) {
+		if (protocol != protocol_of_b(&data->bdevs[index])) {
+			LOG_DBG("select: candidate %u does not offer protocol %d", index,
+				(int)protocol);
+			return -EINVAL;
+		}
+	} else if (data->active_tech == NFCS_TECH_V) {
+		if (protocol != NFCS_PROTO_T5T) {
+			LOG_DBG("select: candidate %u does not offer protocol %d", index,
+				(int)protocol);
+			return -EINVAL;
+		}
+	} else if (data->active_tech != NFCS_TECH_A) {
 		if (protocol != data->other.protocol) {
 			LOG_DBG("select: the device offers protocol %d, not %d",
 				(int)data->other.protocol, (int)protocol);
@@ -1315,6 +1527,47 @@ static int nfcf_exchange(const struct nfcs_digital_config *cfg, struct nfcs_digi
 	return 0;
 }
 
+/*
+ * NFC-B without ISO-DEP: one frame as it is, CRC_B by the radio (Digital 2.3
+ * section 7.4); @c tx and @c rx are the command and the answer without it.
+ * CHOSEN: one try, no resend; the wait is the caller's timeout, bounded by
+ * the radio's longest.
+ */
+static int nfcb_exchange(const struct nfcs_digital_config *cfg, struct nfcs_xfer *xfer)
+{
+	bool no_rx = (xfer->flags & NFCS_XFER_NO_RX) != 0U;
+	struct nfcs_rf_frame f = {
+		.flags = no_rx ? (NFCS_RF_TX_CRC | NFCS_RF_NO_RX)
+			       : (NFCS_RF_TX_CRC | NFCS_RF_RX_CRC),
+		.tx = xfer->tx,
+		.tx_bits = xfer->tx_len * 8U,
+		.fwt_fc = (uint32_t)MIN(
+			k_ticks_to_us_ceil64(xfer->timeout.ticks) * 13560000U / USEC_PER_SEC,
+			(uint64_t)nfcs_rf_limit(cfg->rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_B)),
+		.rx = no_rx ? NULL : xfer->rx,
+		.rx_cap = no_rx ? 0U : xfer->rx_cap,
+	};
+	int ret;
+
+	if (xfer->tx_len > BACKEND_NFCB_MAX_XFER) {
+		return -EMSGSIZE;
+	}
+	if (f.fwt_fc == 0U) {
+		f.fwt_fc = 1U;
+	}
+	ret = nfcs_rf_transceive(cfg->rf, &f);
+	if ((ret != 0) || no_rx) {
+		return ret;
+	}
+	if ((f.rx_bits % 8U) != 0U) {
+		return -EBADMSG;
+	}
+	xfer->rx_len = f.rx_bits / 8U;
+	xfer->rx_last_bits = 0U;
+
+	return 0;
+}
+
 static int dig_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 {
 	const struct nfcs_digital_config *cfg = be->config;
@@ -1335,6 +1588,8 @@ static int dig_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 		ret = IS_ENABLED(CONFIG_NFC_STACK_POLL_V) ? nfcv_exchange(cfg, xfer) : -ENOTSUP;
 	} else if (data->active_tech == NFCS_TECH_F) {
 		ret = nfcf_exchange(cfg, data, xfer);
+	} else if ((data->active_tech == NFCS_TECH_B) && (data->proto == NFCS_PROTO_NONE)) {
+		ret = nfcb_exchange(cfg, xfer);
 	} else if (IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP) &&
 		   ((data->active_tech == NFCS_TECH_B) || IS_ISODEP(&data->devs[data->index]))) {
 		ret = nfcs_dig_isodep_exchange(cfg->rf, &data->cancelled, &data->isodep, xfer,
@@ -1403,8 +1658,8 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 		 * (the field goes off); an ISO-DEP target of NFC-B gets its
 		 * S(DESELECT) first with SLEEP, as on NFC-A.
 		 */
-		if ((data->active_tech == NFCS_TECH_B) && (mode == NFCS_RELEASE_SLEEP) &&
-		    IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP)) {
+		if ((data->active_tech == NFCS_TECH_B) && (data->proto == NFCS_PROTO_ISO_DEP) &&
+		    (mode == NFCS_RELEASE_SLEEP) && IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP)) {
 			ret = nfcs_dig_isodep_deselect(cfg->rf, &data->cancelled, data->buf,
 						       sizeof(data->buf));
 			LOG_DBG("deactivate: S(DESELECT) on NFC-B (%d)", ret);

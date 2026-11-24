@@ -56,15 +56,53 @@ ZTEST(card_model_place, test_place_and_remove_on_both)
 
 ZTEST(card_model_place, test_refusals)
 {
-	struct nfcs_card_model b;
+	struct nfcs_card_model f;
 
 	zassert_ok(nfcs_card_model_init_t2t(&one, &a, mem, sizeof(mem), false));
 	zassert_equal(nfcs_card_model_place(not_a_reader, &one), -ENODEV);
 	zassert_equal(nfcs_card_model_on(not_a_reader), NULL);
-	b = one;
-	b.tech = NFCS_CARD_MODEL_TECH_B;
-	zassert_equal(nfcs_card_model_place(st, &b), -ENOTSUP);
-	zassert_equal(nfcs_card_model_place(nci, &b), -ENOTSUP);
+	/* NFC-F is not modelled on either reader. */
+	f = one;
+	f.tech = NFCS_CARD_MODEL_TECH_F;
+	zassert_equal(nfcs_card_model_place(st, &f), -ENOTSUP);
+	zassert_equal(nfcs_card_model_place(nci, &f), -ENOTSUP);
+}
+
+static enum nfcs_card_model_action no_answer(void *user, const uint8_t *cmd, size_t n, uint8_t *rsp,
+					     size_t cap, size_t *bits)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(n);
+	ARG_UNUSED(rsp);
+	ARG_UNUSED(cap);
+	ARG_UNUSED(bits);
+	return NFCS_CARD_MODEL_SILENT;
+}
+
+/* NFC-B and NFC-V cards go on the emulated ST25R3916; the emulated controller refuses them. */
+ZTEST(card_model_place, test_nfc_b_and_v_cards_go_on_the_st25r3916_only)
+{
+	static const struct nfcs_card_model_b b_id = {
+		.nfcid0 = {0x08U, 0x01U, 0x02U, 0x03U},
+		.slot = 1U,
+		.fsci = 5U,
+		.fwi = 4U,
+	};
+	static const struct nfcs_card_model_v v_id = {
+		.uid = {0x13U, 0x11U, 0x11U, 0x11U, 0x11U, 0x11U, 0x04U, 0xE0U},
+	};
+
+	zassert_ok(nfcs_card_model_init_b_frame(&one, &b_id, no_answer, NULL));
+	zassert_ok(nfcs_card_model_init_v_frame(&two, &v_id, no_answer, NULL));
+	zassert_ok(nfcs_card_model_place(st, &one));
+	zassert_equal(nfcs_card_model_on(st), &one);
+	zassert_ok(nfcs_card_model_place(st, &two), "V in place of B");
+	zassert_equal(nfcs_card_model_on(st), &two);
+	zassert_equal(nfcs_card_model_place(nci, &one), -ENOTSUP);
+	zassert_equal(nfcs_card_model_place(nci, &two), -ENOTSUP);
+	zassert_ok(nfcs_card_model_remove(st));
+	zassert_is_null(nfcs_card_model_on(st));
 }
 
 ZTEST_SUITE(card_model_place, NULL, NULL, NULL, after, NULL);

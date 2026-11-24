@@ -25,12 +25,15 @@
  * CONFIG_NFC_STACK_DIGITAL_ISODEP, ISO-DEP devices (Type 4A,
  * digital_isodep.h). With CONFIG_NFC_STACK_POLL_B (and ISO-DEP), _POLL_F and
  * _POLL_V also NFC-B, NFC-F and NFC-V, polled after NFC-A in that order
- * (activity_nfcb.h, activity_nfcf.h, activity_nfcv.h): the first device of
- * the first technology that has one is activated and reported, a Type 4B
- * device as ISO-DEP, a Type 3 device (exchange: command and answer without
- * LEN), a Type 5 device; they are released as with DROP, and are never
- * candidates or on the sleep list (digital_backend.c, poll_one_tech()). No
- * listen side.
+ * (activity_nfcb.h, activity_nfcf.h, activity_nfcv.h): the devices of the
+ * first technology that has any are reported. NFC-B (a Type 4B device as
+ * ISO-DEP, any other with NFCS_PROTO_NONE: frames as they are, CRC_B by the
+ * radio) and NFC-V (a Type 5 device) keep up to NFCS_ACT_NFCA_DEVICES_LIMIT
+ * devices as candidates, as NFC-A does; a single one is activated and
+ * reported at once. NFC-F keeps the first device (a Type 3 device; exchange:
+ * command and answer without LEN). Targets of these technologies are
+ * released as with DROP, and are never on the sleep list (digital_backend.c,
+ * poll_one_tech()). No listen side.
  *
  * Known departure: Initial RF Collision Avoidance before the field is
  * switched on (Activity 2.3 Reqs 3.1.1.1, 3.3.1.1 to 3.3.1.3, 7.1.1.4 and
@@ -187,6 +190,8 @@
 
 #include "backend.h"
 #include "activity_nfca.h"
+#include "activity_nfcb.h"
+#include "activity_nfcv.h"
 #include "digital_isodep.h"
 #include "digital_t2t.h"
 
@@ -312,6 +317,16 @@ struct nfcs_digital_data {
 	 * select() hands on without a frame.
 	 */
 	struct nfcs_target other;
+	/**
+	 * Devices of the last NFC-B or NFC-V resolution, in the order resolved
+	 * (@c count of them while @c active_tech is NFC-B or NFC-V): the
+	 * candidates, or the one active. Each technology polls and activates
+	 * on its own, so a poll lists the devices of one technology.
+	 */
+	struct nfcs_act_nfcb_dev bdevs[NFCS_ACT_NFCA_DEVICES_LIMIT];
+	struct nfcs_act_nfcv_device vdevs[NFCS_ACT_NFCA_DEVICES_LIMIT];
+	/** Pacing of the NFC-B commands: an activation by select() goes on from the poll's. */
+	struct nfcs_act_nfcb_pace bpace;
 	/**
 	 * Type 2: a SECTOR SELECT packet 1 has been started since the last
 	 * successful activation, whatever came back, so the backend does not
@@ -579,13 +594,21 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *
  * NFCS_DISCOVERY_SELECT_MANUAL in the configuration of discovery_start(): a
  * poll that keeps one device reports it as DISCOVERED with count 1 and
- * enters CANDIDATES, instead of activating it. For NFC-B, NFC-F and NFC-V the
- * device is activated by the poll already (one protocol, no choice to make):
- * candidates() gives it with tech, id, id_len, a zero nfca and protocols =
- * BIT(its protocol); select(0, that protocol) goes to SELECTED, -EINVAL for any
- * other; the next wait_event() reports ACTIVATED with that target and sends no
- * frame. Not selected, the device is dropped as above: field off, radio given
- * back.
+ * enters CANDIDATES, instead of activating it. NFC-B devices stay as they were
+ * resolved: candidates() gives each with tech NFCS_TECH_B, id = NFCID0,
+ * nfcb.sensb_res (byte 2 on, as received) and protocols = BIT(NFCS_PROTO_ISO_DEP)
+ * for a Type 4B device, else BIT(NFCS_PROTO_NONE); select(i, that protocol)
+ * goes to SELECTED, -EINVAL for any other, and the next wait_event()
+ * activates it: ATTRIB for ISO-DEP (a device in SLEEP_B first woken with
+ * ALLB_REQ, Activity 2.3 section 9.4.5), for NFCS_PROTO_NONE no ATTRIB, the
+ * others put to sleep again so that its frames reach it alone. NFC-V devices
+ * likewise, protocols = BIT(NFCS_PROTO_T5T), with no frame to activate (the
+ * Type 5 commands carry the UID). NFC-F: the device is activated by the poll
+ * already (one protocol, no choice to make): candidates() gives it with tech,
+ * id, id_len, a zero nfca and protocols = BIT(its protocol); select(0, that
+ * protocol) goes to SELECTED, -EINVAL for any other; the next wait_event()
+ * reports ACTIVATED with that target and sends no frame. Not selected, the
+ * devices are dropped as above: field off, radio given back.
  *
  * exchange(be, xfer)
  *   By the protocol of the active target.

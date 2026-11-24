@@ -202,6 +202,98 @@ ZTEST(bfv_poll, test_type_5_manual_selection)
 	zassert_ok(nfcs_stop(&bfv_stack));
 }
 
+/*
+ * Two Type 5 tags: both listed, the second chosen and read through the public calls; the first
+ * answers none of its commands.
+ */
+ZTEST(bfv_poll, test_two_type_5_tags_second_chosen)
+{
+	static const uint8_t uid2[8] = {0x17, 0x22, 0x22, 0x22, 0x22, 0x22, 0x04, 0xE0};
+	static const uint8_t tlvs[] = {0x03, 0x05, 0xD1, 0x01, 0x01, 0x54, 0x00, 0xFE};
+	static const uint8_t tlvs2[] = {0x03, 0x04, 0xD1, 0x01, 0x00, 0x54, 0xFE};
+	static struct nfcv_tag vtag2;
+	static struct t5t_tag mem2;
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_V),
+					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+	const struct nfcs_target *t = NULL;
+	struct nfcs_candidate cand[2];
+	struct nfcs_event ev;
+	uint8_t buf[32];
+	size_t count = 0U;
+	size_t len = 0U;
+	int ret = -EAGAIN;
+
+	t5t_tag_init(&mem, 64U, 4U, uid);
+	t5t_tag_cc4(&mem, 0xE1, 0x40, 0x10, 0x00);
+	t5t_tag_put(&mem, 4U, tlvs, sizeof(tlvs));
+	nfcv_tag_init(&vtag, uid, &mem);
+	t5t_tag_init(&mem2, 64U, 4U, uid2);
+	t5t_tag_cc4(&mem2, 0xE1, 0x40, 0x10, 0x00);
+	t5t_tag_put(&mem2, 4U, tlvs2, sizeof(tlvs2));
+	nfcv_tag_init(&vtag2, uid2, &mem2);
+	zassert_ok(nfcv_tag_add(chip, &vtag));
+	zassert_ok(nfcv_tag_add(chip, &vtag2));
+
+	zassert_ok(nfcs_start(&bfv_stack, &cfg));
+	for (int i = 0; (i < 20) && (ret != 0); i++) {
+		ret = nfcs_process(&bfv_stack, &ev, K_MSEC(200));
+	}
+	zassert_ok(ret);
+	zassert_equal(ev.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(ev.count, 2U);
+	zassert_ok(nfcs_targets(&bfv_stack, cand, ARRAY_SIZE(cand), &count));
+	zassert_equal(count, 2U);
+	zassert_equal(cand[0].tech, NFCS_TECH_V);
+	zassert_mem_equal(cand[0].id, uid, 8U);
+	zassert_mem_equal(cand[1].id, uid2, 8U);
+	zassert_equal(cand[1].id_len, 8U);
+	zassert_equal(cand[1].protocols, BIT(NFCS_PROTO_T5T));
+
+	zassert_equal(nfcs_select(&bfv_stack, 2U, NFCS_PROTO_T5T, K_MSEC(200), &t), -EINVAL);
+	zassert_ok(nfcs_select(&bfv_stack, 1U, NFCS_PROTO_T5T, K_MSEC(200), &t));
+	zassert_equal(t->tech, NFCS_TECH_V);
+	zassert_mem_equal(t->id, uid2, 8U);
+	zassert_ok(nfcs_rw_read_ndef(&bfv_stack, buf, sizeof(buf), &len));
+	zassert_equal(len, 4U);
+	zassert_mem_equal(buf, ((uint8_t[]){0xD1, 0x01, 0x00, 0x54}), 4U);
+	zassert_equal(mem.reads, 0U, "the first tag was not read");
+	zassert_true(mem.uid_mismatch > 0U, "and stayed silent");
+	zassert_true(mem2.reads > 0U);
+	zassert_ok(nfcs_rw_release(&bfv_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&bfv_stack));
+}
+
+/* Two Type 5 tags in automatic mode: the first resolved is activated and read. */
+ZTEST(bfv_poll, test_two_type_5_tags_automatic)
+{
+	static const uint8_t uid2[8] = {0x17, 0x22, 0x22, 0x22, 0x22, 0x22, 0x04, 0xE0};
+	static const uint8_t tlvs[] = {0x03, 0x05, 0xD1, 0x01, 0x01, 0x54, 0x00, 0xFE};
+	static struct nfcv_tag vtag2;
+	static struct t5t_tag mem2;
+	const struct nfcs_target *t;
+	uint8_t buf[32];
+	size_t len = 0U;
+
+	t5t_tag_init(&mem, 64U, 4U, uid);
+	t5t_tag_cc4(&mem, 0xE1, 0x40, 0x10, 0x00);
+	t5t_tag_put(&mem, 4U, tlvs, sizeof(tlvs));
+	nfcv_tag_init(&vtag, uid, &mem);
+	t5t_tag_init(&mem2, 64U, 4U, uid2);
+	t5t_tag_cc4(&mem2, 0xE1, 0x40, 0x10, 0x00);
+	t5t_tag_put(&mem2, 4U, tlvs, sizeof(tlvs));
+	nfcv_tag_init(&vtag2, uid2, &mem2);
+	zassert_ok(nfcv_tag_add(chip, &vtag));
+	zassert_ok(nfcv_tag_add(chip, &vtag2));
+
+	t = first_target(NFCS_TECH_BIT(NFCS_TECH_V));
+	zassert_equal(t->tech, NFCS_TECH_V);
+	zassert_mem_equal(t->id, uid, 8U);
+	zassert_ok(nfcs_rw_read_ndef(&bfv_stack, buf, sizeof(buf), &len));
+	zassert_equal(len, 5U);
+	zassert_ok(nfcs_rw_release(&bfv_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&bfv_stack));
+}
+
 /* A Type 4B card: found as an ISO-DEP target of NFC-B after ATTRIB, its NFCID0 as the identifier.
  */
 ZTEST(bfv_poll, test_type_4b_found)
@@ -225,6 +317,195 @@ ZTEST(bfv_poll, test_type_4b_found)
 	zassert_equal(t->id_len, 4U);
 	zassert_mem_equal(t->id, bcard.nfcid0, 4U);
 	zassert_equal(bcard.attribs, 1U);
+	zassert_ok(nfcs_rw_release(&bfv_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&bfv_stack));
+}
+
+/* Two Type 4B cards: the first resolved slot picks 0, the second 1. */
+static struct nfcb_card bcard2;
+
+static void two_type_4b_cards(void)
+{
+	memset(&bcard, 0, sizeof(bcard));
+	memset(&bcard2, 0, sizeof(bcard2));
+	bcard.nfcid0[0] = 0x01U;
+	bcard2.nfcid0[0] = 0x02U;
+	bcard.nfcid0[1] = bcard2.nfcid0[1] = 0x11U;
+	bcard.nfcid0[2] = bcard2.nfcid0[2] = 0x22U;
+	bcard.nfcid0[3] = bcard2.nfcid0[3] = 0x33U;
+	/* FSCI 8, Protocol_Type 1 (Type 4B); FWI 4, no DID (Digital 2.3 Table 30). */
+	bcard.proto[1] = bcard2.proto[1] = 0x81U;
+	bcard.proto[2] = bcard2.proto[2] = 0x41U;
+	bcard2.slot_pick = 1U;
+	bcard.mbli = 2U;
+	nfcb_card_init(&bcard);
+	nfcb_card_init(&bcard2);
+	card_in(&bcard.base, NFCS_TECH_B, NFCS_BITRATE_106);
+	card_in(&bcard2.base, NFCS_TECH_B, NFCS_BITRATE_106);
+}
+
+static void list_b_candidates(struct nfcs_candidate *cand)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_B),
+					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+	struct nfcs_event ev;
+	size_t count = 0U;
+	int ret = -EAGAIN;
+
+	zassert_ok(nfcs_start(&bfv_stack, &cfg));
+	for (int i = 0; (i < 20) && (ret != 0); i++) {
+		ret = nfcs_process(&bfv_stack, &ev, K_MSEC(200));
+	}
+	zassert_ok(ret);
+	zassert_equal(ev.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(ev.count, 2U);
+	zassert_ok(nfcs_targets(&bfv_stack, cand, 2U, &count));
+	zassert_equal(count, 2U);
+}
+
+/* Two Type 4B cards are listed with their SENSB_RES, and the second can be chosen. */
+ZTEST(bfv_poll, test_two_type_4b_cards_second_chosen)
+{
+	struct nfcs_candidate cand[2];
+	const struct nfcs_target *t = NULL;
+	const struct nfcs_nfcb_params *b;
+
+	two_type_4b_cards();
+	list_b_candidates(cand);
+	zassert_equal(cand[0].tech, NFCS_TECH_B);
+	zassert_mem_equal(cand[0].id, bcard.nfcid0, 4U);
+	zassert_mem_equal(cand[1].id, bcard2.nfcid0, 4U);
+	zassert_equal(cand[1].nfcb.sensb_res_len, 11U);
+	zassert_mem_equal(cand[1].nfcb.sensb_res, bcard2.nfcid0, 4U);
+	zassert_equal(cand[1].nfcb.sensb_res[9], 0x81U);
+	zassert_equal(cand[1].protocols, BIT(NFCS_PROTO_ISO_DEP));
+
+	zassert_ok(nfcs_select(&bfv_stack, 1U, NFCS_PROTO_ISO_DEP, K_MSEC(200), &t));
+	zassert_equal(t->tech, NFCS_TECH_B);
+	zassert_equal(t->protocol, NFCS_PROTO_ISO_DEP);
+	zassert_mem_equal(t->id, bcard2.nfcid0, 4U);
+	zassert_equal(bcard2.state, NFCB_CARD_ACTIVE);
+	zassert_equal(bcard.attribs, 0U);
+	b = nfcs_target_nfcb(t);
+	zassert_not_null(b);
+	zassert_equal(b->sensb_res_len, 11U);
+	zassert_mem_equal(b->sensb_res, bcard2.nfcid0, 4U);
+	zassert_equal(b->attrib_res_len, 1U);
+	zassert_equal(b->attrib_res[0], 0x00U);
+	zassert_ok(nfcs_rw_release(&bfv_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&bfv_stack));
+}
+
+/* The first one, put to sleep when the second answered, is woken and activated. */
+ZTEST(bfv_poll, test_two_type_4b_cards_first_chosen)
+{
+	struct nfcs_candidate cand[2];
+	const struct nfcs_target *t = NULL;
+	const struct nfcs_nfcb_params *b;
+
+	two_type_4b_cards();
+	list_b_candidates(cand);
+	zassert_equal(bcard.state, NFCB_CARD_HALT);
+
+	zassert_equal(nfcs_select(&bfv_stack, 0U, NFCS_PROTO_NONE, K_MSEC(200), &t), -EINVAL);
+	zassert_ok(nfcs_select(&bfv_stack, 0U, NFCS_PROTO_ISO_DEP, K_MSEC(200), &t));
+	zassert_mem_equal(t->id, bcard.nfcid0, 4U);
+	zassert_equal(bcard.state, NFCB_CARD_ACTIVE);
+	zassert_equal(bcard2.attribs, 0U);
+	b = nfcs_target_nfcb(t);
+	zassert_not_null(b);
+	zassert_equal(b->attrib_res[0], 0x20U, "MBLI 2, DID 0");
+	zassert_ok(nfcs_rw_release(&bfv_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&bfv_stack));
+}
+
+/* Automatic mode takes the first resolved, which is asleep by then. */
+ZTEST(bfv_poll, test_two_type_4b_cards_automatic)
+{
+	const struct nfcs_target *t;
+
+	two_type_4b_cards();
+	t = first_target(NFCS_TECH_BIT(NFCS_TECH_B));
+	zassert_equal(t->tech, NFCS_TECH_B);
+	zassert_equal(t->protocol, NFCS_PROTO_ISO_DEP);
+	zassert_mem_equal(t->id, bcard.nfcid0, 4U);
+	zassert_equal(bcard.state, NFCB_CARD_ACTIVE);
+	zassert_ok(nfcs_rw_release(&bfv_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&bfv_stack));
+}
+
+/*
+ * A Type B card that answers frames of its own: this model returns the command's first byte
+ * complemented and its second byte, to a frame that no Digital command starts with.
+ */
+static size_t (*raw_orig)(struct bf_card *card, enum nfcs_tech tech, enum nfcs_bitrate rate,
+			  const uint8_t *tx, size_t len, uint8_t *ans, uint32_t *start_fc);
+
+static size_t raw_frame(struct bf_card *card, enum nfcs_tech tech, enum nfcs_bitrate rate,
+			const uint8_t *tx, size_t len, uint8_t *ans, uint32_t *start_fc)
+{
+	size_t n = raw_orig(card, tech, rate, tx, len, ans, start_fc);
+
+	if ((n == 0U) && (len == 2U) && (tx[0] == 0x3AU) && (bcard.state == NFCB_CARD_READY_DECL)) {
+		ans[0] = (uint8_t)~tx[0];
+		ans[1] = tx[1];
+		return 2U;
+	}
+	return n;
+}
+
+/* A Type B card without ISO-DEP: activated with no protocol, its frames carried as they are. */
+ZTEST(bfv_poll, test_type_b_without_iso_dep)
+{
+	static const uint8_t cmd[] = {0x3A, 0x01};
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_B),
+					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+	struct nfcs_candidate cand;
+	struct nfcs_event ev;
+	const struct nfcs_target *t = NULL;
+	const struct nfcs_nfcb_params *b;
+	uint8_t rx[8];
+	struct nfcs_xfer xfer = {.tx = cmd,
+				 .tx_len = sizeof(cmd),
+				 .rx = rx,
+				 .rx_cap = sizeof(rx),
+				 .timeout = K_MSEC(50)};
+	size_t count = 0U;
+	int ret = -EAGAIN;
+
+	memset(&bcard, 0, sizeof(bcard));
+	bcard.nfcid0[0] = 0x07U;
+	/* Protocol_Type 0: not the Type 4B Tag Platform. */
+	bcard.proto[1] = 0x80U;
+	bcard.proto[2] = 0x41U;
+	nfcb_card_init(&bcard);
+	raw_orig = bcard.base.frame;
+	bcard.base.frame = raw_frame;
+	card_in(&bcard.base, NFCS_TECH_B, NFCS_BITRATE_106);
+
+	zassert_ok(nfcs_start(&bfv_stack, &cfg));
+	for (int i = 0; (i < 20) && (ret != 0); i++) {
+		ret = nfcs_process(&bfv_stack, &ev, K_MSEC(200));
+	}
+	zassert_ok(ret);
+	zassert_equal(ev.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_ok(nfcs_targets(&bfv_stack, &cand, 1U, &count));
+	zassert_equal(cand.protocols, BIT(NFCS_PROTO_NONE));
+
+	zassert_ok(nfcs_select(&bfv_stack, 0U, NFCS_PROTO_NONE, K_MSEC(200), &t));
+	zassert_equal(t->tech, NFCS_TECH_B);
+	zassert_equal(t->protocol, NFCS_PROTO_NONE);
+	zassert_equal(bcard.attribs, 0U, "no ATTRIB to a card without ISO-DEP");
+	b = nfcs_target_nfcb(t);
+	zassert_not_null(b);
+	zassert_equal(b->sensb_res_len, 11U);
+	zassert_equal(b->attrib_res_len, 0U);
+
+	zassert_ok(nfcs_rw_exchange(&bfv_stack, &xfer));
+	zassert_equal(xfer.rx_len, 2U);
+	zassert_equal(rx[0], 0xC5U);
+	zassert_equal(rx[1], 0x01U);
+	zassert_equal(nfcs_rw_ndef_len(&bfv_stack, &count), -ENOTSUP);
 	zassert_ok(nfcs_rw_release(&bfv_stack, NFCS_RELEASE_DROP));
 	zassert_ok(nfcs_stop(&bfv_stack));
 }

@@ -56,6 +56,14 @@ enum nfcs_protocol {
 	 * return @c -ENOTSUP.
 	 */
 	NFCS_PROTO_VENDOR,
+	/**
+	 * The target offers no protocol above its technology, such as a Type B
+	 * card without ISO-DEP (its SENSB_RES says no Type 4B Tag Platform): it
+	 * is activated and exchanges carry its frames as they are, the
+	 * technology's CRC added and checked and nothing else. No tag layer
+	 * reads such a target: the NDEF calls return @c -ENOTSUP.
+	 */
+	NFCS_PROTO_NONE,
 };
 
 /** @cond INTERNAL_HIDDEN */

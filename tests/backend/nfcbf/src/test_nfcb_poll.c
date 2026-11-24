@@ -303,6 +303,103 @@ ZTEST(nfcb_poll, test_activate)
 	zassert_equal(a.guard_fc, 6780U);
 }
 
+/*
+ * The device keeps its SENSB_RES from byte 2 on, as received (the form of NCI 2.0 Table 70),
+ * 11 bytes, or 12 with the extended byte (Digital 2.3 Table 28).
+ */
+ZTEST(nfcb_poll, test_resolve_keeps_the_sensb_res_as_received)
+{
+	static const uint8_t plain[] = {0x01, 0x11, 0x22, 0x33, 0, 0, 0, 0, 0x00, 0x81, 0x41};
+	size_t n = 0U;
+	bool pend;
+
+	bf_card_b(&c1, 0x01U, 0U);
+	bf_field_add(&c1.base);
+	zassert_ok(nfcs_act_nfcb_resolve(&bf_radio, &pace, false, 4U, devs, 4U, &n, &pend));
+	zassert_equal(n, 1U);
+	zassert_equal(devs[0].sensb_res_len, sizeof(plain));
+	zassert_mem_equal(devs[0].sensb_res, plain, sizeof(plain));
+
+	bf_field_reset();
+	zassert_ok(nfcs_rf_claim(&bf_radio));
+	zassert_ok(nfcs_act_nfcb_mode(&bf_radio));
+	zassert_ok(nfcs_rf_field(&bf_radio, true));
+	bf_card_b(&c2, 0x02U, 0U);
+	c2.ext = true;
+	bf_field_add(&c2.base);
+	zassert_ok(nfcs_act_nfcb_resolve(&bf_radio, &pace, true, 4U, devs, 4U, &n, &pend));
+	zassert_equal(n, 1U);
+	zassert_equal(devs[0].sensb_res_len, sizeof(plain) + 1U);
+	zassert_equal(devs[0].sensb_res[0], 0x02U);
+	zassert_equal(devs[0].sensb_res[sizeof(plain)], 0x20U);
+}
+
+/* The ATTRIB Response is kept as received (Digital 2.3 Table 73). */
+ZTEST(nfcb_poll, test_activate_keeps_the_attrib_response)
+{
+	struct nfcs_act_nfcb_active a;
+
+	bf_card_b(&c1, 0x01U, 0U);
+	c1.mbli = 3U;
+	resolve_one(&c1);
+	zassert_ok(nfcs_act_nfcb_activate(&bf_radio, &pace, &devs[0], 8U, 2U, &a));
+	zassert_equal(a.res_len, 1U);
+	zassert_equal(a.res[0], 0x32U);
+}
+
+/*
+ * Two cards: the first is asleep once the second answered. Choosing it sends ALLB_REQ with N = 1
+ * (Activity 2.3 section 9.4.5, Symbol 1), which wakes it, then ATTRIB with its NFCID0 (Symbol 4);
+ * the second, also in READY_B_DECL, ignores the ATTRIB.
+ */
+ZTEST(nfcb_poll, test_activate_the_first_of_two_wakes_it)
+{
+	struct nfcs_act_nfcb_active a;
+	size_t n = 0U;
+	bool pend;
+	size_t before;
+
+	bf_card_b(&c1, 0x01U, 0U);
+	bf_card_b(&c2, 0x02U, 1U);
+	bf_field_add(&c1.base);
+	bf_field_add(&c2.base);
+	zassert_ok(nfcs_act_nfcb_resolve(&bf_radio, &pace, false, 4U, devs, 4U, &n, &pend));
+	zassert_equal(n, 2U);
+	zassert_true(devs[0].asleep);
+	zassert_equal(c1.state, NFCB_CARD_HALT);
+
+	before = bf_field_sent_count();
+	zassert_ok(nfcs_act_nfcb_activate(&bf_radio, &pace, &devs[0], 8U, 0U, &a));
+	zassert_equal(bf_field_sent_count(), before + 2U);
+	expect_tx(before, (uint8_t[]){0x05, 0x00, 0x08}, 3U, 7680U);
+	expect_tx(before + 1U, (uint8_t[]){0x1D, 0x01, 0x11, 0x22, 0x33, 0x00, 0x08, 0x01, 0x00},
+		  9U, (4096U << 4) + 49152U);
+	zassert_equal(c1.state, NFCB_CARD_ACTIVE);
+	zassert_equal(c2.state, NFCB_CARD_READY_DECL);
+	zassert_equal(c2.attribs, 0U);
+}
+
+/* The second, left in READY_B_DECL by the resolution, is activated with ATTRIB alone. */
+ZTEST(nfcb_poll, test_activate_the_last_of_two_needs_no_wake)
+{
+	struct nfcs_act_nfcb_active a;
+	size_t n = 0U;
+	bool pend;
+	size_t before;
+
+	bf_card_b(&c1, 0x01U, 0U);
+	bf_card_b(&c2, 0x02U, 1U);
+	bf_field_add(&c1.base);
+	bf_field_add(&c2.base);
+	zassert_ok(nfcs_act_nfcb_resolve(&bf_radio, &pace, false, 4U, devs, 4U, &n, &pend));
+	zassert_equal(n, 2U);
+	before = bf_field_sent_count();
+	zassert_ok(nfcs_act_nfcb_activate(&bf_radio, &pace, &devs[1], 8U, 0U, &a));
+	zassert_equal(bf_field_sent_count(), before + 1U);
+	zassert_equal(c2.state, NFCB_CARD_ACTIVE);
+	zassert_equal(c1.state, NFCB_CARD_HALT);
+}
+
 /* After an extended SENSB_RES: FWTT4BT,ACTIVATION and SFGT (Reqs 15.8.2.1, 15.8.3.1). */
 ZTEST(nfcb_poll, test_activate_extended)
 {

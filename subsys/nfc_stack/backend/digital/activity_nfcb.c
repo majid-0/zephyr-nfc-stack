@@ -87,13 +87,15 @@ static int frame(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, cons
 }
 
 /*
- * ALLB_REQ, SENSB_REQ or SLOT_MARKER and its SENSB_RES. Returns 0 with
- * *valid set when something answered, -ETIMEDOUT for nothing, or the
- * radio's error. FDTB,PP,MIN runs from here (Reqs 7.9.2.1, 7.9.2.3).
+ * ALLB_REQ, SENSB_REQ or SLOT_MARKER and its SENSB_RES, into @p dev (decoded
+ * and as received). Returns 0 with *valid set when something answered,
+ * -ETIMEDOUT for nothing, or the radio's error. FDTB,PP,MIN runs from here
+ * (Reqs 7.9.2.1, 7.9.2.3).
  */
 static int probe(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, const uint8_t *tx,
-		 size_t tx_len, bool ext, struct nfcs_dig_nfcb_sensb *res, bool *valid)
+		 size_t tx_len, bool ext, struct nfcs_act_nfcb_dev *dev, bool *valid)
 {
+	struct nfcs_dig_nfcb_sensb *res = &dev->res;
 	uint8_t rx[RX_MAX];
 	size_t len = 0U;
 	int ret;
@@ -117,27 +119,31 @@ static int probe(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, cons
 		res->ext = false;
 		res->sfgi = 0U;
 	}
+	/* Byte 2 on: a Valid SENSB_RES is 12 or 13 bytes (nfcs_dig_nfcb_sensb_parse()). */
+	dev->sensb_res_len = (uint8_t)MIN(len - 1U, sizeof(dev->sensb_res));
+	memcpy(dev->sensb_res, &rx[1], dev->sensb_res_len);
+	dev->asleep = false;
 	*valid = true;
 	return 0;
 }
 
 static int request(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, bool allb, uint8_t ni,
-		   bool ext, struct nfcs_dig_nfcb_sensb *res, bool *valid)
+		   bool ext, struct nfcs_act_nfcb_dev *dev, bool *valid)
 {
 	uint8_t tx[NFCS_DIG_NFCB_REQ_LEN];
 
 	(void)nfcs_dig_nfcb_req(tx, allb, ni, ext);
-	return probe(rf, pace, tx, sizeof(tx), ext, res, valid);
+	return probe(rf, pace, tx, sizeof(tx), ext, dev, valid);
 }
 
 int nfcs_act_nfcb_detect(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, bool ext,
 			 bool *found)
 {
-	struct nfcs_dig_nfcb_sensb res;
+	struct nfcs_act_nfcb_dev dev;
 	bool valid;
 	int ret;
 
-	ret = request(rf, pace, false, 0U, ext, &res, &valid);
+	ret = request(rf, pace, false, 0U, ext, &dev, &valid);
 	*found = ret == 0;
 	return (ret == -ETIMEDOUT) ? 0 : ret;
 }
@@ -192,7 +198,7 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 			  uint8_t limit, struct nfcs_act_nfcb_dev *devs, size_t max, size_t *count,
 			  bool *coll_pend)
 {
-	struct nfcs_dig_nfcb_sensb res;
+	struct nfcs_act_nfcb_dev cur;
 	size_t lim = MIN((size_t)limit, max);
 	uint8_t ni = 0U;
 	bool answered;
@@ -203,7 +209,7 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 	*coll_pend = false;
 
 	/* Symbols 0 to 4. */
-	ret = request(rf, pace, true, 0U, ext, &res, &valid);
+	ret = request(rf, pace, true, 0U, ext, &cur, &valid);
 	if (ret == -ETIMEDOUT) {
 		return 0;
 	}
@@ -216,7 +222,7 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 	}
 	answered = true;
 
-	/* One round per pass: the answer of slot 1 is in hand (answered, valid, res). */
+	/* One round per pass: the answer of slot 1 is in hand (answered, valid, cur). */
 	for (;;) {
 		uint8_t slots = nfcs_dig_nfcb_slots(ni);
 		size_t current = 0U;
@@ -228,7 +234,7 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 				/* Symbol 25. */
 				uint8_t apn = nfcs_dig_nfcb_slot_marker(slot);
 
-				ret = probe(rf, pace, &apn, 1U, ext, &res, &valid);
+				ret = probe(rf, pace, &apn, 1U, ext, &cur, &valid);
 				if ((ret != 0) && (ret != -ETIMEDOUT)) {
 					return ret;
 				}
@@ -242,7 +248,7 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 				*coll_pend = true;
 				continue;
 			}
-			if (known(devs, *count, &res)) {
+			if (known(devs, *count, &cur.res)) {
 				LOG_DBG("NFCID0 resolved twice: not stored again");
 				continue;
 			}
@@ -257,8 +263,7 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 			if (*count >= max) {
 				return 0;
 			}
-			devs[*count].res = res;
-			devs[*count].asleep = false;
+			devs[*count] = cur;
 			(*count)++;
 			current++;
 			/* Symbol 13. */
@@ -287,12 +292,24 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 				return ret;
 			}
 		}
-		ret = request(rf, pace, false, ni, ext, &res, &valid);
+		ret = request(rf, pace, false, ni, ext, &cur, &valid);
 		if ((ret != 0) && (ret != -ETIMEDOUT)) {
 			return ret;
 		}
 		answered = ret == 0;
 	}
+}
+
+int nfcs_act_nfcb_wake(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, bool ext)
+{
+	struct nfcs_act_nfcb_dev unused;
+	bool valid;
+	int ret;
+
+	/* Activity 2.3 section 9.4.5, Symbols 1 and 2: the Response, if any, is not used. */
+	ret = request(rf, pace, true, 0U, ext, &unused, &valid);
+
+	return (ret == -ETIMEDOUT) ? 0 : ret;
 }
 
 int nfcs_act_nfcb_activate(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace,
@@ -313,6 +330,13 @@ int nfcs_act_nfcb_activate(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *
 	}
 	sent_did = tx[NFCS_DIG_NFCB_ATTRIB_LEN - 1U];
 
+	if (dev->asleep) {
+		ret = nfcs_act_nfcb_wake(rf, pace, dev->res.ext);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+
 	ret = frame(rf, pace, tx, sizeof(tx), rx, nfcs_dig_nfcb_attrib_fwt_fc(&dev->res), &len);
 	if (ret != 0) {
 		return ret;
@@ -321,6 +345,8 @@ int nfcs_act_nfcb_activate(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *
 	if (ret != 0) {
 		return ret;
 	}
+	out->res_len = (uint8_t)MIN(len, sizeof(out->res));
+	memcpy(out->res, rx, out->res_len);
 	out->did = sent_did;
 	out->fsc = dev->res.fsc;
 	out->fwt_fc = nfcs_dig_nfcb_fwt_fc(dev->res.fwi);

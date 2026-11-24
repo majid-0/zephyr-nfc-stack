@@ -80,6 +80,11 @@ struct nfcs_backend_event {
 	 */
 	struct nfcs_nfca_params nfca;
 	/**
+	 * Out: its NFC-B activation data, as stack.h defines it;
+	 * @ref NFCS_BE_EVT_ACTIVATED of a target found with NFC-B only.
+	 */
+	struct nfcs_nfcb_params nfcb;
+	/**
 	 * Out: its RATS Response, as stack.h defines it;
 	 * @ref NFCS_BE_EVT_ACTIVATED of a target activated with ISO-DEP only.
 	 */

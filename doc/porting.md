@@ -248,7 +248,7 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
    `NFCS_RF_DT_GET(node)` works, and `NFCS_STACK_DT_DEFINE()` uses the
    radio (weakly referenced as `nfcs_rf_dt_<N>`) when no backend is
    registered for the node, so a stack on it emulates a card (`ce.h`).
-   `subsys/nfc_stack/core/listen.c` needs `NFCS_RF_FEAT_LISTEN_AUTO_SDD`
+   `subsys/nfc_stack/ce/ce_engine.c` needs `NFCS_RF_FEAT_LISTEN_AUTO_SDD`
    and an NFC-A listen tier, by kind of profile: `NFCS_TIER_RF` for a
    Type 2 image (`NFCS_CE_T2T`), `NFCS_TIER_RF` or `NFCS_TIER_FRAME` for a
    frame handler (`NFCS_CE_FRAME`, whose short frames need `NFCS_TIER_RF`)

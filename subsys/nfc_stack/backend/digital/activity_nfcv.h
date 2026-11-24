@@ -229,9 +229,12 @@ int nfcs_act_nfcv_resolve(const struct nfcs_rf *rf, size_t limit, struct nfcs_ac
  * After a Timeout Error or a Transmission Error the command is sent again,
  * up to NFCS_DIG_NFCV_RETRY times (Digital 2.3 section 18.6). Each frame
  * waits NFCS_DIG_NFCV_FDT_POLL_US first. NFCS_XFER_NO_RX is carried.
- * @c timeout is not used: the radio bounds each frame.
+ * @c timeout must be finite: K_FOREVER and K_NO_WAIT are refused. It cuts
+ * the wait for each frame short when it is below the frame wait above
+ * (xfer.h); a longer one does not lengthen it.
  *
  * @retval 0          The answer is at @c rx, @c rx_len bytes, without CRC_V.
+ * @retval -EINVAL    @c timeout is K_FOREVER or K_NO_WAIT, or an argument is NULL.
  * @retval -ETIMEDOUT No answer to any try.
  * @retval -EBADMSG   Only damaged answers.
  * @retval -EMSGSIZE  The answer does not fit @c rx_cap (not resent).
