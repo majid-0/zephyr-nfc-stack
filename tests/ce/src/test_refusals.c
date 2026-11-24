@@ -17,45 +17,6 @@
 
 #include "common.h"
 
-static enum nfcs_ce_action frame_fn(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
-				    size_t rsp_cap, size_t *rsp_bits)
-{
-	ARG_UNUSED(user);
-	ARG_UNUSED(cmd);
-	ARG_UNUSED(cmd_len);
-	ARG_UNUSED(rsp);
-	ARG_UNUSED(rsp_cap);
-	*rsp_bits = 0U;
-	return NFCS_CE_SILENT;
-}
-
-static enum nfcs_ce_action apdu_fn(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
-				   size_t rsp_cap, size_t *rsp_len)
-{
-	ARG_UNUSED(user);
-	ARG_UNUSED(cmd);
-	ARG_UNUSED(cmd_len);
-	ARG_UNUSED(rsp);
-	ARG_UNUSED(rsp_cap);
-	*rsp_len = 0U;
-	return NFCS_CE_SILENT;
-}
-
-static enum nfcs_ce_action raw_fn(void *user, const uint8_t *cmd, const uint8_t *cmd_par,
-				  size_t cmd_bits, uint8_t *rsp, uint8_t *rsp_par, size_t rsp_cap,
-				  size_t *rsp_bits)
-{
-	ARG_UNUSED(user);
-	ARG_UNUSED(cmd);
-	ARG_UNUSED(cmd_par);
-	ARG_UNUSED(cmd_bits);
-	ARG_UNUSED(rsp);
-	ARG_UNUSED(rsp_par);
-	ARG_UNUSED(rsp_cap);
-	*rsp_bits = 0U;
-	return NFCS_CE_SILENT;
-}
-
 /* SEL_RES 20h: Type 4A (Digital 2.3 Table 20). */
 static const struct nfcs_listen_a id_4a = {
 	.sens_res = {0x04, 0x00},
@@ -69,14 +30,14 @@ static const struct nfcs_listen_v id_v = {.uid = {1, 2, 3, 4, 5, 6, 7, 0xE0}};
 static uint8_t mem[64];
 
 NFCS_CE_T2T_DEFINE(ref_t2t, &ce_id_t2t, mem, sizeof(mem), true);
-NFCS_CE_FRAME_A_DEFINE(ref_frame_a, &ce_id_t2t, frame_fn, NULL);
-NFCS_CE_FRAME_B_DEFINE(ref_frame_b, &id_b, frame_fn, NULL);
-NFCS_CE_FRAME_F_DEFINE(ref_frame_f, &id_f, frame_fn, NULL);
-NFCS_CE_FRAME_V_DEFINE(ref_frame_v, &id_v, frame_fn, NULL);
-NFCS_CE_RAW_A_DEFINE(ref_raw_a, &ce_id_t2t, raw_fn, NULL);
-NFCS_CE_APDU_A_DEFINE(ref_apdu_a, &id_4a, NULL, 0U, apdu_fn, NULL);
-NFCS_CE_APDU_B_DEFINE(ref_apdu_b, &id_b, apdu_fn, NULL);
-NFCS_CE_APDU_B_DEFINE(ref_apdu_b_no_id, NULL, apdu_fn, NULL);
+NFCS_CE_FRAME_A_DEFINE(ref_frame_a, &ce_id_t2t, ce_silent_frame, NULL);
+NFCS_CE_FRAME_B_DEFINE(ref_frame_b, &id_b, ce_silent_frame, NULL);
+NFCS_CE_FRAME_F_DEFINE(ref_frame_f, &id_f, ce_silent_frame, NULL);
+NFCS_CE_FRAME_V_DEFINE(ref_frame_v, &id_v, ce_silent_frame, NULL);
+NFCS_CE_RAW_A_DEFINE(ref_raw_a, &ce_id_t2t, ce_silent_raw, NULL);
+NFCS_CE_APDU_A_DEFINE(ref_apdu_a, &id_4a, NULL, 0U, ce_silent_apdu, NULL);
+NFCS_CE_APDU_B_DEFINE(ref_apdu_b, &id_b, ce_silent_apdu, NULL);
+NFCS_CE_APDU_B_DEFINE(ref_apdu_b_no_id, NULL, ce_silent_apdu, NULL);
 NFCS_CE_APDU_B_DEFINE(ref_apdu_b_no_fn, &id_b, NULL, NULL);
 
 static int start_on(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)

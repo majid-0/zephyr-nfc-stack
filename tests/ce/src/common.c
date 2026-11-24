@@ -252,3 +252,30 @@ const struct fake_rf_sent *ce_frame(struct nfcs_stack *stack, const uint8_t *dat
 	zassert_equal(ce_fake.sent_total, before + 1U, "more than one answer");
 	return fake_rf_sent_frame(&ce_fake, before);
 }
+
+enum nfcs_ce_action ce_silent_frame(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				    size_t rsp_cap, size_t *rsp_bits)
+{
+	(void)user;
+	(void)cmd;
+	(void)cmd_len;
+	(void)rsp;
+	(void)rsp_cap;
+	*rsp_bits = 0U;
+	return NFCS_CE_SILENT;
+}
+
+enum nfcs_ce_action ce_silent_apdu(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				   size_t rsp_cap, size_t *rsp_len)
+{
+	return ce_silent_frame(user, cmd, cmd_len, rsp, rsp_cap, rsp_len);
+}
+
+enum nfcs_ce_action ce_silent_raw(void *user, const uint8_t *cmd, const uint8_t *cmd_par,
+				  size_t cmd_bits, uint8_t *rsp, uint8_t *rsp_par, size_t rsp_cap,
+				  size_t *rsp_bits)
+{
+	(void)cmd_par;
+	(void)rsp_par;
+	return ce_silent_frame(user, cmd, cmd_bits, rsp, rsp_cap, rsp_bits);
+}

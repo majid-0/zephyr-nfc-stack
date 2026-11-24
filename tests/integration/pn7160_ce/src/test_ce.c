@@ -376,15 +376,9 @@ static enum nfcs_ce_action raw_fn(void *user, const uint8_t *cmd, const uint8_t 
 				  size_t cmd_bits, uint8_t *rsp, uint8_t *rsp_par, size_t rsp_cap,
 				  size_t *rsp_bits)
 {
-	ARG_UNUSED(user);
-	ARG_UNUSED(cmd);
-	ARG_UNUSED(cmd_par);
-	ARG_UNUSED(cmd_bits);
-	ARG_UNUSED(rsp);
-	ARG_UNUSED(rsp_par);
-	ARG_UNUSED(rsp_cap);
-	*rsp_bits = 0U;
-	return NFCS_CE_SILENT;
+	(void)cmd_par;
+	(void)rsp_par;
+	return frame_fn(user, cmd, cmd_bits, rsp, rsp_cap, rsp_bits);
 }
 
 NFCS_CE_APDU_A_DEFINE(apdu_card, &id, NULL, 0U, echo_ins, NULL);

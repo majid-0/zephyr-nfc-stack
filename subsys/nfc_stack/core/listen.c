@@ -178,7 +178,7 @@ static enum nfcs_bitrate listen_rate(const struct nfcs_rf *rf, enum nfcs_tech te
 }
 
 /* Start the radio's listener with the profile's identity. */
-static int listen_begin(const struct nfcs_rf *rf, const struct nfcs_ce_profile *p)
+static int start_listener(const struct nfcs_rf *rf, const struct nfcs_ce_profile *p)
 {
 	const enum nfcs_tech tech = tech_of(p);
 	const enum nfcs_bitrate rate = listen_rate(rf, tech);
@@ -248,7 +248,7 @@ int nfcs_listen_start(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 	/* A stop that began before the claim: its abort was cleared by it. */
 	ret = nfcs_is_running(stack) ? 0 : -ECANCELED;
 	if (ret == 0) {
-		ret = listen_begin(rf, p);
+		ret = start_listener(rf, p);
 	}
 	if (ret != 0) {
 		LOG_DBG("start: %d", ret);

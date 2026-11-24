@@ -79,4 +79,14 @@ void ce_activate(struct nfcs_stack *stack);
 const struct fake_rf_sent *ce_frame(struct nfcs_stack *stack, const uint8_t *data, size_t bits,
 				    bool *left);
 
+/** @name Handlers that answer nothing (NFCS_CE_SILENT), for profiles that never run. @{ */
+enum nfcs_ce_action ce_silent_frame(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				    size_t rsp_cap, size_t *rsp_bits);
+enum nfcs_ce_action ce_silent_apdu(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				   size_t rsp_cap, size_t *rsp_len);
+enum nfcs_ce_action ce_silent_raw(void *user, const uint8_t *cmd, const uint8_t *cmd_par,
+				  size_t cmd_bits, uint8_t *rsp, uint8_t *rsp_par, size_t rsp_cap,
+				  size_t *rsp_bits);
+/** @} */
+
 #endif /* NFC_STACK_TEST_CE_COMMON_H_ */
