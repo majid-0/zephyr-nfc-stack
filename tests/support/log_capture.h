@@ -18,8 +18,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/** Messages kept; older ones are dropped. */
-#define LOG_CAPTURE_DEPTH 48U
+/**
+ * Messages kept; older ones are dropped. The trace of one start now holds the
+ * commands and responses of a PN7160's contactless interface blocks, some 30 lines.
+ */
+#define LOG_CAPTURE_DEPTH 96U
 
 /** Forget every message kept. */
 void log_capture_clear(void);

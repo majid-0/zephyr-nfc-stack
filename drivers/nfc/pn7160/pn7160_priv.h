@@ -223,6 +223,32 @@
  */
 #define PN7160_TXLDO_CFG1_MAX_UV      3600000U
 
+/**
+ * The contactless interface blocks of UM11495 section 11.3, Table 101, that
+ * CORE_GET_CONFIG_CMD reads, in the order of the nxp,rf-* properties of the
+ * binding. RF_TRANSITION_CFG (A00Dh) is not one: the chip answers
+ * CORE_GET_CONFIG_CMD for it with an error (Table 101, Note).
+ */
+enum pn7160_rf_block {
+	PN7160_RF_DLMA_CTRL,
+	PN7160_RF_DLMA_RSSI,
+	PN7160_RF_DLMA_TX,
+	PN7160_RF_REXT_RSSI,
+	PN7160_RF_RFLD,
+	PN7160_RF_NFCLD,
+	PN7160_RF_DPC,
+	PN7160_RF_BLOCKS,
+};
+
+/** Octets of the longest block, DLMA_TX (Table 101). */
+#define PN7160_RF_BLOCK_MAX 160U
+
+/** One block declared in devicetree: its octets, or none (@p len 0). */
+struct pn7160_rf_decl {
+	const uint8_t *val;
+	uint8_t len;
+};
+
 /** The chip's constant part of an instance, from devicetree. */
 struct pn7160_config {
 	/** The core's part; first member (nci.h, Instance). */
@@ -252,6 +278,8 @@ struct pn7160_config {
 	uint32_t vdd_up_uv;
 	/** nxp,standby-timeout-ms: TO_BEFORE_STDBY_CFG, from PN7160_STANDBY_TIMEOUT_MIN_MS. */
 	uint16_t standby_ms;
+	/** The nxp,rf-* properties, by enum pn7160_rf_block; none declared: @c len 0. */
+	struct pn7160_rf_decl rf[PN7160_RF_BLOCKS];
 };
 
 /** What the driver knows of the chip's Standby mode (UM11495 section 10.6.1, Table 93). */

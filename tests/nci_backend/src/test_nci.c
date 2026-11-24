@@ -111,6 +111,251 @@ ZTEST(nci_backend, test_start_maps_and_discovers)
 	zassert_equal(rf_stats().discover_cmds, 1U);
 }
 
+/* RF Technology and Mode of a Poll Mode discovery. NCI 2.0 Table 131. */
+#define DOC_MODE_A_POLL 0x00U
+#define DOC_MODE_B_POLL 0x01U
+#define DOC_MODE_F_POLL 0x02U
+#define DOC_MODE_V_POLL 0x06U
+
+/* RF Protocols. NCI 2.0 Table 133. */
+#define DOC_PROTO_T3T 0x03U
+#define DOC_PROTO_T5T 0x06U
+
+static void start_techs(uint32_t techs)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = techs};
+
+	zassert_ok(fx_be->api->discovery_start(fx_be, &cfg));
+}
+
+/*
+ * NCI 2.0 Table 66: one configuration for each technology asked for, in every
+ * period; Table 48: NFC-V with Type 5 on the Frame RF Interface, beside the
+ * NFC-A and NFC-F entries; NFC-B with ISO-DEP shares the ISO-DEP entry.
+ */
+ZTEST(nci_backend, test_start_polls_every_technology)
+{
+	static const uint8_t disc[] = {4,    DOC_MODE_A_POLL, 0x01, DOC_MODE_B_POLL,
+				       0x01, DOC_MODE_F_POLL, 0x01, DOC_MODE_V_POLL,
+				       0x01};
+	static const uint8_t map_body[] = {
+		DOC_PROTO_T2T, 0x01, DOC_INTF_FRAME, DOC_PROTO_T3T,     0x01, DOC_INTF_FRAME,
+		DOC_PROTO_T5T, 0x01, DOC_INTF_FRAME, DOC_PROTO_ISO_DEP, 0x01, DOC_INTF_ISO_DEP};
+	uint8_t buf[40];
+	size_t n;
+
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B) |
+		    NFCS_TECH_BIT(NFCS_TECH_F) | NFCS_TECH_BIT(NFCS_TECH_V));
+	fx_rf_cmd_last(DOC_OID_DISCOVER, buf, sizeof(buf), &n);
+	zassert_equal(n, sizeof(disc));
+	zassert_mem_equal(buf, disc, sizeof(disc));
+	fx_rf_cmd_last(DOC_OID_MAP, buf, sizeof(buf), &n);
+	zassert_true(n >= 1U + sizeof(map_body));
+	zassert_mem_equal(&buf[1], map_body, sizeof(map_body));
+}
+
+/* A technology alone is polled alone: NFC-A is not added to it. */
+ZTEST(nci_backend, test_start_one_technology)
+{
+	static const uint8_t disc_b[] = {1, DOC_MODE_B_POLL, 0x01};
+	static const uint8_t disc_v[] = {1, DOC_MODE_V_POLL, 0x01};
+	uint8_t buf[16];
+	size_t n;
+
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_B));
+	fx_rf_cmd_last(DOC_OID_DISCOVER, buf, sizeof(buf), &n);
+	zassert_equal(n, sizeof(disc_b));
+	zassert_mem_equal(buf, disc_b, sizeof(disc_b));
+	zassert_ok(fx_be->api->stop(fx_be));
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_V));
+	fx_rf_cmd_last(DOC_OID_DISCOVER, buf, sizeof(buf), &n);
+	zassert_equal(n, sizeof(disc_v));
+	zassert_mem_equal(buf, disc_v, sizeof(disc_v));
+}
+
+/* NFC-B is polled for ISO-DEP: a controller without the ISO-DEP RF Interface cannot. */
+ZTEST(nci_backend, test_nfcb_needs_isodep_interface)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_B)};
+	struct nfcs_nci_emul_init_info ii;
+
+	nfcs_nci_emul_init_info_get(fx_nci(), &ii);
+	ii.intf_count = 1U;
+	ii.intf[0] = DOC_INTF_FRAME;
+	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
+	zassert_equal(fx_be->api->discovery_start(fx_be, &cfg), -ENOTSUP);
+	zassert_equal(fx_rf_cmds(DOC_OID_DISCOVER), 0U);
+}
+
+/* What the controller offers: all four technologies of Poll Mode. */
+ZTEST(nci_backend, test_caps_poll_techs)
+{
+	struct nfcs_backend_caps caps = {0};
+
+	zassert_ok(fx_be->api->get_caps(fx_be, &caps));
+	zassert_equal(caps.poll_techs, NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B) |
+					       NFCS_TECH_BIT(NFCS_TECH_F) |
+					       NFCS_TECH_BIT(NFCS_TECH_V));
+}
+
+static struct nci_rf_t4t b_join;
+static struct nci_rf_t5t v_join;
+static struct t5t_tag v_tag;
+static const uint8_t b_pupi[4] = {0x1AU, 0x2BU, 0x3CU, 0x4DU};
+static const uint8_t v_uid[8] = {0x01U, 0x02U, 0x03U, 0x04U, 0x05U, 0x06U, 0x07U, 0xE0U};
+
+static void v_add(uint8_t slot)
+{
+	t5t_tag_init(&v_tag, 16U, 4U, v_uid);
+	zassert_ok(nci_rf_t5t_add(fx_nci(), slot, &v_join, &v_tag, 0x5AU));
+}
+
+/*
+ * NCI 2.0 Table 70 (SENSB_RES Response), Table 96 (ATTRIB Response), section
+ * 8.3: an NFC-B card activated on the ISO-DEP RF Interface; its NFCID0, its
+ * SENSB_RES and its ATTRIB Response reach the event, and APDUs go through.
+ */
+ZTEST(nci_backend, test_nfcb_card_activated)
+{
+	struct nfcs_backend_event evt = {0};
+
+	zassert_ok(nci_rf_t4t_b_add(fx_nci(), 0, &b_join, &conf_t4t[0], b_pupi));
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_B));
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.tech, NFCS_TECH_B);
+	zassert_equal(evt.target.protocol, NFCS_PROTO_ISO_DEP);
+	zassert_equal(evt.target.id_len, 4U);
+	zassert_mem_equal(evt.target.id, b_pupi, 4U);
+	zassert_equal(evt.target.max_xfer, NFCS_NCI_BACKEND_APDU_MAX);
+	zassert_equal(evt.nfcb.sensb_res_len, 11U);
+	zassert_mem_equal(evt.nfcb.sensb_res, b_pupi, 4U);
+	zassert_equal(evt.nfcb.attrib_res_len, 1U);
+	zassert_equal(evt.nfcb.attrib_res[0], 0x00U);
+	zassert_equal(evt.iso_dep.ats_len, 0U);
+	zassert_equal(fx_rf_cmds(DOC_OID_SELECT), 0U);
+	zassert_ok(xchg(select_app, sizeof(select_app), K_MSEC(500)));
+	zassert_equal(b_join.apdus, 1U);
+}
+
+/* A card that answers nothing: the cases that only activate it. */
+static enum nfcs_nci_emul_rf_result silent_frame(void *ctx, const uint8_t *cmd, size_t len,
+						 uint8_t *ans, size_t cap, size_t *ans_len,
+						 uint8_t *last_bits)
+{
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(len);
+	ARG_UNUSED(ans);
+	ARG_UNUSED(cap);
+	ARG_UNUSED(ans_len);
+	ARG_UNUSED(last_bits);
+
+	return NFCS_NCI_EMUL_RF_SILENT;
+}
+
+/*
+ * NCI 2.0 Table 96: an ATTRIB Response longer than the event holds (the 16 octets of
+ * NFCS_NFCB_ATTRIB_RES_MAX) is cut to them, its length the 16.
+ */
+ZTEST(nci_backend, test_nfcb_attrib_response_cut)
+{
+	struct nfcs_nci_emul_rf_target t = {
+		.kind = NFCS_NCI_EMUL_RF_ISO_DEP_B,
+		.sensb_res_len = 11U,
+		.attrib_res_len = NFCS_NCI_EMUL_RF_RATS_MAX,
+		.frame = silent_frame,
+	};
+	struct nfcs_backend_event evt = {0};
+
+	memcpy(t.sensb_res, b_pupi, sizeof(b_pupi));
+	for (uint8_t i = 0U; i < NFCS_NCI_EMUL_RF_RATS_MAX; i++) {
+		t.attrib_res[i] = (uint8_t)(0x40U + i);
+	}
+	zassert_ok(nfcs_nci_emul_rf_add(fx_nci(), 0, &t));
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_B));
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.nfcb.attrib_res_len, NFCS_NFCB_ATTRIB_RES_MAX);
+	zassert_mem_equal(evt.nfcb.attrib_res, t.attrib_res, NFCS_NFCB_ATTRIB_RES_MAX);
+}
+
+/*
+ * NCI 2.0 Table 74 (NFC-V Poll Mode parameters), section 8.2.1.1: an NFC-V tag
+ * activated on the Frame RF Interface as PROTOCOL_T5T; its UID as INVENTORY_RES
+ * carries it; the DH sets the High Data Rate flag and clears the Single
+ * Subcarrier flag of every request.
+ */
+ZTEST(nci_backend, test_nfcv_tag_activated)
+{
+	/* Flags: Single Subcarrier set, High Data Rate clear; READ_SINGLE_BLOCK, block 0. */
+	static const uint8_t read_block0[] = {T5T_TAG_RQ_SUBCARRIER, T5T_TAG_READ_SINGLE, 0x00U};
+	struct nfcs_backend_event evt = {0};
+	uint8_t rx[16];
+	struct nfcs_xfer x = {
+		.tx = read_block0,
+		.tx_len = sizeof(read_block0),
+		.rx = rx,
+		.rx_cap = sizeof(rx),
+		.timeout = K_MSEC(500),
+	};
+
+	v_add(0);
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_V));
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.tech, NFCS_TECH_V);
+	zassert_equal(evt.target.protocol, NFCS_PROTO_T5T);
+	zassert_equal(evt.target.id_len, 8U);
+	zassert_mem_equal(evt.target.id, v_uid, 8U);
+	zassert_equal(evt.target.max_xfer, 64U);
+	zassert_ok(fx_be->api->exchange(fx_be, &x));
+	/* The answer from the response flags on: 00h and the four bytes of block 0. */
+	zassert_equal(x.rx_len, 5U);
+	zassert_equal(rx[0], T5T_TAG_RS_OK);
+	for (uint32_t i = 0U; i < 4U; i++) {
+		zassert_equal(rx[1U + i], t5t_pattern(i));
+	}
+	/* Asked with Single Subcarrier set and High Data Rate clear; sent the other way round. */
+	zassert_equal(v_tag.exchanges, 1U);
+	zassert_equal(v_tag.log[0].tx[0], T5T_TAG_RQ_HIGH_RATE);
+	zassert_equal(v_join.frames, 1U);
+	/* A request over what the frame holds is not sent. */
+	x.tx_len = 65U;
+	zassert_equal(fx_be->api->exchange(fx_be, &x), -EMSGSIZE);
+}
+
+/* Two targets of two technologies: both are candidates, with what each answered. */
+ZTEST(nci_backend, test_nfcb_and_nfcv_candidates)
+{
+	struct nfcs_backend_event evt = {0};
+	struct nfcs_candidate c[4] = {0};
+	uint8_t count = 0U;
+
+	zassert_ok(nci_rf_t4t_b_add(fx_nci(), 0, &b_join, &conf_t4t[0], b_pupi));
+	v_add(1);
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_B) | NFCS_TECH_BIT(NFCS_TECH_V));
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(evt.count, 2U);
+	zassert_ok(fx_be->api->candidates(fx_be, c, ARRAY_SIZE(c), &count));
+	zassert_equal(count, 2U);
+	zassert_equal(c[0].tech, NFCS_TECH_B);
+	zassert_equal(c[0].protocols, BIT(NFCS_PROTO_ISO_DEP));
+	zassert_equal(c[0].id_len, 4U);
+	zassert_mem_equal(c[0].id, b_pupi, 4U);
+	zassert_equal(c[0].nfcb.sensb_res_len, 11U);
+	zassert_equal(c[1].tech, NFCS_TECH_V);
+	zassert_equal(c[1].protocols, BIT(NFCS_PROTO_T5T));
+	zassert_equal(c[1].id_len, 8U);
+	zassert_mem_equal(c[1].id, v_uid, 8U);
+	zassert_ok(fx_be->api->select(fx_be, 1U, NFCS_PROTO_T5T));
+	zassert_equal(fx_rf_cmds(DOC_OID_SELECT), 1U);
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.tech, NFCS_TECH_V);
+}
+
 /* A controller without the ISO-DEP RF Interface: only T2T is mapped; an ISO-DEP card is not. */
 ZTEST(nci_backend, test_no_isodep_interface)
 {

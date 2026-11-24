@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NFC Forum NCI 2.0 sections 3.4, 7.1 to 7.3, 8.2.1.2, Tables 66, 68 and 78;
+ * Sources: NFC Forum NCI 2.0 sections 3.4, 7.1 to 7.3, 8.2.1.2, Tables 66, 68, 70, 74, 78 and 96;
  *          subsys/nfc_stack/backend/backend.h and nci/nci_backend.h (the contracts under test);
  *          include/nfc_stack/errors.h
  */
@@ -48,6 +48,22 @@ static const uint8_t activated_seed[] = {0x01, 0x01, 0x02, 0x00, 0xFF, 0x01, 0x0
 					 0x44, 0x00, 0x04, 0x10, 0x20, 0x30, 0x40,
 					 0x01, 0x00, 0x00, 0x00, 0x00, 0x00};
 
+/*
+ * The same for NFC-B with ISO-DEP (SENSB_RES Response of 11 octets, Table 70) and NFC-V with
+ * Type 5 (RES_FLAG, DSFID and a UID of 8 octets, Table 74); the activation of NFC-B has the
+ * ATTRIB Response of Table 96 as Activation Parameters. NCI 2.0 Tables 66, 70, 74, 78, 96.
+ */
+static const uint8_t discover_b_seed[] = {0x03, 0x04, 0x01, 0x0C, 0x0B, 0x11, 0x22, 0x33, 0x44,
+					  0x00, 0x00, 0x00, 0x01, 0x00, 0x81, 0x80, 0x00};
+static const uint8_t discover_v_seed[] = {0x04, 0x06, 0x06, 0x0A, 0x00, 0x5A, 0x01, 0x02,
+					  0x03, 0x04, 0x05, 0x06, 0x07, 0xE0, 0x00};
+static const uint8_t activated_b_seed[] = {0x01, 0x02, 0x04, 0x01, 0xFF, 0x01, 0x0C, 0x0B, 0x11,
+					   0x22, 0x33, 0x44, 0x00, 0x00, 0x00, 0x01, 0x00, 0x81,
+					   0x80, 0x01, 0x00, 0x00, 0x02, 0x01, 0x00};
+static const uint8_t activated_v_seed[] = {0x01, 0x01, 0x06, 0x06, 0xFF, 0x01, 0x0A,
+					   0x00, 0x5A, 0x01, 0x02, 0x03, 0x04, 0x05,
+					   0x06, 0x07, 0xE0, 0x06, 0x20, 0x20, 0x00};
+
 struct seed {
 	const uint8_t *b;
 	size_t len;
@@ -65,9 +81,27 @@ static const struct seed seeds[] = {
 	SEED(discover_seed, OID_DISCOVER, 3U, 6U),
 	SEED(discover7_seed, OID_DISCOVER, 3U, 6U),
 	SEED(activated_seed, OID_ACTIVATED, 6U, 9U),
+	SEED(discover_b_seed, OID_DISCOVER, 3U, 4U),
+	SEED(discover_v_seed, OID_DISCOVER, 3U, 3U),
+	SEED(activated_b_seed, OID_ACTIVATED, 6U, 7U),
+	SEED(activated_v_seed, OID_ACTIVATED, 6U, 6U),
 };
 
+/* Which seeds are RF_DISCOVER_NTFs and which RF_INTF_ACTIVATED_NTFs. */
+static const uint8_t discover_seeds[] = {0U, 1U, 3U, 4U};
+static const uint8_t activated_seeds[] = {2U, 5U, 6U};
+
 static uint8_t variant[PAYLOAD_MAX];
+
+/* Discovery for every technology the seeds are of. */
+static void start_all(void)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A) |
+							     NFCS_TECH_BIT(NFCS_TECH_B) |
+							     NFCS_TECH_BIT(NFCS_TECH_V)};
+
+	zassert_ok(fx_be->api->discovery_start(fx_be, &cfg));
+}
 
 /* Queue variant @p n of the notification and read what the backend makes of it. */
 static void feed(struct mutate *m, uint32_t n, const struct seed *s, bool *event)
@@ -77,7 +111,7 @@ static void feed(struct mutate *m, uint32_t n, const struct seed *s, bool *event
 	int ret;
 
 	len = mutate_variant(m, s->b, s->len, s->len_at[(n / 4U) % 2U], variant, n);
-	fx_start();
+	start_all();
 	if (s->oid == OID_ACTIVATED) {
 		ret = nfcs_nci_emul_queue_activated(fx_nci(), variant, len, 0U);
 	} else {
@@ -110,7 +144,7 @@ ZTEST(nci_mutate, test_rf_discover_ntf_gives_an_event_or_a_code)
 
 	mutate_init(&m);
 	for (uint32_t n = 0U; n < MUTATE_N; n++) {
-		feed(&m, n, &seeds[n % 2U], &event);
+		feed(&m, n, &seeds[discover_seeds[n % ARRAY_SIZE(discover_seeds)]], &event);
 		zassert_ok(fx_be->api->stop(fx_be), "variant %u", n);
 	}
 	zassert_true(event, "no variant gave an event");
@@ -123,7 +157,7 @@ ZTEST(nci_mutate, test_rf_intf_activated_ntf_gives_an_event_or_a_code)
 
 	mutate_init(&m);
 	for (uint32_t n = 0U; n < MUTATE_N; n++) {
-		feed(&m, n, &seeds[2], &event);
+		feed(&m, n, &seeds[activated_seeds[n % ARRAY_SIZE(activated_seeds)]], &event);
 		zassert_ok(fx_be->api->stop(fx_be), "variant %u", n);
 	}
 	zassert_true(event, "no variant gave an event");

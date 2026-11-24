@@ -3,7 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.9 and 12.6.1.2 (its NOTE),
  *          Tables 10, 11, 20 and 21; NFC Forum Digital Protocol 1.0 (2010-11-17) Table 53
- *          (NACK); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) RQ_T2T_CSE_017
+ *          (NACK); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) RQ_T2T_CSE_017; NFC Forum
+ *          NCI 2.0 section 8.2.1, Tables 70, 74, 96; NFC Forum Digital Protocol 2.3 Tables 28,
+ *          33 (SENSB_RES), section 15.6.2 (ATTRIB Response)
  */
 
 /* The tag models joined to the emulated NCI controller; see nci_rf_tags.h. */
@@ -213,6 +215,93 @@ int nci_rf_t4t_add(struct nfcs_nci_emul *emul, uint8_t slot, struct nci_rf_t4t *
 	j->tag = tag;
 	memcpy(t.nfcid1, id, len);
 	memcpy(t.rats_res, rats_res, sizeof(rats_res));
+
+	return nfcs_nci_emul_rf_add(emul, slot, &t);
+}
+
+/*
+ * SENSB_RES from its byte 2 on, after the NFCID0: Application Data (AFI, CRC_B of
+ * the AID, number of applications) and Protocol Info (bit rates, FSCI 8 with
+ * Protocol_Type 1b, FWI 8). Test values, not those of a product. Digital 2.3
+ * Tables 28, 33.
+ */
+static const uint8_t sensb_rest[] = {0x00U, 0x00U, 0x00U, 0x01U, 0x00U, 0x81U, 0x80U};
+/* The ATTRIB Response: MBLI 0, DID 0. Digital 2.3 section 15.6.2. */
+static const uint8_t attrib_res[] = {0x00U};
+
+int nci_rf_t4t_b_add(struct nfcs_nci_emul *emul, uint8_t slot, struct nci_rf_t4t *j,
+		     struct t4t_tag *tag, const uint8_t nfcid0[4])
+{
+	struct nfcs_nci_emul_rf_target t = {
+		.kind = NFCS_NCI_EMUL_RF_ISO_DEP_B,
+		.sensb_res_len = 4U + sizeof(sensb_rest),
+		.attrib_res_len = sizeof(attrib_res),
+		.frame = t4t_apdu,
+		.event = t4t_event,
+		.ctx = j,
+	};
+
+	memset(j, 0, sizeof(*j));
+	j->tag = tag;
+	memcpy(t.sensb_res, nfcid0, 4U);
+	memcpy(&t.sensb_res[4], sensb_rest, sizeof(sensb_rest));
+	memcpy(t.attrib_res, attrib_res, sizeof(attrib_res));
+
+	return nfcs_nci_emul_rf_add(emul, slot, &t);
+}
+
+static enum nfcs_nci_emul_rf_result t5t_frame(void *ctx, const uint8_t *cmd, size_t len,
+					      uint8_t *ans, size_t cap, size_t *ans_len,
+					      uint8_t *last_bits)
+{
+	struct nci_rf_t5t *j = ctx;
+	struct nfcs_xfer xfer = {
+		.tx = cmd,
+		.tx_len = len,
+		.rx = ans,
+		.rx_cap = cap,
+		.timeout = MODEL_TIMEOUT,
+	};
+	int ret;
+
+	j->frames++;
+	*last_bits = 0U;
+	ret = t5t_tag_exchange(j->tag, &xfer);
+	if (ret == -EBADMSG) {
+		return NFCS_NCI_EMUL_RF_CORRUPT;
+	}
+	if (ret != 0) {
+		return NFCS_NCI_EMUL_RF_SILENT;
+	}
+	*ans_len = xfer.rx_len;
+
+	return NFCS_NCI_EMUL_RF_ANSWER;
+}
+
+static void t5t_event(void *ctx, enum nfcs_nci_emul_rf_event ev)
+{
+	struct nci_rf_t5t *j = ctx;
+
+	if (ev == NFCS_NCI_EMUL_RF_EV_ACTIVATED) {
+		j->activations++;
+	}
+}
+
+int nci_rf_t5t_add(struct nfcs_nci_emul *emul, uint8_t slot, struct nci_rf_t5t *j,
+		   struct t5t_tag *tag, uint8_t dsfid)
+{
+	struct nfcs_nci_emul_rf_target t = {
+		.kind = NFCS_NCI_EMUL_RF_T5T,
+		.nfcid1_len = NFCS_NCI_EMUL_RF_V_UID_LEN,
+		.dsfid = dsfid,
+		.frame = t5t_frame,
+		.event = t5t_event,
+		.ctx = j,
+	};
+
+	memset(j, 0, sizeof(*j));
+	j->tag = tag;
+	memcpy(t.nfcid1, tag->uid, T5T_TAG_UID_LEN);
 
 	return nfcs_nci_emul_rf_add(emul, slot, &t);
 }

@@ -2,7 +2,9 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum Type 2 Tag Operation 1.1 (T2TOP, 2011-05-31) Table 3 (READ);
- *          NFC Forum Type 4 Tag Operation 3.0 (T4TOP, 2014-01-23) Table 10;
+ *          NFC Forum Type 4 Tag Operation 3.0 (T4TOP, 2014-01-23) Table 10; NFC Forum NCI 2.0
+ *          Table 74, section 8.2.1.1; NXP UM11495 Rev 1.8 section 7.4; NFC Forum Type 5 Tag 1.0
+ *          Table 15;
  *          include/nfc_stack/stack.h and rw.h (the contract under test)
  */
 
@@ -87,6 +89,36 @@ ZTEST(pn7160_ndef, test_t4t_write_read_back)
 	zassert_ok(nfcs_rw_write_ndef(&it_stack, msg, sizeof(msg)));
 	it_read_expect(msg, sizeof(msg));
 	zassert_equal(t4t_tag_nlen(&it_t4t), sizeof(msg));
+}
+
+/*
+ * rw.h: a Type 5 tag through the Frame RF Interface of the emulated PN7160, found
+ * with NFC-V (NCI 2.0 Table 74; UM11495 section 7.4): its UID is the identifier,
+ * its message is read, and every request the tag saw had the High Data Rate flag
+ * set and the Single Subcarrier flag clear (NCI 2.0 section 8.2.1.1).
+ */
+ZTEST(pn7160_ndef, test_t5t_read)
+{
+	uint8_t msg[40];
+	const struct nfcs_target *t;
+
+	it_msg_fill(7, msg, sizeof(msg));
+	it_t5t_add(msg, sizeof(msg));
+	it_start_techs(NFCS_TECH_BIT(NFCS_TECH_V));
+	t = it_find();
+	zassert_equal(t->tech, NFCS_TECH_V);
+	zassert_equal(t->protocol, NFCS_PROTO_T5T);
+	zassert_equal(t->id_len, sizeof(it_id_t5t));
+	zassert_mem_equal(t->id, it_id_t5t, sizeof(it_id_t5t));
+	it_read_expect(msg, sizeof(msg));
+	zassert_true(it_t5t.exchanges > 0U);
+	for (unsigned int i = 0U; (i < it_t5t.exchanges) && (i < T5T_TAG_LOG_MAX); i++) {
+		zassert_equal(it_t5t.log[i].tx[0] & (T5T_TAG_RQ_SUBCARRIER | T5T_TAG_RQ_HIGH_RATE),
+			      T5T_TAG_RQ_HIGH_RATE, "request %u: flags 0x%02x", i,
+			      it_t5t.log[i].tx[0]);
+	}
+	zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&it_stack));
 }
 
 /* nfcs_rw_exchange() and nfcs_rw_presence() on each kind of target. */

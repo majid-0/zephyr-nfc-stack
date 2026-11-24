@@ -98,8 +98,12 @@ ZTEST(pn7160_chip, test_chip_init_sequence_and_version)
 			uint32_t n0 = nfcs_nci_emul_pkt_count(chip_nci(c));
 
 			zassert_ok(nci_test_try_init(&c->t, keep != 0, NULL), "%s", c->t.name);
-			/* The last: CORE_GET_CONFIG_CMD of TO_BEFORE_STDBY_CFG, no mode. */
-			zassert_equal(nfcs_nci_emul_pkt_count(chip_nci(c)), n0 + 4U,
+			/*
+			 * After those, CORE_GET_CONFIG_CMD of TO_BEFORE_STDBY_CFG, no mode,
+			 * and one for each of the 7 contactless interface blocks (UM11495
+			 * Table 101). The packets counted are the host's.
+			 */
+			zassert_equal(nfcs_nci_emul_pkt_count(chip_nci(c)), n0 + 4U + 7U,
 				      "%s: %u packets in init", c->t.name,
 				      nfcs_nci_emul_pkt_count(chip_nci(c)) - n0);
 			zassert_ok(nfcs_nci_emul_pkt_get(chip_nci(c), n0 + 2U, pkt, sizeof(pkt),
@@ -117,9 +121,10 @@ ZTEST(pn7160_chip, test_chip_init_sequence_and_version)
 		}
 		/*
 		 * A configuration that names no clock or supply reads only the time
-		 * before Standby: one command per initialisation, none written.
+		 * before Standby, and the 7 contactless interface blocks: 8 commands per
+		 * initialisation, none written.
 		 */
-		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 2U,
+		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 2U * 8U,
 			      "%s: CORE_GET_CONFIG_CMD without nxp,clock or nxp,txldo-config",
 			      c->t.name);
 		chip_assert_clean(c);

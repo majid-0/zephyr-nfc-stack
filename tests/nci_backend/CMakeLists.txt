@@ -42,6 +42,7 @@ target_sources(app PRIVATE
   src/test_session_power.c
   ${NFC_STACK_ROOT}/tests/support/mutate.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
+  ${NFC_STACK_ROOT}/tests/support/t5t_tag.c
 )
 
 if(CONFIG_NFC_STACK_TEST_CARD_MODEL)

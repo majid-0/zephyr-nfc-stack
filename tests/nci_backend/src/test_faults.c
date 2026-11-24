@@ -19,6 +19,7 @@
 #include <zephyr/ztest.h>
 
 #include <nfc_stack/ce.h>
+#include <nfc_stack/rw.h>
 #include <nfc_stack/stack.h>
 #include <nfc_stack/xfer.h>
 
@@ -34,8 +35,10 @@
 #define OID_RESET         0x00U
 #define OID_MAP           0x00U
 #define OID_DISCOVER      0x03U
+#define OID_SELECT        0x04U
 #define OID_ACTIVATED     0x05U
 #define OID_DEACTIVATE    0x06U
+#define OID_T3T_POLLING   0x08U
 #define OID_PRESENCE      0x10U
 #define OID_GENERIC_ERROR 0x07U
 #define OID_INTF_ERROR    0x08U
@@ -512,6 +515,25 @@ ZTEST(nci_faults, test_malformed_notifications)
 					 5,     0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
 	static const uint8_t disc_short[] = {0x01U, 0x02U};
 	static const uint8_t disc_tl[] = {0x01U, 0x02U, 0x00U, 0x09U, 0x44U};
+	/* NFC-B ISO-DEP: SENSB_RES Response Length 11, but 5 octets follow (Table 70). */
+	static const uint8_t disc_b[] = {0x01U, 0x04U, 0x01U, 0x06U, 11U, 1, 2, 3, 4, 5, 0x00U};
+	/* NFC-B: a SENSB_RES Response Length of 10, which no value of Table 70 is. */
+	static const uint8_t disc_b_len[] = {0x01U, 0x04U, 0x01U, 0x0BU, 10U, 1, 2,  3,
+					     4,     5,     6,     7,     8,   9, 10, 0x00U};
+	/* NFC-V: 9 octets, not RES_FLAG, DSFID and a UID of 8 (Table 74). */
+	static const uint8_t disc_v[] = {0x01U, 0x06U, 0x06U, 0x09U, 0x00U, 0x00U, 1,
+					 2,     3,     4,     5,     6,     7,     0x00U};
+	/* An activation as that: the same in RF_INTF_ACTIVATED_NTF, Max Payload, Credits first. */
+	static const uint8_t act_b[] = {0x01U, 0x02U, 0x04U, 0x01U, 0xFFU, 0x01U, 0x06U, 11U,  1, 2,
+					3,     4,     5,     0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+	/* NFC-B on the ISO-DEP RF Interface: ATTRIB Response Length 5, but 2 octets of parameters.
+	 */
+	static const uint8_t act_b_attrib[] = {
+		0x01U, 0x02U, 0x04U, 0x01U, 0xFFU, 0x01U, 0x0CU, 11U,   1,     2,     3,    4, 5, 6,
+		7,     8,     9,     10,    11,    0x01U, 0x00U, 0x00U, 0x02U, 0x05U, 0xAAU};
+	static const uint8_t act_v[] = {0x01U, 0x01U, 0x06U, 0x06U, 0xFFU, 0x01U, 0x09U,
+					0x00U, 0x00U, 1,     2,     3,     4,     5,
+					6,     7,     0x06U, 0x20U, 0x20U, 0x00U};
 	static const struct {
 		uint8_t oid;
 		const uint8_t *p;
@@ -522,6 +544,12 @@ ZTEST(nci_faults, test_malformed_notifications)
 		{OID_ACTIVATED, act_id, sizeof(act_id)},
 		{OID_DISCOVER, disc_short, sizeof(disc_short)},
 		{OID_DISCOVER, disc_tl, sizeof(disc_tl)},
+		{OID_DISCOVER, disc_b, sizeof(disc_b)},
+		{OID_DISCOVER, disc_b_len, sizeof(disc_b_len)},
+		{OID_DISCOVER, disc_v, sizeof(disc_v)},
+		{OID_ACTIVATED, act_b, sizeof(act_b)},
+		{OID_ACTIVATED, act_b_attrib, sizeof(act_b_attrib)},
+		{OID_ACTIVATED, act_v, sizeof(act_v)},
 	};
 
 	ARRAY_FOR_EACH(cases, i) {
@@ -668,6 +696,8 @@ static struct {
 	uint8_t phase;
 	uint32_t stall_us;
 	uint32_t refills;
+	/* RF Management opcode: the phases wait until the host has sent it; 0 for none. */
+	uint8_t after_oid;
 	bool stalled;
 } gate;
 
@@ -696,6 +726,8 @@ static void gate_pending_changed(struct nfcs_nci_emul *emul, bool pending)
 			gate.refills--;
 			burst_queue();
 		}
+	} else if ((gate.after_oid != 0U) && (fx_rf_cmds(gate.after_oid) == 0U)) {
+		/* Not yet: the command the phases wait for has not been sent. */
 	} else if (gate.phase == 1U) {
 		gate.phase = 2U;
 		burst_queue();
@@ -715,6 +747,7 @@ static void gate_arm(uint8_t phase, uint32_t stall_ms, uint32_t refills)
 	gate.phase = phase;
 	gate.stall_us = stall_ms * 1000U;
 	gate.refills = refills;
+	gate.after_oid = 0U;
 	gate.stalled = false;
 	fx_nci()->ops = &gate.ops;
 }
@@ -841,6 +874,88 @@ ZTEST(nci_faults, test_listen_wait_ends_at_its_deadline)
 	left = gate_end();
 	zassert_true(gate.stalled, "the deadline did not pass with notifications waiting");
 	zassert_equal(ret, -EAGAIN);
+	zassert_true(left > 0U, "all notifications were read after the deadline");
+}
+
+/* wait_event() in discovery: no target comes, and the wait still ends at its time. */
+ZTEST(nci_faults, test_discovery_wait_ends_at_its_deadline)
+{
+	struct nfcs_backend_event evt = {0};
+	uint32_t left;
+	int ret;
+
+	fx_start();
+	gate_arm(2U, 30U, 0U);
+	burst_queue();
+	ret = fx_be->api->wait_event(fx_be, &evt, K_MSEC(20));
+	left = gate_end();
+	zassert_true(gate.stalled, "the deadline did not pass with notifications waiting");
+	zassert_equal(ret, -EAGAIN);
+	zassert_true(left > 0U, "all notifications were read after the deadline");
+}
+
+/* reactivate(): the wait for the activation after RF_DISCOVER_SELECT ends at its time. */
+ZTEST(nci_faults, test_reactivate_ends_at_its_deadline)
+{
+	static const uint8_t rsp_ok[] = {RSP_RF, OID_SELECT, 1U, 0x00U};
+	static const struct nfcs_nci_emul_pkt only_rsp[] = {{rsp_ok, sizeof(rsp_ok)}};
+	struct nfcs_backend_event evt = {0};
+	uint32_t left;
+	int ret;
+
+	zassert_ok(nci_rf_t4t_add(fx_nci(), 0, &fx_t4t_join[0], &conf_t4t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	raw_answer(0x1U, OID_SELECT, only_rsp, 1U);
+	gate_arm(1U, NFCS_NCI_BACKEND_REACTIVATE_TIMEOUT_MS + 100U, 0U);
+	/* The Sleep Mode before it is answered as it is; the phases start with the selection. */
+	gate.after_oid = OID_SELECT;
+	ret = fx_be->api->reactivate(fx_be, &evt);
+	left = gate_end();
+	zassert_true(gate.stalled, "the deadline did not pass with notifications waiting");
+	zassert_equal(ret, -EIO);
+	zassert_true(left > 0U, "all notifications were read after the deadline");
+}
+
+static enum nfcs_nci_emul_rf_result f_frame(void *ctx, const uint8_t *cmd, size_t len, uint8_t *ans,
+					    size_t cap, size_t *ans_len, uint8_t *last_bits)
+{
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(len);
+	ARG_UNUSED(ans);
+	ARG_UNUSED(cap);
+	*ans_len = 0U;
+	*last_bits = 0U;
+
+	return NFCS_NCI_EMUL_RF_SILENT;
+}
+
+/* t3t_poll(): the wait for RF_T3T_POLLING_NTF ends at its time. */
+ZTEST(nci_faults, test_t3t_poll_ends_at_its_deadline)
+{
+	static const uint8_t rsp_ok[] = {RSP_RF, OID_T3T_POLLING, 1U, 0x00U};
+	static const struct nfcs_nci_emul_pkt only_rsp[] = {{rsp_ok, sizeof(rsp_ok)}};
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_F)};
+	const struct nfcs_nci_emul_rf_target t = {
+		.kind = NFCS_NCI_EMUL_RF_T3T,
+		.frame = f_frame,
+		.sensf_res = {0x02U, 0xFEU, 0x00U, 0x51U, 0x62U, 0x73U, 0x84U, 0x01U},
+	};
+	uint8_t res[NFCS_T3T_POLL_RES_LEN];
+	size_t count = 0U;
+	uint32_t left;
+	int ret;
+
+	zassert_ok(nfcs_nci_emul_rf_add(fx_nci(), 0, &t));
+	zassert_ok(fx_be->api->discovery_start(fx_be, &cfg));
+	(void)fx_find();
+	raw_answer(0x1U, OID_T3T_POLLING, only_rsp, 1U);
+	gate_arm(1U, NFCS_NCI_BACKEND_T3T_POLL_TIMEOUT_MS + 100U, 0U);
+	ret = fx_be->api->t3t_poll(fx_be, 0xFFFFU, 0U, 0U, res, 1U, &count);
+	left = gate_end();
+	zassert_true(gate.stalled, "the deadline did not pass with notifications waiting");
+	zassert_equal(ret, -EIO);
 	zassert_true(left > 0U, "all notifications were read after the deadline");
 }
 

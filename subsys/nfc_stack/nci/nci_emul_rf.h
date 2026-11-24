@@ -4,7 +4,8 @@
  * Sources: NFC Forum NCI 2.0 sections 5.2, 6.2, 7.1-7.3, 8.2, 8.3, Tables 20, 48, 66-68, 77-81,
  *          95, 97, 129, 131, 133, 134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
  *          section 6.9, Table 21 (SLP_REQ); NCI 2.0 sections 5.2.2, 5.2.6, 5.2.7, 6.1.8, 6.1.9,
- *          6.3, 8.3.3, Tables 10, 33-36, 49-55, 59, 69, 71, 98, 99, 116, 130, 138 (listen side)
+ *          6.3, 8.3.3, Tables 10, 33-36, 49-55, 59, 69, 71, 98, 99, 116, 130, 138 (listen side);
+ *          NCI 2.0 Tables 70, 74, 96, 132 (NFC-B and NFC-V in Poll Mode)
  */
 
 /*
@@ -75,6 +76,14 @@
  *   RF_T3T_POLLING_NTF with the answer of each NFC-F target in the field, in
  *   slot order, or STATUS_FAILED and nothing else when none answered;
  *   otherwise STATUS_SEMANTIC_ERROR and no notification.
+ * - NFC-B (NFCS_NCI_EMUL_RF_ISO_DEP_B) and NFC-V (NFCS_NCI_EMUL_RF_T5T):
+ *   RF_DISCOVER_CMD may name NFC_B_PASSIVE_POLL_MODE and NFC_V_PASSIVE_POLL_MODE
+ *   (Table 131), each with or without the others; a poll reports each target of
+ *   the technologies named. An NFC-B one carries the parameters of Table 70 and
+ *   PROTOCOL_ISO_DEP, on the ISO-DEP RF Interface when that is mapped, with
+ *   its ATTRIB Response as Activation Parameters (Table 96); an NFC-V one the
+ *   parameters of Table 74 and PROTOCOL_T5T on the Frame RF Interface, data
+ *   exchanged at 26 kbit/s (Table 132).
  * - A reset (CORE_RESET_CMD, a hard reset, power off): RFST_IDLE.
  *
  * Listen side: a remote reader (struct nfcs_nci_emul_rf_reader) that finds
@@ -169,7 +178,28 @@ enum nfcs_nci_emul_rf_kind {
 	 * @c sensf hook.
 	 */
 	NFCS_NCI_EMUL_RF_T3T,
+	/**
+	 * An ISO-DEP card on NFC-B: PROTOCOL_ISO_DEP, found by an
+	 * NFC_B_PASSIVE_POLL_MODE discovery with the parameters of Table 70 (its
+	 * @c sensb_res), activated on the ISO-DEP RF Interface with the ATTRIB
+	 * Response of Table 96 (its @c attrib_res), APDUs through the controller as
+	 * for NFCS_NCI_EMUL_RF_ISO_DEP.
+	 */
+	NFCS_NCI_EMUL_RF_ISO_DEP_B,
+	/**
+	 * A Type 5 tag on NFC-V: PROTOCOL_T5T, found by an NFC_V_PASSIVE_POLL_MODE
+	 * discovery with the parameters of Table 74 (its @c res_flag, @c dsfid and,
+	 * as @c nfcid1 of 8 bytes, its UID in the order of INVENTORY_RES), frames
+	 * on the Frame RF Interface from REQ_FLAG on (NCI 2.0 section 8.2.1).
+	 */
+	NFCS_NCI_EMUL_RF_T5T,
 };
+
+/** Bytes of SENSB_RES Response, from its byte 2 on (NCI 2.0 Table 70): 11 or 12. */
+#define NFCS_NCI_EMUL_RF_SENSB_RES_MAX 12U
+
+/** Bytes of the UID of an NFC-V target (NCI 2.0 Table 74). */
+#define NFCS_NCI_EMUL_RF_V_UID_LEN 8U
 
 /** How a target answered one frame or APDU. */
 enum nfcs_nci_emul_rf_result {
@@ -247,6 +277,21 @@ struct nfcs_nci_emul_rf_target {
 	 * bytes.
 	 */
 	uint8_t sensf_res[16];
+	/**
+	 * NFCS_NCI_EMUL_RF_ISO_DEP_B: SENSB_RES Response, bytes 2 on, NFCID0
+	 * first (NCI 2.0 Table 70), @c sensb_res_len of them, 11 or 12.
+	 */
+	uint8_t sensb_res[NFCS_NCI_EMUL_RF_SENSB_RES_MAX];
+	uint8_t sensb_res_len;
+	/**
+	 * NFCS_NCI_EMUL_RF_ISO_DEP_B: the ATTRIB Response (NCI 2.0 Table 96),
+	 * @c attrib_res_len bytes, at most NFCS_NCI_EMUL_RF_RATS_MAX.
+	 */
+	uint8_t attrib_res[NFCS_NCI_EMUL_RF_RATS_MAX];
+	uint8_t attrib_res_len;
+	/** NFCS_NCI_EMUL_RF_T5T: RES_FLAG and DSFID of INVENTORY_RES (NCI 2.0 Table 74). */
+	uint8_t res_flag;
+	uint8_t dsfid;
 	/**
 	 * NFCS_NCI_EMUL_RF_T3T: the SENSF_REQ of an RF_T3T_POLLING_CMD,
 	 * @p req its bytes 2 to 5 (SC, RC, TSN; NCI 2.0 Table 93). Fills
@@ -387,6 +432,9 @@ struct nfcs_nci_emul_rf {
 	bool poll_a;
 	/* NFC_F_PASSIVE_POLL_MODE in the discovery. */
 	bool poll_f;
+	/* NFC_B_PASSIVE_POLL_MODE and NFC_V_PASSIVE_POLL_MODE in the discovery. */
+	bool poll_b;
+	bool poll_v;
 	/* Listen modes of RF_DISCOVER_CMD, a bit per RF Technology (Table 130). */
 	uint8_t listen_techs;
 	uint8_t isodep_listen_intf;

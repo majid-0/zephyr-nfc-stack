@@ -32,6 +32,8 @@ include(${NFC_STACK_ROOT}/tests/backend/conformance/lib/be_conf.cmake)
 set(NCI_TESTS ${NFC_STACK_ROOT}/tests/nci/src)
 target_sources(app PRIVATE
   src/fixture.c
+  # What the chip part shows of the session hooks and of the -EBUSY rule.
+  src/test_session.c
   # The core suite's cases.
   ${NCI_TESTS}/nci_test.c
   ${NCI_TESTS}/test_cmd.c
@@ -42,4 +44,5 @@ target_sources(app PRIVATE
   # What the conformance fixture puts in the field of the emulated controller.
   ${NFC_STACK_ROOT}/tests/support/log_capture.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
+  ${NFC_STACK_ROOT}/tests/support/t5t_tag.c
 )

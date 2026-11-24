@@ -15,7 +15,8 @@
  * its own bus. On the SPI bus only, two chips with the supply voltage named:
  * a 3.3 V board and a 5 V board with supply configuration 2 (AN12988
  * section 7.5, UM11495 Table 98), for the TXLDO setting the driver derives, and
- * one that names the time before Standby (TO_BEFORE_STDBY_CFG, Table 98).
+ * one that names the time before Standby (TO_BEFORE_STDBY_CFG, Table 98). The
+ * 3.3 V board also declares three contactless interface blocks (Table 101).
  */
 
 #include <zephyr/dt-bindings/i2c/i2c.h>
@@ -123,6 +124,13 @@
 		ven-gpios = <&emul_gpio 25 GPIO_ACTIVE_HIGH>;
 		dwl-req-gpios = <&emul_gpio 26 GPIO_ACTIVE_HIGH>;
 		nxp,vdd-up-microvolt = <3300000>;
+		/*
+		 * Contactless interface blocks declared, UM11495 Table 101: DLMA_CTRL (12
+		 * octets), RFLD_CFG (6), NFCLD (4). Test values, not those of an antenna.
+		 */
+		nxp,rf-dlma-ctrl = [A1 A2 A3 A4 A5 A6 A7 A8 A9 AA AB AC];
+		nxp,rf-rfld = [01 02 03 04 05 06];
+		nxp,rf-nfcld = [14 0B 0B 00];
 	};
 
 	/* A board whose VDD(UP) is 5 V, supply configuration 2. */

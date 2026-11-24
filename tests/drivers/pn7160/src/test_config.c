@@ -35,6 +35,14 @@ static const uint8_t dpll_26[] = {0x88U, 0x01U, 0xE2U, 0x02U, 0x20U, 0x41U, 0xA3
 /* CLOCK_SEL_CFG bit 3: 1 XTAL, 0 PLL. UM11495 Table 98. */
 #define CLOCK_SEL_XTAL 0x08U
 
+/*
+ * The contactless interface blocks of UM11495 Table 101 that CORE_GET_CONFIG_CMD
+ * reads (DLMA_CTRL, DLMA_RSSI, DLMA_TX, REXT_RSSI_CFG, RFLD_CFG, NFCLD,
+ * DPC_CONFIG), one command each at every initialisation. RF_TRANSITION_CFG (A00Dh)
+ * is not one: the chip does not answer CORE_GET_CONFIG_CMD for it (Table 101, Note).
+ */
+#define RF_BLOCKS 7U
+
 static void before(void *f)
 {
 	ARG_UNUSED(f);
@@ -77,8 +85,8 @@ ZTEST(pn7160_config, test_config_equal_nothing_written)
 		nci_test_init(&c->t, NULL);
 		zassert_equal(cfg_sets(c), 0U, "%s: %u configuration writes", c->t.name,
 			      cfg_sets(c));
-		/* One read per pass. */
-		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 1U,
+		/* One read per pass, and one for each contactless interface block. */
+		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 1U + RF_BLOCKS,
 			      "%s: CORE_GET_CONFIG_CMD count", c->t.name);
 		zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 1U,
 			      "%s: a second reset with nothing written", c->t.name);
@@ -263,15 +271,22 @@ ZTEST(pn7160_config, test_config_clock_differs)
 		/* One read naming the clock parameters. */
 		{
 			struct nfcs_nci_emul_cmd cmd;
-			int i = nfcs_nci_emul_cmd_find_last(chip_nci(c), 0x0U, 0x03U);
 			bool pll = false;
 			bool dpll = false;
 
-			zassert_true(i >= 0, "%s: no CORE_GET_CONFIG_CMD", c->t.name);
-			zassert_ok(nfcs_nci_emul_cmd_get(chip_nci(c), (uint32_t)i, &cmd));
-			for (size_t k = 0; k + 1U < cmd.len; k++) {
-				pll |= cmd.payload[k] == 0xA0U && cmd.payload[k + 1U] == 0x20U;
-				dpll |= cmd.payload[k] == 0xA0U && cmd.payload[k + 1U] == 0x26U;
+			/* The reads of the contactless interface blocks come after it. */
+			for (int i = nfcs_nci_emul_cmd_find_last(chip_nci(c), 0x0U, 0x03U); i >= 0;
+			     i--) {
+				if ((nfcs_nci_emul_cmd_get(chip_nci(c), (uint32_t)i, &cmd) != 0) ||
+				    (cmd.gid != 0x0U) || (cmd.oid != 0x03U)) {
+					continue;
+				}
+				for (size_t k = 0; k + 1U < cmd.len; k++) {
+					pll |= cmd.payload[k] == 0xA0U &&
+					       cmd.payload[k + 1U] == 0x20U;
+					dpll |= cmd.payload[k] == 0xA0U &&
+						cmd.payload[k + 1U] == 0x26U;
+				}
 			}
 			zassert_true(pll && dpll, "%s: PLL values not read", c->t.name);
 		}
@@ -497,7 +512,7 @@ ZTEST(pn7160_config, test_config_standby_timeout_equal)
 	nci_test_init(&c->t, NULL);
 	zassert_equal(cfg_sets(c), 0U, "%u configuration writes", cfg_sets(c));
 	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 1U);
-	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 1U,
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 1U + RF_BLOCKS,
 		      "CORE_GET_CONFIG_CMD count");
 	chip_assert_clean(c);
 }
@@ -534,6 +549,155 @@ ZTEST(pn7160_config, test_config_standby_timeout_does_not_stick)
 	zassert_ok(nfcs_nci_emul_cfg_freeze(chip_nci(c), DOC_TAG_TO_BEFORE_STDBY, true));
 	zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO);
 	zassert_equal(cfg_sets(c), 1U, "%u writes", cfg_sets(c));
+}
+
+/* Tags of the blocks the tests below define in the emulated chip. UM11495 Table 101. */
+#define TAG_DLMA_CTRL 0xA0AFU
+#define TAG_REXT_RSSI 0xA0AAU
+#define TAG_RFLD      0xA01FU
+#define TAG_NFCLD     0xA038U
+
+/* What overlay boards/mps2_an385.overlay declares for pn7160_spi_3v3. */
+static const uint8_t dlma_ctrl[] = {0xA1U, 0xA2U, 0xA3U, 0xA4U, 0xA5U, 0xA6U,
+				    0xA7U, 0xA8U, 0xA9U, 0xAAU, 0xABU, 0xACU};
+static const uint8_t rfld[] = {0x01U, 0x02U, 0x03U, 0x04U, 0x05U, 0x06U};
+static const uint8_t nfcld[] = {0x14U, 0x0BU, 0x0BU, 0x00U};
+/* Not declared by anybody. */
+static const uint8_t rext_rssi[] = {0x04U, 0x30U, 0x02U, 0x00U};
+
+/* The log's checksum of a block: Fletcher-16, the first sum in the low octet. */
+static uint16_t fletcher16(const uint8_t *p, size_t n)
+{
+	uint32_t a = 0U;
+	uint32_t b = 0U;
+
+	for (size_t i = 0U; i < n; i++) {
+		a = (a + p[i]) % 255U;
+		b = (b + a) % 255U;
+	}
+
+	return (uint16_t)((b << 8) | a);
+}
+
+/*
+ * PMU_CFG as the driver derives it for the 3.3 V board of test_config_vdd_3v3_derives,
+ * stored already: the supply is not under test here, and writes nothing.
+ */
+static void vdd_stored(const struct chip *c)
+{
+	static const uint8_t want[] = {0x11U, 0x01U, 0xC2U, 0xB2U, 0x00U, 0xDAU,
+				       0x1EU, 0x10U, 0x00U, 0x10U, 0x0CU};
+
+	zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), PN7160_EMUL_TAG_PMU, want, sizeof(want)));
+}
+
+static void rf_define(const struct chip *c, uint16_t tag, const uint8_t *v, uint8_t n)
+{
+	zassert_ok(nfcs_nci_emul_cfg_define(chip_nci(c), tag, v, n, true));
+}
+
+/* The info line that gives the length and checksum of block @p name holding @p v. */
+static bool rf_logged(const char *name, const uint8_t *v, size_t n)
+{
+	char len[16];
+	char sum[24];
+	const char *const words[] = {name, len, sum, NULL};
+
+	snprintk(len, sizeof(len), "%zu octets", n);
+	snprintk(sum, sizeof(sum), "checksum 0x%04x", fletcher16(v, n));
+
+	return log_capture_find(LOG_LEVEL_INF, "pn7160", words) >= 1U;
+}
+
+/* A block nobody declares is read and logged, never written: length and checksum. */
+ZTEST(pn7160_config, test_rf_blocks_read_and_logged)
+{
+	struct chip *c = &chip_spi;
+
+	rf_define(c, TAG_DLMA_CTRL, dlma_ctrl, sizeof(dlma_ctrl));
+	rf_define(c, TAG_REXT_RSSI, rext_rssi, sizeof(rext_rssi));
+	nci_test_init(&c->t, NULL);
+	zassert_true(rf_logged("DLMA_CTRL", dlma_ctrl, sizeof(dlma_ctrl)), "DLMA_CTRL not logged");
+	zassert_true(rf_logged("REXT_RSSI_CFG", rext_rssi, sizeof(rext_rssi)),
+		     "REXT_RSSI_CFG not logged");
+	zassert_equal(cfg_sets(c), 0U, "%u configuration writes", cfg_sets(c));
+	/* Nothing declared: the log says whose values are in use. */
+	zassert_equal(log_capture_find(LOG_LEVEL_INF, "pn7160",
+				       (const char *const[]){"no RF setting declared",
+							     "stored values", NULL}),
+		      1U);
+	/* The blocks the chip does not give are not an error. */
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 1U + RF_BLOCKS);
+	chip_assert_clean(c);
+}
+
+/* A declared block equal to the stored one: read, compared, nothing written. */
+ZTEST(pn7160_config, test_rf_declared_equal_nothing_written)
+{
+	struct chip *c = &chip_spi_3v3;
+
+	vdd_stored(c);
+	rf_define(c, TAG_DLMA_CTRL, dlma_ctrl, sizeof(dlma_ctrl));
+	rf_define(c, TAG_RFLD, rfld, sizeof(rfld));
+	rf_define(c, TAG_NFCLD, nfcld, sizeof(nfcld));
+	nci_test_init(&c->t, NULL);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_DLMA_CTRL), 0U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_RFLD), 0U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_NFCLD), 0U);
+	zassert_true(rf_logged("RFLD_CFG", rfld, sizeof(rfld)));
+	zassert_equal(chip_warnings_with("EEPROM"), 0U, "a write was logged");
+	chip_assert_clean(c);
+}
+
+/* A declared block that differs: written as declared, logged by name, checked after the reset. */
+ZTEST(pn7160_config, test_rf_declared_differs_written)
+{
+	static const uint8_t zeros[sizeof(dlma_ctrl)];
+	struct chip *c = &chip_spi_3v3;
+	uint8_t got[sizeof(dlma_ctrl)];
+	size_t len;
+
+	vdd_stored(c);
+	rf_define(c, TAG_DLMA_CTRL, zeros, sizeof(dlma_ctrl));
+	rf_define(c, TAG_RFLD, rfld, sizeof(rfld));
+	rf_define(c, TAG_NFCLD, nfcld, sizeof(nfcld));
+	nci_test_init(&c->t, NULL);
+	get_param(c, TAG_DLMA_CTRL, got, sizeof(got), &len);
+	zassert_equal(len, sizeof(dlma_ctrl));
+	zassert_mem_equal(got, dlma_ctrl, sizeof(dlma_ctrl), "DLMA_CTRL written wrong");
+	/* One write of the one that differs; the equal ones are not written. */
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_DLMA_CTRL), 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_RFLD), 0U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_NFCLD), 0U);
+	zassert_true(chip_warnings_with("DLMA_CTRL") >= 1U, "write not logged by name");
+	/* Takes effect after a reset and init (UM11495 chapter 11). */
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 2U);
+	chip_assert_clean(c);
+}
+
+/* The declared value does not stick: -EIO after the check of the second pass, one write only. */
+ZTEST(pn7160_config, test_rf_declared_does_not_stick)
+{
+	static const uint8_t zeros[sizeof(dlma_ctrl)];
+	struct chip *c = &chip_spi_3v3;
+
+	vdd_stored(c);
+	rf_define(c, TAG_DLMA_CTRL, zeros, sizeof(dlma_ctrl));
+	zassert_ok(nfcs_nci_emul_cfg_freeze(chip_nci(c), TAG_DLMA_CTRL, true));
+	zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_DLMA_CTRL), 1U);
+}
+
+/* A declared block the chip does not give cannot be compared: not written, and init succeeds. */
+ZTEST(pn7160_config, test_rf_declared_not_readable)
+{
+	struct chip *c = &chip_spi_3v3;
+
+	vdd_stored(c);
+	nci_test_init(&c->t, NULL);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_DLMA_CTRL), 0U);
+	zassert_true(chip_warnings_with("DLMA_CTRL") >= 1U, "no warning naming the block");
+	chip_assert_clean(c);
 }
 
 ZTEST_SUITE(pn7160_config, NULL, NULL, before, after, NULL);

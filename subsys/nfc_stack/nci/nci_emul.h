@@ -67,8 +67,12 @@ extern "C" {
 /** Packets of the host kept in the log; older ones are dropped. Test sizing. */
 #define NFCS_NCI_EMUL_LOG_DEPTH 32U
 
-/** Commands of the host kept, segments joined. Test sizing. */
-#define NFCS_NCI_EMUL_CMD_LOG_DEPTH 16U
+/**
+ * Commands of the host kept, segments joined. Test sizing: the two passes of a
+ * chip part's initialisation send about twenty when it reads its configuration
+ * blocks, and a test counts the first reset among them.
+ */
+#define NFCS_NCI_EMUL_CMD_LOG_DEPTH 32U
 
 /** Data messages of the host kept, segments joined. Test sizing. */
 #define NFCS_NCI_EMUL_DATA_LOG_DEPTH 4U

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 10, 11.3, 11.4.3, 11.5, 15.2.1,
 #          15.3.2, 15.3.3, 15.3.6, Tables 7, 18, 19, 20, 30, 36; NXP UM11495 Rev 1.8 sections
-#          4.1, 6.4, 6.5, 13.2.1, Table 98; NXP AN12988 Rev 1.6 section 7.5
+#          4.1, 6.4, 6.5, 6.6, 11.3, 13.2.1, Tables 98, 101; NXP AN12988 Rev 1.6 section 7.5
 
 # Properties of the PN7160 and PN7161 on either bus.
 
@@ -107,3 +107,53 @@ properties:
       2800000 to 5800000 (data sheet Table 30, reader mode), or above 5500000
       with "cfg1" (VBAT). Typical values: 3300000 for a 3.3 V board,
       5000000 for a 5 V board.
+
+  # The contactless interface blocks of UM11495 section 11.3, Table 101, that
+  # CORE_GET_CONFIG_CMD reads. At each initialisation the driver reads each
+  # one and logs its length and checksum; the chip's stored values are in
+  # use unless a block is declared here. A declared block is compared with
+  # the stored one and written only if it differs: each write is an EEPROM
+  # cycle, of which the chip has 300 000 (UM11495 chapter 11), logged, and
+  # followed by a reset and initialisation of the chip. The octets are those
+  # of CORE_SET_CONFIG_CMD, first octet first; the build fails for another
+  # length. RF_TRANSITION_CFG (A00Dh) is not here: the chip answers
+  # CORE_GET_CONFIG_CMD for it with an error (Table 101, Note), reads it
+  # back with RF_GET_TRANSITION_CMD one register at a time, and the driver
+  # leaves it alone. The values depend on the antenna (AN12988).
+  nxp,rf-dlma-ctrl:
+    type: uint8-array
+    description: |
+      DLMA_CTRL (A0AFh), 12 octets: the options of the dynamic load
+      modulation amplitude of card emulation (UM11495 section 6.6, Table 40).
+
+  nxp,rf-dlma-rssi:
+    type: uint8-array
+    description: |
+      DLMA_RSSI (A034h), 148 octets: its RSSI thresholds (UM11495 section 6.6,
+      Table 41).
+
+  nxp,rf-dlma-tx:
+    type: uint8-array
+    description: |
+      DLMA_TX (A0A9h), 160 octets: its transmitter settings table (UM11495
+      section 6.6, Table 42).
+
+  nxp,rf-rext-rssi:
+    type: uint8-array
+    description: |
+      REXT_RSSI_CFG (A0AAh), 4 octets: Rext and its gain correction.
+
+  nxp,rf-rfld:
+    type: uint8-array
+    description: |
+      RFLD_CFG (A01Fh), 6 octets: the enhanced RF field detector.
+
+  nxp,rf-nfcld:
+    type: uint8-array
+    description: |
+      NFCLD (A038h), 4 octets: the field detection thresholds.
+
+  nxp,rf-dpc:
+    type: uint8-array
+    description: |
+      DPC_CONFIG (A00Bh), 87 octets: the dynamic power control settings.

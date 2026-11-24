@@ -4,7 +4,8 @@
  * Sources: NFC Forum NCI 2.0 sections 5.2, 6.2, 7.1-7.3, 8.2, 8.3, Tables 20, 48, 49, 66-68,
  *          77-81, 95, 97, 129, 131, 133, 134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
  *          section 6.9, Table 21 (SLP_REQ); NCI 2.0 sections 5.2.2, 5.2.6, 5.2.7, 6.1.8, 6.1.9,
- *          6.3, 8.3.3, Tables 10, 33-36, 49-55, 59, 69, 71, 98, 99, 116, 130, 138 (listen side)
+ *          6.3, 8.3.3, Tables 10, 33-36, 49-55, 59, 69, 71, 98, 99, 116, 130, 138 (listen side);
+ *          NCI 2.0 Tables 70, 74, 96, 132 (NFC-B and NFC-V in Poll Mode)
  */
 
 /*
@@ -57,6 +58,7 @@
 #define PROTO_T2T        0x02U
 #define PROTO_T3T        0x03U
 #define PROTO_ISO_DEP    0x04U
+#define PROTO_T5T        0x06U
 /* The proprietary range. NCI 2.0 Table 133. */
 #define PROTO_PROP_FIRST 0x80U
 #define PROTO_PROP_LAST  0xFEU
@@ -69,8 +71,12 @@
 
 /* NFC_A_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
 #define MODE_A_POLL 0x00U
+/* NFC_B_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
+#define MODE_B_POLL 0x01U
 /* NFC_F_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
 #define MODE_F_POLL 0x02U
+/* NFC_V_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
+#define MODE_V_POLL 0x06U
 
 /* NFC_A_PASSIVE_LISTEN_MODE, NFC_B_PASSIVE_LISTEN_MODE. NCI 2.0 Table 131. */
 #define MODE_A_LISTEN 0x80U
@@ -84,6 +90,8 @@
 #define BIT_RATE_106      0x00U
 /* 212 kbit/s: NCI 2.0 Table 132, and the Bit Rate of Table 72. */
 #define BIT_RATE_212      0x01U
+/* 26 kbit/s, NFC-V. NCI 2.0 Table 132. */
+#define BIT_RATE_26       0x20U
 /* SENSF_RES Response Length of Table 72, and its longest in Table 93. */
 #define SENSF_RES_LEN     16U
 #define SENSF_RES_LEN_MAX 18U
@@ -163,19 +171,68 @@ static bool is_f(const struct nfcs_nci_emul_rf_target *t)
 	return t->kind == NFCS_NCI_EMUL_RF_T3T;
 }
 
+static bool is_b(const struct nfcs_nci_emul_rf_target *t)
+{
+	return t->kind == NFCS_NCI_EMUL_RF_ISO_DEP_B;
+}
+
+static bool is_v(const struct nfcs_nci_emul_rf_target *t)
+{
+	return t->kind == NFCS_NCI_EMUL_RF_T5T;
+}
+
 static uint8_t mode_of(const struct nfcs_nci_emul_rf_target *t)
 {
-	return is_f(t) ? MODE_F_POLL : MODE_A_POLL;
+	if (is_f(t)) {
+		return MODE_F_POLL;
+	}
+	if (is_b(t)) {
+		return MODE_B_POLL;
+	}
+
+	return is_v(t) ? MODE_V_POLL : MODE_A_POLL;
+}
+
+/* The discovery names the technology of @p t. */
+static bool polled(const struct nfcs_nci_emul_rf *rf, const struct nfcs_nci_emul_rf_target *t)
+{
+	if (is_f(t)) {
+		return rf->poll_f;
+	}
+	if (is_b(t)) {
+		return rf->poll_b;
+	}
+
+	return is_v(t) ? rf->poll_v : rf->poll_a;
+}
+
+/* An ISO-DEP target: the protocol runs inside the controller (A or B). */
+static bool is_isodep(const struct nfcs_nci_emul_rf_target *t)
+{
+	return (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) || is_b(t);
 }
 
 /*
  * Table 68: SENS_RES, NFCID1 Length, NFCID1, SEL_RES Length, SEL_RES, HRx
- * Length; for NFC-F Table 72: Bit Rate, SENSF_RES Response Length, SENSF_RES.
+ * Length; for NFC-B Table 70: SENSB_RES Response Length, SENSB_RES Response;
+ * for NFC-F Table 72: Bit Rate, SENSF_RES Response Length, SENSF_RES; for NFC-V
+ * Table 74: RES_FLAG, DSFID, UID.
  */
 static size_t put_tech_params(const struct nfcs_nci_emul_rf_target *t, uint8_t *out)
 {
 	size_t n = 0U;
 
+	if (is_b(t)) {
+		out[n++] = t->sensb_res_len;
+		memcpy(&out[n], t->sensb_res, t->sensb_res_len);
+		return n + t->sensb_res_len;
+	}
+	if (is_v(t)) {
+		out[n++] = t->res_flag;
+		out[n++] = t->dsfid;
+		memcpy(&out[n], t->nfcid1, NFCS_NCI_EMUL_RF_V_UID_LEN);
+		return n + NFCS_NCI_EMUL_RF_V_UID_LEN;
+	}
 	if (is_f(t)) {
 		out[n++] = BIT_RATE_212;
 		out[n++] = SENSF_RES_LEN;
@@ -204,15 +261,18 @@ static uint8_t proto_of(const struct nfcs_nci_emul_rf_target *t)
 	if (is_f(t)) {
 		return PROTO_T3T;
 	}
+	if (is_v(t)) {
+		return PROTO_T5T;
+	}
 
-	return (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) ? PROTO_ISO_DEP : PROTO_T2T;
+	return is_isodep(t) ? PROTO_ISO_DEP : PROTO_T2T;
 }
 
 /* The interface a protocol is mapped to in Poll Mode. NCI 2.0 section 6.2. */
 static uint8_t intf_of_locked(const struct nfcs_nci_emul_rf *rf,
 			      const struct nfcs_nci_emul_rf_target *t)
 {
-	if (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) {
+	if (is_isodep(t)) {
 		return rf->isodep_intf;
 	}
 	if (t->kind == NFCS_NCI_EMUL_RF_PROP) {
@@ -234,6 +294,7 @@ static void activate_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, uint8_t i
 	uint8_t p[64];
 	size_t n = 0U;
 	size_t tl;
+	uint8_t rate;
 
 	p[n++] = (uint8_t)(slot + 1U);
 	p[n++] = intf;
@@ -245,13 +306,18 @@ static void activate_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, uint8_t i
 	p[n] = (uint8_t)tl;
 	n += 1U + tl;
 	p[n++] = mode_of(t);
-	p[n++] = is_f(t) ? BIT_RATE_212 : BIT_RATE_106;
-	p[n++] = is_f(t) ? BIT_RATE_212 : BIT_RATE_106;
+	rate = is_f(t) ? BIT_RATE_212 : (is_v(t) ? BIT_RATE_26 : BIT_RATE_106);
+	p[n++] = rate;
+	p[n++] = rate;
 	if (intf == INTF_ISO_DEP) {
-		p[n++] = (uint8_t)(1U + t->rats_res_len);
-		p[n++] = t->rats_res_len;
-		memcpy(&p[n], t->rats_res, t->rats_res_len);
-		n += t->rats_res_len;
+		/* The RATS Response of Table 95, or for NFC-B the ATTRIB Response of Table 96. */
+		const uint8_t *act = is_b(t) ? t->attrib_res : t->rats_res;
+		uint8_t act_len = is_b(t) ? t->attrib_res_len : t->rats_res_len;
+
+		p[n++] = (uint8_t)(1U + act_len);
+		p[n++] = act_len;
+		memcpy(&p[n], act, act_len);
+		n += act_len;
 	} else {
 		/* No Activation Parameters on the Frame RF Interface. NCI 2.0 section 8.2.3.2. */
 		p[n++] = 0U;
@@ -278,7 +344,7 @@ static void poll_locked(struct nfcs_nci_emul_rf *rf)
 
 	rf->stats.polls++;
 	for (uint8_t i = 0U; i < NFCS_NCI_EMUL_RF_TARGETS_MAX; i++) {
-		if (!rf->present[i] || (is_f(&rf->targets[i]) ? !rf->poll_f : !rf->poll_a)) {
+		if (!rf->present[i] || !polled(rf, &rf->targets[i])) {
 			continue;
 		}
 		/* The field was off during the Idle Duration before: power-up. */
@@ -461,8 +527,8 @@ static void poll_work_fn(struct k_work *work)
 	    (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
 		reader_try_locked(rf);
 	}
-	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) && (rf->poll_a || rf->poll_f) &&
-	    !rf->no_polling) {
+	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) &&
+	    (rf->poll_a || rf->poll_b || rf->poll_f || rf->poll_v) && !rf->no_polling) {
 		poll_locked(rf);
 	}
 	k_spin_unlock(&rf->lock, key);
@@ -512,7 +578,9 @@ static void cmd_map_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t
 static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
 {
 	bool poll_a = false;
+	bool poll_b = false;
 	bool poll_f = false;
+	bool poll_v = false;
 	uint8_t listen = 0U;
 
 	rf->stats.discover_cmds++;
@@ -527,8 +595,12 @@ static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 	for (uint8_t i = 0U; i < p[0]; i++) {
 		if (p[1U + 2U * i] == MODE_A_POLL) {
 			poll_a = true;
+		} else if (p[1U + 2U * i] == MODE_B_POLL) {
+			poll_b = true;
 		} else if (p[1U + 2U * i] == MODE_F_POLL) {
 			poll_f = true;
+		} else if (p[1U + 2U * i] == MODE_V_POLL) {
+			poll_v = true;
 		} else if (p[1U + 2U * i] == MODE_A_LISTEN) {
 			listen |= (uint8_t)BIT(TECH_A);
 		} else if (p[1U + 2U * i] == MODE_B_LISTEN) {
@@ -537,8 +609,8 @@ static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 			/* Another mode: not modelled, left out. */
 		}
 	}
-	if (!poll_a && !poll_f && (listen == 0U)) {
-		/* The model polls NFC-A and NFC-F and listens on NFC-A and NFC-B only. */
+	if (!poll_a && !poll_b && !poll_f && !poll_v && (listen == 0U)) {
+		/* The model polls NFC-A, -B, -F and -V and listens on NFC-A and NFC-B only. */
 		reply_status(rf, OID_DISCOVER, ST_REJECTED);
 		return;
 	}
@@ -546,7 +618,9 @@ static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 	rf->no_polling =
 		(rf->discover_floor_end != 0) && (k_uptime_ticks() < rf->discover_floor_end);
 	rf->poll_a = poll_a;
+	rf->poll_b = poll_b;
 	rf->poll_f = poll_f;
+	rf->poll_v = poll_v;
 	rf->listen_techs = listen;
 	rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
 	schedule_poll_locked(rf);
@@ -1036,7 +1110,9 @@ void nfcs_nci_emul_rf_reset(struct nfcs_nci_emul *emul)
 	rf->isodep_intf = INTF_ISO_DEP;
 	rf->prop_map_count = 0U;
 	rf->poll_a = false;
+	rf->poll_b = false;
 	rf->poll_f = false;
+	rf->poll_v = false;
 	rf->listen_techs = 0U;
 	k_spin_unlock(&rf->lock, key);
 }
@@ -1175,9 +1251,15 @@ int nfcs_nci_emul_rf_add(struct nfcs_nci_emul *emul, uint8_t slot,
 	k_spinlock_key_t key;
 
 	if (slot >= NFCS_NCI_EMUL_RF_TARGETS_MAX || target == NULL || target->frame == NULL ||
-	    (target->kind != NFCS_NCI_EMUL_RF_T3T && target->nfcid1_len != 4U &&
+	    (target->kind != NFCS_NCI_EMUL_RF_T3T && target->kind != NFCS_NCI_EMUL_RF_ISO_DEP_B &&
+	     target->kind != NFCS_NCI_EMUL_RF_T5T && target->nfcid1_len != 4U &&
 	     target->nfcid1_len != 7U && target->nfcid1_len != 10U) ||
 	    target->rats_res_len > NFCS_NCI_EMUL_RF_RATS_MAX ||
+	    (target->kind == NFCS_NCI_EMUL_RF_ISO_DEP_B &&
+	     ((target->sensb_res_len != 11U && target->sensb_res_len != 12U) ||
+	      target->attrib_res_len > NFCS_NCI_EMUL_RF_RATS_MAX)) ||
+	    (target->kind == NFCS_NCI_EMUL_RF_T5T &&
+	     target->nfcid1_len != NFCS_NCI_EMUL_RF_V_UID_LEN) ||
 	    (target->kind == NFCS_NCI_EMUL_RF_PROP &&
 	     (target->prop_data == NULL || target->protocol < PROTO_PROP_FIRST ||
 	      target->protocol > PROTO_PROP_LAST))) {

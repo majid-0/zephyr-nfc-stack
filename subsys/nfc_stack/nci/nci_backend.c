@@ -97,11 +97,41 @@ LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVE
 /* STATUS_FAILED. NCI 2.0 Table 129. */
 #define ST_FAILED          0x03U
 #define PROTO_ISO_DEP      0x04U
+#define PROTO_T5T          0x06U
 
 /* NFC_A_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
 #define MODE_A_POLL 0x00U
+/* NFC_B_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
+#define MODE_B_POLL 0x01U
 /* NFC_F_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
 #define MODE_F_POLL 0x02U
+/* NFC_V_PASSIVE_POLL_MODE. NCI 2.0 Table 131. */
+#define MODE_V_POLL 0x06U
+
+/*
+ * NFC-B Poll Mode parameters: SENSB_RES Response Length (11 or 12), then the
+ * SENSB_RES from its byte 2, NFCID0 first. NCI 2.0 Table 70; Digital 2.3 Table 28.
+ */
+#define NFCB_NFCID0_LEN     4U
+/*
+ * NFC-V Poll Mode parameters: RES_FLAG, DSFID, UID (8 octets, as INVENTORY_RES
+ * carries it). NCI 2.0 Table 74.
+ */
+#define NFCV_PARAMS_LEN     10U
+#define NFCV_UID_AT         2U
+#define NFCV_UID_LEN        8U
+/*
+ * The largest command of an NFC-V target: the NFCC takes a Payload_Data of at
+ * least 64 octets (Max NFC-V RF Frame Size, NCI 2.0 Table 8). CHOSEN: that
+ * minimum, which the chip's own value in CORE_INIT_RSP would raise.
+ */
+#define NFCV_MAX_XFER       64U
+/*
+ * The DH sets High Data Rate and clears Single Subcarrier in the REQ_FLAG of
+ * every NFC-V command it sends. NCI 2.0 section 8.2.1.1; T5T 1.0 Table 15.
+ */
+#define NFCV_REQ_SUBCARRIER BIT(0)
+#define NFCV_REQ_HIGH_RATE  BIT(1)
 
 /* Mode octet of a mapping: Poll Mode, b0. NCI 2.0 Table 49. */
 #define MAP_MODE_POLL 0x01U
@@ -152,6 +182,13 @@ LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVE
  */
 #define ACT_PARAM_RATS_LEN 0U
 #define ACT_PARAM_RATS     1U
+
+/*
+ * The same, NFC-B Poll Mode: ATTRIB Response Length (n), then the ATTRIB
+ * Response. NCI 2.0 Table 96.
+ */
+#define ACT_PARAM_ATTRIB_LEN 0U
+#define ACT_PARAM_ATTRIB     1U
 
 /* RF_DEACTIVATE_NTF: Deactivation Type, Deactivation Reason. NCI 2.0 Table 79. */
 #define DEACT_NTF_LEN 2U
@@ -374,13 +411,13 @@ static int rf_cmd(const struct nfcs_backend *be, uint8_t oid, const uint8_t *p, 
 }
 
 /*
- * RF_DISCOVER_CMD, NFC-A passive poll, and NFC-F passive poll when asked
- * for, in every period. NCI 2.0 Table 66.
+ * RF_DISCOVER_CMD, a passive poll of each technology asked for (NFC-A, -B, -F,
+ * -V), in every period. NCI 2.0 Table 66.
  */
 static int discover(const struct nfcs_backend *be)
 {
 	struct nfcs_nci_backend_data *d = be->data;
-	uint8_t cmd[5];
+	uint8_t cmd[1U + 2U * (size_t)NFCS_TECH_COUNT];
 	size_t n = 1U;
 	k_timeout_t floor_left = sys_timepoint_timeout(d->discover_not_before);
 	int st;
@@ -391,16 +428,24 @@ static int discover(const struct nfcs_backend *be)
 		nfcs_nci_tracef("backend: discovery waits out the floor after the deactivation");
 		k_sleep(floor_left);
 	}
-	if ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_F)) == 0U) {
-		/* NFC-A, also for a backend started before it knew any other. */
+	if (d->poll_techs == 0U) {
+		/* NFC-A, for a backend started before it knew any other. */
 		d->poll_techs |= NFCS_TECH_BIT(NFCS_TECH_A);
 	}
 	if ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_A)) != 0U) {
 		cmd[n++] = MODE_A_POLL;
 		cmd[n++] = DISCOVER_EVERY_PERIOD;
 	}
+	if ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_B)) != 0U) {
+		cmd[n++] = MODE_B_POLL;
+		cmd[n++] = DISCOVER_EVERY_PERIOD;
+	}
 	if ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_F)) != 0U) {
 		cmd[n++] = MODE_F_POLL;
+		cmd[n++] = DISCOVER_EVERY_PERIOD;
+	}
+	if ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_V)) != 0U) {
+		cmd[n++] = MODE_V_POLL;
 		cmd[n++] = DISCOVER_EVERY_PERIOD;
 	}
 	cmd[0] = (uint8_t)((n - 1U) / 2U);
@@ -854,6 +899,10 @@ static bool slept_hides(const struct nfcs_backend *be, const struct nfcs_nci_bac
 	uint32_t forget =
 		desc_of(dev_of(be))->discovery_period_ms * NFCS_NCI_BACKEND_SLEPT_FORGET_PERIODS;
 
+	if (c->tech != NFCS_TECH_A) {
+		/* The sleep list holds NFCID1s of NFC-A; another technology's id is not one. */
+		return false;
+	}
 	for (uint8_t i = 0U; i < d->slept_count; i++) {
 		if (!nfcid1_eq(d->slept[i].nfcid1, d->slept[i].nfcid1_len, c->nfcid1,
 			       c->nfcid1_len)) {
@@ -926,15 +975,68 @@ static int parse_tech_f(const uint8_t *t, size_t tl, struct nfcs_nci_backend_can
 	return 0;
 }
 
-/* The technology-specific parameters of @p mode into @p c. 0, or -EIO. */
+/*
+ * SENSB_RES Response from NFC-B Poll Mode parameters (NCI 2.0 Table 70): the
+ * length (0Bh or 0Ch), the Response; its first 4 octets are the NFCID0.
+ */
+static int parse_tech_b(const uint8_t *t, size_t tl, struct nfcs_nci_backend_cand *c)
+{
+	if ((tl < 1U) || ((t[0] != 11U) && (t[0] != 12U)) || (tl < 1U + (size_t)t[0])) {
+		LOG_DBG("NFC-B parameters of %zu bytes", tl);
+		return -EIO;
+	}
+	memcpy(c->sensb_res, &t[1], t[0]);
+	c->sensb_res_len = t[0];
+	memcpy(c->nfcid1, c->sensb_res, NFCB_NFCID0_LEN);
+	c->nfcid1_len = NFCB_NFCID0_LEN;
+
+	return 0;
+}
+
+/* The UID from NFC-V Poll Mode parameters: RES_FLAG, DSFID, UID (NCI 2.0 Table 74). */
+static int parse_tech_v(const uint8_t *t, size_t tl, struct nfcs_nci_backend_cand *c)
+{
+	if (tl < NFCV_PARAMS_LEN) {
+		LOG_DBG("NFC-V parameters of %zu bytes", tl);
+		return -EIO;
+	}
+	memcpy(c->nfcid1, &t[NFCV_UID_AT], NFCV_UID_LEN);
+	c->nfcid1_len = NFCV_UID_LEN;
+
+	return 0;
+}
+
+/*
+ * The technology-specific parameters of @p mode into @p c, which has its RF
+ * Protocol already. 0, or -EIO. Those of NFC-B and NFC-V are read for the
+ * protocol that is reported with them, ISO-DEP and T5T (reportable()); any
+ * other target of those technologies is not reported and its parameters are
+ * not looked at.
+ */
 static int parse_tech(uint8_t mode, const uint8_t *t, size_t tl, struct nfcs_nci_backend_cand *c)
 {
-	c->nfcf = mode == MODE_F_POLL;
+	/* A mode this backend does not poll leaves the technology out of range: no target. */
+	c->tech = NFCS_TECH_COUNT;
+	/* What a technology does not give is zero, not what the candidate held before. */
+	memset(c->sens_res, 0, sizeof(c->sens_res));
+	c->sel_res = 0U;
+	c->sensb_res_len = 0U;
+	c->attrib_res_len = 0U;
 	if (mode == MODE_A_POLL) {
+		c->tech = NFCS_TECH_A;
 		return parse_tech_a(t, tl, c);
 	}
 	if (mode == MODE_F_POLL) {
+		c->tech = NFCS_TECH_F;
 		return parse_tech_f(t, tl, c);
+	}
+	if (mode == MODE_B_POLL) {
+		c->tech = NFCS_TECH_B;
+		return (c->protocol == PROTO_ISO_DEP) ? parse_tech_b(t, tl, c) : 0;
+	}
+	if (mode == MODE_V_POLL) {
+		c->tech = NFCS_TECH_V;
+		return (c->protocol == PROTO_T5T) ? parse_tech_v(t, tl, c) : 0;
 	}
 
 	return 0;
@@ -989,8 +1091,50 @@ static int parse_rats(const uint8_t *a, size_t al, struct nfcs_iso_dep_params *o
 }
 
 /*
+ * The ATTRIB Response of the Activation Parameters (Table 96) at @p a, @p al
+ * bytes, into @p c, cut to NFCS_NFCB_ATTRIB_RES_MAX (stack.h). -EIO when the
+ * parameters are shorter than they say.
+ */
+static int parse_attrib(const uint8_t *a, size_t al, struct nfcs_nci_backend_cand *c)
+{
+	size_t n;
+
+	if (al < ACT_PARAM_ATTRIB) {
+		LOG_DBG("ISO-DEP activation parameters on NFC-B: none");
+		return -EIO;
+	}
+	n = a[ACT_PARAM_ATTRIB_LEN];
+	if (al < (ACT_PARAM_ATTRIB + n)) {
+		LOG_DBG("ISO-DEP activation parameters: ATTRIB Response of %zu in %zu", n, al);
+		return -EIO;
+	}
+	c->attrib_res_len = (uint8_t)MIN(n, (size_t)NFCS_NFCB_ATTRIB_RES_MAX);
+	memcpy(c->attrib_res, &a[ACT_PARAM_ATTRIB], c->attrib_res_len);
+
+	return 0;
+}
+
+/* The RF Protocol @p c has is the one this backend reports with its technology. */
+static bool proto_fits_tech(const struct nfcs_nci_backend_cand *c)
+{
+	switch (c->tech) {
+	case NFCS_TECH_A:
+		return true;
+	case NFCS_TECH_B:
+		return c->protocol == PROTO_ISO_DEP;
+	case NFCS_TECH_F:
+		return c->protocol == PROTO_T3T;
+	case NFCS_TECH_V:
+		return c->protocol == PROTO_T5T;
+	default:
+		return false;
+	}
+}
+
+/*
  * RF_INTF_ACTIVATED_NTF (NCI 2.0 Table 78): its interface, or -EIO. On the
- * ISO-DEP RF Interface in NFC-A Poll Mode, the RATS Response goes to @p ats.
+ * ISO-DEP RF Interface in NFC-A Poll Mode, the RATS Response goes to @p ats;
+ * in NFC-B Poll Mode, the ATTRIB Response to @p c.
  */
 static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend_cand *c,
 			   uint8_t *max_payload, struct nfcs_iso_dep_params *ats)
@@ -1016,9 +1160,8 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 	if (parse_tech(p[ACT_MODE], &p[ACT_TECH], tl, c) < 0) {
 		return -EIO;
 	}
-	if ((p[ACT_MODE] != MODE_A_POLL) &&
-	    ((p[ACT_MODE] != MODE_F_POLL) || (c->protocol != PROTO_T3T))) {
-		/* Not NFC-A poll: not a target of this backend. */
+	if (!proto_fits_tech(c)) {
+		/* A technology and protocol this backend does not report: not a target of it. */
 		c->protocol = 0U;
 	}
 	memset(ats, 0, sizeof(*ats));
@@ -1030,7 +1173,11 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 				m->len, al);
 			return -EIO;
 		}
-		if (parse_rats(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, ats) < 0) {
+		if (c->tech == NFCS_TECH_B) {
+			if (parse_attrib(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, c) < 0) {
+				return -EIO;
+			}
+		} else if (parse_rats(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, ats) < 0) {
 			return -EIO;
 		}
 	}
@@ -1057,13 +1204,37 @@ static const struct nfcs_nci_vendor_intf *vendor_of(const struct nfcs_backend *b
 	return NULL;
 }
 
-static bool reportable(const struct nfcs_backend *be, uint8_t proto)
+/*
+ * Whether @p c is reported: T2T and ISO-DEP on NFC-A; ISO-DEP on NFC-B, T3T on
+ * NFC-F and T5T on NFC-V, each when that technology is polled; and the
+ * protocol of a vendor RF interface.
+ */
+static bool reportable(const struct nfcs_backend *be, const struct nfcs_nci_backend_cand *c)
 {
 	const struct nfcs_nci_backend_data *d = be->data;
+	bool polled;
 
-	return (proto == PROTO_T2T) || ((proto == PROTO_ISO_DEP) && d->isodep_intf) ||
-	       ((proto == PROTO_T3T) && ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_F)) != 0U)) ||
-	       (vendor_of(be, proto) != NULL);
+	if (c->tech >= NFCS_TECH_COUNT) {
+		/* A mode this backend does not poll: no target, whatever its protocol. */
+		return false;
+	}
+	polled = (d->poll_techs & NFCS_TECH_BIT(c->tech)) != 0U;
+	if (vendor_of(be, c->protocol) != NULL) {
+		return true;
+	}
+	switch (c->tech) {
+	case NFCS_TECH_A:
+		return (c->protocol == PROTO_T2T) ||
+		       ((c->protocol == PROTO_ISO_DEP) && d->isodep_intf);
+	case NFCS_TECH_B:
+		return polled && (c->protocol == PROTO_ISO_DEP) && d->isodep_intf;
+	case NFCS_TECH_F:
+		return polled && (c->protocol == PROTO_T3T);
+	case NFCS_TECH_V:
+		return polled && (c->protocol == PROTO_T5T);
+	default:
+		return false;
+	}
 }
 
 static uint8_t intf_for(const struct nfcs_backend *be, uint8_t proto)
@@ -1078,14 +1249,18 @@ static uint8_t intf_for(const struct nfcs_backend *be, uint8_t proto)
 }
 
 /*
- * The protocol the stack reports for @p c: a T3T for an NFC-F target, the vendor
- * protocol for a mapped vendor RF Protocol, else ISO-DEP or T2T. NCI 2.0 Table 133.
+ * The protocol the stack reports for @p c: a T3T for an NFC-F target, a T5T
+ * for an NFC-V one, the vendor protocol for a mapped vendor RF Protocol, else
+ * ISO-DEP or T2T. NCI 2.0 Table 133.
  */
 static enum nfcs_protocol proto_of(const struct nfcs_backend *be,
 				   const struct nfcs_nci_backend_cand *c)
 {
-	if (c->nfcf) {
+	if (c->tech == NFCS_TECH_F) {
 		return NFCS_PROTO_T3T;
+	}
+	if (c->tech == NFCS_TECH_V) {
+		return NFCS_PROTO_T5T;
 	}
 	if (vendor_of(be, c->protocol) != NULL) {
 		return NFCS_PROTO_VENDOR;
@@ -1108,7 +1283,7 @@ static int report_open(const struct nfcs_backend *be, struct nfcs_backend_event 
 		if (!c->open) {
 			continue;
 		}
-		if (!reportable(be, c->protocol) || slept_hides(be, c)) {
+		if (!reportable(be, c) || slept_hides(be, c)) {
 			LOG_DBG("candidate %u (protocol 0x%02x) not reported", c->disc_id,
 				c->protocol);
 			nfcs_nci_tracef("backend: candidate %u (protocol 0x%02x) not reported",
@@ -1150,11 +1325,14 @@ static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend
 	d->vnd = vnd;
 	d->vnd_owed = false;
 	memset(&d->target, 0, sizeof(d->target));
-	d->target.tech = c.nfcf ? NFCS_TECH_F : NFCS_TECH_A;
+	d->target.tech = (enum nfcs_tech)c.tech;
 	d->target.protocol = proto_of(be, &c);
-	if (c.nfcf) {
+	if (c.tech == NFCS_TECH_F) {
 		/* The data messages carry LEN, which an exchange does not (header, Scope). */
 		d->target.max_xfer = (uint16_t)(MIN(max_payload, NFCF_LEN_MAX) - 1U);
+	} else if (c.tech == NFCS_TECH_V) {
+		/* The Frame RF Interface carries the request as it is (nci_backend.h, Scope). */
+		d->target.max_xfer = MIN((uint16_t)max_payload, (uint16_t)NFCV_MAX_XFER);
 	} else if (vnd != NULL) {
 		d->target.max_xfer = (uint16_t)(max_payload - overhead);
 	} else {
@@ -1166,8 +1344,15 @@ static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend
 	evt->target = d->target;
 	memcpy(evt->nfca.sens_res, c.sens_res, sizeof(evt->nfca.sens_res));
 	evt->nfca.sel_res = c.sel_res;
-	if (c.nfcf) {
+	if (c.tech != NFCS_TECH_A) {
 		evt->nfca = (struct nfcs_nfca_params){0};
+	}
+	evt->nfcb = (struct nfcs_nfcb_params){0};
+	if (c.tech == NFCS_TECH_B) {
+		memcpy(evt->nfcb.sensb_res, c.sensb_res, c.sensb_res_len);
+		evt->nfcb.sensb_res_len = c.sensb_res_len;
+		memcpy(evt->nfcb.attrib_res, c.attrib_res, c.attrib_res_len);
+		evt->nfcb.attrib_res_len = c.attrib_res_len;
 	}
 	evt->iso_dep = d->isodep ? *ats : (struct nfcs_iso_dep_params){0};
 	evt->vendor = (vnd != NULL) ? (struct nfcs_vendor_params){.protocol = vnd->protocol,
@@ -1230,7 +1415,7 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	set_state(d, NFCS_NCI_BE_ACTIVE);
 	vnd = vendor_of(be, c.protocol);
 	overhead = (vnd != NULL) ? vnd->xchg_overhead : 0U;
-	if (!reportable(be, c.protocol) || (intf != intf_for(be, c.protocol)) ||
+	if (!reportable(be, &c) || (intf != intf_for(be, c.protocol)) ||
 	    (max_payload <= overhead) || (!selected && slept_hides(be, &c))) {
 		LOG_DBG("activation of protocol 0x%02x on interface 0x%02x not reported",
 			c.protocol, intf);
@@ -1797,7 +1982,11 @@ static int nci_get_caps(const struct nfcs_backend *be, struct nfcs_backend_caps 
 {
 	const struct nfcs_nci_chip_desc *desc = desc_of(dev_of(be));
 
-	caps->poll_techs = NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_F);
+	/*
+	 * What NCI 2.0 gives a controller to poll: NFC-A, -B, -F and -V (Table 131). CORE_INIT_RSP
+	 * lists no technology, so a controller that refuses one answers its RF_DISCOVER_CMD.
+	 */
+	caps->poll_techs = NFCS_TECH_MASK;
 	caps->listen_techs = NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B);
 	caps->max_xfer = NFCS_NCI_BACKEND_APDU_MAX;
 	caps->max_targets = CLAMP(desc->poll_devices_max, 1U, NFCS_NCI_BACKEND_CANDIDATES_MAX);
@@ -1833,7 +2022,8 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	struct nfcs_nci_backend_data *d = be->data;
 	const struct device *dev = dev_of(be);
 	const struct nfcs_nci_chip_desc *desc = desc_of(dev);
-	uint8_t map[1U + (3U + NFCS_NCI_VENDOR_INTF_MAX) * 3U];
+	/* T2T, T3T, T5T and ISO-DEP, and the vendor interfaces: 3 octets each. */
+	uint8_t map[1U + (4U + NFCS_NCI_VENDOR_INTF_MAX) * 3U];
 	size_t n = 1U;
 	int ret;
 
@@ -1853,8 +2043,7 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	if (cfg->listen != NULL) {
 		return listen_start(be, cfg);
 	}
-	if ((cfg->poll_techs == 0U) || ((cfg->poll_techs & ~(NFCS_TECH_BIT(NFCS_TECH_A) |
-							     NFCS_TECH_BIT(NFCS_TECH_F))) != 0U)) {
+	if ((cfg->poll_techs == 0U) || ((cfg->poll_techs & ~NFCS_TECH_MASK) != 0U)) {
 		LOG_DBG("start: poll techs 0x%x not supported", cfg->poll_techs);
 		return -ENOTSUP;
 	}
@@ -1894,6 +2083,12 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 			d->isodep_intf = true;
 		}
 	}
+	if (((cfg->poll_techs & NFCS_TECH_BIT(NFCS_TECH_B)) != 0U) && !d->isodep_intf) {
+		/* NFC-B is polled for ISO-DEP cards: without that interface there is no target. */
+		LOG_DBG("start: NFC-B asked for, no ISO-DEP RF Interface");
+		ret = -ENOTSUP;
+		goto fail;
+	}
 
 	/* Mapping configurations: RF Protocol, Mode, RF Interface. NCI 2.0 Table 48. */
 	d->poll_techs = (uint8_t)cfg->poll_techs;
@@ -1902,6 +2097,11 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	map[n++] = NFCS_NCI_RF_INTF_FRAME;
 	if ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_F)) != 0U) {
 		map[n++] = PROTO_T3T;
+		map[n++] = MAP_MODE_POLL;
+		map[n++] = NFCS_NCI_RF_INTF_FRAME;
+	}
+	if ((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_V)) != 0U) {
+		map[n++] = PROTO_T5T;
 		map[n++] = MAP_MODE_POLL;
 		map[n++] = NFCS_NCI_RF_INTF_FRAME;
 	}
@@ -1935,10 +2135,13 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		goto fail;
 	}
 	LOG_DBG("discovery started, ISO-DEP RF Interface %s", d->isodep_intf ? "mapped" : "absent");
-	nfcs_nci_tracef("backend: discovery: map T2T to Frame%s; NFC-A passive poll, every "
-			"period; period %u ms (chip default, not written)",
-			d->isodep_intf ? ", ISO-DEP to ISO-DEP" : "",
-			desc_of(dev)->discovery_period_ms);
+	nfcs_nci_tracef(
+		"backend: discovery: map T2T to Frame%s%s%s; polls 0x%02x (NFC-A, -B, -F, "
+		"-V as bits 0 to 3), every period; period %u ms (chip default, not written)",
+		((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_F)) != 0U) ? ", T3T to Frame" : "",
+		((d->poll_techs & NFCS_TECH_BIT(NFCS_TECH_V)) != 0U) ? ", T5T to Frame" : "",
+		d->isodep_intf ? ", ISO-DEP to ISO-DEP" : "", d->poll_techs,
+		desc_of(dev)->discovery_period_ms);
 	trace_slept(d, "discovery start");
 
 	return 0;
@@ -1956,6 +2159,7 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 	struct nfcs_nci_backend_data *d = be->data;
 	k_timepoint_t end = sys_timepoint_calc(timeout);
 	struct nfcs_nci_msg m;
+	bool again = false;
 	int ret;
 
 	if (listening(d)) {
@@ -1997,7 +2201,7 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 		bool discovering = d->state == NFCS_NCI_BE_DISCOVERY;
 		int64_t t0 = k_uptime_get();
 
-		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		ret = next_msg_until(be, &m, end, &again);
 		if (discovering) {
 			slept_absent(d, (uint32_t)MIN(k_uptime_get() - t0, (int64_t)UINT32_MAX));
 		}
@@ -2030,14 +2234,17 @@ static int nci_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 		const struct nfcs_nci_backend_cand *c = &d->cands[d->report[i]];
 
 		out[i] = (struct nfcs_candidate){
-			.tech = c->nfcf ? NFCS_TECH_F : NFCS_TECH_A,
+			.tech = (enum nfcs_tech)c->tech,
 			.id_len = c->nfcid1_len,
 			.protocols = (uint8_t)BIT(proto_of(be, c)),
 		};
 		memcpy(out[i].id, c->nfcid1, c->nfcid1_len);
-		if (!c->nfcf) {
+		if (c->tech == NFCS_TECH_A) {
 			memcpy(out[i].nfca.sens_res, c->sens_res, sizeof(out[i].nfca.sens_res));
 			out[i].nfca.sel_res = c->sel_res;
+		} else if (c->tech == NFCS_TECH_B) {
+			memcpy(out[i].nfcb.sensb_res, c->sensb_res, c->sensb_res_len);
+			out[i].nfcb.sensb_res_len = c->sensb_res_len;
 		}
 	}
 	*count = d->report_count;
@@ -2332,6 +2539,32 @@ static int xfer_run(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 }
 
 /*
+ * NFC-V: one request from its REQ_FLAG on, which the DH sets to High Data Rate
+ * and a single sub-carrier before it goes (NCI 2.0 section 8.2.1.1); the
+ * answer from its response flags on, as the Frame RF Interface gives it.
+ */
+static int xfer_run_v(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
+{
+	struct nfcs_nci_backend_data *d = be->data;
+	struct nfcs_xfer inner = *xfer;
+	int ret;
+
+	if ((xfer->tx_len == 0U) || (xfer->tx_len > sizeof(d->vtx))) {
+		return -EINVAL;
+	}
+	memcpy(d->vtx, xfer->tx, xfer->tx_len);
+	d->vtx[0] = (uint8_t)((d->vtx[0] | NFCV_REQ_HIGH_RATE) & ~NFCV_REQ_SUBCARRIER);
+	inner.tx = d->vtx;
+	ret = xfer_run(be, &inner);
+	if (ret == 0) {
+		xfer->rx_len = inner.rx_len;
+		xfer->rx_last_bits = inner.rx_last_bits;
+	}
+
+	return ret;
+}
+
+/*
  * One request on a vendor RF interface: d->vtx, @p len bytes, and its
  * answering data message in @p m. A request left without an answer makes
  * the answer owed (nci_backend.h, Vendor RF interfaces).
@@ -2468,7 +2701,13 @@ static int nci_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	    (xfer->tx[1] == T2T_SECSEL_ARG)) {
 		d->t2t_ss_started = true;
 	}
-	ret = (d->target.tech == NFCS_TECH_F) ? xfer_run_f(be, xfer) : xfer_run(be, xfer);
+	if (d->target.tech == NFCS_TECH_F) {
+		ret = xfer_run_f(be, xfer);
+	} else if (d->target.tech == NFCS_TECH_V) {
+		ret = xfer_run_v(be, xfer);
+	} else {
+		ret = xfer_run(be, xfer);
+	}
 	if (t2t && (ret == -ETIMEDOUT)) {
 		ret = t2t_timeout_recover(be, xfer, ret);
 	}
@@ -2635,7 +2874,7 @@ static int nci_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 	}
 	if (d->state != NFCS_NCI_BE_ACTIVE) {
 		/* The controller has deactivated it already. */
-		if ((mode == NFCS_RELEASE_SLEEP) && !d->active.nfcf) {
+		if ((mode == NFCS_RELEASE_SLEEP) && (d->active.tech == NFCS_TECH_A)) {
 			slept_add(d, &d->active);
 		}
 		if ((d->state == NFCS_NCI_BE_DISCOVERY) && d->rf_idle) {
@@ -2645,8 +2884,12 @@ static int nci_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 	}
 
 	if ((mode == NFCS_RELEASE_DROP) ||
-	    ((mode == NFCS_RELEASE_SLEEP) && (d->target.tech == NFCS_TECH_F))) {
-		/* NFC-F has no sleep state: SLEEP as DROP (header, Scope). */
+	    ((mode == NFCS_RELEASE_SLEEP) && (d->target.tech != NFCS_TECH_A))) {
+		/*
+		 * NFC-F and NFC-V have no sleep state, and the sleep list holds NFC-A ids
+		 * only: SLEEP as DROP (header, Scope). On NFC-B the controller deselects
+		 * an ISO-DEP card before RF_DEACTIVATE_NTF (NCI 2.0 section 8.3.2.3).
+		 */
 		ret = to_discovery(be);
 	} else if (mode == NFCS_RELEASE_FIELD_RESET) {
 		ret = field_reset(be);
@@ -2676,6 +2919,7 @@ static int nci_reactivate(const struct nfcs_backend *be, struct nfcs_backend_eve
 	struct nfcs_nci_backend_cand was;
 	k_timepoint_t end;
 	struct nfcs_nci_msg m;
+	bool again = false;
 	uint8_t cmd[3];
 	int ret;
 
@@ -2729,7 +2973,7 @@ static int nci_reactivate(const struct nfcs_backend *be, struct nfcs_backend_eve
 
 	end = sys_timepoint_calc(K_MSEC(NFCS_NCI_BACKEND_REACTIVATE_TIMEOUT_MS));
 	for (;;) {
-		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		ret = next_msg_until(be, &m, end, &again);
 		if (ret == -EMSGSIZE) {
 			continue;
 		}
@@ -2993,6 +3237,7 @@ static int nci_t3t_poll(const struct nfcs_backend *be, uint16_t sc, uint8_t rc, 
 					    cmd[1],        cmd[2],         cmd[3]};
 	struct nfcs_nci_msg m;
 	k_timepoint_t end;
+	bool again = false;
 	int ret;
 
 	*res_count = 0U;
@@ -3013,7 +3258,7 @@ static int nci_t3t_poll(const struct nfcs_backend *be, uint16_t sc, uint8_t rc, 
 	tap(d, true, req, sizeof(req), 0U);
 	end = sys_timepoint_calc(K_MSEC(NFCS_NCI_BACKEND_T3T_POLL_TIMEOUT_MS));
 	for (;;) {
-		ret = next_msg(be, &m, sys_timepoint_timeout(end));
+		ret = next_msg_until(be, &m, end, &again);
 		if (ret == -EMSGSIZE) {
 			continue;
 		}

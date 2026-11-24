@@ -29,4 +29,5 @@ target_sources(app PRIVATE
   ${NFC_STACK_ROOT}/tests/support/t2t_card.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
   ${NFC_STACK_ROOT}/tests/support/t4t_tag.c
+  ${NFC_STACK_ROOT}/tests/support/t5t_tag.c
 )

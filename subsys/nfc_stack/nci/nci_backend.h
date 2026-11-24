@@ -7,7 +7,9 @@
  *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2.1, 4.2.2, Tables 2, 3;
  *          NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3, 8.3.3, Tables 10, 33-36,
  *          42, 43, 50-55, 59, 98, 99, 116, 130 (listen side); NCI 2.0 section 4.1 (CORE_RESET_CMD
- *          starts the controller's reset procedure)
+ *          starts the controller's reset procedure); NCI 2.0 sections 8.2.1.1, 8.3.2.2, Tables 8,
+ *          70, 74, 96, 131, 133 (NFC-B and NFC-V in Poll Mode); NFC Forum Type 5 Tag 1.0
+ *          Table 15 (request flags)
  */
 
 /**
@@ -23,23 +25,31 @@
  * is read from the chip part's struct nfcs_nci_chip_desc (the fields
  * marked "Backend") and from the controller's own CORE_INIT_RSP.
  *
- * Scope: poll, NFC-A, 106 kbit/s. A Type 2 tag (PROTOCOL_T2T) on the Frame
- * RF Interface, an ISO-DEP card (PROTOCOL_ISO_DEP) on the ISO-DEP RF
- * Interface, and a target on a vendor RF interface that the chip part
- * declares. NFC-F, when asked for (NFC_F_PASSIVE_POLL_MODE at the
- * controller's PF_BIT_RATE, Table 27): a Type 3 tag (PROTOCOL_T3T) on the
- * Frame RF Interface, its identifier the NFCID2 of Table 72, exchanges
- * carrying a command and an answer without LEN, which the backend adds and
- * takes off (the data messages carry it, sections 8.2.1.1, 8.2.1.2), and
- * Type 3 polling (t3t_poll()); released with SLEEP as with DROP, NFC-F
- * having no sleep state (chosen, as the digital backend does), and never
- * on the sleep list (struct nfcs_nci_vendor_intf of nci.h: a proprietary RF Protocol
- * mapped to a proprietary RF Interface, NCI 2.0 Tables 133, 134). No other
- * protocol: a target of any other protocol is deactivated and not reported.
- * Listen: host card emulation of an ISO-DEP card on NFC-A and NFC-B over the
- * ISO-DEP RF Interface (Listen, below). Not done here: the Type 2 error recovery of Digital
- * Protocol 2.3 section 12.6 (a damaged, refused or missing answer is
- * returned as it is, the command is not sent again).
+ * Scope: poll, NFC-A at 106 kbit/s, and NFC-B, NFC-F and NFC-V below. A Type 2 tag (PROTOCOL_T2T)
+ * on the Frame RF Interface, an ISO-DEP card (PROTOCOL_ISO_DEP) on the ISO-DEP RF Interface, and a
+ * target on a vendor RF interface that the chip part declares. NFC-F, when asked for
+ * (NFC_F_PASSIVE_POLL_MODE at the controller's PF_BIT_RATE, Table 27): a Type 3 tag (PROTOCOL_T3T)
+ * on the Frame RF Interface, its identifier the NFCID2 of Table 72, exchanges carrying a command
+ * and an answer without LEN, which the backend adds and takes off (the data messages carry it,
+ * sections 8.2.1.1, 8.2.1.2), and Type 3 polling (t3t_poll()); released with SLEEP as with DROP,
+ * NFC-F having no sleep state (chosen, as the digital backend does), and never on the sleep list.
+ * NFC-B, when asked for (NFC_B_PASSIVE_POLL_MODE, Table 66): an ISO-DEP card on the ISO-DEP RF
+ * Interface, its identifier its NFCID0, its SENSB_RES (Table 70) and ATTRIB Response (Table 96) in
+ * the event; needs the ISO-DEP RF Interface; released with SLEEP as with DROP (the controller
+ * deselects the card, section 8.3.2.3). NFC-V, when asked for
+ * (NFC_V_PASSIVE_POLL_MODE): a Type 5 tag (PROTOCOL_T5T) on the Frame RF
+ * Interface, its identifier its UID as INVENTORY_RES carries it (Table 74);
+ * an exchange carries the request from its REQ_FLAG on and the answer from
+ * its response flags on, the backend setting High Data Rate and clearing
+ * Single Subcarrier in the request (section 8.2.1.1), at most
+ * 64 octets (the Max NFC-V RF Frame Size Table 8 guarantees); released with SLEEP as with DROP,
+ * NFC-V having no sleep state here. NFC-B without ISO-DEP is not reported. Also a target on a
+ * vendor RF interface (struct nfcs_nci_vendor_intf of nci.h: a proprietary RF Protocol mapped to a
+ * proprietary RF Interface, NCI 2.0 Tables 133, 134). No other protocol: a target of any other
+ * protocol is deactivated and not reported. Listen: host card emulation of an ISO-DEP card on NFC-A
+ * and NFC-B over the ISO-DEP RF Interface (Listen, below). Not done here: the Type 2 error recovery
+ * of Digital Protocol 2.3 section 12.6 (a damaged, refused or missing answer is returned as it is,
+ * the command is not sent again).
  *
  * Vendor RF interfaces. The backend knows of them only what the chip part's
  * description gives: the protocol and interface values, and the functions
@@ -345,12 +355,26 @@ struct nfcs_nci_backend_cand {
 	uint8_t nfcid1[NFCS_NCI_BACKEND_NFCID1_MAX];
 	/** Bytes of @c nfcid1: 4, 7 or 10; 8 for an NFCID2. */
 	uint8_t nfcid1_len;
-	/** Found with NFC-F (NFC_F_PASSIVE_POLL_MODE), not NFC-A. */
-	bool nfcf;
+	/**
+	 * The technology it was found with: NFCS_TECH_A, _B, _F or _V (NCI 2.0
+	 * Table 131), an enum nfcs_tech. Of an NFC-B target the identifier is its
+	 * NFCID0, the first 4 octets of its SENSB_RES; of an NFC-V target its UID,
+	 * 8 octets in the order of INVENTORY_RES (NCI 2.0 Table 74).
+	 */
+	uint8_t tech;
 	/** SENS_RES Response, byte 1 first. NCI 2.0 Table 68. */
 	uint8_t sens_res[2];
 	/** SEL_RES Response; 0 when the controller gave none. NCI 2.0 Table 68. */
 	uint8_t sel_res;
+	/** NFC-B: SENSB_RES Response, byte 2 on, @c sensb_res_len octets. NCI 2.0 Table 70. */
+	uint8_t sensb_res[NFCS_NFCB_SENSB_RES_MAX];
+	uint8_t sensb_res_len;
+	/**
+	 * NFC-B on the ISO-DEP RF Interface: the ATTRIB Response of the activation
+	 * (NCI 2.0 Table 96), cut to NFCS_NFCB_ATTRIB_RES_MAX octets.
+	 */
+	uint8_t attrib_res[NFCS_NFCB_ATTRIB_RES_MAX];
+	uint8_t attrib_res_len;
 	/** Reported in the last DISCOVERED and not yet selected or put to sleep. */
 	bool open;
 };
@@ -554,8 +578,9 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  * (vendor_ntf, vendor_status).
  *
  * get_caps(be, caps)
- *   poll_techs NFCS_TECH_BIT(NFCS_TECH_A), listen_techs NFCS_TECH_BIT(NFCS_TECH_A)
- *   and NFCS_TECH_BIT(NFCS_TECH_B), max_xfer
+ *   poll_techs NFC-A, -B, -F and -V (NFCS_TECH_MASK: NCI 2.0 gives a controller
+ *   those four, and CORE_INIT_RSP lists none), listen_techs
+ *   NFCS_TECH_BIT(NFCS_TECH_A) and NFCS_TECH_BIT(NFCS_TECH_B), max_xfer
  *   NFCS_NCI_BACKEND_APDU_MAX, max_targets the description's
  *   poll_devices_max, capped at NFCS_NCI_BACKEND_CANDIDATES_MAX. Touches
  *   nothing, does not block. Returns 0.
@@ -566,17 +591,21 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   with Reset Type 0x00 (Keep Configuration: what a listen start wrote
  *   stays, Listen above);
  *   RF_DISCOVER_MAP_CMD with PROTOCOL_T2T to the
- *   Frame RF Interface and, when CORE_INIT_RSP lists the ISO-DEP RF
- *   Interface, PROTOCOL_ISO_DEP to it, then each vendor RF interface of the
+ *   Frame RF Interface, PROTOCOL_T3T when NFC-F is polled and PROTOCOL_T5T when
+ *   NFC-V is polled, both to it too, and, when CORE_INIT_RSP lists the ISO-DEP RF
+ *   Interface, PROTOCOL_ISO_DEP to it (NFC-A and NFC-B both), then each vendor RF interface of the
  *   description (at most NFCS_NCI_VENDOR_INTF_MAX, both values in 0x80 to
  *   0xFE) whose interface CORE_INIT_RSP lists, its protocol to it, all in
  *   Poll Mode only (NCI 2.0 section 6.2, Tables 48, 49); RF_DISCOVER_CMD
- *   with NFC_A_PASSIVE_POLL_MODE in every period (Table 66). -> DISCOVERY.
+ *   with a configuration for each technology of cfg->poll_techs
+ *   (NFC_A_, NFC_B_, NFC_F_, NFC_V_PASSIVE_POLL_MODE), each in every period
+ *   (Table 66). -> DISCOVERY.
  *   Bound: that of nfcs_nci_init() and two waits of rsp.
  *   0          started.
  *   -EINVAL    @p cfg is NULL.
- *   -ENOTSUP   cfg->poll_techs is 0 or has a technology other than NFC-A and NFC-F
- *              (NFCS_TECH_BIT(NFCS_TECH_A), NFCS_TECH_BIT(NFCS_TECH_F)).
+ *   -ENOTSUP   cfg->poll_techs is 0 or has a bit that is no technology
+ *              (NFCS_TECH_MASK), or has NFC-B and CORE_INIT_RSP lists no ISO-DEP RF
+ *              Interface.
  *   With cfg->flags NFCS_DISCOVERY_SELECT_MANUAL the backend activates nothing by
  *   itself (Manual selection above).
  *   -ENODEV    the controller's device is not ready.
@@ -621,13 +650,17 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   are not used. By state:
  *   - DISCOVERY: RF_DISCOVER_NTF entries are kept (NCI 2.0 section 7.1,
  *     Tables 66, 68) until the last of the series (Notification Type 0 or
- *     1). Of those, the ones of protocol T2T, or ISO-DEP when mapped, whose
- *     NFCID1 is not remembered (sleep list) are reported: DISCOVERED, count
- *     their number, -> CANDIDATES; none: Restart. RF_INTF_ACTIVATED_NTF
- *     (Table 78) of an NFC-A poll, a T2T target on the Frame RF Interface or
- *     an ISO-DEP target on the ISO-DEP RF Interface, not remembered:
- *     ACTIVATED, -> ACTIVE; any other: RF_DEACTIVATE_CMD (Discovery) and the
- *     wait goes on. Other notifications and data messages are dropped.
+ *     1). Of those, the ones of protocol T2T, or ISO-DEP when mapped, on NFC-A
+ *     whose NFCID1 is not remembered (sleep list), ISO-DEP on NFC-B, T3T on
+ *     NFC-F and T5T on NFC-V (each of a technology polled) are reported:
+ *     DISCOVERED, count their number, -> CANDIDATES; none: Restart.
+ *     RF_INTF_ACTIVATED_NTF (Table 78) of an NFC-A poll, a T2T target on the
+ *     Frame RF Interface or an ISO-DEP target on the ISO-DEP RF Interface, not
+ *     remembered, or of one of those NFC-B, NFC-F and NFC-V ones: ACTIVATED,
+ *     -> ACTIVE; any other: RF_DEACTIVATE_CMD (Discovery) and the wait goes
+ *     on. Technology parameters of an NFC-B or NFC-V target that report too
+ *     few octets for Table 70 or 74 are -EIO. Other notifications and data
+ *     messages are dropped.
  *     In manual discovery an RF_INTF_ACTIVATED_NTF not selected is held, not
  *     reported as ACTIVATED: DISCOVERED, count 1, -> CANDIDATES.
  *   - CANDIDATES (select() was not called): Restart, then as DISCOVERY; for a held
@@ -642,7 +675,10 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   A vendor protocol counts as T2T does above once it is mapped, and is
  *   reported when activated on its vendor interface.
  *   ACTIVATED fills target: tech NFCS_TECH_A, protocol NFCS_PROTO_T2T,
- *   NFCS_PROTO_ISO_DEP or NFCS_PROTO_VENDOR (with evt->vendor the two
+ *   NFCS_PROTO_ISO_DEP or NFCS_PROTO_VENDOR; tech NFCS_TECH_B with
+ *   NFCS_PROTO_ISO_DEP (id the NFCID0, evt->nfcb the SENSB_RES and the ATTRIB
+ *   Response); NFCS_TECH_F with NFCS_PROTO_T3T; NFCS_TECH_V with NFCS_PROTO_T5T
+ *   (id the UID, max_xfer at most 64) (with evt->vendor the two
  *   values; max_xfer the Max Data Packet Payload Size less the interface's
  *   xchg_overhead, and not reported when that leaves nothing), id the
  *   NFCID1 of Table 68, nfcid10 first; max_xfer for T2T the Max Data
@@ -670,9 +706,10 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *
  * candidates(be, out, cap, count)
  *   CANDIDATES only. The candidates reported, in the reported order: tech
- *   NFCS_TECH_A, or NFCS_TECH_F for one found with NFC-F; id the NFCID1 (the
- *   NFCID2 of an NFC-F target), nfca its SENS_RES and SEL_RES (NFC-A only;
- *   NCI 2.0 Table 68), protocols the one bit of the protocol its RF Protocol
+ *   NFCS_TECH_A, _B, _F or _V as it was found; id the NFCID1 (the NFCID0 of an
+ *   NFC-B target, the NFCID2 of an NFC-F one, the UID of an NFC-V one), nfca
+ *   its SENS_RES and SEL_RES (NFC-A only; NCI 2.0 Table 68), nfcb its SENSB_RES
+ *   (NFC-B only; Table 70), protocols the one bit of the protocol its RF Protocol
  *   maps to, as in ACTIVATED (NCI 2.0 Table 133). Only protocols the backend
  *   reports are listed, so none has no bit. At most @p cap are copied;
  *   *count is the number of candidates. Nothing is sent.

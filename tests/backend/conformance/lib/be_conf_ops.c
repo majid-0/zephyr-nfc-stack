@@ -39,11 +39,19 @@ ZTEST(be_conf, test_caps)
 ZTEST(be_conf, test_start_refusals)
 {
 	const struct nfcs_discovery_cfg a = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A)};
-	const struct nfcs_discovery_cfg b = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_B)};
+	struct nfcs_backend_caps caps = {0};
 	struct nfcs_backend_event evt;
+	uint32_t absent;
 
 	zassert_equal(api()->discovery_start(BE_CONF_BE, NULL), -EINVAL);
-	zassert_equal(api()->discovery_start(BE_CONF_BE, &b), -ENOTSUP);
+	/* A technology the backend does not list in its caps, when it lists not all of them. */
+	zassert_ok(api()->get_caps(BE_CONF_BE, &caps));
+	absent = NFCS_TECH_MASK & ~caps.poll_techs;
+	if (absent != 0U) {
+		const struct nfcs_discovery_cfg x = {.poll_techs = absent & (~absent + 1U)};
+
+		zassert_equal(api()->discovery_start(BE_CONF_BE, &x), -ENOTSUP);
+	}
 	zassert_equal(api()->wait_event(BE_CONF_BE, &evt, K_NO_WAIT), -EBUSY);
 	be_conf_start();
 	zassert_equal(api()->discovery_start(BE_CONF_BE, &a), -EBUSY);

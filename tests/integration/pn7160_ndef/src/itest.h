@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum Type 2 Tag Operation 1.1 (T2TOP, 2011-05-31) sections 2.3 and 6.1;
  *          NFC Forum Type 4 Tag Operation 3.0 (T4TOP, 2014-01-23) section 5.1.2, Table 4;
+ *          NFC Forum Type 5 Tag 1.0 (T5T) sections 4.3, 4.4;
  *          include/nfc_stack/stack.h and rw.h (the contract under test)
  */
 
@@ -42,14 +43,18 @@ extern struct nfcs_stack it_stack;
 
 extern const struct emul *const it_emul;
 
-/** The models: slot 0 a Type 2 tag, slot 1 a Type 4 tag. */
+/** The models: slot 0 a Type 2 tag, slot 1 a Type 4 tag, slot 2 a Type 5 tag. */
 extern struct t2t_tag it_t2t;
 extern struct t4t_tag it_t4t;
+extern struct t5t_tag it_t5t;
 extern struct nci_rf_t2t it_t2t_join;
 extern struct nci_rf_t4t it_t4t_join;
+extern struct nci_rf_t5t it_t5t_join;
 
 extern const uint8_t it_id_t2t[7];
 extern const uint8_t it_id_t4t[4];
+/** The UID of the Type 5 tag, as INVENTORY_RES carries it: E0h last. */
+extern const uint8_t it_id_t5t[8];
 
 /** Long enough for a poll to find the tags. */
 #define IT_FIND_TIMEOUT K_SECONDS(2)
@@ -75,8 +80,17 @@ void it_t2t_add(uint16_t data_bytes, const uint8_t *msg, size_t n);
  */
 void it_t4t_add(uint16_t file_size, const uint8_t *msg, size_t n);
 
+/**
+ * A Type 5 tag of 64 blocks of 4 bytes, mapping 1.0, read/write, holding an NDEF
+ * Message TLV with @p msg and a Terminator TLV (T5T sections 4.3, 4.4), in slot 2.
+ */
+void it_t5t_add(const uint8_t *msg, size_t n);
+
 /** nfcs_start() for NFC-A; asserts 0. */
 void it_start(void);
+
+/** nfcs_start() for the technologies of @p techs, NFCS_TECH_BIT() values; asserts 0. */
+void it_start_techs(uint32_t techs);
 
 /** nfcs_process() until TARGET_FOUND; asserts it. Returns the target. */
 const struct nfcs_target *it_find(void);

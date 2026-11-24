@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 7, 11.1.2.1, 11.2.1, 11.2.2,
  *          11.5.4, 15.2.1, Tables 2, 15, 36, 39; NXP UM11495 Rev 1.8 sections 4.2.1, 4.2.4,
- *          4.3.4, 5.3.1, 5.4.9, 10.7, 13.2.1, Tables 5, 19, 24, 25; NFC Forum NCI 2.0 Table 139;
- *          NXP RN00185 Rev 3.0 section 4
+ *          4.3.4, 5.3.1, 5.4.9, 7.3.2, 7.4, 10.2, 10.3, 10.7, 13.2.1, Tables 5, 14, 19, 24, 25, 68,
+ *          77, 78; NFC Forum NCI 2.0 Tables 96, 139; NXP RN00185 Rev 3.0 section 4
  */
 
 /*
@@ -17,6 +17,22 @@
  * low (Hard Power Down, data sheet section 11.1.2.1) and DWL_REQ inactive,
  * and arms the IRQ pin; the chip stays powered down until the core
  * initialises it with nfcs_nci_init().
+ *
+ * Poll technologies for the NCI backend. The chip needs no setting of its own
+ * to poll NFC-B or NFC-V: both are named in the RF_DISCOVER_CMD (UM11495 section
+ * 10.2 for NFC-B; section 10.3 for ISO 15693, which the NFC Forum does not
+ * list, as NFC_V_PASSIVE_POLL_MODE). NFC-B with ISO-DEP goes through the ISO-DEP
+ * RF Interface (section 7.3.2, Table 68) with the ATTRIB Response as activation
+ * parameter (NCI 2.0 Table 96). A Type 5 tag goes through the Frame RF
+ * Interface as PROTOCOL_T5T (section 7.4.1, Table 77): its activation
+ * parameters are the flags, DSFID and UID of the INVENTORY response (section
+ * 7.4.2, Table 78), its data messages carry the request from the flags byte
+ * on and the response with a Status octet (section 7.4.3); the chip parses the
+ * Option flag (a TI tag, section 7.4.3.1). It finds two ISO 15693 tags at most
+ * (CON_DEVICE_LIMIT, Table 14; section 7.4.4). The guard time before the first NFC-B and ISO 15693
+ * command (GT_NFC-B_CFG, GT_15693_CFG, 0xA048 and 0xA04A) is the chip's own and is left as it is.
+ * The contactless interface settings that shape the field for every technology
+ * are those of pn7160_vendor.c.
  */
 
 #include <errno.h>
@@ -424,6 +440,35 @@ static int pn7160_init(const struct device *dev)
 		"TO_BEFORE_STDBY_CFG (UM11495, Table 98)");
 
 /*
+ * The contactless interface block that property @p prop of instance @p inst
+ * declares, as an array of its own; the build fails for a length other than
+ * @p len, that of the block in UM11495 Table 101. Nothing without the property.
+ */
+#define PN7160_RF_ARRAY(inst, prop, len)                                                           \
+	COND_CODE_1(DT_INST_NODE_HAS_PROP(inst, prop),                                             \
+		    (static const uint8_t pn7160_##prop##_##inst[] = DT_INST_PROP(inst, prop);      \
+		     BUILD_ASSERT(DT_INST_PROP_LEN(inst, prop) == (len),                           \
+				  "an nxp,rf-* property has not the length of its block "          \
+				  "(UM11495, Table 101)");),                                       \
+		    ())
+
+/* What goes in struct pn7160_config for property @p prop: its array, or none. */
+#define PN7160_RF_DECL(inst, prop)                                                                 \
+	COND_CODE_1(DT_INST_NODE_HAS_PROP(inst, prop),                                             \
+		    ({.val = pn7160_##prop##_##inst, .len = DT_INST_PROP_LEN(inst, prop)}),        \
+		    ({0}))
+
+/* The seven blocks, with their lengths. UM11495 Table 101. */
+#define PN7160_RF_ARRAYS(inst)                                                                     \
+	PN7160_RF_ARRAY(inst, nxp_rf_dlma_ctrl, 12)                                                \
+	PN7160_RF_ARRAY(inst, nxp_rf_dlma_rssi, 148)                                               \
+	PN7160_RF_ARRAY(inst, nxp_rf_dlma_tx, PN7160_RF_BLOCK_MAX)                                 \
+	PN7160_RF_ARRAY(inst, nxp_rf_rext_rssi, 4)                                                 \
+	PN7160_RF_ARRAY(inst, nxp_rf_rfld, 6)                                                      \
+	PN7160_RF_ARRAY(inst, nxp_rf_nfcld, 4)                                                     \
+	PN7160_RF_ARRAY(inst, nxp_rf_dpc, 87)
+
+/*
  * One device for instance @p inst. nxp,clock is kept as its enum index;
  * nxp,txldo-config as the VUP field value it names, 1 for "cfg1" and 2 for
  * "cfg2" (UM11495 Table 98), so its enum index plus one.
@@ -431,6 +476,7 @@ static int pn7160_init(const struct device *dev)
 #define PN7160_DEFINE(inst)                                                                        \
 	PN7160_SUPPLY(inst)                                                                        \
 	PN7160_STANDBY(inst)                                                                       \
+	PN7160_RF_ARRAYS(inst)                                                                     \
 	COND_CODE_1(DT_INST_ON_BUS(inst, i2c), (PN7160_BUS_I2C(inst)), (PN7160_BUS_SPI(inst)))                                                                                \
 	static const struct pn7160_config pn7160_config_##inst = {                                 \
 		.nci = {.desc = &pn7160_desc},                                                     \
@@ -442,6 +488,16 @@ static int pn7160_init(const struct device *dev)
 		.txldo = DT_INST_ENUM_IDX_OR(inst, nxp_txldo_config, -1) + 1,                      \
 		.vdd_up_uv = DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0),                       \
 		.standby_ms = DT_INST_PROP(inst, nxp_standby_timeout_ms),                          \
+		.rf =                                                                              \
+			{                                                                          \
+				[PN7160_RF_DLMA_CTRL] = PN7160_RF_DECL(inst, nxp_rf_dlma_ctrl),    \
+				[PN7160_RF_DLMA_RSSI] = PN7160_RF_DECL(inst, nxp_rf_dlma_rssi),    \
+				[PN7160_RF_DLMA_TX] = PN7160_RF_DECL(inst, nxp_rf_dlma_tx),        \
+				[PN7160_RF_REXT_RSSI] = PN7160_RF_DECL(inst, nxp_rf_rext_rssi),    \
+				[PN7160_RF_RFLD] = PN7160_RF_DECL(inst, nxp_rf_rfld),              \
+				[PN7160_RF_NFCLD] = PN7160_RF_DECL(inst, nxp_rf_nfcld),            \
+				[PN7160_RF_DPC] = PN7160_RF_DECL(inst, nxp_rf_dpc),                \
+			},                                                                         \
 	};                                                                                         \
 	static struct pn7160_data pn7160_data_##inst;                                              \
 	PM_DEVICE_DT_INST_DEFINE(inst, pn7160_pm_action);                                          \

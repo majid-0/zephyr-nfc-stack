@@ -2,8 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 5.3.5, 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.4, 10.5.1,
- *          10.6.1, 11 (preamble), 11.2.1, Tables 14, 22, 34-38, 92-95, 98, 99; NXP PN7160/PN7161
- *          data sheet Rev 4.2 sections 6.1, 6.3, 11.4.3.1, 11.4.3.4, Tables 20, 30; NXP
+ *          10.6.1, 11 (preamble), 11.2.1, 11.3, Tables 14, 22, 34-38, 92-95, 98, 99, 101; NXP
+ * PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 6.3, 11.4.3.1, 11.4.3.4, Tables 20, 30; NXP
  *          AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11,
  *          12, 13, 46
  */
@@ -18,7 +18,10 @@
  * is written. The clock values are written only with
  * CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG. The discovery period, with
  * CONFIG_NFC_STACK_PN7160_TOTAL_DURATION_MS not 0. The time before Standby
- * (TO_BEFORE_STDBY_CFG) is always declared, by nxp,standby-timeout-ms.
+ * (TO_BEFORE_STDBY_CFG) is always declared, by nxp,standby-timeout-ms. The
+ * contactless interface blocks of UM11495 Table 101 (the antenna's, AN12988)
+ * are read at every initialisation and logged with their length and checksum;
+ * those the devicetree declares (nxp,rf-*) are written when they differ.
  *
  * Also the chip's power mode for the state of a session (CORE_SET_POWER_MODE):
  * session_state() and session_end().
@@ -729,6 +732,160 @@ static int xtal_cfg_apply(const struct device *dev, unsigned int pass)
 #endif /* CONFIG_NFC_STACK_PN7160_XTAL_RETRY_NTF || CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST */
 
 /*
+ * The contactless interface blocks of UM11495 section 11.3, Table 101, that
+ * CORE_GET_CONFIG_CMD reads; the order of enum pn7160_rf_block. Each is a
+ * proprietary parameter: 0xA0, the tag, then its length. RF_TRANSITION_CFG
+ * (A00Dh) is not here: Table 101's Note says the chip supports it with
+ * CORE_SET_CONFIG_CMD only, and reads it back with RF_GET_TRANSITION_CMD, one
+ * register of one transition at a time; the driver leaves it alone.
+ */
+static const struct {
+	uint8_t tag;
+	uint8_t len;
+	const char *name;
+} rf_block[PN7160_RF_BLOCKS] = {
+	[PN7160_RF_DLMA_CTRL] = {0xAFU, 12U, "DLMA_CTRL (A0AFh)"},
+	[PN7160_RF_DLMA_RSSI] = {0x34U, 148U, "DLMA_RSSI (A034h)"},
+	[PN7160_RF_DLMA_TX] = {0xA9U, PN7160_RF_BLOCK_MAX, "DLMA_TX (A0A9h)"},
+	[PN7160_RF_REXT_RSSI] = {0xAAU, 4U, "REXT_RSSI_CFG (A0AAh)"},
+	[PN7160_RF_RFLD] = {0x1FU, 6U, "RFLD_CFG (A01Fh)"},
+	[PN7160_RF_NFCLD] = {0x38U, 4U, "NFCLD (A038h)"},
+	[PN7160_RF_DPC] = {0x0BU, 87U, "DPC_CONFIG (A00Bh)"},
+};
+
+/* Fletcher-16 of a block, the first sum in the low octet: the checksum the log gives. */
+static uint16_t rf_checksum(const uint8_t *p, size_t n)
+{
+	uint32_t a = 0U;
+	uint32_t b = 0U;
+
+	for (size_t i = 0U; i < n; i++) {
+		a = (a + p[i]) % 255U;
+		b = (b + a) % 255U;
+	}
+
+	return (uint16_t)((b << 8) | a);
+}
+
+/*
+ * CORE_GET_CONFIG_CMD for block @p i. 0 with its value at @p val, in the response;
+ * -ENOENT when the chip does not give it (a Status other than STATUS_OK, or not
+ * the length of Table 101): not an error of the initialisation; or the code of
+ * nfcs_nci_cmd().
+ */
+static int rf_block_read(const struct device *dev, unsigned int i, const uint8_t **val)
+{
+	struct pn7160_data *data = dev->data;
+	const uint8_t cmd[] = {1U, PN7160_CFG_TAG_PREFIX, rf_block[i].tag};
+	size_t len = 0U;
+	int ret;
+
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_CORE, NFCS_NCI_OID_CORE_GET_CONFIG, cmd, sizeof(cmd),
+			   data->rsp, sizeof(data->rsp), &len);
+	if (ret < 0) {
+		return ret;
+	}
+	/* Status, Number of Parameters, 0xA0, tag, Len, Val. NCI 2.0 Table 13, UM11495 5.4.7. */
+	if ((len < 5U) || (data->rsp[0] != NFCS_NCI_STATUS_OK) || (data->rsp[1] != 1U) ||
+	    (data->rsp[2] != cmd[1]) || (data->rsp[3] != cmd[2]) ||
+	    (data->rsp[4] != rf_block[i].len) || (len < (5U + rf_block[i].len))) {
+		LOG_DBG("%s: %s not given: status 0x%02x, %zu octets", dev->name, rf_block[i].name,
+			(len > 0U) ? data->rsp[0] : 0xFFU, len);
+		return -ENOENT;
+	}
+	*val = &data->rsp[5];
+
+	return 0;
+}
+
+/* One block to the chip's EEPROM. CORE_SET_CONFIG_CMD, NCI 2.0 Table 11, UM11495 Table 22. */
+static int rf_block_write(const struct device *dev, unsigned int i, const uint8_t *val)
+{
+	struct pn7160_data *data = dev->data;
+	uint8_t cmd[1U + TLV_HDR_LEN + PN7160_RF_BLOCK_MAX] = {1U, PN7160_CFG_TAG_PREFIX,
+							       rf_block[i].tag, rf_block[i].len};
+	size_t len = 0U;
+	int ret;
+
+	memcpy(&cmd[1U + TLV_HDR_LEN], val, rf_block[i].len);
+	LOG_WRN("%s: writing %s to the chip's EEPROM", dev->name, rf_block[i].name);
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_CORE, NFCS_NCI_OID_CORE_SET_CONFIG, cmd,
+			   1U + TLV_HDR_LEN + rf_block[i].len, data->rsp, sizeof(data->rsp), &len);
+	if (ret < 0) {
+		return ret;
+	}
+	if ((len < 1U) || (data->rsp[0] != NFCS_NCI_STATUS_OK)) {
+		LOG_ERR("%s: CORE_SET_CONFIG_RSP status 0x%02x", dev->name,
+			(len > 0U) ? data->rsp[0] : 0xFFU);
+		return -EIO;
+	}
+
+	return 0;
+}
+
+/*
+ * The contactless interface blocks: each read, in every pass; in pass 0 logged
+ * with its length and checksum. The chip's stored values are in use unless a
+ * block is declared (nxp,rf-* of the binding): that one is compared and, in
+ * pass 0 and only when it differs, written, an EEPROM cycle (UM11495 chapter
+ * 11 preamble); in pass 1 it must be in place. A block the chip does not give
+ * is not compared and not written. 1 after a write (it takes effect after a
+ * reset and init), 0, -EIO when a written block is still different, or the
+ * code of nfcs_nci_cmd().
+ */
+static int rf_cfg_apply(const struct device *dev, unsigned int pass)
+{
+	const struct pn7160_config *cfg = dev->config;
+	bool declared = false;
+	bool written = false;
+
+	for (unsigned int i = 0U; i < PN7160_RF_BLOCKS; i++) {
+		const struct pn7160_rf_decl *want = &cfg->rf[i];
+		const uint8_t *now = NULL;
+		int ret = rf_block_read(dev, i, &now);
+
+		declared = declared || (want->len != 0U);
+		if (ret == -ENOENT) {
+			if (want->len != 0U) {
+				LOG_WRN("%s: %s is declared and the chip does not give it: not "
+					"written",
+					dev->name, rf_block[i].name);
+			}
+			continue;
+		}
+		if (ret < 0) {
+			return ret;
+		}
+		if (pass == 0U) {
+			LOG_INF("%s: stored %s: %u octets, checksum 0x%04x", dev->name,
+				rf_block[i].name, (unsigned int)rf_block[i].len,
+				(unsigned int)rf_checksum(now, rf_block[i].len));
+		}
+		if ((want->len == 0U) || (memcmp(now, want->val, want->len) == 0)) {
+			continue;
+		}
+		if (pass > 0U) {
+			LOG_ERR("%s: %s differs still after the write", dev->name,
+				rf_block[i].name);
+			return -EIO;
+		}
+		ret = rf_block_write(dev, i, want->val);
+		if (ret < 0) {
+			return ret;
+		}
+		written = true;
+	}
+	if ((pass == 0U) && !declared) {
+		LOG_INF("%s: no RF setting declared in the devicetree: the chip's stored values "
+			"are "
+			"in use",
+			dev->name);
+	}
+
+	return written ? 1 : 0;
+}
+
+/*
  * CORE_SET_POWER_MODE_CMD with @p mode. UM11495 section 10.6.1, Tables 92 to
  * 95. Not a configuration parameter: nothing goes to the EEPROM. 0, the code
  * of nfcs_nci_cmd(), or -EIO for a Status other than STATUS_OK; each failure
@@ -915,6 +1072,12 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 	}
 	again = (ret > 0);
 #endif
+
+	ret = rf_cfg_apply(dev, pass);
+	if (ret < 0) {
+		return ret;
+	}
+	again = again || (ret > 0);
 
 	if ((pass == 0U) && ((diff.pmu | diff.clock | diff.stby) != 0U)) {
 		ret = config_write(dev, diff.pmu | diff.clock | diff.stby, &diff.want);

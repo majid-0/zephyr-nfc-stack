@@ -27,6 +27,7 @@
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
 
 #include "nci.h"
 #include "skelnci.h"
@@ -48,6 +49,13 @@ struct skelnci_data {
 	struct gpio_callback irq_cb;
 	/* The response of the vendor command. */
 	uint8_t rsp[SKELNCI_VERSION_RSP_LEN];
+	/*
+	 * A session is open on the chip: set by hard_reset() (a cold start) and by
+	 * session_state() (a warm one, whose first report comes before any command),
+	 * cleared by session_end(). Without runtime PM it is what holds the device
+	 * (skelnci_pm_action()).
+	 */
+	bool session_open;
 };
 
 /*
@@ -128,6 +136,7 @@ static int skelnci_read(const struct device *dev, uint8_t *pkt, size_t *len)
 static int skelnci_hard_reset(const struct device *dev)
 {
 	const struct skelnci_config *cfg = dev->config;
+	struct skelnci_data *data = dev->data;
 
 #ifdef CONFIG_PM_DEVICE
 	enum pm_device_state state;
@@ -136,6 +145,8 @@ static int skelnci_hard_reset(const struct device *dev)
 		return -EBUSY;
 	}
 #endif
+	/* A reset starts a session: the device is held until session_end() (nci.h). */
+	data->session_open = true;
 	/* PORT: the chip's reset pulse. Here: enable low for SKELNCI_RESET_US. */
 	if (gpio_pin_set_dt(&cfg->en, 0) < 0) {
 		return -EIO;
@@ -176,6 +187,44 @@ static int skelnci_vendor_init(const struct device *dev, const struct nfcs_nci_i
 	return 0;
 }
 
+/*
+ * The state of the session, once for each change (nci.h, session_state()). PORT:
+ * the chip's power mode for each state, set with the chip's own command
+ * (pn7160_vendor.c sets Standby off while it discovers, has a target or has a
+ * card active, and on while it only listens). Here the chip has no power
+ * mode: the state is only noted, so that the device counts as held. The core
+ * calls it only with an initialised controller, and returns -EBUSY itself
+ * for one that is not: this part never sees that case.
+ */
+static int skelnci_session_state(const struct device *dev, enum nfcs_nci_session_state state)
+{
+	struct skelnci_data *data = dev->data;
+
+	switch (state) {
+	case NFCS_NCI_SESSION_DISCOVERING:
+	case NFCS_NCI_SESSION_TARGET:
+	case NFCS_NCI_SESSION_LISTENING:
+	case NFCS_NCI_SESSION_CARD_ACTIVE:
+		data->session_open = true;
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+/*
+ * The end of the session (nci.h, session_end()), before the runtime PM put that
+ * follows: a device with a session open is not suspended. PORT: the chip's
+ * power mode for the end of a session, if it has one.
+ */
+static int skelnci_session_end(const struct device *dev)
+{
+	struct skelnci_data *data = dev->data;
+
+	data->session_open = false;
+	return 0;
+}
+
 static const struct nfcs_nci_chip_api skelnci_api = {
 	.ready = skelnci_ready,
 	.pending = skelnci_pending,
@@ -183,6 +232,8 @@ static const struct nfcs_nci_chip_api skelnci_api = {
 	.read = skelnci_read,
 	.hard_reset = skelnci_hard_reset,
 	.vendor_init = skelnci_vendor_init,
+	.session_state = skelnci_session_state,
+	.session_end = skelnci_session_end,
 	/* PORT: a hook that logs the chip's own notifications, if it has any. */
 	.ntf_hook = NULL,
 };
@@ -200,9 +251,26 @@ static void irq_callback(const struct device *port, struct gpio_callback *cb, gp
 static int skelnci_pm_action(const struct device *dev, enum pm_device_action action)
 {
 	const struct skelnci_config *cfg = dev->config;
+	struct skelnci_data *data = dev->data;
+	enum pm_device_state state = PM_DEVICE_STATE_ACTIVE;
 
 	switch (action) {
 	case PM_DEVICE_ACTION_SUSPEND:
+		/*
+		 * The -EBUSY rule: a device that is in use is not suspended (the PN7160's
+		 * pn7160_pm_action() has it too). In use is, with runtime PM, a
+		 * reference held; without it, a session open. Zephyr's asynchronous
+		 * suspend work asserts that this action succeeds, so it is refused only
+		 * for a holder that is still there: not during a delayed suspend, whose
+		 * state is suspending (a get that arrives then raises the count before
+		 * it waits for it).
+		 */
+		(void)pm_device_state_get(dev, &state);
+		if ((pm_device_runtime_is_enabled(dev) && (pm_device_runtime_usage(dev) > 0) &&
+		     (state != PM_DEVICE_STATE_SUSPENDING)) ||
+		    (!pm_device_runtime_is_enabled(dev) && data->session_open)) {
+			return -EBUSY;
+		}
 		/* PORT: the chip's power-down. Here enable low; the chip loses its state. */
 		if (gpio_pin_set_dt(&cfg->en, 0) < 0) {
 			return -EIO;
