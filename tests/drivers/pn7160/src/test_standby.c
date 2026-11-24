@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 section 10.6.1, Tables 92 to 95
+ * Sources: NXP UM11495 Rev 1.8 section 10.6.1, Tables 92 to 95, 98; NXP PN7160/PN7161 data
+ *          sheet Rev 4.2 sections 6.3, 11.1.2
  */
 
 /*
@@ -11,11 +12,14 @@
  * runtime PM is on for the device, whose suspend then takes VEN low.
  */
 
+#include <errno.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/ztest.h>
 
 #include "chip_test.h"
+#include "nci_emul_rf.h"
 
 /* CORE_SET_POWER_MODE_CMD: GID 1111b, OID 0x00. UM11495 Tables 92, 93. */
 #define DOC_GID_PROP        0xFU
@@ -135,5 +139,105 @@ ZTEST(pn7160_chip, test_chip_session_end_not_initialised)
 		zassert_true(nci_test_try_init(&c->t, true, NULL) < 0, "%s", c->t.name);
 		zassert_ok(nfcs_nci_session_end(c->t.dev));
 		zassert_equal(power_modes(c), 0U, "%s", c->t.name);
+	}
+}
+
+/* Firmware 12.50.11, the first with the crystal start-up settings. UM11495 Table 98. */
+#define DOC_FW_XTAL_CFG     0x11U
+/* NFC_A_PASSIVE_POLL_MODE. NCI 2.0 Table 130. */
+#define DOC_MODE_A_POLL     0x00U
+/* RF_DISCOVER_CMD. NCI 2.0 Table 139. */
+#define DOC_OID_RF_DISCOVER 0x03U
+/* A target is found in the first periods; a cold start without b4 holds it back far longer. */
+#define DOC_FIRST_PERIOD_MS 50U
+
+static enum nfcs_nci_emul_rf_result silent_frame(void *ctx, const uint8_t *cmd, size_t len,
+						 uint8_t *ans, size_t cap, size_t *ans_len,
+						 uint8_t *last_bits)
+{
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(len);
+	ARG_UNUSED(ans);
+	ARG_UNUSED(cap);
+	ARG_UNUSED(ans_len);
+	ARG_UNUSED(last_bits);
+	return NFCS_NCI_EMUL_RF_SILENT;
+}
+
+static uint8_t clock_sel(const struct chip *c)
+{
+	uint8_t v[NFCS_NCI_EMUL_CFG_VAL_MAX];
+	size_t n = 0U;
+
+	zassert_ok(nfcs_nci_emul_cfg_get(chip_nci(c), PN7160_EMUL_TAG_CLOCK_SEL, v, sizeof(v), &n));
+	zassert_equal(n, 1U);
+	return v[0];
+}
+
+/*
+ * A chip that has spent a gap with its crystal stopped (Standby, or VEN low
+ * with runtime PM) starts the crystal from cold at the next RF_DISCOVER_CMD.
+ * Without CLOCK_SEL_CFG b4 (the higher kick voltage) the field then does not
+ * come up for many periods and a target present is not found; with it, the
+ * target is found in the first period. UM11495 Table 98; data sheet 6.3, 11.1.2.
+ */
+ZTEST(pn7160_chip, test_chip_cold_start_target_found)
+{
+	static const uint8_t disc[] = {0x01U, DOC_MODE_A_POLL, 0x01U};
+	static const struct nfcs_nci_emul_rf_target tag = {
+		.kind = NFCS_NCI_EMUL_RF_T2T,
+		.sens_res = {0x44U, 0x00U},
+		.nfcid1 = {0x04U, 0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U},
+		.nfcid1_len = 7U,
+		.frame = silent_frame,
+	};
+
+	ARRAY_FOR_EACH(main_chips, _k) {
+		struct chip *c = main_chips[_k];
+		struct nfcs_nci_emul_reset_info ri;
+		struct nfcs_nci_msg msg;
+		uint8_t rsp[8];
+		uint8_t buf[32];
+		size_t len = 0U;
+
+		nfcs_nci_emul_reset_info_get(chip_nci(c), &ri);
+		ri.mfr[3] = DOC_FW_XTAL_CFG;
+		nfcs_nci_emul_reset_info_set(chip_nci(c), &ri);
+		zassert_equal(clock_sel(c) & PN7160_CLOCK_SEL_KICK_BOOST, 0U);
+		zassert_ok(nfcs_nci_emul_rf_add(chip_nci(c), 0U, &tag));
+
+		/* The gap: Standby, or with runtime PM the chip off with VEN low. */
+		nci_test_init(&c->t, NULL);
+		zassert_ok(nfcs_nci_session_end(c->t.dev), "%s", c->t.name);
+		if (pm_device_runtime_is_enabled(c->t.dev)) {
+			zassert_ok(pm_device_runtime_put(c->t.dev));
+			k_sleep(K_MSEC(5));
+			zassert_ok(pm_device_runtime_get(c->t.dev));
+		} else {
+			k_sleep(K_MSEC(5));
+		}
+		nci_test_init(&c->t, NULL);
+
+		zassert_ok(nfcs_nci_cmd(c->t.dev, T_GID_RF, DOC_OID_RF_DISCOVER, disc, sizeof(disc),
+					rsp, sizeof(rsp), &len),
+			   "%s", c->t.name);
+		zassert_true(len >= 1U && rsp[0] == 0x00U, "%s: RF_DISCOVER_RSP", c->t.name);
+		msg = (struct nfcs_nci_msg){.payload = buf, .cap = sizeof(buf)};
+		if (!IS_ENABLED(CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST)) {
+			/* The defect: the field stays off, nothing in the first discovery. */
+			zassert_equal(
+				nfcs_nci_wait_msg(c->t.dev, &msg, K_MSEC(DOC_FIRST_PERIOD_MS)),
+				-EAGAIN, "%s: a target without the kick boost", c->t.name);
+			zassert_equal(clock_sel(c) & PN7160_CLOCK_SEL_KICK_BOOST, 0U, "%s: b4 set",
+				      c->t.name);
+			continue;
+		}
+		zassert_ok(nfcs_nci_wait_msg(c->t.dev, &msg, K_MSEC(DOC_FIRST_PERIOD_MS)),
+			   "%s: no target in the first discovery", c->t.name);
+		zassert_equal(msg.gid, T_GID_RF);
+		zassert_equal(msg.oid, T_OID_RF_INTF_ACT, "%s: oid 0x%02x", c->t.name, msg.oid);
+		zassert_not_equal(clock_sel(c) & PN7160_CLOCK_SEL_KICK_BOOST, 0U, "%s: b4 clear",
+				  c->t.name);
 	}
 }

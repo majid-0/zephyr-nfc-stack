@@ -35,6 +35,7 @@
 #include "nci_emul.h"
 #include "nci_emul_rf.h"
 #include "pn7160_emul.h"
+#include "pn7160_priv.h"
 
 /* tWL(VEN), shortest VEN low that resets the chip, us. Data sheet Table 36. */
 #define EMUL_VEN_LOW_MIN_US  10U
@@ -93,6 +94,31 @@
 #define EMUL_PMU_CHECK_MASK  (BIT(7) | BIT(6))
 /* The TXLDO check passes only at 3.6 V or 5 V, in uV. AN12988 Rev 1.6 section 7.5. */
 #define EMUL_CHECK_3V6_UV    3600000U
+/* CORE_SET_POWER_MODE Mode 0x01: Standby mode enabled. UM11495 Table 93. */
+#define EMUL_STANDBY_ON      0x01U
+/*
+ * The crystal stops in Hard Power Down (data sheet section 11.1.2.1) and in
+ * Standby (section 11.1.2.2, "most blocks ... disconnected"), and the next
+ * start retries its kick (section 6.3). VEN low for this long or more, in us,
+ * is a stop. 1 ms is 100 times tWL(VEN) (10 us, Table 36) and the driver's
+ * reset pulse (also 10 us), so a reset pulse never counts, and far below any
+ * gap in which a host powers the chip down. Chosen, not in the documents.
+ */
+#define EMUL_XTAL_STOP_US    1000U
+/* CORE_GENERIC_ERROR_NTF, and the Status of a retried start-up kick (bench). UM11495 Table 98. */
+#define EMUL_OID_GENERIC_ERR 0x07U
+#define EMUL_STATUS_XTAL_RTY 0xE9U
+/* Retried kicks one cold start reports with ENABLE_OTHER_NTF_CFG = 0x01. Measured on the bench. */
+#define EMUL_XTAL_RETRIES    6U
+/* ENABLE_OTHER_NTF_CFG (0xA06F), 1 byte, default 0x00. UM11495 Table 98. */
+#define EMUL_TAG_OTHER_NTF   0xA06FU
+#define EMUL_OTHER_NTF_XTAL  0x01U
+/*
+ * Discovery periods in which a cold start without CLOCK_SEL_CFG b4 brings up
+ * no field. On the bench it is "often k periods, sometimes 3 s": the model
+ * takes a fixed count, chosen well above the tick rounding of a 100 Hz test.
+ */
+#define EMUL_COLD_PERIODS    20U
 
 enum {
 	DIR_NONE,
@@ -117,9 +143,15 @@ struct pn7160_emul_data {
 	struct nfcs_nci_emul_rf rf;
 	struct gpio_callback pin_cb;
 	struct gpio_callback dwl_cb;
+	/* Gives the targets held back by a cold start their field again. */
+	struct k_work_delayable cold_work;
 
 	/* From here on, cleared by a restart. */
 	bool ven;
+	/* The crystal is stopped: the next RF_DISCOVER_CMD starts it from cold. */
+	bool xtal_stopped;
+	/* Slots taken out of the field by a cold start without CLOCK_SEL_CFG b4. */
+	uint8_t cold_held;
 	bool hpd;
 	bool download;
 	bool irq_active;
@@ -224,6 +256,72 @@ static bool txldo_check_fails(struct nfcs_nci_emul *nci, const struct pn7160_emu
 	       ((pmu[EMUL_PMU_CHECK_BYTE] & EMUL_PMU_CHECK_MASK) != 0U);
 }
 
+/* Put the targets a cold start held back into the field again. */
+static void cold_release(struct pn7160_emul_data *data)
+{
+	(void)k_work_cancel_delayable(&data->cold_work);
+	for (uint8_t i = 0U; i < NFCS_NCI_EMUL_RF_TARGETS_MAX; i++) {
+		if ((data->cold_held & BIT(i)) != 0U) {
+			nfcs_nci_emul_rf_return(&data->nci, i);
+		}
+	}
+	data->cold_held = 0U;
+}
+
+static void cold_work_fn(struct k_work *work)
+{
+	struct k_work_delayable *dw = k_work_delayable_from_work(work);
+	struct pn7160_emul_data *data = CONTAINER_OF(dw, struct pn7160_emul_data, cold_work);
+
+	cold_release(data);
+}
+
+/*
+ * RF_DISCOVER_CMD with the crystal stopped: its start-up kick. Data sheet
+ * sections 6.3 (the retried kick and its notification, firmware 12.50.10+),
+ * 11.1.2; UM11495 Table 98 (CLOCK_SEL_CFG b4, ENABLE_OTHER_NTF_CFG).
+ * The kick fails and is retried: with ENABLE_OTHER_NTF_CFG = 0x01 each retry
+ * is a CORE_GENERIC_ERROR_NTF, queued here so that they come before the
+ * response the generic model gives next. (The bench response came about 22 ms
+ * late; the model does not delay it.) Without CLOCK_SEL_CFG b4 (the higher
+ * kick voltage) the field then does not come up for EMUL_COLD_PERIODS discovery
+ * periods: the targets in the field are not found meanwhile. With b4 set the
+ * start is as a warm one.
+ */
+static void xtal_cold_start(struct nfcs_nci_emul *nci, struct pn7160_emul_data *data)
+{
+	uint8_t val[NFCS_NCI_EMUL_CFG_VAL_MAX];
+	size_t n = 0U;
+	bool boost = true;
+
+	data->xtal_stopped = false;
+	if ((nfcs_nci_emul_cfg_get(nci, EMUL_TAG_OTHER_NTF, val, sizeof(val), &n) == 0) &&
+	    (n >= 1U) && (val[0] == EMUL_OTHER_NTF_XTAL)) {
+		uint8_t st = EMUL_STATUS_XTAL_RTY;
+
+		for (uint8_t i = 0U; i < EMUL_XTAL_RETRIES; i++) {
+			(void)nfcs_nci_emul_queue_ntf(nci, 0x0U, EMUL_OID_GENERIC_ERR, &st, 1U, 0U);
+		}
+	}
+	if ((nfcs_nci_emul_cfg_get(nci, PN7160_EMUL_TAG_CLOCK_SEL, val, sizeof(val), &n) == 0) &&
+	    (n >= 1U)) {
+		boost = (val[0] & PN7160_CLOCK_SEL_KICK_BOOST) != 0U;
+	}
+	if (boost) {
+		return;
+	}
+	for (uint8_t i = 0U; i < NFCS_NCI_EMUL_RF_TARGETS_MAX; i++) {
+		if (data->rf.present[i]) {
+			data->cold_held |= (uint8_t)BIT(i);
+			nfcs_nci_emul_rf_remove(nci, i);
+		}
+	}
+	if (data->cold_held != 0U) {
+		(void)k_work_reschedule(&data->cold_work,
+					K_USEC(EMUL_COLD_PERIODS * EMUL_PERIOD_US));
+	}
+}
+
 static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const uint8_t *payload,
 		    size_t len)
 {
@@ -258,9 +356,14 @@ static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const u
 		(void)nfcs_nci_emul_queue_ntf(nci, EMUL_GID_RF, EMUL_OID_TXLDO_ERR, NULL, 0U, 0U);
 		return 0;
 	}
+	if (gid == EMUL_GID_RF && oid == EMUL_OID_RF_DISCOVER && data->xtal_stopped) {
+		xtal_cold_start(nci, data);
+	}
 	if (gid == 0x0U && oid == 0x00U) {
 		/* CORE_RESET_CMD reboots the chip (UM11495 Table 34): Standby mode as at boot. */
 		data->standby_off = false;
+		/* The field is off after it; the targets are in it again. */
+		cold_release(data);
 	}
 	if (gid == EMUL_GID_PROP && oid == EMUL_OID_POWER_MODE) {
 		uint8_t st = data->power_mode_status;
@@ -271,6 +374,10 @@ static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const u
 		}
 		if (st == 0x00U) {
 			data->standby_off = payload[0] == 0x00U;
+			if (payload[0] == EMUL_STANDBY_ON) {
+				/* The crystal stops in Standby. Data sheet section 11.1.2.2. */
+				data->xtal_stopped = true;
+			}
 		}
 		nfcs_nci_emul_reply(nci, gid, oid, &st, 1U);
 		return 0;
@@ -519,6 +626,8 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_POLL_PROFILE, zero, 1U, true);
 	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA047U, gt_a, sizeof(gt_a), true);
 	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA061U, zero, 1U, true);
+	/* ENABLE_OTHER_NTF_CFG, default 0x00. UM11495 Table 98. */
+	(void)nfcs_nci_emul_cfg_define(&data->nci, EMUL_TAG_OTHER_NTF, zero, 1U, true);
 	load_listen_state(data);
 }
 
@@ -551,6 +660,7 @@ static void pins_changed(const struct device *port, struct gpio_callback *cb, ui
 		data->ven_low_cyc = now;
 		data->hpd = true;
 		data->download = false;
+		cold_release(data);
 		frame_reset(data);
 		nfcs_nci_emul_power_off(&data->nci);
 		return;
@@ -564,6 +674,10 @@ static void pins_changed(const struct device *port, struct gpio_callback *cb, ui
 		if (low_us < EMUL_VEN_LOW_MIN_US) {
 			data->stats.ven_short_pulses++;
 			nfcs_nci_emul_violate(&data->nci, "VEN low shorter than tWL(VEN)");
+		}
+		if (low_us >= EMUL_XTAL_STOP_US) {
+			/* Hard Power Down stopped the crystal; a reset pulse does not. */
+			data->xtal_stopped = true;
 		}
 	}
 	data->hpd = false;
@@ -922,6 +1036,7 @@ void pn7160_emul_restart(const struct emul *target)
 	const struct pn7160_emul_cfg *cfg = target->cfg;
 	struct pn7160_emul_data *data = target->data;
 
+	(void)k_work_cancel_delayable(&data->cold_work);
 	nfcs_nci_emul_restart(&data->nci);
 	memset(&data->ven, 0, sizeof(*data) - offsetof(struct pn7160_emul_data, ven));
 	data->stats.ven_low_min_us = UINT32_MAX;
@@ -952,6 +1067,7 @@ static int pn7160_emul_init(const struct emul *target, const struct device *pare
 	data->target = target;
 	nfcs_nci_emul_init(&data->nci, &chip_ops, (void *)target);
 	nfcs_nci_emul_rf_init(&data->rf, &data->nci);
+	k_work_init_delayable(&data->cold_work, cold_work_fn);
 	if (cfg->dwl_req.port != NULL && cfg->dwl_req.port == cfg->ven.port) {
 		mask |= BIT(cfg->dwl_req.pin);
 	} else if (cfg->dwl_req.port != NULL) {

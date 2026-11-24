@@ -1,10 +1,11 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.4, 10.5.1, 10.6.1, 11
- *          (preamble), 11.2.1, Tables 22, 34-38, 92-95, 98, 99; NXP PN7160/PN7161 data sheet
- *          Rev 4.2 sections 6.1, 11.4.3.1, 11.4.3.4, Tables 20, 30; NXP AN12988 Rev 1.6
- *          section 7.5; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11, 12, 46
+ * Sources: NXP UM11495 Rev 1.8 sections 5.3.5, 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.4, 10.5.1,
+ *          10.6.1, 11 (preamble), 11.2.1, Tables 14, 22, 34-38, 92-95, 98, 99; NXP PN7160/PN7161
+ *          data sheet Rev 4.2 sections 6.1, 6.3, 11.4.3.1, 11.4.3.4, Tables 20, 30; NXP
+ *          AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11,
+ *          12, 13, 46
  */
 
 /*
@@ -15,7 +16,8 @@
  * The configuration lives in the chip's EEPROM (UM11495 chapter 11
  * preamble): it is read and compared first, and only a value that differs
  * is written. The clock values are written only with
- * CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG.
+ * CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG. The discovery period, with
+ * CONFIG_NFC_STACK_PN7160_TOTAL_DURATION_MS not 0.
  */
 
 #include <errno.h>
@@ -285,8 +287,26 @@ static uint32_t pmu_derive(uint32_t vdd_up_uv, uint8_t *pmu)
 	return uv;
 }
 
+/* ENABLE_OTHER_NTF_CFG: 0x01 reports a retried crystal start-up kick. UM11495 Table 98. */
+#define OTHER_NTF_TAG   0x6FU
+#define OTHER_NTF_XTAL  0x01U
+/* First firmware with ENABLE_OTHER_NTF_CFG and CLOCK_SEL_CFG b4: 12.50.11. UM11495 Table 98. */
+#define XTAL_CFG_FW_MIN 0x11U
+
+/* Whether the firmware has the crystal start-up settings, 12.50.11 or later. */
+static bool fw_has_xtal_cfg(const struct pn7160_data *data)
+{
+	return (data->version.fw[0] == 0x12U) && (data->version.fw[1] == 0x50U) &&
+	       (data->version.fw[2] >= XTAL_CFG_FW_MIN);
+}
+
+/*
+ * @p boost: CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST on a firmware that has
+ * it; a crystal named by nxp,clock then also gets CLOCK_SEL_CFG b4. The b4
+ * alone does not count as a clock difference: xtal_cfg_apply() writes it.
+ */
 static void config_compare(const struct pn7160_config *cfg, struct cfg_now *now,
-			   struct cfg_diff *diff)
+			   struct cfg_diff *diff, bool boost)
 {
 	diff->pmu = 0U;
 	diff->clock = 0U;
@@ -320,7 +340,11 @@ static void config_compare(const struct pn7160_config *cfg, struct cfg_now *now,
 		/* Only the mode bit; the others keep what the chip holds. UM11495 Table 98. */
 		diff->want.clock_sel = xtal ? (now->clock_sel | PN7160_CLOCK_SEL_XTAL)
 					    : (now->clock_sel & (uint8_t)~PN7160_CLOCK_SEL_XTAL);
-		if (diff->want.clock_sel != now->clock_sel) {
+		if (xtal && boost) {
+			diff->want.clock_sel |= (uint8_t)PN7160_CLOCK_SEL_KICK_BOOST;
+		}
+		if (((diff->want.clock_sel ^ now->clock_sel) &
+		     (uint8_t)~PN7160_CLOCK_SEL_KICK_BOOST) != 0U) {
 			diff->clock |= BIT(PARAM_CLOCK_SEL);
 		}
 
@@ -496,6 +520,182 @@ static void poll_cfg_log(const struct device *dev)
 }
 #endif /* CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG */
 
+#if CONFIG_NFC_STACK_PN7160_TOTAL_DURATION_MS > 0
+/* TOTAL_DURATION: an NCI tag of one octet, 2 octets of value, ms. NCI 2.0 Table 46. */
+#define TOTAL_DURATION_TAG 0x00U
+#define TOTAL_DURATION_LEN 2U
+
+/*
+ * Reads TOTAL_DURATION and, in pass 0, writes @p want to it if the chip holds
+ * another value. NCI 2.0 Tables 11 to 13; the value is little endian
+ * (section 1.11). It is an NCI parameter, so the two-octet tag helpers above
+ * do not serve.
+ *
+ * A written TOTAL_DURATION is not given a reset and init of its own: the
+ * UM11495 chapter 11 preamble asks for one only for the proprietary
+ * parameters of that chapter, and TOTAL_DURATION is one of the [NCI]
+ * parameters of section 5.3.5, Table 14, which the preamble names only for
+ * its EEPROM write cycle. The value is written before RF_DISCOVER_CMD, so the
+ * discovery that follows starts with it (not confirmed on a chip). In pass 1
+ * (after the reset for the PMU or clock write) a value that still differs is
+ * an error, as for those parameters.
+ */
+static int total_duration_apply(const struct device *dev, uint16_t want, unsigned int pass)
+{
+	struct pn7160_data *data = dev->data;
+	uint8_t get[2] = {1U, TOTAL_DURATION_TAG};
+	uint8_t set[2U + TOTAL_DURATION_LEN + 1U] = {1U, TOTAL_DURATION_TAG, TOTAL_DURATION_LEN};
+	size_t len = 0U;
+	uint16_t now;
+	int ret;
+
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_CORE, NFCS_NCI_OID_CORE_GET_CONFIG, get, sizeof(get),
+			   data->rsp, sizeof(data->rsp), &len);
+	if (ret < 0) {
+		return ret;
+	}
+	/* Status, Number of Parameters, then tag, Len, Val. NCI 2.0 Table 13. */
+	if ((len < (4U + TOTAL_DURATION_LEN)) || (data->rsp[0] != NFCS_NCI_STATUS_OK) ||
+	    (data->rsp[1] != 1U) || (data->rsp[2] != TOTAL_DURATION_TAG) ||
+	    (data->rsp[3] != TOTAL_DURATION_LEN)) {
+		LOG_ERR("%s: CORE_GET_CONFIG_RSP for TOTAL_DURATION: status 0x%02x", dev->name,
+			(len > 0U) ? data->rsp[0] : 0xFFU);
+		return -EIO;
+	}
+
+	now = sys_get_le16(&data->rsp[4]);
+	LOG_INF("%s: TOTAL_DURATION %u ms, wanted %u ms", dev->name, (unsigned int)now,
+		(unsigned int)want);
+	if (now == want) {
+		return 0;
+	}
+	if (pass > 0U) {
+		LOG_ERR("%s: TOTAL_DURATION differs still after the write", dev->name);
+		return -EIO;
+	}
+
+	LOG_WRN("%s: writing TOTAL_DURATION to the chip's EEPROM", dev->name);
+	sys_put_le16(want, &set[3]);
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_CORE, NFCS_NCI_OID_CORE_SET_CONFIG, set, sizeof(set),
+			   data->rsp, sizeof(data->rsp), &len);
+	if (ret < 0) {
+		return ret;
+	}
+	if ((len < 1U) || (data->rsp[0] != NFCS_NCI_STATUS_OK)) {
+		LOG_ERR("%s: CORE_SET_CONFIG_RSP status 0x%02x", dev->name,
+			(len > 0U) ? data->rsp[0] : 0xFFU);
+		return -EIO;
+	}
+
+	return 0;
+}
+#endif /* CONFIG_NFC_STACK_PN7160_TOTAL_DURATION_MS > 0 */
+
+#if defined(CONFIG_NFC_STACK_PN7160_XTAL_RETRY_NTF) ||                                             \
+	defined(CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST)
+/*
+ * Reads the one-octet parameter 0xA0 @p tag and, in pass 0, writes it with
+ * the bits of @p mask set to @p bits if the chip holds another value; the
+ * other bits keep what the chip holds. Nothing is written when the stored
+ * value lacks a bit of @p only_if. 1 after a write (it takes effect after a
+ * reset and init, UM11495 chapter 11), 0 when in place or not applicable,
+ * -EIO when still different in pass 1, or the code of nfcs_nci_cmd().
+ */
+static int prop_byte_apply(const struct device *dev, uint8_t tag, const char *name, uint8_t mask,
+			   uint8_t bits, uint8_t only_if, unsigned int pass)
+{
+	struct pn7160_data *data = dev->data;
+	uint8_t get[3] = {1U, PN7160_CFG_TAG_PREFIX, tag};
+	uint8_t set[5] = {1U, PN7160_CFG_TAG_PREFIX, tag, 1U, 0U};
+	size_t len = 0U;
+	uint8_t want;
+	int ret;
+
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_CORE, NFCS_NCI_OID_CORE_GET_CONFIG, get, sizeof(get),
+			   data->rsp, sizeof(data->rsp), &len);
+	if (ret < 0) {
+		return ret;
+	}
+	/* Status, Number of Parameters, 0xA0, tag, Len, Val. NCI 2.0 Table 13, UM11495 5.4.7. */
+	if ((len < 6U) || (data->rsp[0] != NFCS_NCI_STATUS_OK) || (data->rsp[1] != 1U) ||
+	    (data->rsp[2] != get[1]) || (data->rsp[3] != get[2]) || (data->rsp[4] != 1U)) {
+		LOG_ERR("%s: CORE_GET_CONFIG_RSP for %s: status 0x%02x", dev->name, name,
+			(len > 0U) ? data->rsp[0] : 0xFFU);
+		return -EIO;
+	}
+	if ((data->rsp[5] & only_if) != only_if) {
+		LOG_INF("%s: stored %s = 0x%02x, left as it is", dev->name, name, data->rsp[5]);
+		return 0;
+	}
+	want = (uint8_t)((data->rsp[5] & (uint8_t)~mask) | (bits & mask));
+	LOG_INF("%s: stored %s = 0x%02x, wanted 0x%02x", dev->name, name, data->rsp[5], want);
+	if (data->rsp[5] == want) {
+		return 0;
+	}
+	if (pass > 0U) {
+		LOG_ERR("%s: %s differs still after the write", dev->name, name);
+		return -EIO;
+	}
+
+	LOG_WRN("%s: writing %s to the chip's EEPROM", dev->name, name);
+	set[4] = want;
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_CORE, NFCS_NCI_OID_CORE_SET_CONFIG, set, sizeof(set),
+			   data->rsp, sizeof(data->rsp), &len);
+	if (ret < 0) {
+		return ret;
+	}
+	if ((len < 1U) || (data->rsp[0] != NFCS_NCI_STATUS_OK)) {
+		LOG_ERR("%s: CORE_SET_CONFIG_RSP status 0x%02x", dev->name,
+			(len > 0U) ? data->rsp[0] : 0xFFU);
+		return -EIO;
+	}
+
+	return 1;
+}
+
+/*
+ * The crystal start-up settings of the Kconfig options, each read first and
+ * written only when it differs. 1 after a write, 0, or a negative code of
+ * prop_byte_apply(). Nothing on firmware before 12.50.11.
+ */
+static int xtal_cfg_apply(const struct device *dev, unsigned int pass)
+{
+	bool written = false;
+	int ret;
+
+	if (!fw_has_xtal_cfg(dev->data)) {
+		LOG_INF("%s: crystal start-up settings not sent: firmware before 12.50.11",
+			dev->name);
+		return 0;
+	}
+
+#if defined(CONFIG_NFC_STACK_PN7160_XTAL_RETRY_NTF)
+	ret = prop_byte_apply(dev, OTHER_NTF_TAG, "ENABLE_OTHER_NTF_CFG", 0xFFU, OTHER_NTF_XTAL, 0U,
+			      pass);
+	if (ret < 0) {
+		return ret;
+	}
+	written = written || (ret > 0);
+#endif
+#if defined(CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST)
+	/*
+	 * Only b4, and only in XTAL mode (b3); the rest keeps what the chip
+	 * holds. With nxp,clock naming the crystal, config_compare() asks for b4
+	 * as well, so that both writes of a pass agree.
+	 */
+	ret = prop_byte_apply(
+		dev, PN7160_CFG_CLOCK_SEL, "CLOCK_SEL_CFG", (uint8_t)PN7160_CLOCK_SEL_KICK_BOOST,
+		(uint8_t)PN7160_CLOCK_SEL_KICK_BOOST, (uint8_t)PN7160_CLOCK_SEL_XTAL, pass);
+	if (ret < 0) {
+		return ret;
+	}
+	written = written || (ret > 0);
+#endif
+
+	return written ? 1 : 0;
+}
+#endif /* CONFIG_NFC_STACK_PN7160_XTAL_RETRY_NTF || CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST */
+
 /*
  * CORE_SET_POWER_MODE_CMD with @p mode. UM11495 section 10.6.1, Tables 92 to
  * 95. Not a configuration parameter: nothing goes to the EEPROM. 0, the code
@@ -540,6 +740,7 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 	struct cfg_now now = {0};
 	struct cfg_diff diff = {0};
 	uint8_t want = 0U;
+	bool again = false;
 	int ret;
 
 	/* Model and firmware. UM11495 section 6.2, Table 35; data sheet section 6.1. */
@@ -573,7 +774,9 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		if (ret < 0) {
 			return ret;
 		}
-		config_compare(cfg, &now, &diff);
+		config_compare(cfg, &now, &diff,
+			       IS_ENABLED(CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST) &&
+				       fw_has_xtal_cfg(data));
 	}
 
 	if ((pass == 0U) && (diff.tx_uv != 0U)) {
@@ -604,11 +807,32 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		diff.clock = 0U;
 	}
 
+#if CONFIG_NFC_STACK_PN7160_TOTAL_DURATION_MS > 0
+	/* Before the reset the PMU or clock write asks for, so that one reset serves all. */
+	ret = total_duration_apply(dev, (uint16_t)CONFIG_NFC_STACK_PN7160_TOTAL_DURATION_MS, pass);
+	if (ret < 0) {
+		return ret;
+	}
+#endif
+
+#if defined(CONFIG_NFC_STACK_PN7160_XTAL_RETRY_NTF) ||                                             \
+	defined(CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST)
+	ret = xtal_cfg_apply(dev, pass);
+	if (ret < 0) {
+		return ret;
+	}
+	again = (ret > 0);
+#endif
+
 	if ((pass == 0U) && ((diff.pmu | diff.clock) != 0U)) {
 		ret = config_write(dev, diff.pmu | diff.clock, &diff.want);
 		if (ret < 0) {
 			return ret;
 		}
+		again = true;
+	}
+
+	if (again) {
 		/* The values take effect after another reset and init. UM11495 chapter 11. */
 		return NFCS_NCI_VENDOR_INIT_AGAIN;
 	}

@@ -149,6 +149,12 @@
 #define PN7160_CFG_DPLL_SETTING       0x26U
 /** CLOCK_SEL_CFG bit 3: 1 XTAL mode, 0 PLL mode. UM11495 Table 98. */
 #define PN7160_CLOCK_SEL_XTAL         BIT(3)
+/**
+ * CLOCK_SEL_CFG bit 4: a higher voltage during the crystal's start-up kick,
+ * the internal LDO bypassed; firmware 12.50.11 and later, RFU before.
+ * UM11495 Table 98; data sheet Rev 4.2 section 6.3.
+ */
+#define PN7160_CLOCK_SEL_KICK_BOOST   BIT(4)
 /** PMU_CFG bytes holding the VUP input for device on and device off. UM11495 Table 98. */
 #define PN7160_PMU_VUP_BYTE_ON        2U
 /** See PN7160_PMU_VUP_BYTE_ON. */

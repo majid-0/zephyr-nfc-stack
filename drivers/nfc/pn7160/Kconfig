@@ -1,6 +1,7 @@
 # Copyright (c) 2026 zephyr-nfc-stack contributors
 # SPDX-License-Identifier: Apache-2.0
-# Sources: NXP UM11495 Rev 1.8 sections 4.2, 4.3, 5.4.4, 7.1.3, 11 (preamble), Table 98
+# Sources: NXP UM11495 Rev 1.8 sections 2.4, 4.2, 4.3, 5.3.5, 5.4.4, 7.1.3, 10.1, 10.4.1, 11
+#          (preamble), Tables 14, 98; NFC Forum NCI 2.0 Table 46
 
 config NFC_STACK_PN7160
 	bool "PN7160 and PN7161 chip part"
@@ -52,6 +53,62 @@ config NFC_STACK_PN7160_WRITE_CLOCK_CFG
 	  wire is not yet confirmed on a chip. Without this option the driver
 	  only reads and compares them, and logs a warning when they differ:
 	  a board whose stored clock setting is wrong then cannot start RF.
+
+config NFC_STACK_PN7160_TOTAL_DURATION_MS
+	int "Discovery loop period (TOTAL_DURATION), in ms"
+	range 0 65535
+	default 0
+	help
+	  The period of the chip's discovery loop (NCI parameter
+	  TOTAL_DURATION, 2 octets, in ms; the chip's default is 1000 ms,
+	  UM11495 section 5.3.5, Table 14). The PN7160 applies a timer only to
+	  the listen and pause phase of the loop, so the whole period varies a
+	  little with the number of technologies polled (UM11495 section
+	  10.1). With the low-power card detector on, it is also the time
+	  between its RF pulses (section 10.4.1).
+
+	  When not 0, the value is read at each initialisation and written
+	  only if the chip holds another one. A write is one EEPROM cycle, and
+	  the EEPROM allows 300000 of them (UM11495 chapter 11 preamble). 0
+	  leaves the chip's stored value alone and sends nothing.
+
+	  A shorter period finds a card sooner after the field comes up, at
+	  the cost of more time with the RF carrier on and so a higher average
+	  current. A longer one spends more time in the low-power pause, with
+	  less average current (UM11495 section 2.4, Figure 7), but a card may
+	  wait that long to be found.
+
+config NFC_STACK_PN7160_XTAL_RETRY_NTF
+	bool "Ask the chip to report a retried crystal start-up"
+	help
+	  At initialisation, read ENABLE_OTHER_NTF_CFG (UM11495 Table 98) and
+	  set it to 0x01 if it holds another value, so that the chip sends a
+	  notification each time it retries the start-up kick of its crystal
+	  (PN7160 data sheet Rev 4.2 section 6.3). The write is one EEPROM
+	  cycle and takes effect after another reset and initialisation
+	  (UM11495 chapter 11). Firmware 12.50.11 or later; on an older one an
+	  info line is logged and nothing is sent. For a bench run.
+
+config NFC_STACK_PN7160_XTAL_KICK_BOOST
+	bool "Higher voltage for the crystal's start-up kick"
+	default y
+	help
+	  At initialisation, read CLOCK_SEL_CFG (UM11495 Table 98) and, when
+	  the chip runs from its 27.12 MHz crystal (bit 3 set) and bit 4 is
+	  clear, set bit 4: the chip then gives a higher voltage during the
+	  crystal's start-up kick, bypassing the internal LDO (PN7160 data
+	  sheet Rev 4.2 section 6.3). The other bits keep what the chip
+	  holds. The write is logged, is one EEPROM cycle, and takes effect
+	  after another reset and initialisation (UM11495 chapter 11); once
+	  in place nothing more is written. Firmware 12.50.11 or later;
+	  before it the bit is RFU and nothing is sent.
+
+	  Without it, a crystal board whose crystal restarts after Standby or
+	  after VEN low can retry its kick and leave the RF field off for
+	  whole discovery periods. On one bench board with VEN low between
+	  sessions, a card was found late (up to ~2.9 s) or not at all in a
+	  third to a half of the sessions without it, and in 77 of 78 within
+	  11-18 ms with it (one session without a field in 3 s).
 
 config NFC_STACK_PN7160_POLL_CFG_LOG
 	bool "Read and log the chip's stored poll configuration at each start"

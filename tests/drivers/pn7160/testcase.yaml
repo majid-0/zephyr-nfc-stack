@@ -10,10 +10,17 @@ common:
   integration_platforms:
     - mps2/an385
 tests:
-  # No device PM; the clock configuration is compared, not written.
+  # No device PM; the clock configuration is compared, not written; no
+  # crystal retry notification asked for.
   nfc_stack.drivers.pn7160:
     extra_configs:
       - CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG=n
+      - CONFIG_NFC_STACK_PN7160_XTAL_RETRY_NTF=n
+  # Without the crystal kick boost: a cold start finds no target in its first
+  # discovery (src/test_standby.c, test_chip_cold_start_target_found).
+  nfc_stack.drivers.pn7160.kick_boost_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST=n
   # The clock configuration is written where it differs.
   nfc_stack.drivers.pn7160.write_clock_cfg:
     extra_configs:
