@@ -149,6 +149,16 @@ extern "C" {
 #define NFCS_NCI_PKT_MAX (NFCS_NCI_HDR_LEN + 255U)
 
 /**
+ * Most packets the core reads in a row, while the controller keeps its
+ * request active (NCI 2.0 section 12.3.1), before a write or after a wait.
+ * Every packet is at least its header (NCI 2.0 sections 3.4.2, 3.4.3), so this
+ * is as many packets as the receive ring could hold. Derived, not a standard
+ * value: a controller whose request stays active longer misbehaves, and the
+ * call returns -EIO.
+ */
+#define NFCS_NCI_DRAIN_PKTS_MAX (CONFIG_NFC_STACK_NCI_RX_BUF_SIZE / NFCS_NCI_HDR_LEN)
+
+/**
  * Longest Control Message payload, in bytes, either way. NCI 2.0 section
  * 3.2. A command payload longer than the controller's Max Control Packet
  * Payload Size is sent in segments (NCI 2.0 section 3.5).
@@ -700,7 +710,8 @@ void nfcs_nci_power_lost(const struct device *dev);
  *    and any response still owed.
  * 2. hard_reset(), then waits boot_time_us.
  * 3. Reads and drops whatever the controller offers before the first
- *    command, without waiting for more.
+ *    command, without waiting for more: at most NFCS_NCI_DRAIN_PKTS_MAX
+ *    packets.
  * 4. CORE_RESET_CMD with Reset Type 0x00 (@p keep_config) or 0x01, its
  *    response, then CORE_RESET_NTF. Other messages in between are dropped
  *    (NCI 2.0 section 4.1). A controller that holds the response back until
@@ -717,9 +728,11 @@ void nfcs_nci_power_lost(const struct device *dev);
  * and, when it asks for a second pass, 3 more waits and those of its
  * commands again. A refused write adds at most write_retries waits of
  * write_retry_delay_ms. Each wait ends at most its time rounded up to whole
- * system ticks, plus two ticks, after it starts; the call returns within the
- * sum of its waits plus the time of its bus transfers, at any tick rate.
- * Every wait ends early on nfcs_nci_abort().
+ * system ticks, plus two ticks, after it starts, or at most one packet read
+ * later when the controller keeps offering packets during it; each read before
+ * a write reads at most NFCS_NCI_DRAIN_PKTS_MAX packets. The call returns
+ * within the sum of its waits plus the time of its bus transfers, at any tick
+ * rate. Every wait ends early on nfcs_nci_abort().
  *
  * @param dev         The controller. Must be resumed.
  * @param keep_config Ask the controller to keep its NCI RF configuration
@@ -743,8 +756,10 @@ void nfcs_nci_power_lost(const struct device *dev);
  *         Type (NCI 2.0 section 4.1), or that is shorter than its own
  *         Manufacturer Specific Information Length says; a CORE_INIT_RSP
  *         shorter than its fields or interface list, or with a Max Control
- *         Packet Payload Size outside 32 to 255 (NCI 2.0 Table 8); or
- *         vendor_init() failed, or asked for a third pass.
+ *         Packet Payload Size outside 32 to 255 (NCI 2.0 Table 8); the
+ *         controller kept its request active for more than
+ *         NFCS_NCI_DRAIN_PKTS_MAX packets in a row; or vendor_init() failed,
+ *         or asked for a third pass.
  */
 int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_info *info);
 
@@ -789,10 +804,12 @@ int nfcs_nci_session_end(const struct device *dev);
  * for CORE_SET_CONFIG_CMD when config_nonvolatile is set; a refused write
  * adds at most write_retries waits of write_retry_delay_ms. Each wait ends
  * at most its time rounded up to whole system ticks, plus two ticks, after it
- * starts. Every wait ends early on nfcs_nci_abort().
+ * starts, or at most one packet read later when the controller keeps offering
+ * packets during it; each read before a write reads at most
+ * NFCS_NCI_DRAIN_PKTS_MAX packets. Every wait ends early on nfcs_nci_abort().
  *
  * @param dev      The controller.
- * @param gid      Group Identifier, 0 to 15. NCI 2.0 section 3.4.2.
+ * @param gid     Group Identifier, 0 to 15. NCI 2.0 section 3.4.2.
  * @param oid      Opcode Identifier, 0 to 63. NCI 2.0 section 3.4.2.
  * @param payload  Command payload; may be NULL if @p len is 0.
  * @param len      Payload length, 0 to NFCS_NCI_CTRL_PAYLOAD_MAX.
@@ -817,9 +834,11 @@ int nfcs_nci_session_end(const struct device *dev);
  *         command had been sent, its response stays owed.
  * @retval -EIO if no response, or no owed response, came within its bound
  *         (it stays owed); on a transport error, a write still refused after
- *         the resends, or a CORE_RESET_NTF the controller sent on its own now
- *         or earlier. A command cut off mid-segment leaves the controller in
- *         an unknown state. In every case call nfcs_nci_init().
+ *         the resends, a CORE_RESET_NTF the controller sent on its own now
+ *         or earlier, or a controller that kept its request active for more
+ *         than NFCS_NCI_DRAIN_PKTS_MAX packets in a row before a write. A
+ *         command cut off mid-segment leaves the controller in an unknown
+ *         state. In every case call nfcs_nci_init().
  */
 int nfcs_nci_cmd(const struct device *dev, uint8_t gid, uint8_t oid, const uint8_t *payload,
 		 size_t len, uint8_t *rsp, size_t rsp_cap, size_t *rsp_len);
@@ -854,23 +873,33 @@ struct nfcs_nci_msg {
  * counted when it is read (NCI 2.0 section 4.4.4). Works also after the
  * controller reset itself, so that its CORE_RESET_NTF can be taken.
  *
+ * With K_NO_WAIT the call is a poll: it does not wait, reads what the
+ * controller already offers, at most NFCS_NCI_DRAIN_PKTS_MAX packets (a full
+ * ring ends the read early, not the call), then returns the oldest complete
+ * message, or -EAGAIN. With any other timeout it waits, and a wait during
+ * which the controller keeps offering packets ends at most one packet read
+ * after the timeout.
+ *
  * @param dev     The controller.
  * @param msg     The message; @p payload and @p cap in, the rest out.
- * @param timeout How long to wait for a complete message.
+ * @param timeout How long to wait for a complete message; K_NO_WAIT to poll.
  *
  * @retval 0 if a message is at @p msg.
  * @retval -EINVAL if @p msg is NULL, or its @p payload is NULL with a
  *         capacity.
  * @retval -EBUSY if the controller is not initialised (see State above).
- * @retval -EAGAIN if no message was complete within @p timeout. Segments
- *         of an incomplete message stay in the receive ring.
+ * @retval -EAGAIN if no message was complete within @p timeout, which a
+ *         stream of packets the core keeps nothing of does not extend beyond
+ *         one more packet read. Segments of an incomplete message stay in the
+ *         receive ring.
  * @retval -EMSGSIZE if the next message is longer than @p cap, or than the
  *         receive ring can hold whole, or was dropped to make room in a
  *         ring full of incomplete messages; one such report covers one or
  *         more messages dropped since the last call. It is gone; @p len
  *         gives the bytes of it that were seen.
  * @retval -ECANCELED if nfcs_nci_abort() was called and not cleared.
- * @retval -EIO on a transport error.
+ * @retval -EIO on a transport error, or if the controller kept its request
+ *         active for more than NFCS_NCI_DRAIN_PKTS_MAX packets in a row.
  */
 int nfcs_nci_wait_msg(const struct device *dev, struct nfcs_nci_msg *msg, k_timeout_t timeout);
 
@@ -886,7 +915,9 @@ int nfcs_nci_wait_msg(const struct device *dev, struct nfcs_nci_msg *msg, k_time
  * Bound: each wait for a credit lasts at most credit_timeout_ms; a refused
  * write adds at most write_retries waits of write_retry_delay_ms. Each wait
  * ends at most its time rounded up to whole system ticks, plus two ticks,
- * after it starts. Every wait ends early on nfcs_nci_abort().
+ * after it starts, or at most one packet read later when the controller keeps
+ * offering packets during it; each read before a write reads at most
+ * NFCS_NCI_DRAIN_PKTS_MAX packets. Every wait ends early on nfcs_nci_abort().
  *
  * @param dev     The controller.
  * @param payload Data message payload; may be NULL if @p len is 0.
@@ -901,8 +932,10 @@ int nfcs_nci_wait_msg(const struct device *dev, struct nfcs_nci_msg *msg, k_time
  *         RF_DEACTIVATE_NTF during the call.
  * @retval -ECANCELED if nfcs_nci_abort() was called and not cleared.
  * @retval -EIO if a credit did not come back within credit_timeout_ms; on a
- *         transport error, a write still refused after the resends, or a
- *         CORE_RESET_NTF the controller sent on its own now or earlier.
+ *         transport error, a write still refused after the resends, a
+ *         CORE_RESET_NTF the controller sent on its own now or earlier, or a
+ *         controller that kept its request active for more than
+ *         NFCS_NCI_DRAIN_PKTS_MAX packets in a row before a write.
  *
  * After -ECANCELED or -EIO some segments may have been sent and the rest
  * not: the controller holds part of a message. Deactivate the RF interface

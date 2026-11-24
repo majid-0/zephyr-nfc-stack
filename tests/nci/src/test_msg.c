@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NFC Forum NCI 2.0 sections 3.2.1, 3.3, 3.4.3, 3.5, 3.6, 4.1, 4.4.4, Tables 2-5, 18
+ * Sources: NFC Forum NCI 2.0 sections 3.2.1, 3.3, 3.4.3, 3.5, 3.6, 4.1, 4.4.4, 12.3.1,
+ *          Tables 2-5, 18
  */
 
 /* Notifications and data messages: nfcs_nci_wait_msg(), and resets by the controller. */
@@ -15,6 +16,85 @@
 
 /* An RF group notification with an OID NCI 2.0 Table 139 leaves undefined. Test value. */
 #define T_OID_NTF_X 0x3DU
+
+/*
+ * An endless stream of packets the core consumes and keeps nothing of: the
+ * emulator's own queue holds only a few packets, so the stream refills it
+ * after every packet the host reads. The packet is CORE_CONN_CREDITS_NTF
+ * (NCI 2.0 section 4.4.4, Table 18) with Number of Entries 0: the core reads
+ * it, finds no entry, and returns no message.
+ */
+static const uint8_t stream_payload[] = {0x00U};
+
+/* The stream's state. It stops at a packet count or at a time, whichever comes first. */
+static bool stream_on;
+static uint32_t stream_queued;
+static uint32_t stream_max;
+/* Test value: 0 means no time limit. */
+static uint32_t stream_window_us;
+static int64_t stream_t0;
+static const struct nfcs_nci_emul_ops *stream_saved_ops;
+
+/* The target's own hooks, with pending_changed() taken over by the stream. */
+static struct nfcs_nci_emul_ops stream_ops;
+
+/*
+ * The target's chip part sees every change of the request as before, so it
+ * wakes its owner its own way. When the request falls, the stream refills.
+ */
+static void stream_pending_changed(struct nfcs_nci_emul *emul, bool pending)
+{
+	if ((stream_saved_ops != NULL) && (stream_saved_ops->pending_changed != NULL)) {
+		stream_saved_ops->pending_changed(emul, pending);
+	}
+	if (pending) {
+		return;
+	}
+
+	if (stream_on && (stream_queued < stream_max) &&
+	    ((stream_window_us == 0U) || (nci_test_us_since(stream_t0) < stream_window_us))) {
+		stream_queued++;
+		(void)nfcs_nci_emul_queue_ntf(emul, T_GID_CORE, T_OID_CONN_CREDITS, stream_payload,
+					      sizeof(stream_payload), 0U);
+	}
+}
+
+/* Stop the stream and give the target's emulator its own hooks back. */
+static void stream_stop(const struct nci_target *t)
+{
+	stream_on = false;
+	t->emul->ops = stream_saved_ops;
+}
+
+/*
+ * Start a stream of at most @p max packets within @p window_us (0 for no time
+ * limit). Returns what the first queued packet returned.
+ */
+static int stream_start(const struct nci_target *t, uint32_t max, uint32_t window_us)
+{
+	int ret;
+
+	stream_saved_ops = t->emul->ops;
+	if (stream_saved_ops != NULL) {
+		stream_ops = *stream_saved_ops;
+	} else {
+		stream_ops = (struct nfcs_nci_emul_ops){0};
+	}
+	stream_ops.pending_changed = stream_pending_changed;
+	t->emul->ops = &stream_ops;
+	stream_max = max;
+	stream_window_us = window_us;
+	stream_queued = 1U;
+	stream_t0 = k_uptime_ticks();
+	stream_on = true;
+	ret = nfcs_nci_emul_queue_ntf(t->emul, T_GID_CORE, T_OID_CONN_CREDITS, stream_payload,
+				      sizeof(stream_payload), 0U);
+	if (ret != 0) {
+		stream_stop(t);
+	}
+
+	return ret;
+}
 
 /* NCI 2.0 section 3.2.1: a notification at any time; the request wakes the waiting owner. */
 ZTEST(nci_core, test_msg_ntf_while_idle)
@@ -584,6 +664,41 @@ ZTEST(nci_core, test_msg_read_error)
 	}
 }
 
+/*
+ * nfcs_nci_wait_msg() with K_NO_WAIT is a poll (nci.h): it reads what the
+ * controller already offers, up to NFCS_NCI_DRAIN_PKTS_MAX packets, and
+ * returns the oldest message. A packet the core keeps nothing of
+ * (CORE_CONN_CREDITS_NTF with no entry, NCI 2.0 Table 18) does not end it
+ * before the data message behind it.
+ */
+ZTEST(nci_core, test_msg_poll_reads_past_consumed_packet)
+{
+	static const uint8_t credits[] = {0x00U};
+	static const uint8_t data[] = {0xD7U, 0xD8U};
+
+	ARRAY_FOR_EACH(nci_targets, _i) {
+		const struct nci_target *t = nci_targets[_i];
+
+		uint8_t buf[8];
+		struct nfcs_nci_msg msg = {.payload = buf, .cap = sizeof(buf)};
+		int ret;
+
+		nci_test_init(t, NULL);
+		nci_test_activate(t, 255U, NFCS_NCI_EMUL_NO_FLOW_CONTROL);
+		zassert_ok(nfcs_nci_emul_queue_ntf(t->emul, T_GID_CORE, T_OID_CONN_CREDITS, credits,
+						   sizeof(credits), 0U));
+		zassert_ok(nfcs_nci_emul_queue_data(t->emul, 0U, 0U, data, sizeof(data), 0U));
+
+		ret = nfcs_nci_wait_msg(t->dev, &msg, K_NO_WAIT);
+		zassert_ok(ret, "%s: poll returned %d", t->name, ret);
+		zassert_equal(msg.mt, NFCS_NCI_MT_DATA);
+		zassert_equal(msg.len, sizeof(data));
+		zassert_mem_equal(buf, data, sizeof(data));
+		nci_test_expect_no_msg(t, 0U);
+		nci_test_assert_clean(t);
+	}
+}
+
 /* Argument checks of nfcs_nci_wait_msg() (nci.h). */
 ZTEST(nci_core, test_msg_arguments)
 {
@@ -614,5 +729,90 @@ ZTEST(nci_core, test_msg_empty_ntf)
 		zassert_ok(nfcs_nci_wait_msg(t->dev, &msg, K_MSEC(100)), "%s", t->name);
 		zassert_equal(msg.len, 0U);
 		zassert_equal(msg.oid, T_OID_NTF_X);
+	}
+}
+
+/*
+ * While the controller's request is active the host reads (NCI 2.0 section
+ * 12.3.1), but a call still ends at its timeout (nci.h, nfcs_nci_wait_msg()).
+ * The controller here offers a packet after every packet read for 300 ms, and
+ * the core keeps none of them: the call ends -EAGAIN at its timeout, at most
+ * one packet read late, not when the stream ends.
+ */
+ZTEST(nci_core, test_wait_ends_at_deadline_under_packet_stream)
+{
+	ARRAY_FOR_EACH(nci_targets, _i) {
+		const struct nci_target *t = nci_targets[_i];
+
+		uint8_t buf[8];
+		struct nfcs_nci_msg msg = {.payload = buf, .cap = sizeof(buf)};
+		int64_t t0;
+		uint32_t us;
+		int ret;
+
+		nci_test_init(t, NULL);
+		/* Test value: a stream of 300 ms, many times the 20 ms wait. */
+		zassert_ok(stream_start(t, UINT32_MAX, 300000U), "%s", t->name);
+		t0 = k_uptime_ticks();
+		ret = nfcs_nci_wait_msg(t->dev, &msg, K_MSEC(20));
+		us = nci_test_us_since(t0);
+		stream_stop(t);
+
+		zassert_equal(ret, -EAGAIN, "%s: wait_msg returned %d", t->name, ret);
+		zassert_true(us >= 20000U && us <= 20000U + NCI_TEST_SLACK_US,
+			     "%s: returned after %u us", t->name, us);
+		nci_test_assert_clean(t);
+	}
+}
+
+/*
+ * nci.h, Receive ring: the core reads before it writes, but only as many
+ * packets as the ring could hold. Every packet is at least its header, so
+ * that is the ring size divided by the header length. Past it the command
+ * fails with -EIO and nothing is written (NCI 2.0 section 12.3.1: the host
+ * writes only while no request is active).
+ */
+ZTEST(nci_core, test_drain_stops_at_its_cap)
+{
+	/* Test value: packets the stream offers beyond the cap. */
+	const uint32_t extra = 40U;
+	const uint32_t cap = CONFIG_NFC_STACK_NCI_RX_BUF_SIZE / NFCS_NCI_HDR_LEN;
+
+	ARRAY_FOR_EACH(nci_targets, _i) {
+		const struct nci_target *t = nci_targets[_i];
+
+		struct nfcs_nci_emul_stats before;
+		struct nfcs_nci_emul_stats after;
+		uint8_t rsp[8];
+		size_t len;
+		int ret;
+
+		nci_test_init(t, NULL);
+		zassert_ok(stream_start(t, cap + extra, 0U), "%s", t->name);
+		nfcs_nci_emul_stats_get(t->emul, &before);
+		ret = nci_test_cmd(t, rsp, sizeof(rsp), &len);
+		nfcs_nci_emul_stats_get(t->emul, &after);
+		stream_stop(t);
+
+		zassert_equal(ret, -EIO, "%s: command returned %d", t->name, ret);
+		zassert_equal(after.packets_read - before.packets_read, cap,
+			      "%s: %u packets read, cap %u", t->name,
+			      after.packets_read - before.packets_read, cap);
+		nci_test_assert_clean(t);
+
+		/* The stream left packets behind: start the core again. */
+		nci_test_init(t, NULL);
+
+		/* Exactly the cap, then the request falls: nothing is wrong, the command goes. */
+		zassert_ok(stream_start(t, cap, 0U), "%s", t->name);
+		nfcs_nci_emul_stats_get(t->emul, &before);
+		ret = nci_test_cmd(t, rsp, sizeof(rsp), &len);
+		nfcs_nci_emul_stats_get(t->emul, &after);
+		stream_stop(t);
+
+		zassert_ok(ret, "%s: command after %u packets returned %d", t->name, cap, ret);
+		zassert_true(after.packets_read - before.packets_read >= cap, "%s: %u packets read",
+			     t->name, after.packets_read - before.packets_read);
+		nci_test_assert_clean(t);
 	}
 }

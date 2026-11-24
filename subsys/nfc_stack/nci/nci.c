@@ -788,16 +788,23 @@ static bool aborted(const struct nfcs_nci_data *d)
  * With @p fail_on_reset, a CORE_RESET_NTF the controller sent on its own
  * ends the wait with -EIO.
  *
+ * The deadline is also checked after a packet was read, so a controller that
+ * keeps offering packets cannot hold the wait past it: it ends at most one
+ * packet read late. A packet that completes @p cond is still taken, because
+ * @p cond is checked before the deadline.
+ *
  * Returns 0, -EAGAIN when @p end passed, -ECANCELED, -EBUSY, -EIO.
  */
 static int wait_until(const struct device *dev, enum wait_cond cond, k_timepoint_t end,
 		      bool fail_on_reset)
 {
 	struct nfcs_nci_data *d = core_data(dev);
+	bool read_one = false;
 	int ret;
 
 	for (;;) {
 		if (aborted(d)) {
+			LOG_DBG("%s: wait %d cancelled by abort", dev->name, (int)cond);
 			return -ECANCELED;
 		}
 		if (fail_on_reset && d->chip_reset) {
@@ -806,14 +813,21 @@ static int wait_until(const struct device *dev, enum wait_cond cond, k_timepoint
 		if (cond_met(d, cond)) {
 			return 0;
 		}
+		if (read_one && sys_timepoint_expired(end)) {
+			LOG_DBG("%s: wait %d ended at its deadline while packets kept coming",
+				dev->name, (int)cond);
+			return -EAGAIN;
+		}
 
 		ret = service_one(dev);
 		if (ret < 0) {
 			return ret;
 		}
 		if (ret > 0) {
+			read_one = true;
 			continue;
 		}
+		read_one = false;
 
 		/*
 		 * Nothing waits: sleep until the request line rises, an abort, or
@@ -821,6 +835,8 @@ static int wait_until(const struct device *dev, enum wait_cond cond, k_timepoint
 		 * low and sleeps again for what is left.
 		 */
 		if (k_sem_take(&d->wake, sys_timepoint_timeout(end)) != 0) {
+			LOG_DBG("%s: wait %d ended at its deadline, nothing offered", dev->name,
+				(int)cond);
 			return -EAGAIN;
 		}
 	}
@@ -828,21 +844,37 @@ static int wait_until(const struct device *dev, enum wait_cond cond, k_timepoint
 
 /*
  * Read while the controller asks to be read: the core writes only when it
- * does not (NCI 2.0 section 12.3.1, the request line as flow control).
+ * does not (NCI 2.0 section 12.3.1, the request line as flow control). At
+ * most NFCS_NCI_DRAIN_PKTS_MAX packets are read in one call: a controller that
+ * still asks after that is not behaving, and the call returns -EIO instead of
+ * reading for ever.
  */
 static int drain(const struct device *dev)
 {
 	struct nfcs_nci_data *d = core_data(dev);
+	size_t count = 0U;
 	int ret;
 
-	do {
+	for (;;) {
 		if (aborted(d)) {
 			return -ECANCELED;
 		}
+		if (count >= NFCS_NCI_DRAIN_PKTS_MAX) {
+			/* Done if the controller has nothing more; otherwise it is not behaving. */
+			ret = core_api(dev)->pending(dev);
+			if (ret == 0) {
+				return 0;
+			}
+			LOG_ERR("%s: request still active after %zu packets (%d)", dev->name, count,
+				ret);
+			return -EIO;
+		}
 		ret = service_one(dev);
-	} while (ret > 0);
-
-	return ret;
+		if (ret <= 0) {
+			return ret;
+		}
+		count++;
+	}
 }
 
 /*
@@ -1407,9 +1439,16 @@ int nfcs_nci_wait_msg(const struct device *dev, struct nfcs_nci_msg *msg, k_time
 		return -ECANCELED;
 	}
 
-	ret = wait_until(dev, WAIT_MSG, deadline_timeout(timeout), false);
-	if (ret < 0) {
-		return ret;
+	/*
+	 * K_NO_WAIT is a poll: no wait, only the bounded read below, so a packet
+	 * the core keeps nothing of does not hide the message behind it. Every
+	 * other timeout waits, and ends at most one packet read after it.
+	 */
+	if (!K_TIMEOUT_EQ(timeout, K_NO_WAIT)) {
+		ret = wait_until(dev, WAIT_MSG, deadline_timeout(timeout), false);
+		if (ret < 0) {
+			return ret;
+		}
 	}
 
 	/*
