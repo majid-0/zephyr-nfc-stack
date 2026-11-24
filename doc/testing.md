@@ -1,0 +1,221 @@
+<!--
+Copyright (c) 2026 zephyr-nfc-stack contributors
+SPDX-License-Identifier: Apache-2.0
+Sources: none
+-->
+
+# Testing
+
+This guide says where a test for a change goes and how small it should be. It
+describes the suites as they are now and says where one is missing. Every
+suite runs in QEMU (`qemu_cortex_m3` or `mps2/an385`) unless a row says
+otherwise.
+
+`doc/skills/nfcs-testing/SKILL.md` is the short form of this guide as a
+skill. To use it with a coding assistant, link or copy that directory into
+`.claude/skills/`.
+
+## Levels
+
+Each level proves one kind of thing. A level whose directory does not exist
+yet says "none yet".
+
+| Level | Proves | Where today | Runs on |
+|---|---|---|---|
+| unit | A codec or a tag layer, against the documents | `tests/ndef`, `tests/ndef_wkt`, `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t` | QEMU |
+| core | States, errors, stop and events on a fake backend; the NCI core on a stub chip | `tests/core`, `tests/ce`, `tests/nci` | QEMU |
+| conformance, radios | One contract of `rf.h`, one test body, run once per radio provider | `tests/rf/conformance` (a fake radio) with the library in `tests/rf/conformance/lib`; the library is also built into `tests/rf/st25r3916`, `tests/rf/nfct` and `tests/rf/skelfe` | QEMU |
+| conformance, backends | One contract of the backend interface, run once per backend | none yet: `tests/backend/conformance` does not exist. The cases every NCI backend must pass are `tests/nci_backend/src/test_conformance.c`, which `tests/drivers/skelnci` also compiles. The digital backend has its own suites: `tests/backend/digital`, `tests/backend/digital_fake`, `tests/backend/nfcbf`, `tests/backend/nfcv`. `tests/backend/direct_digital` and `tests/backend/direct_nci` run the direct-use calls of `stack.h` and `rw.h` on the digital and the NCI backend | QEMU |
+| chip | A chip layer against its emulated chip | `tests/drivers/st25r3916`, `tests/drivers/pn7160`, `tests/drivers/skelnci`, `tests/drivers/nfct` | QEMU |
+| integration | A whole path on emulated chips and modelled cards | `tests/integration/*` (`bfv_poll`, `card_model`, `pn7160_ce`, `pn7160_ndef`, `st25r_ce`, `t2t_ndef`, `t4t_ndef`, `three_radios`), `tests/card_model`; `tests/build/pn7160` and `tests/build/three_radios` only build | QEMU |
+| robustness | Every parser of received bytes, against mutated input with a fixed seed | none yet: no suite has a mutated-input case | QEMU |
+| hardware | The three radios against each other, hands-free | none yet: `tests/hw/three_radios` does not exist. `tests/hw/nfct_check` only builds. `tests/hw/st25r3916_check` runs on the emulated chip in QEMU, and a person runs it by hand on a board | a development kit |
+
+`tests/integration/three_radios` puts the three radios in one image, but on
+emulated chips. It is not a hardware test.
+
+## Where a test goes
+
+Find the source directory you changed, extend the suite in the next column,
+and run the command in the last column while you work. The commands are
+scoped: they build and run only the suites under the directories you name,
+then the header, gate, format and style checks.
+
+| Source directory | Suite to extend | Command |
+|---|---|---|
+| `subsys/nfc_stack/core` | `tests/core`; `tests/ce` for `listen.c` and `listen_be.c` | `nfcs verify --scope tests/core --scope tests/ce` |
+| `subsys/nfc_stack/test` | `tests/card_model` | `nfcs verify --scope tests/card_model` |
+| `subsys/nfc_stack/ndef` | `tests/ndef` for `ndef.c`; `tests/ndef_wkt` for `wkt.c` | `nfcs verify --scope tests/ndef --scope tests/ndef_wkt` |
+| `subsys/nfc_stack/backend` | `tests/backend/digital` for `digital_dt.c`; `tests/nci_backend` for `nci_dt.c` | `nfcs verify --scope tests/backend/digital --scope tests/nci_backend` |
+| `subsys/nfc_stack/backend/digital` | `tests/backend/digital`; `tests/backend/nfcbf` for the B and F cases; `tests/backend/nfcv` for the V cases; `tests/backend/direct_digital` for the direct-use calls | `nfcs verify --scope tests/backend` |
+| `subsys/nfc_stack/rf` | `tests/rf/conformance` (and its library) for the contract; `tests/rf/st25r3916`, `tests/rf/nfct` or `tests/rf/skelfe` for one provider | `nfcs verify --scope tests/rf` |
+| `subsys/nfc_stack/nci` | `tests/nci` for the core and the emulated controller; `tests/nci_backend` for `nci_backend.c` and `nci_trace.c`; `tests/backend/direct_nci` for the direct-use calls | `nfcs verify --scope tests/nci --scope tests/nci_backend` |
+| `subsys/nfc_stack/ce` | `tests/ce` | `nfcs verify --scope tests/ce` |
+| `subsys/nfc_stack/tag` | `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t`, one per layer | `nfcs verify --scope tests/tag` |
+| `drivers/nfc/pn7160` | `tests/drivers/pn7160`; `tests/build/pn7160` for the build-only scenarios | `nfcs verify --scope tests/drivers/pn7160 --scope tests/build/pn7160` |
+| `drivers/nfc/skelnci` | `tests/drivers/skelnci` | `nfcs verify --scope tests/drivers/skelnci` |
+| `drivers/nfc/st25r3916` | `tests/drivers/st25r3916` | `nfcs verify --scope tests/drivers/st25r3916` |
+| `drivers/nfc/nfct` | `tests/drivers/nfct` | `nfcs verify --scope tests/drivers/nfct` |
+| `drivers/nfc/skelfe` | `tests/rf/skelfe`; there is no `tests/drivers/skelfe` | `nfcs verify --scope tests/rf/skelfe` |
+
+Gaps, as directories with no suite: none. One file has no running suite:
+`drivers/nfc/nfct/nfct_hw_soc.c`, the register access for the real
+peripheral, is built only by the build-only `tests/hw/nfct_check`.
+
+A change that crosses layers also extends the integration suite of its path
+(`tests/integration/...`) and runs it with `--scope`.
+
+## How small
+
+These rules say how much to test and where.
+
+1. Add the smallest set of cases that fails without your change. Put them in
+   the existing suite of the area (table above). For a change of behaviour,
+   write the test first and watch it fail.
+2. One contract, one body. A rule of `rf.h` is tested once, in
+   `tests/rf/conformance/lib`, and every radio provider runs it through
+   `rf_conf.cmake`. Do not copy a case into a provider's suite. For backends
+   no shared library exists yet (`tests/backend/conformance` is missing), so
+   extend `tests/nci_backend/src/test_conformance.c` for the NCI backend and
+   do not copy it.
+3. A variant compiles only the files whose cases depend on it (see
+   Variants). A Kconfig option gets one build-only scenario that builds
+   without it, plus the cases that exercise it.
+4. Same body, different constant: write one table-driven case, not one case
+   per constant.
+5. Do not test a mock's own bookkeeping. A helper or an emulator gets one
+   small suite of its own, not a test in every suite that uses it.
+6. Every parser of received bytes gets a mutated-input case beside its unit
+   suite. No suite has one today, so the first one is new work.
+7. Hardware has one suite, where each radio is the other's card. It does not
+   exist yet; until it does, do not add a second hardware suite.
+8. While you work, run only `nfcs gate` and `nfcs verify --scope <dirs>`.
+   `scripts/verify.sh` with no scope, on a clean checkout of the commit, is
+   the final check.
+
+## Variants
+
+A scenario is one entry under `tests:` in a suite's `testcase.yaml`. It
+changes the build in one of three ways:
+
+- `extra_configs` sets Kconfig options, for example
+  `CONFIG_PM_DEVICE=y` or `CONFIG_SYS_CLOCK_TICKS_PER_SEC=100`.
+- `extra_args` passes build arguments, for example
+  `EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"` for runtime power
+  management.
+- `build_only: true` builds and links but does not run.
+
+The suite's `CMakeLists.txt` can then choose files with a CMake condition on
+a Kconfig option. This is how a scenario runs only the cases that depend on
+it. Today these suites do it:
+
+- `tests/drivers/nfct`: with `CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US` not 0,
+  only `test_activation.c` is built.
+- `tests/backend/digital`: the ISO-DEP files with
+  `CONFIG_NFC_STACK_DIGITAL_ISODEP` (one file when it is off), the field
+  trace file with `CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE`.
+- `tests/ce`: files by `CONFIG_NFC_STACK_CE`, `_CE_T4T` and `_CE_APDU`.
+- `tests/backend/nfcv`: files by `CONFIG_NFC_STACK_POLL_V`, `_POLL_B` and
+  `_POLL_F`.
+- `tests/nci_backend`: files by `CONFIG_NFC_STACK_NCI_BACKEND`,
+  `_TEST_CARD_MODEL` and `_NCI_TRACE`.
+- `tests/drivers/pn7160`: files by the two bus options and
+  `CONFIG_NFC_STACK_PN7160_TAGCMD`.
+- `tests/tag/t5t`: the layer's files only with `CONFIG_NFC_STACK_TAG_T5T`.
+
+None of these conditions is on device PM, runtime PM or the tick rate. Those
+variants still re-run the whole suite:
+
+- `pm_device`: `tests/drivers/pn7160`, `tests/drivers/skelnci`,
+  `tests/drivers/st25r3916`, `tests/drivers/nfct`,
+  `tests/hw/st25r3916_check`, `tests/backend/digital`,
+  `tests/rf/st25r3916`, `tests/rf/skelfe`.
+- `pm_device_runtime`: the same eight, plus `tests/nci_backend` (also as
+  `trace_pm_device_runtime`), `tests/integration/st25r_ce`,
+  `tests/integration/t2t_ndef`, `tests/integration/t4t_ndef`,
+  `tests/integration/three_radios`, and the build-only `tests/build/pn7160`.
+- `tick_100hz` (`CONFIG_SYS_CLOCK_TICKS_PER_SEC=100`): `tests/nci`,
+  `tests/drivers/pn7160`, `tests/drivers/st25r3916`, `tests/rf/st25r3916`,
+  `tests/backend/digital`, `tests/integration/card_model`,
+  `tests/integration/pn7160_ndef`, `tests/integration/t2t_ndef`,
+  `tests/integration/t4t_ndef`.
+- `period_1ms`: `tests/backend/digital`.
+
+In those scenarios every file of the suite is built and run. Some files
+compile a case in or out with `#if` on the option (for example
+`tests/drivers/pn7160/src/test_power.c` and `tests/drivers/nfct/src/test_power.c`),
+but the other cases of the suite run again too.
+
+To add a variant, follow `tests/drivers/nfct`: put the cases that read the
+power state or a time bound in their own files, build them in the scenario
+with a CMake condition on its option, and leave the other files out of that
+scenario.
+
+## Shared helpers
+
+Three places hold code that suites share. A suite compiles the files it needs
+by path from its `CMakeLists.txt`. "if" means the file is built only when the
+option holds.
+
+### `tests/support`
+
+| File | Suites that compile it |
+|---|---|
+| `tests/support/bf_field.c` | `tests/backend/nfcbf` |
+| `tests/support/fake_backend.c` | `tests/core`, `tests/ce` |
+| `tests/support/isodep_card.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/integration/t4t_ndef` |
+| `tests/support/isodep_card_emul.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/integration/t4t_ndef` |
+| `tests/support/log_capture.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci`, `tests/nci_backend` (if `CONFIG_NFC_STACK_NCI_TRACE`), `tests/backend/digital` (if `CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE`) |
+| `tests/support/nci_rf_tags.c` | `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/three_radios` |
+| `tests/support/ndef_raw.c` | `tests/ndef` |
+| `tests/support/nfca_card.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/drivers/st25r3916`, `tests/rf/st25r3916`, `tests/integration/t2t_ndef`, `tests/integration/t4t_ndef`, `tests/integration/three_radios` |
+| `tests/support/nfca_card_emul.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/drivers/st25r3916`, `tests/rf/st25r3916`, `tests/integration/t2t_ndef`, `tests/integration/t4t_ndef`, `tests/integration/three_radios` |
+| `tests/support/nfcb_card.c` | `tests/backend/nfcbf`, `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_B` and `_POLL_F`), `tests/integration/bfv_poll` |
+| `tests/support/nfcf_card.c` | `tests/backend/nfcbf`, `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_B` and `_POLL_F`), `tests/backend/direct_digital`, `tests/backend/direct_nci`, `tests/integration/bfv_poll` |
+| `tests/support/nfcv_tag.c` | `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_V`), `tests/integration/bfv_poll` |
+| `tests/support/t2t_card.c` | `tests/integration/t2t_ndef`, `tests/integration/three_radios` |
+| `tests/support/t2t_tag.c` | `tests/core`, `tests/tag/t2t`, `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/t2t_ndef`, `tests/integration/three_radios` |
+| `tests/support/t4t_isodep_app.c` | `tests/integration/t4t_ndef` |
+| `tests/support/t4t_tag.c` | `tests/core`, `tests/tag/t4t`, `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/t4t_ndef`, `tests/integration/three_radios` |
+| `tests/support/t5t_tag.c` | `tests/core`, `tests/tag/t5t`, `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_V`), `tests/integration/bfv_poll` |
+| `tests/support/xfer_script.c` | `tests/core`, `tests/ce` |
+
+### `tests/rf/conformance/lib`
+
+`rf_conf.cmake` adds all nine `.c` files of the library to a suite's `app`
+target, so a suite that includes it compiles every file below. Four suites
+include it: `tests/rf/conformance`, `tests/rf/st25r3916`, `tests/rf/nfct`
+and `tests/rf/skelfe`.
+
+| File | Suites that compile it |
+|---|---|
+| `tests/rf/conformance/lib/rf_conf.cmake` | included by `tests/rf/conformance`, `tests/rf/st25r3916`, `tests/rf/nfct`, `tests/rf/skelfe` |
+| `tests/rf/conformance/lib/rf_conf_abort.c` | the same four, through `rf_conf.cmake` |
+| `tests/rf/conformance/lib/rf_conf_attach.c` | the same four, through `rf_conf.cmake` |
+| `tests/rf/conformance/lib/rf_conf_caps.c` | the same four, through `rf_conf.cmake` |
+| `tests/rf/conformance/lib/rf_conf_claim.c` | the same four, through `rf_conf.cmake` |
+| `tests/rf/conformance/lib/rf_conf_common.c` | the same four, through `rf_conf.cmake` |
+| `tests/rf/conformance/lib/rf_conf_frame.c` | the same four, through `rf_conf.cmake` |
+| `tests/rf/conformance/lib/rf_conf_listen.c` | the same four, through `rf_conf.cmake` |
+| `tests/rf/conformance/lib/rf_conf_lpcd.c` | the same four, through `rf_conf.cmake` |
+| `tests/rf/conformance/lib/rf_conf_session.c` | the same four, through `rf_conf.cmake` |
+
+### `tests/nci/src`
+
+`tests/nci` compiles its own `src`. `tests/drivers/pn7160` and
+`tests/drivers/skelnci` compile six of its files, so the core cases run on
+those chips too. `tests/drivers/pn7160` does this only when both bus options
+are on (`CONFIG_NFC_STACK_PN7160_I2C` and `_SPI`).
+
+| File | Suites that compile it |
+|---|---|
+| `tests/nci/src/nci_suite.c` | `tests/nci` |
+| `tests/nci/src/nci_test.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
+| `tests/nci/src/stub_chip.c` | `tests/nci` |
+| `tests/nci/src/test_cmd.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
+| `tests/nci/src/test_data.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
+| `tests/nci/src/test_emul.c` | `tests/nci` |
+| `tests/nci/src/test_init.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
+| `tests/nci/src/test_msg.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
+| `tests/nci/src/test_state.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
+| `tests/nci/src/test_vendor.c` | `tests/nci` |
