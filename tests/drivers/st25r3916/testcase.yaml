@@ -42,3 +42,8 @@ tests:
   nfc_stack.drivers.st25r3916.listen_trace:
     extra_configs:
       - CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE=y
+  # The chip layer's debug log on: its NFC-V observation lines are built and run.
+  nfc_stack.drivers.st25r3916.log_dbg:
+    extra_configs:
+      - CONFIG_LOG=y
+      - CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL_DBG=y

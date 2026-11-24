@@ -227,6 +227,62 @@ struct poll_timers {
 	uint64_t nrt_fc;
 };
 
+/*
+ * NFC-V observation for the bench, debug log only; reads, never writes.
+ * Space A 02h to 12h (Mode definition to Timer and EMV control) and the
+ * correlator configuration registers (space B 0Ch, 0Dh) as read back.
+ */
+#define V_LOG_REG_FIRST ST25R3916_REG_OPERATION_CONTROL
+#define V_LOG_REG_LAST  ST25R3916_REG_TIMER_AND_EMV_CONTROL
+
+static void v_setup_log(const struct device *dev)
+{
+	uint8_t a[V_LOG_REG_LAST - V_LOG_REG_FIRST + 1];
+	uint8_t c1 = 0U;
+	uint8_t c2 = 0U;
+
+	if (!IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL_DBG)) {
+		return;
+	}
+	if ((st25r3916_reg_read_burst(dev, V_LOG_REG_FIRST, a, sizeof(a)) != 0) ||
+	    (st25r3916_reg_read(dev, ST25R3916_REG_CORRELATOR_CONFIGURATION_1, &c1) != 0) ||
+	    (st25r3916_reg_read(dev, ST25R3916_REG_CORRELATOR_CONFIGURATION_2, &c2) != 0)) {
+		LOG_DBG("NFC-V setup: read back failed");
+		return;
+	}
+	LOG_DBG("NFC-V setup: A02-A08 %02x %02x %02x %02x %02x %02x %02x", a[0], a[1], a[2], a[3],
+		a[4], a[5], a[6]);
+	LOG_DBG("NFC-V setup: A09-A12 %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", a[7],
+		a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15], a[16]);
+	LOG_DBG("NFC-V setup: B0C %02x B0D %02x", c1, c2);
+}
+
+/*
+ * After an NFC-V frame: the outcome, the interrupts still collected (I_rxs
+ * among them: the frame waits for I_rxe or I_nre only), the RSSI display
+ * (peak hold while rx_on is high, DS13541 section 4.2.2, "RSSI"), the gain
+ * reduction state and the FIFO status. Named values only.
+ */
+static void v_frame_log(const struct device *dev, int result)
+{
+	uint8_t rssi = 0U;
+	uint8_t gain = 0U;
+	uint8_t st[2] = {0U, 0U};
+	uint32_t left = 0U;
+
+	if (!IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL_DBG)) {
+		return;
+	}
+	(void)st25r3916_irq_poll(dev, UINT32_MAX, &left);
+	(void)st25r3916_reg_read(dev, ST25R3916_REG_RSSI_DISPLAY, &rssi);
+	(void)st25r3916_reg_read(dev, ST25R3916_REG_GAIN_REDUCTION_STATE, &gain);
+	(void)st25r3916_reg_read_burst(dev, ST25R3916_REG_FIFO_STATUS_1, st, sizeof(st));
+	LOG_DBG("NFC-V frame: result %d, irq left 0x%08x, rssi am %u pm %u, gain 0x%02x, "
+		"fifo1 0x%02x fifo2 0x%02x",
+		result, (unsigned int)left, (unsigned int)FIELD_GET(ST25R3916_FIELD_RSSI_AM, rssi),
+		(unsigned int)FIELD_GET(ST25R3916_FIELD_RSSI_PM, rssi), gain, st[0], st[1]);
+}
+
 static uint8_t poll_mode_value(uint8_t om, bool am)
 {
 	return FIELD_PREP(ST25R3916_FIELD_OM, om) | (am ? ST25R3916_BIT_TR_AM : 0U);
@@ -308,7 +364,12 @@ int st25r3916_poll_setup(const struct device *dev, enum st25r3916_poll_tech tech
 		return ret;
 	}
 
-	return st25r3916_irq_set_enabled(dev, POLL_IRQS);
+	ret = st25r3916_irq_set_enabled(dev, POLL_IRQS);
+	if ((ret == 0) && (tech == ST25R3916_POLL_V)) {
+		v_setup_log(dev);
+	}
+
+	return ret;
 }
 
 /* The technology the chip is set up for, from Mode and Bit rate definition. */
@@ -916,6 +977,9 @@ int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_fr
 	}
 	if (ret == -ECANCELED) {
 		return frame_cancel(dev);
+	}
+	if (kind == POLL_KIND_V) {
+		v_frame_log(dev, ret);
 	}
 
 	return ret;
