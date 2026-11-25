@@ -1,0 +1,9 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/* The NFCT node, with the label the app uses, served by the model; no reader faces it. */
+
+#include "../../../tests/support/nfct_model.dtsi"

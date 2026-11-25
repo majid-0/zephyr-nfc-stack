@@ -274,6 +274,7 @@ kconfig NFC_STACK_RF_FRAME_MAX subsys/nfc_stack/rf/Kconfig
 kconfig NFC_STACK_RF_SKELFE subsys/nfc_stack/rf/Kconfig
 kconfig NFC_STACK_RF_ST25R3916 subsys/nfc_stack/rf/Kconfig
 kconfig NFC_STACK_RW Kconfig
+kconfig NFC_STACK_SHELL Kconfig
 kconfig NFC_STACK_SKELFE drivers/nfc/skelfe/Kconfig
 kconfig NFC_STACK_SKELFE_EMUL drivers/nfc/skelfe/Kconfig
 kconfig NFC_STACK_SKELFE_INIT_PRIORITY drivers/nfc/skelfe/Kconfig

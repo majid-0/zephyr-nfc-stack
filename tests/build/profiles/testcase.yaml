@@ -51,6 +51,14 @@ tests:
     extra_configs:
       - CONFIG_NFC_STACK_POLL_B=y
       - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
+  nfc_stack.build.profiles.shell_off:
+    extra_configs:
+      - CONFIG_NFC_STACK_SHELL=n
+  # The bring-up shell, over every polling node of the board's devicetree.
+  nfc_stack.build.profiles.shell:
+    extra_configs:
+      - CONFIG_SHELL=y
+      - CONFIG_NFC_STACK_SHELL=y
   nfc_stack.build.profiles.reader_t2t:
     extra_args:
       - EXTRA_CONF_FILE="../../footprint/profiles/reader_t2t.conf"

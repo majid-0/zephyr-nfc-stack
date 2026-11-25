@@ -21,6 +21,10 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Added
 
+- `NFC_STACK_SHELL` (default n, needs `SHELL`): the shell command `nfc` with
+  `radios`, `start`, `stop`, `poll` and `read` for bringing up a board. It
+  defines a stack of its own on every node a polling backend serves, so an
+  application with its own stack on that node leaves it off.
 - `NFC_STACK_POLL_LPCD` (default n): between two polls the radio waits in its
   low-power card detection, and a poll follows a detection or the poll period,
   whichever comes first. The digital backend uses it on a radio that has

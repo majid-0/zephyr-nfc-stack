@@ -1,0 +1,25 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: none
+ */
+
+/*
+ * The emulated chip on the emulated SPI bus, with runtime device PM: the chip is suspended
+ * (Power-down) whenever the stack does not need it, and is held in Wake-up mode between polls
+ * with the low-power option. No card answers it.
+ */
+
+#include "../../../tests/support/emul_buses.dtsi"
+
+&emul_spi {
+	nfc: st25r3916b@0 {
+		compatible = "st,st25r3916b";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+		irq-gpios = <&emul_gpio 2 GPIO_ACTIVE_HIGH>;
+		st,supply-mode = "3v3";
+		st,strong-io-drive;
+		zephyr,pm-device-runtime-auto;
+	};
+};

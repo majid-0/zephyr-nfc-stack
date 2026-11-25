@@ -1,0 +1,29 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+sample:
+  name: Sleep between polls, wake on a card
+  description: >-
+    Polls with the radio suspended and in its low-power card detection between polls, and prints
+    each sleep and each wake
+
+# On mps2/an385 (in QEMU) the app runs against the emulated chip with no card in its field: it
+# sleeps and wakes with nothing found. Whether the emulated chip models its card detection is
+# said in README.md.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  sample.nfc_stack.low_power:
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "low_power: .* start: 0"
+        - "low_power: .* sleep: up to 2000 ms"
+        - "low_power: .* wake: nothing found"

@@ -1,0 +1,28 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+sample:
+  name: Choose one of several NFC-A targets
+  description: >-
+    Polls with manual selection, lists the targets of one poll, chooses one and reads its NDEF
+    message
+
+# On mps2/an385 (in QEMU) the app runs against the emulated chip with no card in its field:
+# discovery starts and every poll finds nothing. The code that lists and chooses runs on a board
+# with a chip and several cards; see README.md.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  sample.nfc_stack.select_target:
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "select_target: start manual discovery: 0"
+        - "select_target: no target in the field"

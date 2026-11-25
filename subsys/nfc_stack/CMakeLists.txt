@@ -67,6 +67,7 @@ if(CONFIG_NFC_STACK_NCI_BACKEND)
 endif()
 
 zephyr_library_sources_ifdef(CONFIG_NFC_STACK_TEST_CARD_MODEL test/card_model.c test/card_model_t4t.c)
+zephyr_library_sources_ifdef(CONFIG_NFC_STACK_SHELL shell/nfc_shell.c)
 
 # L3 core: the backend interface below it, and the card-emulation engine's one interface (ce/ce_engine.h).
 nfcs_layer_include(

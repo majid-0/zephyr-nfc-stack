@@ -1,0 +1,27 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+sample:
+  name: The board is a Type 4 tag
+  description: >-
+    Emulates a Type 4 tag that holds one URI record, for a phone or a reader to read
+
+# On mps2/an385 (in QEMU) the app runs on the model of the NFCT with no reader facing it: the tag
+# starts and waits. A phone or a reader needs a board with an NFCT and an antenna; see README.md.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  sample.nfc_stack.ce_t4t:
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "ce_t4t: message: 0, 1[0-9] bytes"
+        - "ce_t4t: start card emulation: 0"
+        - "ce_t4t: waiting for a reader"

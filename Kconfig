@@ -354,6 +354,24 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # NFC_STACK_CE
 
+config NFC_STACK_SHELL
+	bool "Bring-up shell commands"
+	depends on SHELL && NFC_STACK_RW
+	help
+	  Adds the shell command "nfc" for bringing up a board: "nfc radios"
+	  lists the radios of the build with their tiers and features
+	  (include/nfc_stack/rf.h), "nfc start" and "nfc stop" start and stop
+	  polling on one of them, "nfc poll" runs one poll and lists the targets
+	  it found, and "nfc read" prints the NDEF message of one as hex. The
+	  shell defines a stack of its own on every devicetree node a polling
+	  backend serves, so an application that defines a stack on such a node
+	  with NFCS_STACK_DT_DEFINE() leaves this option off: two stacks on one
+	  node do not link (include/nfc_stack/stack.h). The commands run in the
+	  shell's thread, which becomes the pump of the stack at "nfc start":
+	  the whole stack, down to the bus driver, then runs on that thread's
+	  stack, and the shell's own stack size (SHELL_STACK_SIZE) must allow
+	  for it.
+
 rsource "drivers/nfc/Kconfig"
 
 rsource "subsys/nfc_stack/nci/Kconfig"

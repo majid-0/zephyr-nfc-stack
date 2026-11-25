@@ -1,0 +1,28 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+sample:
+  name: The pump in a thread of its own
+  description: >-
+    Runs the stack in a thread, hands its events to the main thread through a message queue and
+    restarts it after a fault
+
+# On mps2/an385 (in QEMU) the app runs against the emulated chip with no card in its field: the
+# pump starts and the main thread reports that no event came. See README.md for a board with a
+# chip.
+common:
+  tags: nfc_stack
+  platform_allow:
+    - mps2/an385
+  integration_platforms:
+    - mps2/an385
+tests:
+  sample.nfc_stack.pump_thread:
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pump_thread: pump: start: 0"
+        - "pump_thread: app: no event in 1 s, 0 dropped"

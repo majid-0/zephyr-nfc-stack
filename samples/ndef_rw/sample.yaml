@@ -5,8 +5,7 @@
 sample:
   name: NDEF read and write on Type 2 and Type 4 tags
   description: >-
-    Reads the NDEF message of each Type 2 and Type 4 tag and, with CONFIG_NDEF_RW_WRITE,
-    writes one
+    Reads the NDEF message of each Type 2 and Type 4 tag and writes one back
 
 # On mps2/an385 (in QEMU) the app runs against the emulated chip with no card in its
 # field: discovery starts, and every poll finds nothing, which the first
@@ -26,13 +25,12 @@ tests:
       ordered: true
       regex:
         - "ndef_rw: .* device ready yes"
-        - "ndef_rw: .* buffer 1024 bytes, write off"
+        - "ndef_rw: .* buffer 1024 bytes, write on"
         - "ndef_rw: .* ISO-DEP targets y .* tag layers T2T y T4T y, NDEF codec y"
         - "ndef_rw: .* start NFC-A discovery: 0 OK"
         - "ndef_rw: .* summary: no-tag waits [1-9][0-9]*, tags 0, .* restarts 0"
-  # Without ISO-DEP in the backend, with the write option: ISO-DEP cards are
-  # found and left alone, so the app never sees one. Run, to show the option
-  # took effect.
+  # Without ISO-DEP in the backend: ISO-DEP cards are found and left alone, so
+  # the app never sees one. Run, to show the option took effect.
   sample.nfc_stack.ndef_rw.no_isodep:
     harness: console
     harness_config:
@@ -46,25 +44,19 @@ tests:
         - "ndef_rw: .* summary: no-tag waits [1-9][0-9]*, tags 0, .* restarts 0"
     extra_configs:
       - CONFIG_NFC_STACK_DIGITAL_ISODEP=n
-      - CONFIG_NDEF_RW_WRITE=y
-  # Without the Type 4 tag layer, with the write option: an ISO-DEP target is
-  # still found, and both NDEF calls answer it -ENOTSUP (rw.h). Built only.
+  # Without the Type 4 tag layer: an ISO-DEP target is still found, and both
+  # NDEF calls answer it -ENOTSUP (rw.h). Built only.
   sample.nfc_stack.ndef_rw.no_t4t:
     build_only: true
     extra_configs:
       - CONFIG_NFC_STACK_TAG_T4T=n
-      - CONFIG_NDEF_RW_WRITE=y
   # Without the NDEF codec: a message read is printed as bytes only, and the
-  # write option, which needs the codec, cannot be set. Built only.
+  # write, which needs the codec, is switched off. Built only.
   sample.nfc_stack.ndef_rw.no_ndef:
     build_only: true
     extra_configs:
       - CONFIG_NFC_STACK_NDEF=n
-  # The write option: built only, since no card answers on the emulated chip.
-  sample.nfc_stack.ndef_rw.write:
-    build_only: true
-    extra_configs:
-      - CONFIG_NDEF_RW_WRITE=y
+      - CONFIG_NDEF_RW_WRITE=n
   # Runtime device PM on the chip: built only.
   sample.nfc_stack.ndef_rw.pm_device_runtime:
     build_only: true

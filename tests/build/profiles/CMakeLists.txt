@@ -12,4 +12,10 @@ list(APPEND ZEPHYR_EXTRA_MODULES ${NFC_STACK_ROOT})
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(nfc_stack_profiles_build)
 
-target_sources(app PRIVATE ../../footprint/src/main.c)
+# The bring-up shell defines a stack on every node a polling backend serves, which the footprint
+# application does too: the scenario with the shell takes an application that defines none.
+if(CONFIG_NFC_STACK_SHELL)
+  target_sources(app PRIVATE src/shell_app.c)
+else()
+  target_sources(app PRIVATE ../../footprint/src/main.c)
+endif()
