@@ -19,7 +19,9 @@ common:
 tests:
   # The ST25R3916 polls (digital backend): the NFCT and the PN7160 present cards to it, and
   # the PN7160 polls the NFCT.
-  nfc_stack.hw.three_radios: {}
+  nfc_stack.hw.three_radios:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL_B=y
   # With an NFC-V tag placed on the ST25R3916's antenna by a person.
   nfc_stack.hw.three_radios.nfcv:
     extra_configs:
@@ -29,3 +31,4 @@ tests:
   nfc_stack.hw.three_radios.st25r_listen:
     extra_configs:
       - CONFIG_NFC_STACK_DIGITAL=n
+      - CONFIG_NFC_STACK_ST25R3916_LISTEN_F=y

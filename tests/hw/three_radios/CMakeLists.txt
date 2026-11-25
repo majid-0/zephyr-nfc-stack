@@ -10,8 +10,12 @@ list(APPEND ZEPHYR_EXTRA_MODULES ${NFC_STACK_ROOT})
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(nfc_stack_hw_three_radios)
 
-# The application uses the public API only.
+# The application uses the public API only. One exception, in test_recover.c: it takes VEN
+# of the PN7160's devicetree node and pulses it, to reset the chip in a session.
 target_sources(app PRIVATE
   src/test_poll.c
   src/test_ce.c
+  src/test_paths.c
+  src/test_select.c
+  src/test_recover.c
 )

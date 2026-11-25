@@ -2,7 +2,8 @@
 Copyright (c) 2026 zephyr-nfc-stack contributors
 SPDX-License-Identifier: Apache-2.0
 Sources: NXP AN14518 Rev 6.0 sections 3.4.1, 5, 7.2, 7.2.1, Tables 5, 9, 10; NXP RN00185
-         Rev 3.0 Table 5; NXP UM11495 Rev 1.8 Table 98
+         Rev 3.0 Table 5; NXP UM11495 Rev 1.8 Tables 98 and 101; NFC Forum Digital Protocol 2.3
+         sections 6.10.1 (Table 22) and 14.8.1; ISO/IEC 14443-4:2018 section 5.2
 -->
 
 # Status
@@ -16,15 +17,153 @@ means it was run and the record does not say.
 
 | Tree | Suites on QEMU | Samples build | Hardware: ST25R3916B | Hardware: PN7160 | Hardware: NFCT | Date | Commit |
 |---|---|---|---|---|---|---|---|
-| Upstream Zephyr 4.5.0-rc2 (the VERSION file of the tree `nfcs` builds with) | every suite, through `nfcs` | built and run in QEMU with the suites, in one Twister call (`scripts/verify.sh`) | not run | not run | not run | 2026-11-24 | not recorded |
-| NCS v3.4.1 (Zephyr 4.4.2) | not run | not run | the baseline rows below (2026-11-17) | the 2026-11-24 rows below | the 2026-11-22 to 2026-11-23 rows below | see the rows | see the rows |
+| Upstream Zephyr 4.5.0-rc2 (the VERSION file of the tree `nfcs` builds with) | every suite, through `nfcs` | built and run in QEMU with the suites, in one Twister call (`scripts/verify.sh`) | not run | not run | not run: the image builds, the flash fails (below) | 2026-11-25 | 85c3475 |
+| NCS v3.4.1 (Zephyr 4.4.2) | not run | not run | the baseline rows below (2026-11-17) and the matrix of 2026-11-25 | the 2026-11-24 rows and the matrix of 2026-11-25 | 20 rounds per reader, 0 failed (matrix); a start fails after a raw NFC-A case (finding 1) | 2026-11-25 | 85c3475 |
 
 Every footprint number (`doc/footprint.md`) comes from the upstream tree. The
 rows of the baseline on hardware come from NCS v3.4.1.
 
-Open limit: the NFCT listener failed now and then on the bench, on both trees,
-with no proven cause. It is not counted per tree yet; the hardware-matrix work
-will count it. Until it has, no hardware cell above says the NFCT is reliable.
+NFCT per tree, 20 rounds each (`nfcbench nfct-ncs --nfct-loop --loop-plan "20:0"`,
+`bench_smoke.sh`): NCS v3.4.1, ST25R3916 as reader 0 of 20 rounds failed, PN7160 0 of
+20; upstream Zephyr 4.5.0, not run. The image builds with that tree and `west flash`
+stops before the board is touched ("runner nrfutil received unknown arguments:
+['--skip-rebuild']", run `083915-nfct-z45`); `bench_smoke.sh` is not this
+repository's. So the two trees are not compared, and no hardware cell above says
+the NFCT is reliable on upstream Zephyr. The earlier failures "now and then" (2026-11-23)
+did not recur in these 40 rounds; they are not explained either.
+
+Open limit: the NFCT cannot start a card again after the raw NFC-A case of the
+suite (finding 1 below, 5 of 5 runs).
+
+## Hardware matrix (three radios)
+
+Board of every row: nRF54LM20 DK (`nrf54lm20dk/nrf54lm20b/cpuapp`) with the three radios
+stacked and no card or tag on the antenna; the PN7160 is an OM27160 (firmware 12.50.11)
+at VBAT 5 V, TOTAL_DURATION 100 ms, CLOCK_SEL_CFG 0x18; Zephyr tree NCS v3.4.1; commit
+85c3475 (the board ran it as c7c0807, before the branch was rebased onto main; the files are the
+same); date 2026-11-25. Run with `nfcbench ztest` on `tests/hw/three_radios`: the
+image with the digital backend (`CONFIG_NFC_STACK_POLL_B=y`) and the image without it
+(`CONFIG_NFC_STACK_DIGITAL=n`, `CONFIG_NFC_STACK_ST25R3916_LISTEN_F=y`), each a run of
+its own. Each run's console starts with the chip's settings as read from the PN7160
+(model, firmware, TO_BEFORE_STDBY_CFG, VDD(UP), TOTAL_DURATION, CLOCK_SEL_CFG and the
+seven RF blocks of UM11495 Table 101). The rows are compared with the 5 V rows of
+`plans/BASELINE.md`. Pass is the case's own PASS in the run; the case name is in the
+Path column.
+
+| Poller | Card presented by | Path (case) | Result |
+|---|---|---|---|
+| ST25R3916 | NFCT | Type 2 and Type 4: find, read, write, read back, release (`test_st25r_reads_nfct_type2`, `_type4`) | pass, both |
+| PN7160 | NFCT | the same (`test_pn7160_reads_nfct_type2`, `_type4`) | pass, both |
+| ST25R3916 | NFCT | ISO-DEP card by APDU, raw exchange (`test_apdu_card_of_nfct_read_by_st25r`) | pass |
+| PN7160 | NFCT | the same (`test_apdu_card_of_nfct_read_by_pn7160`) | pass |
+| ST25R3916 | NFCT | frame card, ten READs in a row (`test_frame_card_of_nfct_read_by_st25r`) | pass |
+| PN7160 | NFCT | the same (`test_frame_card_of_nfct_read_by_pn7160`) | pass |
+| PN7160 | NFCT | raw NFC-A card, nine rounds of find and READ (`test_zzz_raw_a_card_of_nfct_read_by_pn7160`) | pass, 9 of 9 (as on 2026-11-24) |
+| both | NFCT | presence check, Type 2 (`test_presence_type2_*`) and Type 4 on the ST25R3916 (`test_presence_type4_st25r`) | pass: -EAGAIN while the card is there and after it went (rw.h: the backend cannot tell) |
+| PN7160 | NFCT | presence check, Type 4 (`test_presence_type4_pn7160`) | fail: -ENOTCONN while the card is there (finding 2) |
+| both | NFCT | stop from another thread during a run of exchanges (`test_stop_during_exchange_*`) | pass: -ECANCELED after 300 ms and 303 ms |
+| ST25R3916 | PN7160 | Type 4 emulation through the controller, the reader's write reaches the emulated message (`test_pn7160_presents_type4_to_st25r`) and an APDU card (`test_apdu_card_of_pn7160_read_by_st25r`) | pass, both |
+| PN7160 | ST25R3916, listening NFC-A | Type 2, Type 4, APDU and frame cards, automatic discovery (`test_st25r_listens_type2_while_pn7160_polls`, `_type4_`, `test_apdu_card_of_st25r_read_by_pn7160`, `test_frame_card_of_st25r_read_by_pn7160`) | fail, 4 of 4 (finding 3): the Type 2 tag is found and its write fails; the other three are not found in 15 s |
+| PN7160 | ST25R3916 alone, manual discovery | list and choose its Type 4 tag, read, write, read back (`test_pn7160_lists_a_lone_st25r_card`) | pass |
+| ST25R3916 | NFCT and PN7160 together | list both (the first list held 2), choose each in turn, read and write each, release to sleep (`test_st25r_lists_nfct_and_pn7160_and_chooses_each`) | pass |
+| PN7160 | NFCT and ST25R3916 together | the same (`test_pn7160_lists_nfct_and_st25r_and_chooses_each`); the NCI backend's list holds one card, each chosen in turn | pass |
+| PN7160 | NFCT | select of a card that left: select() returns 0 and the next exchange -ENOTCONN (`test_pn7160_select_of_a_card_that_left`) | pass, as accepted |
+| PN7160 | NFCT | discovery after each sleep mode, 200 cycles each | cited from the section "Discovery after sleep" below, not measured again: VEN low 3 late and 1 absent, Standby 6 late and 7 absent, 0 NDEF timeouts in both |
+| PN7160 | two NFC-A cards | restart of discovery between a Type 2 and a Type 4 card, no pause (`test_pn7160_restart_between_two_nfca_cards`) | pass |
+| PN7160 | NFCT | warm start: ten stops and starts, each finds and reads (`test_pn7160_starts_after_stop`) | pass, 10 of 10; no NCI initialisation, so no CORE_RESET, between the cycles (the log has none); start call 26 to 27 ms |
+| PN7160 | NFCT | VEN pulsed low for 20 ms in a session, then stop and start (`test_pn7160_reset_through_ven_in_a_session`) | pass: the read after the reset gives -EIO after the 5 s credit timeout (layer 3, `no credit back within 5000 ms`), stop returns 0, the restart finds and reads |
+| each | n/a | current per state | not possible: no current measurement hands-free |
+| PN7160 | ST25R3916 listening NFC-F | the find (`test_pn7160_finds_st25r_listening_nfcf`) | fail (finding 4): the PN7160 reports ten times that a target answered and its activation failed; no find in 15 s |
+| ST25R3916 | PN7160 presenting a Type 4 tag over NFC-B | (`test_st25r_reads_pn7160_type4_over_nfcb`) | not possible: the PN7160's side fails, `nfcs_start()` returns -ENOTSUP (finding 5); the ST25R3916's NFC-B poll was not run, nothing is presented |
+| each reader | NFCT | 20 rounds per tree, failed rounds counted | NCS v3.4.1: 0 of 20 for the ST25R3916 (find 30 to 1128 ms), 0 of 20 for the PN7160 (16 to 17 ms); upstream Zephyr: not run (flash fails, above) |
+| NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail: `nfcs_start()` returns -EIO (finding 1) |
+| ST25R3916 | the owner's ISO 15693 tag | NFC-V inventory and read | not possible hands-free: no radio on the kit presents NFC-V; left to mimc's final-switch ticket |
+| each | NFCT | soak, 60 minutes | not run here: the final verification's |
+
+Cold-start cost of the PN7160's seven RF blocks (UM11495 Table 101, read at each full
+initialisation; `NFC_STACK_PN7160_POLL_CFG_LOG` lines of the console): from the line of
+CLOCK_SEL_CFG to the line of DPC_CONFIG, 56.7 ms (the same in both initialisations of a run).
+Of that, DLMA_RSSI (148 octets) took 16.5 ms, DLMA_TX (160 octets) 17.7 ms and DPC_CONFIG
+(87 octets) 10.6 ms, 44.8 ms for the three blocks over 32 octets; the other four blocks
+(12, 4, 6 and 4 octets) 2.8 to 3.4 ms each. All seven were read whole. A start after a stop
+reads none of them (the row above).
+
+### Findings of this run
+
+1. After the raw NFC-A case (`NFCS_CE_RAW_A` on the NFCT, nine rounds read by the PN7160)
+   the NFCT stack logs `fault: layer 1, cause -5` (the core, -EIO) as the case ends, and from
+   then on every `nfcs_start()` of a card on it returns -EIO with the same record, until the
+   board is flashed again. Seen in 5 of 5 runs, whatever ran before; every other kind of card ran
+   on the NFCT many times in the same runs. Logs: `082112-paths-digital2` line 255 on;
+   `084039-paths-digital-final`, case `test_zzzz_nfct_starts_again_after_raw_a`. Not fixed here
+   (the stack and the drivers are out of this ticket).
+2. The PN7160's presence check of an NFCT Type 4 card that is there returns -ENOTCONN
+   (`NOTE presence pn7160 of a card that is there: -128`); the ST25R3916's returns -EAGAIN for the
+   same card, which rw.h allows.
+3. The PN7160 with automatic discovery does not find the cards the ST25R3916 presents, except
+   a Type 2 tag whose write then fails; with manual discovery it lists and reads the Type 4 tag
+   of the ST25R3916 (rows above). The baseline had the Type 4 tag found in 20 ms and the
+   Type 2 tag not found at all (BASELINE.md, `A:123`), so the Type 4 result is worse than the
+   baseline's, and the Type 2 tag is now found but cannot be written.
+4. NFC-F: the ST25R3916's listen answers the PN7160's polling (the NCI backend logs `a target
+   answered and its activation failed`, once per discovery round) but no target is activated.
+5. The NCI backend listens ISO-DEP on NFC-A only (`core/listen_be.c`): an NFC-B card profile
+   returns -ENOTSUP, so the PN7160 cannot present the Type 4 tag over NFC-B. Whether the
+   ST25R3916 can poll NFC-B is still not known.
+6. Seen once, not repeated in the five runs after it: the ST25R3916 returned -77 (EBADMSG) 14 ms
+   into a run of T2T READs to the NFCT's frame card (`082510-paths-digital3`, the first form of
+   the stop case).
+7. Warnings seen in the logs and not looked into: `Standby mode not switched off (Status
+   0x06)` after the first start of each image; one `CORE_INTERFACE_ERROR_NTF, Status 0xb2,
+   not handled` at the end of the raw NFC-A case; and `CORE_SET_CONFIG_CMD writes the controller's
+   non-volatile memory`, logged before a full initialisation of the PN7160 three times in one run
+   (`083353-paths-digital5`: at 0.093 s, 2.567 s and 11.656 s of uptime), although every value
+   the log shows as stored equals the value wanted. Which parameter that command carries was
+   not found; whether the EEPROM is written at those starts is not known.
+
+## Timing (measured)
+
+Source: the TIMING lines of `tests/hw/three_radios` on the image with the digital backend,
+run `084039-paths-digital-final` (commit 85c3475, NCS v3.4.1, 2026-11-25), and for the
+ST25R3916 as the card the image without it, run `083655-paths-st25r-listen3`. Every find is
+the time from `nfcs_start()` to the first target, in milliseconds, with the radio stopped
+before the start, so asleep in the sense of stack.h (the power rule): every find below followed
+a stop.
+
+| Technology | Poll radio | Finds | Least | Median | Largest | Radio had slept |
+|---|---|---|---|---|---|---|
+| NFC-A | PN7160 | 11 | 24 ms | 27 ms | 51 ms | yes, each time |
+| NFC-A, 10 stops and starts | PN7160 | 10 | 43 ms | 44 ms | 44 ms | yes, each time |
+| NFC-A | ST25R3916 | 6 | 32 ms | 34.5 ms | 480 ms | yes, each time |
+| NFC-B, NFC-F, NFC-V | either | 0 | not measured: nothing was found (NFC-F), presented (NFC-B) or hands-free possible (NFC-V) | | | |
+
+Over the six runs of the day with the digital backend the ST25R3916's largest find was
+907 ms (its finds above 200 ms were 247, 253, 468, 472, 480, 697, 893 and 907 ms). No limit of
+a standard is claimed for the time to find a card; the suite's find budget is 15 s. The
+baseline's finds were 17 to 49 ms (BASELINE.md, rows 31 to 49 ms, `A:121`, `A:122`).
+
+Reply time per emulating radio, from the stack's latency record (ce.h, Latency): the time
+from the radio handing the stack the reader's frame to the stack's call to send the answer.
+It is the software part only; the radio's own time on either side is not in it. Times in
+microseconds; `missed` is the count of answers not sent because their latest start had passed,
+0 in every row.
+
+| Emulating radio | Kind | Answers | Least | Median | Largest | Missed |
+|---|---|---|---|---|---|---|
+| NFCT | APDU card (ISO-DEP) | 3 and 2 | 7 | 8 and 14 | 14 | 0 |
+| NFCT | frame card (READ) | 10 | 8 | 8 | 8 | 0 |
+| NFCT | Type 2 tag (NDEF read and write) | 10 | 8 | 9 | 9 | 0 |
+| NFCT | raw NFC-A (READ, CRC_A and parity by the handler) | 9 | 20 | 21 | 21 | 0 |
+| PN7160 | Type 4 tag | 20 | 4 | 4 | 5 | 0 |
+| PN7160 | APDU card | 1 | 3 | 3 | 3 | 0 |
+| ST25R3916 | Type 4 tag (image without the digital backend) | 22 | 8 | 15 | 32 | 0 |
+
+Limits, cited. An answer after activation must come before the poller's time-out: for an
+ISO-DEP card the frame waiting time of its ATS or ATQB, default FWI 4, about 4.8 ms
+(ISO/IEC 14443-4:2018 section 5.2; Digital 2.3 section 14.8.1); the answer's first bit also
+lies on the grid of Digital 2.3 section 6.10.1 (Table 22, FDT_A,LISTEN, n bd + 20/fc or
+84/fc), which the radio keeps and the record does not contain. Every software time above is
+under 0.7% of 4.8 ms.
 
 ## ST25R3916 and ST25R3916B
 
@@ -62,7 +201,9 @@ Not run on hardware, for the ST25R3916 and ST25R3916B:
 - the ST25R3916 without the B;
 - NFC-B, NFC-F and NFC-V poll, and NFC-V's Sub-carrier stream mode;
 - the low-power card detection (Wake-up mode);
-- listening (card emulation) with the corrected set-up, and the NFC-F passive target mode;
+- listening (card emulation) with the corrected set-up ran on 2026-11-25 (matrix: the PN7160
+  reads the ST25R3916's Type 4 tag in manual discovery, not in automatic discovery; the
+  NFC-F listen is answered and not activated); the NFC-F passive target mode;
 - the initial RF collision avoidance, which the stack does not do (a stated departure).
 
 ## PN7160
@@ -71,9 +212,12 @@ Not run on hardware, for the ST25R3916 and ST25R3916B:
 |---|---|---|---|---|---|
 | Discovery after VEN low and after Standby, 200 sessions each (below) | 2026-11-24 | nRF54LM20 DK with an OM27160, firmware 12.50.11, VBAT 5 V | not recorded | not recorded | VEN low: 3 late, 1 absent. Standby: 6 late, 7 absent. Accepted as measured. |
 
-Not run on hardware: the SPI transport (it ran on the emulated chip only); card emulation
-(emulated chip only); a start without a reset after Standby (emulated chip only); NFC-B, NFC-F
-and NFC-V polling; firmware download.
+Run on hardware since (matrix above, 2026-11-25): card emulation of a Type 4 tag and of an
+APDU card on NFC-A, read by the ST25R3916; a start without a reset after a stop, ten of ten;
+NFC-F polling, which sees the ST25R3916's answer and does not activate it.
+
+Not run on hardware: the SPI transport (it ran on the emulated chip only); NFC-B and NFC-V
+polling; NFC-B card emulation (the NCI backend does not offer it); firmware download.
 
 ### Discovery after sleep (accepted limit)
 
@@ -135,7 +279,8 @@ firmware download.
 Not run on hardware: the activation delay (`CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US`) at 1000
 against 0 on a part that `nrf54l_errata_60()` marks as affected; device PM and runtime PM on
 the NFCT; a reader other than the ST25R3916 and the PN7160 as the far end; the reliability of
-the listener (the open limit under "Supported Zephyr versions").
+the listener on upstream Zephyr (20 rounds per reader ran on NCS v3.4.1 only, "Supported Zephyr
+versions"); the NFCT after a raw NFC-A case (finding 1 of the matrix).
 
 ## Unverified
 

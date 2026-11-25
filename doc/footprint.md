@@ -78,6 +78,22 @@ chip layers and three backends, mostly the PN7160's 1,884 and its backend's
 1,088, the digital backend's 952 and the ST25R3916's 684. The profiles of a
 product, one radio each, are well below 5,000.
 
+## Stack of the pump, checked on a board
+
+The `frame` column above is a lower bound from the compiler. The stack the pump used was
+read on the nRF54LM20 DK (NCS v3.4.1, 2026-11-25, commit 85c3475, `tests/hw/three_radios`,
+`CONFIG_INIT_STACKS=y`, `k_thread_stack_space_get()`), at the end of a run of the suite's
+cases before the last one:
+
+| Pump | Thread | Stack | Used (peak) |
+|---|---|---|---|
+| Reader, both the ST25R3916 (digital backend) and the PN7160 (NCI backend), every case of the run before that point (find, NDEF read and write, APDU and frame exchanges, manual selection, restart, VEN reset) | the test thread | 8192 | 1104 (7088 never used) |
+| Card emulation on the NFCT, a Type 4 tag, that one case | the card's own thread | 4096 | 776 (3320 never used) |
+
+The reader row also holds the test framework's own frames and the logging of the run, and it
+is the peak over all those cases together, not per backend: it is an upper bound for either
+reader. Both are values checked on a board, not bounds proved by analysis.
+
 ## Budgets
 
 `tests/footprint/budgets.txt` holds, per profile, the measured value plus 2 %,

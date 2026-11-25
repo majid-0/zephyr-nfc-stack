@@ -1,0 +1,788 @@
+/*
+ * Copyright (c) 2026 zephyr-nfc-stack contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.6 to 6.8 (Table 20: SEL_RES of
+ *          a Type 2 and of a Type 4A tag), 7.6 (NFC-B), 8.6 (NFC-F), 14.6 (RATS, ATS), 16.2
+ * (ISO-DEP blocks), 12.6.1.2 (retry after a timeout); NFC Forum Type 2 Tag Operation 1.1
+ *          (2011-05-31) section 6.1 (READ, command 30h); ISO/IEC 14443-3:2018 annex B
+ *          (CRC_A) and clause 6.2.4 (odd parity); ISO/IEC 7816-4 section 5.4 (status word
+ *          9000h)
+ */
+
+/*
+ * Hands-free paths of the three radios on the nRF54LM20 DK that the first suite
+ * (test_poll.c, test_ce.c) does not run, and the helpers that test_select.c and
+ * test_recover.c share.
+ *
+ * Every card-emulation kind against every poller that can read it: an APDU card, a frame
+ * card, a raw NFC-A card; the raw exchange, the presence check and a stop in the middle of
+ * an exchange; a restart of discovery on the PN7160 between two NFC-A cards; the two leftover
+ * rows (the PN7160 polling NFC-F, the PN7160 presenting a Type 4 tag over NFC-B).
+ *
+ * The cases of a poller that is the ST25R3916 skip in the image without the digital backend, and
+ * the cases where the ST25R3916 presents skip in the image with it (a node with the digital
+ * backend never emulates, core/stack.c).
+ *
+ * The console shows a TIMING line for every find and every emulation case, and a NOTE line for
+ * what a leftover row saw on each side. Each ZTEST's own PASS or FAIL line is the row's result.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/printk.h>
+#include <zephyr/ztest.h>
+
+#include <nfc_stack/ce.h>
+#include <nfc_stack/rf.h>
+#include <nfc_stack/rw.h>
+#include <nfc_stack/stack.h>
+
+/* The stacks and the helpers of test_poll.c. */
+extern struct nfcs_stack hw_st_stack;
+extern struct nfcs_stack hw_nci_stack;
+extern struct nfcs_stack hw_nfct_stack;
+extern const uint8_t hw_msg_old[9];
+extern const uint8_t hw_msg_new[10];
+
+void hw_t2t_image(uint8_t mem[64], const struct nfcs_listen_a *id);
+void hw_t4t_message(uint8_t *msg, size_t cap, size_t *len);
+const struct nfcs_target *hw_wait_found(struct nfcs_stack *reader, struct nfcs_event *evt);
+
+/* One pump thread per card presented, so that two cards can be presented at once. */
+#define EMU_SLOTS    2
+#define EMU_STACK    4096
+#define EMU_PRIO     K_PRIO_COOP(1)
+#define EMU_END      K_SECONDS(5)
+#define LAT_SAMPLES  32
+#define STOPPER_SIZE 1536
+
+struct hw_emu {
+	struct k_thread thread;
+	struct nfcs_stack *stack;
+	const struct nfcs_ce_profile *profile;
+	struct nfcs_ce_latency lat;
+	uint32_t samples[LAT_SAMPLES];
+	struct k_sem started;
+	int start_ret;
+	atomic_t activated;
+	atomic_t written;
+	size_t stack_unused;
+	bool running;
+};
+
+static struct hw_emu emu[EMU_SLOTS];
+static K_THREAD_STACK_ARRAY_DEFINE(emu_stacks, EMU_SLOTS, EMU_STACK);
+
+static void emu_entry(void *p1, void *p2, void *p3)
+{
+	struct hw_emu *e = p1;
+	const struct nfcs_discovery_cfg cfg = {.listen = e->profile};
+	struct nfcs_event evt;
+	int ret;
+
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	e->start_ret = nfcs_start(e->stack, &cfg);
+	k_sem_give(&e->started);
+	while (e->start_ret == 0) {
+		ret = nfcs_process(e->stack, &evt, K_FOREVER);
+		if (ret == 0) {
+			if (evt.type == NFCS_EVT_CE_ACTIVATED) {
+				(void)atomic_inc(&e->activated);
+			} else if (evt.type == NFCS_EVT_CE_NDEF_WRITTEN) {
+				(void)atomic_inc(&e->written);
+			}
+		} else if (ret != -EAGAIN) {
+			break;
+		}
+	}
+}
+
+int hw_emu_start(unsigned int slot, struct nfcs_stack *stack, const struct nfcs_ce_profile *profile)
+{
+	struct hw_emu *e = &emu[slot];
+
+	zassert_true(slot < EMU_SLOTS);
+	zassert_false(e->running, "slot %u is running", slot);
+	memset(&e->lat, 0, sizeof(e->lat));
+	e->lat.samples = e->samples;
+	e->lat.samples_cap = LAT_SAMPLES;
+	e->stack = stack;
+	e->profile = profile;
+	e->start_ret = -EINVAL;
+	atomic_set(&e->activated, 0);
+	atomic_set(&e->written, 0);
+	e->stack_unused = 0U;
+	k_sem_init(&e->started, 0, 1);
+	zassert_ok(nfcs_ce_latency_attach(stack, &e->lat));
+	(void)k_thread_create(&e->thread, emu_stacks[slot], K_THREAD_STACK_SIZEOF(emu_stacks[slot]),
+			      emu_entry, e, NULL, NULL, EMU_PRIO, 0, K_NO_WAIT);
+	e->running = true;
+	zassert_ok(k_sem_take(&e->started, K_SECONDS(10)), "the card did not start");
+	if (e->start_ret != 0) {
+		struct nfcs_fault fault = {0};
+
+		(void)nfcs_last_fault(stack, &fault);
+		printk("NOTE card start %d: fault layer %d cause %d detail 0x%x\n", e->start_ret,
+		       (int)fault.layer, fault.cause, (unsigned int)fault.detail);
+	}
+	return e->start_ret;
+}
+
+int hw_emu_stop(unsigned int slot)
+{
+	struct hw_emu *e = &emu[slot];
+	int ret = 0;
+
+	if (!e->running) {
+		return 0;
+	}
+	if (e->start_ret == 0) {
+		ret = nfcs_stop(e->stack);
+	}
+	zassert_ok(k_thread_join(&e->thread, EMU_END), "the pump of slot %u did not end", slot);
+	e->running = false;
+	(void)k_thread_stack_space_get(&e->thread, &e->stack_unused);
+	return ret;
+}
+
+int hw_emu_written(unsigned int slot)
+{
+	return (int)atomic_get(&emu[slot].written);
+}
+
+int hw_emu_activated(unsigned int slot)
+{
+	return (int)atomic_get(&emu[slot].activated);
+}
+
+/* The latency record of slot as a TIMING line: the radio's answer times from ce.h, Latency. */
+void hw_emu_report(unsigned int slot, const char *radio, const char *kind)
+{
+	struct hw_emu *e = &emu[slot];
+	uint32_t s[LAT_SAMPLES];
+	uint32_t n = MIN(e->lat.count, (uint32_t)LAT_SAMPLES);
+	uint32_t median = 0U;
+
+	for (uint32_t i = 0U; i < n; i++) {
+		uint32_t v = e->samples[i];
+		uint32_t j = i;
+
+		while ((j > 0U) && (s[j - 1U] > v)) {
+			s[j] = s[j - 1U];
+			j--;
+		}
+		s[j] = v;
+	}
+	if (n > 0U) {
+		median = s[n / 2U];
+	}
+	printk("TIMING reply %s %s count=%u missed=%u min=%u median=%u max=%u us\n", radio, kind,
+	       e->lat.count, e->lat.missed, (n > 0U) ? e->lat.min_us : 0U, median,
+	       (n > 0U) ? e->lat.max_us : 0U);
+}
+
+/* Stack left unused on the pump of slot, after it ended: a value checked on the board. */
+size_t hw_emu_stack_unused(unsigned int slot)
+{
+	return emu[slot].stack_unused;
+}
+
+const struct nfcs_discovery_cfg hw_poll_a = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A)};
+const struct nfcs_discovery_cfg hw_poll_b = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_B)};
+const struct nfcs_discovery_cfg hw_poll_f = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_F)};
+const struct nfcs_discovery_cfg hw_poll_a_manual = {
+	.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+	.flags = NFCS_DISCOVERY_SELECT_MANUAL,
+};
+
+/* Starts the reader and waits for its first target; prints how long that took. */
+const struct nfcs_target *hw_find(struct nfcs_stack *reader, const struct nfcs_discovery_cfg *cfg,
+				  const char *radio, const char *tech, struct nfcs_event *evt)
+{
+	int64_t t0 = k_uptime_get();
+	const struct nfcs_target *tgt;
+
+	zassert_ok(nfcs_start(reader, cfg));
+	tgt = hw_wait_found(reader, evt);
+	/* The reader's radio had been stopped before the start, so it slept (power rule, stack.h).
+	 */
+	printk("TIMING find %s %s %d ms slept=yes\n", radio, tech, (int)(k_uptime_get() - t0));
+	return tgt;
+}
+
+int hw_exchange(struct nfcs_stack *reader, const uint8_t *tx, size_t tx_len, uint8_t *rx,
+		size_t rx_cap, size_t *rx_len, int timeout_ms)
+{
+	struct nfcs_xfer xfer = {
+		.tx = tx,
+		.tx_len = tx_len,
+		.rx = rx,
+		.rx_cap = rx_cap,
+		.timeout = K_MSEC(timeout_ms),
+	};
+	int ret = nfcs_rw_exchange(reader, &xfer);
+
+	*rx_len = xfer.rx_len;
+	return ret;
+}
+
+/* ---- identities and card handlers ---------------------------------------------------- */
+
+/* SENS_RES 44h 00h: double-size NFCID1. SEL_RES 00h: Type 2 tag; 20h: Type 4A tag. */
+#define ID7(sel, b1)                                                                               \
+	{.sens_res = {0x44, 0x00},                                                                 \
+	 .sel_res = (sel),                                                                         \
+	 .nfcid1_len = 7U,                                                                         \
+	 .nfcid1 = {0x04, (b1), 0x2A, 0x3A, 0x4A, 0x5A, 0x6A}}
+
+static const struct nfcs_listen_a apdu_id = ID7(0x20, 0x31);
+static const struct nfcs_listen_a frame_id = ID7(0x00, 0x32);
+static const struct nfcs_listen_a raw_id = ID7(0x00, 0x33);
+static const struct nfcs_listen_a pn_apdu_id = ID7(0x20, 0x34);
+static const struct nfcs_listen_a st_apdu_id = ID7(0x20, 0x35);
+static const struct nfcs_listen_a st_frame_id = ID7(0x00, 0x36);
+static const struct nfcs_listen_a t2t_a_id = ID7(0x00, 0x37);
+static const struct nfcs_listen_a t4t_b_id = ID7(0x20, 0x38);
+
+/* NFC-F identity of the ST25R3916 (Digital 2.3 Table 45): system code, NFCID2, PAD. */
+static const struct nfcs_listen_f st_f_id = {
+	.system_code = {0x12, 0xFC},
+	.nfcid2 = {0x01, 0xFE, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60},
+	.pad = {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
+};
+
+/* NFC-B identity of the PN7160 (Digital 2.3 Table 28). */
+static const struct nfcs_listen_b pn_b_id = {
+	.nfcid0 = {0x08, 0x11, 0x22, 0x33},
+	.application_data = {0x00, 0x00, 0x00, 0x00},
+};
+
+/* The command APDU every reader sends, and what the card answers: "ok", then 9000h. */
+static const uint8_t select_apdu[5] = {0x00, 0xA4, 0x04, 0x00, 0x00};
+static const uint8_t apdu_answer[4] = {'o', 'k', 0x90, 0x00};
+/* READ of block 0 of a Type 2 tag (T2TOP 6.1), and the 16 bytes a frame card answers. */
+static const uint8_t t2t_read[2] = {0x30, 0x00};
+static const uint8_t frame_block[16] = {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7,
+					0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF};
+
+static enum nfcs_ce_action apdu_handler(void *user, const uint8_t *cmd, size_t cmd_len,
+					uint8_t *rsp, size_t rsp_cap, size_t *rsp_len)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(cmd_len);
+
+	if (rsp_cap < sizeof(apdu_answer)) {
+		return NFCS_CE_SILENT;
+	}
+	memcpy(rsp, apdu_answer, sizeof(apdu_answer));
+	*rsp_len = sizeof(apdu_answer);
+	return NFCS_CE_SEND;
+}
+
+static enum nfcs_ce_action frame_handler(void *user, const uint8_t *cmd, size_t cmd_len,
+					 uint8_t *rsp, size_t rsp_cap, size_t *rsp_bits)
+{
+	ARG_UNUSED(user);
+
+	if ((cmd_len < sizeof(t2t_read)) || (cmd[0] != t2t_read[0]) ||
+	    (rsp_cap < sizeof(frame_block))) {
+		return NFCS_CE_SILENT;
+	}
+	memcpy(rsp, frame_block, sizeof(frame_block));
+	*rsp_bits = 8U * sizeof(frame_block);
+	return NFCS_CE_SEND;
+}
+
+/* NFC-F: after SENSF_RES every frame is the caller's; this card answers nothing. */
+static enum nfcs_ce_action frame_f_handler(void *user, const uint8_t *cmd, size_t cmd_len,
+					   uint8_t *rsp, size_t rsp_cap, size_t *rsp_bits)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(cmd_len);
+	ARG_UNUSED(rsp);
+	ARG_UNUSED(rsp_cap);
+	ARG_UNUSED(rsp_bits);
+	return NFCS_CE_SILENT;
+}
+
+/* CRC_A of ISO/IEC 14443-3 annex B: initial value 6363h, polynomial 8408h (reflected). */
+static uint16_t crc_a(const uint8_t *data, size_t len)
+{
+	uint16_t crc = 0x6363U;
+
+	for (size_t i = 0U; i < len; i++) {
+		crc ^= data[i];
+		for (uint8_t b = 0U; b < 8U; b++) {
+			crc = ((crc & 1U) != 0U) ? (uint16_t)((crc >> 1) ^ 0x8408U)
+						 : (uint16_t)(crc >> 1);
+		}
+	}
+	return crc;
+}
+
+/*
+ * A raw card answers READ with the 16 bytes and the CRC_A, each byte followed by its odd parity
+ * bit.
+ */
+static enum nfcs_ce_action raw_handler(void *user, const uint8_t *cmd, const uint8_t *cmd_par,
+				       size_t cmd_bits, uint8_t *rsp, uint8_t *rsp_par,
+				       size_t rsp_cap, size_t *rsp_bits)
+{
+	const size_t n = sizeof(frame_block) + 2U;
+	uint16_t crc;
+
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd_par);
+
+	if ((cmd_bits < 32U) || (cmd[0] != t2t_read[0]) || (rsp_cap < n)) {
+		return NFCS_CE_SILENT;
+	}
+	memcpy(rsp, frame_block, sizeof(frame_block));
+	crc = crc_a(rsp, sizeof(frame_block));
+	rsp[sizeof(frame_block)] = (uint8_t)(crc & 0xFFU);
+	rsp[sizeof(frame_block) + 1U] = (uint8_t)(crc >> 8);
+	for (size_t i = 0U; i < n; i++) {
+		if ((POPCOUNT(rsp[i]) & 1U) == 0U) {
+			rsp_par[i / 8U] |= (uint8_t)BIT(i % 8U);
+		}
+	}
+	*rsp_bits = 8U * n;
+	return NFCS_CE_SEND;
+}
+
+NFCS_CE_APDU_A_DEFINE(hw_apdu_nfct, &apdu_id, NULL, 0U, apdu_handler, NULL);
+NFCS_CE_APDU_A_DEFINE(hw_apdu_pn, &pn_apdu_id, NULL, 0U, apdu_handler, NULL);
+NFCS_CE_APDU_A_DEFINE(hw_apdu_st, &st_apdu_id, NULL, 0U, apdu_handler, NULL);
+NFCS_CE_FRAME_A_DEFINE(hw_frame_nfct, &frame_id, frame_handler, NULL);
+NFCS_CE_FRAME_A_DEFINE(hw_frame_st, &st_frame_id, frame_handler, NULL);
+NFCS_CE_RAW_A_DEFINE(hw_raw_nfct, &raw_id, raw_handler, NULL);
+NFCS_CE_FRAME_F_DEFINE(hw_frame_f_st, &st_f_id, frame_f_handler, NULL);
+NFCS_CE_APDU_B_DEFINE(hw_apdu_b_pn, &pn_b_id, apdu_handler, NULL);
+
+static uint8_t t2t_mem[64];
+static uint8_t t4t_msg[64];
+static size_t t4t_len;
+NFCS_CE_T2T_DEFINE(hw_t2t_nfct, &t2t_a_id, t2t_mem, sizeof(t2t_mem), false);
+NFCS_CE_T4T_DEFINE(hw_t4t_nfct, &t4t_b_id, t4t_msg, sizeof(t4t_msg), &t4t_len, false);
+
+/* ---- suite --------------------------------------------------------------------------- */
+
+static void before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	(void)nfcs_stop(&hw_nfct_stack);
+	(void)nfcs_stop(&hw_nci_stack);
+	(void)nfcs_stop(&hw_st_stack);
+	hw_t2t_image(t2t_mem, &t2t_a_id);
+	hw_t4t_message(t4t_msg, sizeof(t4t_msg), &t4t_len);
+}
+
+/* A failed assert must leave no pump running: it would corrupt the next case. */
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	(void)nfcs_stop(&hw_st_stack);
+	(void)nfcs_stop(&hw_nci_stack);
+	for (unsigned int s = 0U; s < EMU_SLOTS; s++) {
+		(void)hw_emu_stop(s);
+	}
+	(void)nfcs_stop(&hw_nfct_stack);
+}
+
+ZTEST_SUITE(three_radios_paths, NULL, NULL, before, after, NULL);
+
+/* The ST25R3916 is the reader of a case: skipped in the image without the digital backend. */
+void hw_skip_without_digital(void)
+{
+	if (!IS_ENABLED(CONFIG_NFC_STACK_DIGITAL)) {
+		ztest_test_skip();
+	}
+}
+
+/* The ST25R3916 presents a card: skipped in the image with the digital backend. */
+void hw_skip_with_digital(void)
+{
+	if (IS_ENABLED(CONFIG_NFC_STACK_DIGITAL)) {
+		ztest_test_skip();
+	}
+}
+
+/* ---- the cases ------------------------------------------------------------------------ */
+
+/* An ISO-DEP card by APDU: the reader finds it as ISO-DEP and exchanges one APDU. */
+static void apdu_case(struct nfcs_stack *reader, const char *radio, unsigned int slot,
+		      struct nfcs_stack *card, const struct nfcs_ce_profile *profile,
+		      const char *card_radio)
+{
+	uint8_t rx[16];
+	size_t rx_len = 0U;
+	struct nfcs_event evt = {0};
+	const struct nfcs_target *tgt;
+
+	zassert_ok(hw_emu_start(slot, card, profile));
+	tgt = hw_find(reader, &hw_poll_a, radio, "A", &evt);
+	zassert_equal(tgt->protocol, NFCS_PROTO_ISO_DEP, "protocol %d", tgt->protocol);
+	zassert_ok(hw_exchange(reader, select_apdu, sizeof(select_apdu), rx, sizeof(rx), &rx_len,
+			       1000));
+	zassert_equal(rx_len, sizeof(apdu_answer), "answer %zu bytes", rx_len);
+	zassert_mem_equal(rx, apdu_answer, sizeof(apdu_answer));
+	zassert_ok(nfcs_rw_release(reader, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(reader));
+	zassert_ok(hw_emu_stop(slot));
+	hw_emu_report(slot, card_radio, "apdu");
+	zassert_true(hw_emu_activated(slot) >= 1, "the card was never activated");
+}
+
+ZTEST(three_radios_paths, test_apdu_card_of_nfct_read_by_st25r)
+{
+	hw_skip_without_digital();
+	apdu_case(&hw_st_stack, "st25r3916", 0U, &hw_nfct_stack, &hw_apdu_nfct, "nfct");
+}
+
+ZTEST(three_radios_paths, test_apdu_card_of_nfct_read_by_pn7160)
+{
+	hw_skip_without_digital();
+	apdu_case(&hw_nci_stack, "pn7160", 0U, &hw_nfct_stack, &hw_apdu_nfct, "nfct");
+}
+
+ZTEST(three_radios_paths, test_apdu_card_of_pn7160_read_by_st25r)
+{
+	hw_skip_without_digital();
+	apdu_case(&hw_st_stack, "st25r3916", 0U, &hw_nci_stack, &hw_apdu_pn, "pn7160");
+}
+
+ZTEST(three_radios_paths, test_apdu_card_of_st25r_read_by_pn7160)
+{
+	hw_skip_with_digital();
+	apdu_case(&hw_nci_stack, "pn7160", 0U, &hw_st_stack, &hw_apdu_st, "st25r3916");
+}
+
+/* A Type 2 style frame card: one raw READ, 16 bytes back. */
+static void frame_case(struct nfcs_stack *reader, const char *radio, unsigned int slot,
+		       struct nfcs_stack *card, const struct nfcs_ce_profile *profile,
+		       const char *card_radio, const char *kind)
+{
+	uint8_t rx[32];
+	size_t rx_len = 0U;
+	struct nfcs_event evt = {0};
+	const struct nfcs_target *tgt;
+
+	zassert_ok(hw_emu_start(slot, card, profile));
+	tgt = hw_find(reader, &hw_poll_a, radio, "A", &evt);
+	zassert_equal(tgt->protocol, NFCS_PROTO_T2T, "protocol %d", tgt->protocol);
+	/* Ten READs in a row: the card answers each; the first alone proves too little. */
+	for (int n = 0; n < 10; n++) {
+		int ret = hw_exchange(reader, t2t_read, sizeof(t2t_read), rx, sizeof(rx), &rx_len,
+				      500);
+
+		printk("NOTE frame %s: READ %d returned %d, %zu bytes\n", radio, n, ret, rx_len);
+		zassert_ok(ret, "READ %d: %d", n, ret);
+		zassert_true(rx_len >= sizeof(frame_block), "answer %zu bytes", rx_len);
+		zassert_mem_equal(rx, frame_block, sizeof(frame_block));
+	}
+	zassert_ok(nfcs_rw_release(reader, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(reader));
+	zassert_ok(hw_emu_stop(slot));
+	hw_emu_report(slot, card_radio, kind);
+}
+
+ZTEST(three_radios_paths, test_frame_card_of_nfct_read_by_st25r)
+{
+	hw_skip_without_digital();
+	frame_case(&hw_st_stack, "st25r3916", 0U, &hw_nfct_stack, &hw_frame_nfct, "nfct", "frame");
+}
+
+ZTEST(three_radios_paths, test_frame_card_of_nfct_read_by_pn7160)
+{
+	hw_skip_without_digital();
+	frame_case(&hw_nci_stack, "pn7160", 0U, &hw_nfct_stack, &hw_frame_nfct, "nfct", "frame");
+}
+
+ZTEST(three_radios_paths, test_frame_card_of_st25r_read_by_pn7160)
+{
+	hw_skip_with_digital();
+	frame_case(&hw_nci_stack, "pn7160", 0U, &hw_st_stack, &hw_frame_st, "st25r3916", "frame");
+}
+
+/*
+ * Raw NFC-A emulation on the NFCT read by the PN7160: nine rounds of find, one READ, release
+ * (9 of 9 on the bench on 2026-11-24, once the reader was polling).
+ */
+ZTEST(three_radios_paths, test_zzz_raw_a_card_of_nfct_read_by_pn7160)
+{
+	uint8_t rx[32];
+	size_t rx_len = 0U;
+	struct nfcs_event evt = {0};
+	int ok = 0;
+
+	hw_skip_without_digital();
+	zassert_equal(crc_a((const uint8_t[]){0x00, 0x00}, 2U), 0x1EA0U);
+	zassert_equal(crc_a((const uint8_t[]){0x12, 0x34}, 2U), 0xCF26U);
+
+	zassert_ok(hw_emu_start(0U, &hw_nfct_stack, &hw_raw_nfct));
+	(void)hw_find(&hw_nci_stack, &hw_poll_a, "pn7160", "A", &evt);
+	for (int round = 0; round < 9; round++) {
+		if (round > 0) {
+			(void)hw_wait_found(&hw_nci_stack, &evt);
+		}
+		if ((hw_exchange(&hw_nci_stack, t2t_read, sizeof(t2t_read), rx, sizeof(rx), &rx_len,
+				 500) == 0) &&
+		    (rx_len >= sizeof(frame_block)) &&
+		    (memcmp(rx, frame_block, sizeof(frame_block)) == 0)) {
+			ok++;
+		}
+		zassert_ok(nfcs_rw_release(&hw_nci_stack, NFCS_RELEASE_DROP));
+	}
+	zassert_ok(nfcs_stop(&hw_nci_stack));
+	zassert_ok(hw_emu_stop(0U));
+	hw_emu_report(0U, "nfct", "raw_a");
+	printk("NOTE raw_a rounds %d of 9\n", ok);
+	zassert_equal(ok, 9, "%d of 9 rounds", ok);
+}
+
+/*
+ * Runs after the raw NFC-A case (the names put it last): the NFCT must start a card again.
+ * On the first bench run it did not, after that case; the case that follows it is where that
+ * shows.
+ */
+ZTEST(three_radios_paths, test_zzzz_nfct_starts_again_after_raw_a)
+{
+	int ret;
+
+	hw_skip_without_digital();
+	ret = hw_emu_start(0U, &hw_nfct_stack, &hw_t2t_nfct);
+	printk("NOTE nfct start after the raw NFC-A case: %d\n", ret);
+	zassert_ok(ret, "nfcs_start: %d", ret);
+	zassert_ok(hw_emu_stop(0U));
+}
+
+/* The presence check on a card that is there, and after it has gone. */
+static void presence_case(struct nfcs_stack *reader, const char *radio,
+			  const struct nfcs_ce_profile *profile, enum nfcs_protocol protocol)
+{
+	struct nfcs_event evt = {0};
+	const struct nfcs_target *tgt;
+	int there;
+	int gone;
+
+	zassert_ok(hw_emu_start(0U, &hw_nfct_stack, profile));
+	tgt = hw_find(reader, &hw_poll_a, radio, "A", &evt);
+	zassert_equal(tgt->protocol, protocol, "protocol %d", tgt->protocol);
+	there = nfcs_rw_presence(reader);
+	printk("NOTE presence %s of a card that is there: %d\n", radio, there);
+	/* 0: it answered; -EAGAIN: the backend cannot tell without disturbing the session (rw.h).
+	 */
+	zassert_true((there == 0) || (there == -EAGAIN), "presence of a card that is there: %d",
+		     there);
+	zassert_ok(hw_emu_stop(0U));
+	gone = nfcs_rw_presence(reader);
+	printk("NOTE presence %s after the card went: %d\n", radio, gone);
+	zassert_not_equal(gone, 0, "presence of a card that went");
+	(void)nfcs_rw_release(reader, NFCS_RELEASE_DROP);
+	(void)nfcs_stop(reader);
+}
+
+ZTEST(three_radios_paths, test_presence_type2_st25r)
+{
+	hw_skip_without_digital();
+	presence_case(&hw_st_stack, "st25r3916", &hw_t2t_nfct, NFCS_PROTO_T2T);
+}
+
+ZTEST(three_radios_paths, test_presence_type2_pn7160)
+{
+	hw_skip_without_digital();
+	presence_case(&hw_nci_stack, "pn7160", &hw_t2t_nfct, NFCS_PROTO_T2T);
+}
+
+ZTEST(three_radios_paths, test_presence_type4_st25r)
+{
+	hw_skip_without_digital();
+	presence_case(&hw_st_stack, "st25r3916", &hw_t4t_nfct, NFCS_PROTO_ISO_DEP);
+}
+
+ZTEST(three_radios_paths, test_presence_type4_pn7160)
+{
+	hw_skip_without_digital();
+	presence_case(&hw_nci_stack, "pn7160", &hw_t4t_nfct, NFCS_PROTO_ISO_DEP);
+}
+
+/* Stop during an exchange: a silent card, a stop from another thread after 300 ms. */
+static struct k_thread stopper;
+static K_THREAD_STACK_DEFINE(stopper_stack, STOPPER_SIZE);
+static int stopper_ret;
+
+static void stopper_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	stopper_ret = nfcs_stop(p1);
+}
+
+static void stop_case(struct nfcs_stack *reader, const char *radio)
+{
+	uint8_t rx[32];
+	size_t rx_len = 0U;
+	struct nfcs_event evt = {0};
+	int64_t t0;
+	int ret;
+
+	zassert_ok(hw_emu_start(0U, &hw_nfct_stack, &hw_apdu_nfct));
+	(void)hw_find(reader, &hw_poll_a, radio, "A", &evt);
+
+	/*
+	 * The reader exchanges one APDU after another with a card that answers each; another thread
+	 * stops it after 300 ms. A silent card would end the exchange at the backend's own timeout
+	 * (27 ms on the ST25R3916) before the stop came. The exchange in progress, or the next one,
+	 * is cancelled (stack.h, nfcs_stop()).
+	 */
+	stopper_ret = -EINVAL;
+	t0 = k_uptime_get();
+	(void)k_thread_create(&stopper, stopper_stack, K_THREAD_STACK_SIZEOF(stopper_stack),
+			      stopper_entry, reader, NULL, NULL, K_PRIO_COOP(2), 0, K_MSEC(300));
+	do {
+		ret = hw_exchange(reader, select_apdu, sizeof(select_apdu), rx, sizeof(rx), &rx_len,
+				  500);
+	} while ((ret == 0) && ((k_uptime_get() - t0) < 3000));
+	printk("NOTE stop in exchange %s: exchange %d after %d ms\n", radio, ret,
+	       (int)(k_uptime_get() - t0));
+	zassert_ok(k_thread_join(&stopper, K_SECONDS(5)), "the stop did not return");
+	zassert_ok(stopper_ret, "nfcs_stop: %d", stopper_ret);
+	zassert_true((ret == -ECANCELED) || (ret == -EBUSY), "exchange: %d", ret);
+	zassert_true((k_uptime_get() - t0) < 3000, "the exchange was not stopped");
+	zassert_ok(hw_emu_stop(0U));
+}
+
+ZTEST(three_radios_paths, test_stop_during_exchange_st25r)
+{
+	hw_skip_without_digital();
+	stop_case(&hw_st_stack, "st25r3916");
+}
+
+ZTEST(three_radios_paths, test_stop_during_exchange_pn7160)
+{
+	hw_skip_without_digital();
+	stop_case(&hw_nci_stack, "pn7160");
+}
+
+/*
+ * A restart of discovery on the PN7160 between two NFC-A cards, with no pause: stop, start again.
+ * It exercises the 25 ms floor after a deactivation (plans/nfcs-architecture.md, hardware
+ * matrix). The first card is a Type 2 tag, the second a Type 4 tag.
+ */
+ZTEST(three_radios_paths, test_pn7160_restart_between_two_nfca_cards)
+{
+	uint8_t buf[64];
+	size_t len = 0U;
+	struct nfcs_event evt = {0};
+	const struct nfcs_target *tgt;
+
+	hw_skip_without_digital();
+	zassert_ok(hw_emu_start(0U, &hw_nfct_stack, &hw_t2t_nfct));
+	tgt = hw_find(&hw_nci_stack, &hw_poll_a, "pn7160", "A", &evt);
+	zassert_equal(tgt->protocol, NFCS_PROTO_T2T);
+	zassert_ok(nfcs_rw_read_ndef(&hw_nci_stack, buf, sizeof(buf), &len));
+	zassert_equal(len, sizeof(hw_msg_old));
+	zassert_ok(nfcs_rw_release(&hw_nci_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&hw_nci_stack));
+	zassert_ok(hw_emu_stop(0U));
+
+	zassert_ok(hw_emu_start(0U, &hw_nfct_stack, &hw_t4t_nfct));
+	tgt = hw_find(&hw_nci_stack, &hw_poll_a, "pn7160", "A", &evt);
+	zassert_equal(tgt->protocol, NFCS_PROTO_ISO_DEP);
+	zassert_ok(nfcs_rw_read_ndef(&hw_nci_stack, buf, sizeof(buf), &len));
+	zassert_equal(len, sizeof(hw_msg_old));
+	zassert_mem_equal(buf, hw_msg_old, sizeof(hw_msg_old));
+	zassert_ok(nfcs_rw_release(&hw_nci_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&hw_nci_stack));
+	zassert_ok(hw_emu_stop(0U));
+}
+
+/*
+ * Leftover row, never run on hardware: the PN7160 polls NFC-F and finds the ST25R3916
+ * listening (the image needs CONFIG_NFC_STACK_ST25R3916_LISTEN_F and no digital backend).
+ */
+ZTEST(three_radios_paths, test_pn7160_finds_st25r_listening_nfcf)
+{
+	struct nfcs_event evt = {0};
+	const struct nfcs_target *tgt;
+	int ret;
+
+	hw_skip_with_digital();
+	ret = hw_emu_start(0U, &hw_st_stack, &hw_frame_f_st);
+	if (ret == -ENOTSUP) {
+		printk("NOTE nfcf st25r3916 side: nfcs_start %d (NFC-F listen not built)\n", ret);
+		ztest_test_skip();
+	}
+	zassert_ok(ret, "the ST25R3916's NFC-F listen: %d", ret);
+	tgt = hw_find(&hw_nci_stack, &hw_poll_f, "pn7160", "F", &evt);
+	printk("NOTE nfcf pn7160 side: found tech %d protocol %d id_len %u\n", tgt->tech,
+	       tgt->protocol, tgt->id_len);
+	zassert_equal(tgt->tech, NFCS_TECH_F);
+	zassert_equal(tgt->id_len, 8U);
+	zassert_mem_equal(tgt->id, st_f_id.nfcid2, 8);
+	zassert_ok(nfcs_rw_release(&hw_nci_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&hw_nci_stack));
+	zassert_ok(hw_emu_stop(0U));
+	hw_emu_report(0U, "st25r3916", "frame_f");
+}
+
+/*
+ * Leftover row, open since the baseline: the PN7160 presents a Type 4 tag over NFC-B and the
+ * ST25R3916 reads it. The NOTE lines say which side fails: the PN7160's start, or the
+ * ST25R3916's poll. The NCI backend listens ISO-DEP on NFC-A only (listen_be.c).
+ */
+ZTEST(three_radios_paths, test_st25r_reads_pn7160_type4_over_nfcb)
+{
+	struct nfcs_event evt = {0};
+	int ret;
+
+	hw_skip_without_digital();
+	ret = hw_emu_start(0U, &hw_nci_stack, &hw_apdu_b_pn);
+	printk("NOTE nfcb pn7160 side: nfcs_start %d\n", ret);
+	if (ret != 0) {
+		printk("NOTE nfcb st25r3916 side: not run, nothing is presented\n");
+		(void)hw_emu_stop(0U);
+		ztest_test_skip();
+	}
+	if (!IS_ENABLED(CONFIG_NFC_STACK_POLL_B)) {
+		printk("NOTE nfcb st25r3916 side: NFC-B poll not built\n");
+		ztest_test_skip();
+	}
+	(void)hw_find(&hw_st_stack, &hw_poll_b, "st25r3916", "B", &evt);
+	zassert_ok(nfcs_rw_release(&hw_st_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&hw_st_stack));
+	zassert_ok(hw_emu_stop(0U));
+}
+
+/*
+ * The pump's peak stack use, a value checked on a board (doc/footprint.md): the thread of this
+ * case is the pump of the reader; the card's pump is the thread of its slot. Named to run last.
+ */
+ZTEST(three_radios_paths, test_zz_pump_stack_peak)
+{
+	size_t unused = 0U;
+	struct nfcs_event evt = {0};
+
+	hw_skip_without_digital();
+	zassert_ok(hw_emu_start(0U, &hw_nfct_stack, &hw_t4t_nfct));
+	(void)hw_find(&hw_nci_stack, &hw_poll_a, "pn7160", "A", &evt);
+	zassert_ok(nfcs_rw_release(&hw_nci_stack, NFCS_RELEASE_DROP));
+	zassert_ok(nfcs_stop(&hw_nci_stack));
+	zassert_ok(hw_emu_stop(0U));
+
+	zassert_ok(k_thread_stack_space_get(k_current_get(), &unused));
+	printk("STACK reader pump (ztest thread): %d of %d bytes never used\n", (int)unused,
+	       CONFIG_ZTEST_STACK_SIZE);
+	printk("STACK card pump (nfct, Type 4 tag): %d of %d bytes never used\n",
+	       (int)hw_emu_stack_unused(0U), EMU_STACK);
+}
