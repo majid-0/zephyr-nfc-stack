@@ -19,7 +19,7 @@
 #include "activity_wait.h"
 #include "digital_nfcf.h"
 
-LOG_MODULE_REGISTER(nfc_stack_poll_f, CONFIG_NFC_STACK_POLL_F_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l2_poll_f, CONFIG_NFC_STACK_POLL_F_LOG_LEVEL);
 
 /* The carrier, 13.56 MHz (Digital 2.3, definition of Technology and of fC). */
 #define FC_HZ 13560000U

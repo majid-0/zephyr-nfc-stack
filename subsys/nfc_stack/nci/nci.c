@@ -49,7 +49,7 @@
 #include "nci.h"
 #include "nci_trace.h"
 
-LOG_MODULE_REGISTER(nfc_stack_nci, CONFIG_NFC_STACK_NCI_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l2_nci, CONFIG_NFC_STACK_NCI_LOG_LEVEL);
 
 BUILD_ASSERT(CONFIG_NFC_STACK_NCI_RX_BUF_SIZE >= 2 * NFCS_NCI_PKT_MAX,
 	     "the receive ring must hold two packets of the longest size");

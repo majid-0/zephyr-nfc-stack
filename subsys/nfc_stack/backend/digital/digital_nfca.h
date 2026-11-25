@@ -40,7 +40,7 @@
  *   written only on a return of 0.
  * - It logs the cause at debug level at every error return and dumps the
  *   frame it sent and the answer it parsed at debug level, in the log module
- *   nfc_stack_digital.
+ *   nfcs_l2_digital.
  */
 
 #ifndef NFC_STACK_BACKEND_DIGITAL_NFCA_H_
@@ -293,7 +293,7 @@ static inline bool nfcs_dig_nfca_sel_res_t2t(uint8_t sel_res)
  * ISO/IEC 13239 is not on hand, so that it is this polynomial, and that
  * "register content 6363h" is the value of this routine's right-shifting
  * register (not the bit-reversed reading, seed C6C6h), is taken from a
- * card: seen on the bench, 2026-11-17, nrf54lm20dk/nrf54lm20b/cpuapp with the
+ * card: seen on the bench, nrf54lm20dk/nrf54lm20b/cpuapp with the
  * reader radio of that board, the bench application read SEL_RES raw at both cascade
  * levels, and crc16_ccitt(6363h, payload) matched the card's two CRC_A bytes
  * in every raw round (25 per run; [04 da 17] and [00 fe 51] on an NTAG213),

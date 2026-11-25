@@ -33,7 +33,7 @@
 
 #include <nfc_stack/ndef.h>
 
-LOG_MODULE_REGISTER(nfc_stack_ndef, CONFIG_NFC_STACK_NDEF_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l4_ndef, CONFIG_NFC_STACK_NDEF_LOG_LEVEL);
 
 /* The flags octet of a record: NDEF 3.2, Figure 3. */
 #define FLAG_MB  BIT(7)        /* NDEF 3.2.1 */

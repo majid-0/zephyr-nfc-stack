@@ -56,7 +56,7 @@ runs one stack on an ST25R3916B, a PN7160 and an NFCT in one image.
 | NFCT (`rf_nfct.c`) | `rf.h` | Listen NFC-A | `NFCS_TIER_RF`; features `NFCS_RF_FEAT_DIRECT_CLAIM`, `NFCS_RF_FEAT_LISTEN_AUTO_SDD`, `NFCS_RF_FEAT_FIELD_INFO`, `NFCS_RF_FEAT_LISTEN_AUTO_SLEEP`, `NFCS_RF_FEAT_LISTEN_CALLER_PARITY` |
 | PN7160 (NCI backend) | backend | Poll NFC-A: Type 2, ISO-DEP; with `CONFIG_NFC_STACK_PN7160_TAGCMD`, a target on its vendor RF interface (`NFCS_PROTO_VENDOR`) | - |
 
-- Only the test fake (`rf_fake.c`) has a session handle.
+- Only the test fake (`tests/support/rf_fake.c`) has a session handle.
 
 ## 2. Starting from a skeleton
 

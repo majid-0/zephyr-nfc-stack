@@ -45,7 +45,10 @@ extern "C" {
  * frame-level protocols @c tx is one command without its checksum and @c rx
  * is one answer without its checksum. For a transport protocol @c tx is one
  * whole command message and @c rx is one whole response message. Checksums,
- * chaining and waiting-time handling happen below this structure.
+ * chaining and waiting-time handling happen below this structure. An NFC-F
+ * exchange is without the LEN byte: @c tx is the command from its command code
+ * on, and @c rx is the answer from its response code on (Digital 2.3 section
+ * 8.4, Req 8.4.1.2); the backend adds and removes the LEN byte.
  *
  * All pointers are owned by the caller and borrowed for the duration of the
  * call. The fields marked "out" are written before the call returns 0 and are

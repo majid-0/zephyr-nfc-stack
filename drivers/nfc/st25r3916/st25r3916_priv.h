@@ -24,7 +24,7 @@
 /*
  * How long to wait for the oscillator after setting en. The datasheets give
  * no start-up time (DS12484 section 4.2.6; DS13541 section 4.2.5), so this
- * value is chosen, not specified. Measured on the bench, 2026-11-17,
+ * value is chosen, not specified. Measured on the bench,
  * nrf54lm20dk/nrf54lm20b/cpuapp with an ST25R3916B (eight resumes over four
  * runs): 517 to 582 us. The timeout stays.
  */
@@ -33,7 +33,7 @@
 /*
  * How long to wait for Adjust regulators. The command takes 5 ms at most
  * (DS12484 and DS13541 section 4.4.10); the wait is twice that so that a
- * coarse system tick cannot cut it short. Measured on the bench, 2026-11-17,
+ * coarse system tick cannot cut it short. Measured on the bench,
  * on the same board and chip as above: 1707 to 2010 us.
  */
 #define ST25R3916_ADJUST_REGULATORS_TIMEOUT K_MSEC(10)
@@ -41,7 +41,7 @@
 /*
  * How long to wait for Trigger RC calibration on the ST25R3916B. DS13541
  * section 4.4.15 gives no duration, so this value is chosen, not specified.
- * Measured on the bench, 2026-11-17, on the same board and chip as above:
+ * Measured on the bench, on the same board and chip as above:
  * 625 to 797 us. The timeout stays.
  */
 #define ST25R3916_RC_CALIBRATION_TIMEOUT K_MSEC(10)

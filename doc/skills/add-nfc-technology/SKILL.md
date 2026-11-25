@@ -51,7 +51,7 @@ marked as chosen. A technology adds no card-family name, cipher or family API.
 3. **The Kconfig symbol.** In the root `Kconfig`, a symbol `NFC_STACK_POLL_<T>`
    with `depends on NFC_STACK_DIGITAL`, a help text that says what it does
    and cites its document, and its log module block
-   (`module = NFC_STACK_POLL_V`, `module-str = nfc_stack_poll_v`, the log
+   (`module = NFC_STACK_POLL_V`, `module-str = nfcs_l2_poll_v`, the log
    template). Help text carries no bench counts.
 4. **The build.** In `subsys/nfc_stack/CMakeLists.txt`: one
    `zephyr_library_sources_ifdef(CONFIG_NFC_STACK_POLL_<T> ...)` line for

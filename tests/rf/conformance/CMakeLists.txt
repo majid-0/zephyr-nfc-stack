@@ -18,8 +18,11 @@ target_compile_definitions(app PRIVATE RF_CONF_POSE_${RF_CONF_POSE_UPPER}=1)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/lib/rf_conf.cmake)
 
+# The fake radio provider, a test double shared with the other suites.
+target_include_directories(app PRIVATE ${NFC_STACK_ROOT}/tests/support)
+
 target_sources(app PRIVATE
   src/fake_target.c
   src/test_provider_check.c
-  ${NFC_STACK_ROOT}/subsys/nfc_stack/rf/rf_fake.c
+  ${NFC_STACK_ROOT}/tests/support/rf_fake.c
 )

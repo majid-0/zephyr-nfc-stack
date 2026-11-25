@@ -31,7 +31,7 @@
 #include "digital_nfca.h"
 #include "digital_t2t.h"
 
-LOG_MODULE_DECLARE(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l2_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
 /*
  * Time left of @p timeout, in carrier periods rounded up, at most @p max,
@@ -77,7 +77,7 @@ enum nfcs_dig_t2t_cmd nfcs_dig_t2t_command(const struct nfcs_xfer *xfer)
 	return NFCS_DIG_T2T_CMD_OTHER;
 }
 
-static const char *const cmd_name[] = {
+static const char *const cmd_name[NFCS_DIG_T2T_CMD_SECTOR_SELECT_1 + 1U] = {
 	[NFCS_DIG_T2T_CMD_OTHER] = "command",
 	[NFCS_DIG_T2T_CMD_READ] = "READ",
 	[NFCS_DIG_T2T_CMD_WRITE] = "WRITE",
@@ -193,9 +193,9 @@ static int exchange_once(const struct nfcs_rf *rf, const atomic_t *cancel, struc
 		frame.rx_cap = 0U;
 	}
 
-	LOG_HEXDUMP_DBG(xfer->tx, xfer->tx_len, "t2t tx");
-
 	ret = nfcs_dig_nfca_frame(rf, cancel, &frame);
+	/* The frame is dumped after the transmit, not before it (Architecture section 9). */
+	LOG_HEXDUMP_DBG(xfer->tx, xfer->tx_len, "t2t tx");
 
 	if (no_rx || (nrt == 0U)) {
 		if ((ret == -EIO) || (ret == -ECANCELED)) {

@@ -4,169 +4,138 @@ SPDX-License-Identifier: Apache-2.0
 Sources: none
 -->
 
-# MISRA C:2012 deviations: the Zephyr constructs the stack uses
+# MISRA C:2012 deviations: the Zephyr macros the stack uses
 
 The stack is written to MISRA C:2012 and every change is checked with
 `scripts/misra_changed.py`, which runs cppcheck's MISRA addon on the `.c` and `.h` files the
-change touches. The stack is also a Zephyr module, so it uses Zephyr's own APIs: macros that
-are not written for MISRA and that no module can replace. Each such construct that the tree
-really uses has one record below and its lines in `misra-suppressions.txt`, in cppcheck's form
-`<rule id>:<path pattern>`, as narrow as the call sites allow.
+change touches, with the include paths and defines of a Zephyr build (`--compile-commands`, a
+`compile_commands.json` of an `nfcs build`). The stack is also a Zephyr module, so it uses
+Zephyr's own macros: they are not written for MISRA and no module can replace them.
 
-A record covers a construct, never a finding. A finding in the tree is fixed where it is; it is
-not suppressed here. Each record gives the rule, the construct and what it expands to, why the
-tree uses it, the paths the suppression covers, and what the deviation risks.
+Each macro that the tree really uses, and that the tool reports, has one record below and one
+line in `misra-suppressions.txt`. The line names the rule ids the tool reports for the macro
+and a regular expression for the source line: a finding is dropped only on a line that calls
+the macro, never in the rest of the file. A record covers a construct, never a finding of the
+code itself: a finding on a line without the macro is fixed or listed, not suppressed here.
 
-### CONTAINER_OF
-
-Rule: MISRA C:2012 Rule 11.3 (required): a cast shall not be performed between a pointer to
-object type and a pointer to a different object type.
-
-Construct: `CONTAINER_OF(ptr, type, field)` (`zephyr/sys/util.h`), a GNU statement expression
-that computes `((type *)(((char *)(ptr)) - offsetof(type, field)))`: a pointer subtraction and
-a cast from `char *` to the containing type.
-
-Why: the tree hands out pointers to members — a chip driver's completion callback, the stack's
-own `target` thread, an emulator's timer — and recovers the containing object from the pointer
-it is given. The cast is the only way back to the object the member belongs to.
-
-Scope: every chip layer that registers a callback or emulates one (`drivers/nfc/pn7160/`,
-`drivers/nfc/skelfe/`, `drivers/nfc/skelnci/`, `drivers/nfc/st25r3916/`), the stack's thread
-(`subsys/nfc_stack/core/stack.c`) and the NCI emulators
-(`subsys/nfc_stack/nci/nci_emul.c`, `subsys/nfc_stack/nci/nci_emul_rf.c`).
-
-Risk: the pointer type is checked at build time by `CONTAINER_OF_VALIDATE`; the field name and
-the offset are not. A field that does not belong to the type yields a pointer outside the
-object with no diagnostic, and the cast also hides the subtraction the helper performs.
+Why so many rules for one macro: cppcheck's addon reads the macro's expansion at the line of
+the call, so one call of `LOG_DBG` is reported once for each rule its expansion breaks, and
+for rules that are artifacts of the addon (Rule 17.3, "no implicit function declaration", at
+a macro that the addon cannot resolve: the build compiles with GCC 14, where an implicit
+declaration is an error, so none exists). The records give the rules as the tool printed them
+on the tree, with the build of `tests/build/three_radios`, `tests/build/profiles`,
+`tests/build/pn7160` and the two skeleton suites.
 
 ### The LOG macros
 
-Rule: MISRA C:2012 Rule 20.10 (advisory): the `#` and `##` preprocessor operators should not
-be used.
+Rules: MISRA C:2012 1.2, 1.4, 10.1, 10.3, 10.4, 10.7, 11.3, 11.8, 12.1, 14.4, 15.4, 17.3, 17.7
+and 19.2 (the first of them advisory, most required, 17.3 mandatory but an artifact, see above).
 
-Construct: `LOG_MODULE_REGISTER`, `LOG_MODULE_DECLARE`, `LOG_DBG`, `LOG_INF`, `LOG_WRN`,
-`LOG_ERR` and `LOG_HEXDUMP_*` (`zephyr/logging/log.h`). Registration pastes the module name
-into the names of the state it declares (`_LOG_MODULE_DATA_CREATE`, `_CONCAT`) and places that
-state with section attributes.
+Construct: `LOG_DBG`, `LOG_INF`, `LOG_WRN`, `LOG_ERR`, `LOG_HEXDUMP_*`, `LOG_MODULE_REGISTER` and
+`LOG_MODULE_DECLARE` (`zephyr/logging/log.h`). A call expands to `_Generic` argument
+conversion, a compound-literal descriptor and a section-placed static object; the module name is
+pasted into the names of the state it declares.
 
-Why: the stack carries one log module per component, as `CONTRIBUTING.md` requires, and every
-debug line goes through these macros. Zephyr offers no function-call form of them; the module
-state must be declared at file scope.
+Why: the stack carries one log module per component (Architecture section 9) and every debug
+line goes through these macros. Zephyr has no function-call form of them.
 
-Scope: every file that registers or declares a log module: `drivers/nfc/*` and
-`subsys/nfc_stack/*`.
+Scope: every line that begins with one of the calls, in `drivers/nfc/*` and `subsys/nfc_stack/*`.
 
-Risk: a log level that is compiled out turns the call into `(void)0`, so an argument with a
-side effect disappears with the line. The expanded state also declares names the stack does
-not choose.
+Risk: a level that is compiled out turns the call into `(void)0`, so an argument with a side
+effect disappears with the line; the stack's calls have none. The format string is checked by
+the compiler (`-Wformat`), not by the addon.
 
 ### K_MSEC and its relatives
 
-Rule: MISRA C:2012 Rule 10.5 (advisory): the value of an expression should not be cast to an
-inappropriate essential type.
+Rules: 10.4, 10.5, 10.8, 12.1 and 17.3.
 
-Construct: `K_MSEC`, `K_USEC`, `K_SECONDS`, `K_MINUTES`, `K_HOURS`, `K_NO_WAIT` and
-`K_FOREVER` (`zephyr/kernel.h`, `zephyr/sys/clock.h`). A duration becomes
-`((k_timeout_t){.ticks = (k_ticks_t)k_ms_to_ticks_ceil32(MAX((t), 0))})`: the unsigned tick
-count is cast to the signed `k_ticks_t`.
+Construct: `K_MSEC`, `K_USEC`, `K_SECONDS`, `K_MINUTES`, `K_HOURS`, `K_NO_WAIT` and `K_FOREVER`
+(`zephyr/kernel.h`, `zephyr/sys/clock.h`). A duration becomes a `k_timeout_t` compound literal
+with a tick count converted from an unsigned to the signed `k_ticks_t`.
 
-Why: every blocking call in the stack takes a `k_timeout_t`, and the tree writes its timeouts
-as durations a reader understands rather than as raw ticks. The type is opaque by design.
+Why: every blocking call takes a `k_timeout_t`, and the tree writes its timeouts as durations.
+The type is opaque by design.
 
-Scope: every area that blocks: `drivers/nfc/*`, `subsys/nfc_stack/*` and the public headers
-that document or default a timeout (`include/nfc_stack/*.h`,
-`include/nfc_stack/drivers/*.h`).
+Scope: lines that name one of the macros, in `drivers/nfc/*` and `subsys/nfc_stack/*`.
 
-Risk: a duration of zero or below, and one above the signed maximum, go through the comparison
-with zero and the cast without a diagnostic; the caller must keep the duration in range.
+Risk: a duration of zero or below, or above the signed maximum, passes the conversion without a
+diagnostic; the caller keeps the duration in range.
 
 ### BUILD_ASSERT
 
-Rule: MISRA C:2012 Rule 1.2 (advisory): language extensions should not be used.
+Rules: 1.2, 10.4, 12.1 and 17.3.
 
 Construct: `BUILD_ASSERT(cond, msg)` (`zephyr/toolchain/gcc.h`), which expands to
-`_Static_assert((cond), "" msg)`: a C11 keyword in a language the stack otherwise keeps at
-C99, and a definition written with the GNU named-variadic form.
+`_Static_assert((cond), "" msg)`: a C11 keyword in a language the stack otherwise keeps at C99.
 
-Why: the stack checks at build time the frame, table and buffer sizes its parsers depend on, so
-that a wrong size is a compile error and not a truncated frame on air.
+Why: the stack checks at build time the frame, table and buffer sizes its parsers depend on.
 
-Scope: the drivers and subsystems that own a fixed buffer or a table layout:
-`drivers/nfc/*`, `subsys/nfc_stack/*` and the public headers that size an object
-(`include/nfc_stack/*.h`).
+Scope: statements that begin with `BUILD_ASSERT(`.
 
-Risk: the check runs only in a configuration that is compiled. A board file or a switched-off
-feature is not covered, and a failed assertion stops the build rather than returning an error.
+Risk: the check runs only in a configuration that is compiled, and a failed assertion stops the
+build rather than returning an error.
 
 ### ARG_UNUSED
 
-Rule: MISRA C:2012 Rule 2.2 (required): there shall be no dead code.
+Rules: 2.2 and 17.3.
 
 Construct: `ARG_UNUSED(x)` (`zephyr/sys/util.h`), which expands to `(void)(x)`.
 
 Why: an interface callback, an emulator operation or a driver hook has one signature, and some
 configurations do not use every parameter of it. The cast states which parameter is
-deliberately unused, so that the build keeps warnings as errors.
+deliberately unused, so that warnings stay errors.
 
-Scope: the chip layers and their emulators (`drivers/nfc/*`), and the backend, core and radio
-provider code that implements such a callback (`subsys/nfc_stack/*`).
+Scope: statements that begin with `ARG_UNUSED(`.
 
-Risk: the mark also hides a parameter that a later change stops using by accident; the
-compiler cannot tell a deliberate mark from a stale one.
+Risk: the mark also hides a parameter that a later change stops using by accident.
 
-### BIT
+### CONTAINER_OF
 
-Rule: MISRA C:2012 Rule 12.2 (required): the right-hand operand of a shift operator shall lie
-in the range zero to one less than the width in bits of the essential type of the left-hand
-operand.
+Rules: 1.2, 11.3, 11.4, 11.5, 17.3 and 18.4.
 
-Construct: `BIT(n)` (`zephyr/sys/util_macro.h`), which expands to `(1UL << (n))`.
+Construct: `CONTAINER_OF(ptr, type, field)` (`zephyr/sys/util.h`), a GNU statement expression that
+subtracts `offsetof(type, field)` from a `char *` and casts the result to the containing type.
 
-Why: the stack names protocol bit positions, register bits and feature flags with it, including
-with a loop index such as `BIT(i)` while walking the eight bits of a byte.
+Why: the tree hands out pointers to members (a completion callback, the stack's own `target`,
+an emulator's timer) and recovers the containing object from the pointer it is given. The cast
+is the only way back to the object the member belongs to.
 
-Scope: the whole checked set: `drivers/nfc/*`, `subsys/nfc_stack/*` and the public headers
-(`include/nfc_stack/*.h`, `include/nfc_stack/drivers/*.h`).
+Scope: lines that call `CONTAINER_OF(`.
 
-Risk: a position at or above the width of `unsigned long` is undefined, and the construct does
-not bound it; only the loop bound or the field width at the call site keeps it in range.
+Risk: the pointer type is checked at build time; the field name and the offset are not. A
+field that does not belong to the type yields a pointer outside the object without a
+diagnostic.
 
-### GENMASK
+### BIT and GENMASK
 
-Rule: MISRA C:2012 Rule 10.4 (required): both operands of an operator in which the usual
-arithmetic conversions are performed shall have the same essential type category.
+Rules: 10.1, 10.4, 10.8, 12.1, 12.2 and 17.3.
 
-Construct: `GENMASK(h, l)` (`zephyr/sys/util.h`), which expands to
-`(((~0UL) - (1UL << (l)) + 1) & (~0UL >> (BITS_PER_LONG - 1 - (h))))`: the `+ 1` adds the
-signed `int` constant one to an `unsigned long`.
+Construct: `BIT(n)`, `BIT64(n)`, `GENMASK(h, l)`, `FIELD_GET`, `FIELD_PREP` and `WRITE_BIT`
+(`zephyr/sys/util.h`, `zephyr/sys/util_macro.h`): shifts and masks on `unsigned long`, with a
+signed `1` added in `GENMASK`, and a field given by its two bit positions.
 
-Why: the register tables and the frame parsers name a field by its two bit positions, and the
-mask is read against the datasheet's field name.
+Why: the stack names protocol bits, register bits and feature flags with them, and a field
+is read against the datasheet's field name.
 
-Scope: the register headers and the parsers that read a field: `drivers/nfc/nfct/nfct_hw.h`,
-`drivers/nfc/st25r3916/*`, `subsys/nfc_stack/backend/digital/*`, `subsys/nfc_stack/ce/*`,
-`subsys/nfc_stack/core/listen*.c`, `subsys/nfc_stack/ndef/*` and `subsys/nfc_stack/tag/*`.
+Scope: lines that call one of them. A register constant that is defined with them and used
+elsewhere (`ST25R3916_SPI_ADDR_MASK`) is reported where it is used, not where it is defined:
+those findings are in the Handoff, not suppressed.
 
-Risk: the mask width follows `long`, so a target where `long` is not 32 bits changes the mask
-silently, and neither bound is range-checked.
+Risk: a position at or above the width of `unsigned long` is undefined; only the field width or
+the loop bound at the call site keeps it in range.
 
-### The devicetree device macros
+### The helper macros
 
-Rule: MISRA C:2012 Rule 21.2 (required): a reserved identifier or macro name shall not be
-declared.
+Rules: 10.4, 10.8, 12.1 and 17.3.
 
-Construct: `DEVICE_DT_DEFINE` and `DEVICE_DT_INST_DEFINE`, with the `DT_INST_*` and
-`DT_*_DT_SPEC_INST_GET` accessors (`zephyr/device.h`, `zephyr/devicetree.h`). A definition
-declares objects and functions named `__devstate_<n>` and `__device_dts_ord_<n>`, which begin
-with a double underscore.
+Construct: `ARRAY_SIZE`, `MIN`, `MAX`, `CLAMP`, `DIV_ROUND_UP` and `IS_ENABLED`
+(`zephyr/sys/util.h`, `zephyr/sys/util_macro.h`).
 
-Why: every instance of a chip driver comes from a devicetree node, and the instance number is
-what selects the node's properties. The tree declares a device exactly this way and does not
-name its own global objects.
+Why: CONTRIBUTING.md replaces a local copy of a helper that Zephyr has with Zephyr's own. They
+are statement expressions or conditional expressions over mixed integer types, which the
+addon reads as a mix of essential types.
 
-Scope: the chip layers (`drivers/nfc/*`) and the two files that define one backend per chip
-node (`subsys/nfc_stack/backend/digital_dt.c`, `subsys/nfc_stack/backend/nci_dt.c`).
+Scope: lines that call one of them.
 
-Risk: the reserved names belong to the toolchain and to Zephyr, not to the stack; a rename in
-Zephyr reaches these files without a change here, and the expansion is not under the stack's
-control.
+Risk: `MIN` and `MAX` evaluate an argument twice, so a call must not pass an operand with a
+side effect; that is not checked mechanically.

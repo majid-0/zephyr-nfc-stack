@@ -37,7 +37,7 @@ config NFC_STACK_SKELNCI_EMUL
 	  pins and own command in front of the generic emulated NCI controller.
 
 module = NFC_STACK_SKELNCI
-module-str = skelnci
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l0_skelnci
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_SKELNCI

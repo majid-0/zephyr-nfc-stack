@@ -74,7 +74,7 @@
  *   detection delay (ST25R3916_NFCA_RX_START_DETECT_FC, 512/fc) and rounds up
  *   to the timer's step: 64/fc up to 65535 steps, else 4096/fc (DS12484 and
  *   DS13541 Tables 49 to 51), so a wait is lengthened by less than 4096/fc
- *   besides the delay. Seen on the bench, 2026-11-17, nrf54lm20dk with an
+ *   besides the delay. Seen on the bench, nrf54lm20dk with an
  *   ST25R3916B: without the delay no REQA was answered, 20 of 20; with it
  *   every command was. A wait below
  *   RF_ST_FWT_FLOOR_FC is raised to it: the receiver is blind for the mask
@@ -139,7 +139,7 @@
 #include "power.h"
 #include "rf_provider.h"
 
-LOG_MODULE_REGISTER(nfc_stack_rf_st25r3916, CONFIG_NFC_STACK_RF_ST25R3916_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l1_st25r3916, CONFIG_NFC_STACK_RF_ST25R3916_LOG_LEVEL);
 
 /* SENS_REQ and ALL_REQ, 7-bit short frames. Digital 2.3 Tables 8 and 7. */
 #define RF_ST_SENS_REQ   0x26U
@@ -180,7 +180,7 @@ BUILD_ASSERT(RF_ST_MAX_FRAME <= ST25R3916_FIFO_SIZE);
  * TUNED ON THE BENCH, not from a document: the mask receive time, 768/fc,
  * 12 steps of ST25R3916_NFCA_MASK_RX_STEP_FC (DS12484 and DS13541 Table 48).
  * The value the digital backend gives every NFC-A frame; with it answers
- * were received clean on the bench, 2026-11-17, nrf54lm20dk with an
+ * were received clean on the bench, nrf54lm20dk with an
  * ST25R3916B, and damaged with a mask ending at 1024/fc. rf.h has no mask,
  * so one value serves every frame.
  *
@@ -811,11 +811,12 @@ static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *fram
 	if (ret != 0) {
 		return ret;
 	}
+
+	ret = stale_mark(rf, st25r3916_nfca_transceive(chip, &f));
+	/* The frame is dumped after the transmit, not before it (Architecture section 9). */
 	if (f.kind == ST25R3916_NFCA_TX_DATA) {
 		LOG_HEXDUMP_DBG(frame->tx, f.tx_len, "tx");
 	}
-
-	ret = stale_mark(rf, st25r3916_nfca_transceive(chip, &f));
 
 	if ((frame->flags & NFCS_RF_NO_RX) != 0U) {
 		if (ret == -EIO || ret == -ECANCELED) {
@@ -1318,8 +1319,9 @@ static int rf_st_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_fram
 {
 	int ret;
 
-	LOG_HEXDUMP_DBG(frame->tx, DIV_ROUND_UP(frame->tx_bits, 8U), "listen tx");
 	ret = listen_air(rf, frame);
+	/* The frame is dumped after the answer is out (Architecture section 9). */
+	LOG_HEXDUMP_DBG(frame->tx, DIV_ROUND_UP(frame->tx_bits, 8U), "listen tx");
 	if (ret == -ECANCELED) {
 		return ret;
 	}
@@ -1338,7 +1340,7 @@ static int rf_st_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_fram
 
 static int rf_st_listen_skip(const struct nfcs_rf *rf, enum nfcs_rf_listen_next next)
 {
-	static const enum st25r3916_listen_next map[] = {
+	static const enum st25r3916_listen_next map[NFCS_RF_LISTEN_GO_SLEEP + 1U] = {
 		[NFCS_RF_LISTEN_KEEP] = ST25R3916_LISTEN_RX_AGAIN,
 		[NFCS_RF_LISTEN_GO_IDLE] = ST25R3916_LISTEN_SENSE,
 		[NFCS_RF_LISTEN_GO_SLEEP] = ST25R3916_LISTEN_SLEEP,

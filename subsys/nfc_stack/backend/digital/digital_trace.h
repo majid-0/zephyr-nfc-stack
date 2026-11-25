@@ -12,7 +12,7 @@
  * each time the backend switches its radio's field on or off, with the
  * radio handle, the reason and the result of nfcs_rf_field() (at stop, of
  * nfcs_rf_release(), which switches the field off), in the log module
- * nfc_stack_digital_trace at debug level, whatever the level of the
+ * nfcs_l2_digital_trace at debug level, whatever the level of the
  * backend's own module. Without the option the call is empty.
  */
 

@@ -28,7 +28,7 @@ static void before(void *f)
 
 static size_t chip_errors(const char *const *words)
 {
-	return log_capture_find(LOG_LEVEL_ERR, "pn7160", words);
+	return log_capture_find(LOG_LEVEL_ERR, "nfcs_l0_pn7160", words);
 }
 
 /*

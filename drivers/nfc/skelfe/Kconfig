@@ -33,7 +33,7 @@ config NFC_STACK_SKELFE_EMUL
 	  Emulated skelfe on the SPI emulator bus, for tests.
 
 module = NFC_STACK_SKELFE
-module-str = skelfe
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l0_skelfe
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_SKELFE

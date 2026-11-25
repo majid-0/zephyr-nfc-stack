@@ -190,7 +190,7 @@
  * sessions, each as nfcs_rf_transceive() carries it, and none of a direct
  * user of the radio.
  *
- * Logging: log module nfc_stack_digital, registered in digital_backend.c. A
+ * Logging: log module nfcs_l2_digital, registered in digital_backend.c. A
  * debug line at every state change and every error return, with the cause,
  * and at every change of the sleep list. Nothing is logged in abort().
  */

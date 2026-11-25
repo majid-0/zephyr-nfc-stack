@@ -30,7 +30,7 @@
 #include "st25r3916_priv.h"
 #include "st25r3916_reg.h"
 
-LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /* Longest header: the space B or test access prefix and a register mode byte. */
 #define HDR_MAX_LEN 2

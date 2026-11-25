@@ -18,7 +18,7 @@
 
 #include "ce_t2t.h"
 
-LOG_MODULE_DECLARE(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l4_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
 /* Block size. T2TOP section 2. */
 #define BLOCK             4U

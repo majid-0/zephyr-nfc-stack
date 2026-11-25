@@ -16,7 +16,7 @@
 #include "nci_trace.h"
 
 /* Always at debug level: the option is the switch (nci_trace.h). */
-LOG_MODULE_REGISTER(nfc_stack_nci_trace, LOG_LEVEL_DBG);
+LOG_MODULE_REGISTER(nfcs_l2_nci_trace, LOG_LEVEL_DBG);
 
 /* Packet header fields. NCI 2.0 sections 3.4.1 to 3.4.3. */
 #define HDR_MT_SHIFT 5U

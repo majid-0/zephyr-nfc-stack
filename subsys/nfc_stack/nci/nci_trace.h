@@ -15,7 +15,7 @@
  * bytes of a tag) is never printed. The core and the backend add lines at
  * their decisions: each reset and its timing, the discovery configuration
  * sent, the sleep list when a discovery starts, and each notification they
- * act on or drop. The lines go to their own log module, nfc_stack_nci_trace,
+ * act on or drop. The lines go to their own log module, nfcs_l2_nci_trace,
  * at debug level, so that they appear without the debug level of the core's
  * module (whose packet dumps include data payloads). Without the option the
  * calls are empty and compile to nothing.

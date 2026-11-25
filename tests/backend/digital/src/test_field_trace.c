@@ -23,7 +23,7 @@ static size_t found(const char *w0, const char *w1)
 {
 	const char *const words[] = {w0, w1, NULL};
 
-	return log_capture_find(LOG_LEVEL_DBG, "nfc_stack_digital_trace", words);
+	return log_capture_find(LOG_LEVEL_DBG, "nfcs_l2_digital_trace", words);
 }
 
 DTEST(digital_field_trace, test_field_on_and_off_logged)

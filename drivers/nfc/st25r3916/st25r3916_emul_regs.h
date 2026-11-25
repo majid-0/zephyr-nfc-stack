@@ -138,7 +138,7 @@ static const struct st25r3916_emul_reg st25r3916b_emul_regs[2][64] = {
 		[0x09] = {ST25R3916_EMUL_RW, 0x00}, /* Table 34 */
 		[0x0A] = {ST25R3916_EMUL_RW, 0x00}, /* Table 37 */
 		/*
-		 * 08h, z600k 1: read on a chip after Set default, 2026-11-17
+		 * 08h, z600k 1: read on a chip after Set default
 		 * (ST25R3916B, IC revision 1, on nrf54lm20dk); DS13541 Table 40
 		 * prints 00h. Taken for power-up as well, which was not read.
 		 */

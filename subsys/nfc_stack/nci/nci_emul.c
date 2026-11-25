@@ -27,6 +27,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/spinlock.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
 #include "nci_emul.h"
@@ -405,7 +406,7 @@ static bool read_id(struct nfcs_nci_emul *e, const uint8_t *p, size_t len, size_
 	if (*off + *id_len > len) {
 		return false;
 	}
-	*id = (*id_len == 2U) ? (uint16_t)((p[*off] << 8) | p[*off + 1U]) : p[*off];
+	*id = (*id_len == 2U) ? sys_get_be16(&p[*off]) : p[*off];
 	*off += *id_len;
 
 	return true;

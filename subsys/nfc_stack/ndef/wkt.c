@@ -26,7 +26,7 @@
 
 #include <nfc_stack/ndef_wkt.h>
 
-LOG_MODULE_DECLARE(nfc_stack_ndef, CONFIG_NFC_STACK_NDEF_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l4_ndef, CONFIG_NFC_STACK_NDEF_LOG_LEVEL);
 
 /* The status byte of a Text payload: TEXT Table 3. Bit 6 is RFU (TEXT 3.2.1). */
 #define STATUS_UTF16    BIT(7)          /* TEXT Table 3: 1 for UTF-16 */
@@ -184,6 +184,7 @@ static size_t control_check(const uint8_t *s, size_t len)
 /* Stores @p fault and @p offset in @p err, when it is not NULL, and returns -EPROTO. */
 static int wkt_fault(struct nfcs_ndef_wkt_error *err, enum nfcs_ndef_wkt_fault fault, size_t offset)
 {
+	LOG_DBG("payload is malformed: fault %d at octet %zu", (int)fault, offset);
 	if (err != NULL) {
 		err->fault = fault;
 		err->offset = offset;

@@ -17,9 +17,10 @@ target_include_directories(app PRIVATE
   ${NFC_STACK_ROOT}/subsys/nfc_stack/backend
   ${NFC_STACK_ROOT}/subsys/nfc_stack/backend/digital
   ${NFC_STACK_ROOT}/subsys/nfc_stack/rf
+  ${NFC_STACK_ROOT}/tests/support
 )
 
 target_sources(app PRIVATE
   src/main.c
-  ${NFC_STACK_ROOT}/subsys/nfc_stack/rf/rf_fake.c
+  ${NFC_STACK_ROOT}/tests/support/rf_fake.c
 )

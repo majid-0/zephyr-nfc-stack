@@ -73,8 +73,8 @@ config NFC_STACK_NCI_BACKEND
 if NFC_STACK_NCI_BACKEND
 
 module = NFC_STACK_NCI_BACKEND
-module-str = nfc_stack_nci_backend
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l2_nci_backend
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_NCI_BACKEND
 
@@ -87,7 +87,7 @@ config NFC_STACK_NCI_TRACE
 	  The core adds each reset with its timing, the backend the
 	  discovery configuration it sends, the sleep list when a discovery
 	  starts, and each notification it acts on or drops. The lines go to
-	  the log module nfc_stack_nci_trace at debug level, whatever the
+	  the log module nfcs_l2_nci_trace at debug level, whatever the
 	  level of the other modules. Off for a product: it costs a log
 	  line per packet.
 
@@ -101,7 +101,7 @@ config NFC_STACK_NCI_EMUL
 	  core's own test suite.
 
 module = NFC_STACK_NCI
-module-str = nfc_stack_nci
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l2_nci
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_NCI

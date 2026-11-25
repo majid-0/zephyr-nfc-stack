@@ -203,7 +203,7 @@ extern "C" {
 #define NFCT_SELRES_RFU_MASK           (GENMASK(1, 0) | GENMASK(4, 3) | BIT(7))
 /**
  * The RFU bits CONFIG_NFC_STACK_NFCT_SELRES_RFU lets a SEL_RES carry: bits 0, 3 and 4
- * (in RFU10 and RFU43), the ones the 2026-11-22 bench run presented on air.
+ * (in RFU10 and RFU43), the ones the bench run presented on air (doc/status.md).
  */
 #define NFCT_SELRES_RFU_BENCH_MASK     (BIT(0) | BIT(3) | BIT(4))
 /** CASCADE, controlled by the peripheral; shall be written 0. */

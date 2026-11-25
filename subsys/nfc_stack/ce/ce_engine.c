@@ -72,7 +72,7 @@
 #include "ce_isodep.h"
 #endif
 
-LOG_MODULE_DECLARE(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l4_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
 BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= 16, "a Type 2 READ Response is 16 bytes");
 
@@ -311,6 +311,7 @@ int nfcs_listen_release(struct nfcs_stack *stack)
 	stack->ce.profile = NULL;
 	atomic_clear_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED);
 	if (ret != 0) {
+		LOG_DBG("radio release: %d", ret);
 		nfcs_fault_set(stack, NFCS_FAULT_CORE, ret, 0U);
 		return -EIO;
 	}
@@ -570,21 +571,25 @@ static int on_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 	const uint8_t *rx = stack->ce.rx;
 	int ret;
 
+	/* The frame is dumped once its answer is out (Architecture section 9). */
 	if (stack->ce.profile->kind == NFCS_CE_RAW_A) {
+		ret = raw_frame(stack, rx_bits, t0);
 		LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
-		return raw_frame(stack, rx_bits, t0);
+		return ret;
 	}
 
 #if defined(CONFIG_NFC_STACK_CE_ISODEP)
 	if (is_isodep(stack->ce.profile)) {
+		ret = isodep_frame(stack, rx_bits, t0);
 		LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
-		return isodep_frame(stack, rx_bits, t0);
+		return ret;
 	}
 #endif
 	if (stack->ce.profile->tech != (uint8_t)NFCS_TECH_A) {
 		/* NFC-B, NFC-F, NFC-V: every frame to the handler (ce.h, Listen states). */
+		ret = handler_frame(stack, rx_bits, t0);
 		LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");
-		return handler_frame(stack, rx_bits, t0);
+		return ret;
 	}
 	if ((rx_bits == SLP_REQ_BITS) && (rx[0] == SLP_REQ_0) && (rx[1] == SLP_REQ_1)) {
 		/* Activity 2.3 Req 6.6.1.1; Digital 2.3 Req 6.9.2.2: no answer. */

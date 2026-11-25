@@ -32,7 +32,7 @@
 /* After the Zephyr headers it renames on Zephyr 4.4 (doc/porting.md, "Common to both paths"). */
 #include <nfc_stack/compat.h>
 
-LOG_MODULE_REGISTER(skelfe, CONFIG_NFC_STACK_SKELFE_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l0_skelfe, CONFIG_NFC_STACK_SKELFE_LOG_LEVEL);
 
 /* PORT: the SPI mode of the chip. skelfe_reg.h: mode 0, MSB first. */
 #define SKELFE_SPI_OPERATION (SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) | SPI_TRANSFER_MSB)

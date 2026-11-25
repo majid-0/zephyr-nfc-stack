@@ -10,6 +10,8 @@ menuconfig NFC_STACK
 
 if NFC_STACK
 
+menu "Diagnostics"
+
 config NFC_STACK_LOG_DEFAULT_LEVEL
 	int "Default log level of the stack's modules"
 	depends on LOG
@@ -19,7 +21,17 @@ config NFC_STACK_LOG_DEFAULT_LEVEL
 	  The level a module of the stack takes when its own level is left at
 	  Default: 0 off, 1 error, 2 warning, 3 info, 4 debug. One line sets the
 	  level of every module of the stack without touching the level of the
-	  rest of the application.
+	  rest of the application. The modules are named nfcs_<layer>_<component>;
+	  a module's own level is set with CONFIG_<module symbol>_LOG_LEVEL_DBG
+	  and the like, under the component that owns it.
+
+module = NFC_STACK
+module-str = nfcs_l3_core
+rsource "log_level.kconfig"
+
+endmenu # Diagnostics
+
+menu "Reader and writer"
 
 config NFC_STACK_POLL
 	bool "Reader role: poll for tags and exchange with them"
@@ -88,8 +100,8 @@ config NFC_STACK_TAG_T2T_DYNAMIC
 	  -ENOTSUP, and the buffers and the code for it are not built.
 
 module = NFC_STACK_TAG_T2T
-module-str = nfc_stack_t2t
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l4_t2t
+rsource "log_level.kconfig"
 
 endif # NFC_STACK_TAG_T2T
 
@@ -116,8 +128,8 @@ config NFC_STACK_TAG_T4T_WRITE
 	  not built.
 
 module = NFC_STACK_TAG_T4T
-module-str = nfc_stack_t4t
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l4_t4t
+rsource "log_level.kconfig"
 
 endif # NFC_STACK_TAG_T4T
 
@@ -156,8 +168,8 @@ config NFC_STACK_TAG_T5T_EXTENDED
 	  -ENOTSUP, and the code for the extended commands is not built.
 
 module = NFC_STACK_TAG_T5T
-module-str = nfc_stack_t5t
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l4_t5t
+rsource "log_level.kconfig"
 
 endif # NFC_STACK_TAG_T5T
 
@@ -191,10 +203,14 @@ config NFC_STACK_NDEF_WKT
 	  URI RTD 1.0). The builders also need NFC_STACK_NDEF_BUILD.
 
 module = NFC_STACK_NDEF
-module-str = nfc_stack_ndef
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l4_ndef
+rsource "log_level.kconfig"
 
 endif # NFC_STACK_NDEF
+
+endmenu # Reader and writer
+
+menu "Power"
 
 config NFC_STACK_PM
 	bool "Radio power follows the stack state"
@@ -245,7 +261,11 @@ config NFC_STACK_POLL_LPCD
 	  how a setting behaves on a board is in the hardware status
 	  (doc/status.md).
 
+endmenu # Power
+
 rsource "subsys/nfc_stack/rf/Kconfig"
+
+menu "Card emulation"
 
 config NFC_STACK_CE
 	bool "Card emulation"
@@ -349,10 +369,12 @@ config NFC_STACK_CE_ISODEP
 	  Listen-side ISO-DEP, for the Type 4 tag and the APDU handler.
 
 module = NFC_STACK_CE
-module-str = nfc_stack_ce
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l4_ce
+rsource "log_level.kconfig"
 
 endif # NFC_STACK_CE
+
+endmenu # Card emulation
 
 config NFC_STACK_SHELL
 	bool "Bring-up shell commands"
@@ -377,6 +399,8 @@ rsource "drivers/nfc/Kconfig"
 rsource "subsys/nfc_stack/nci/Kconfig"
 
 rsource "subsys/nfc_stack/test/Kconfig"
+
+menu "Poll technologies and the digital backend"
 
 config NFC_STACK_POLL_A
 	bool "NFC-A poll activities on the host"
@@ -479,13 +503,13 @@ config NFC_STACK_DIGITAL_FIELD_TRACE
 	help
 	  One line each time the digital backend switches the radio's field
 	  on or off, with the state it is in and the result of the radio
-	  call, in the log module nfc_stack_digital_trace at debug level,
+	  call, in the log module nfcs_l2_digital_trace at debug level,
 	  whatever the level of the backend's module. Two lines per poll:
 	  off for a product.
 
 module = NFC_STACK_DIGITAL
-module-str = nfc_stack_digital
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l2_digital
+rsource "log_level.kconfig"
 
 endif # NFC_STACK_DIGITAL
 
@@ -502,8 +526,8 @@ config NFC_STACK_POLL_V
 
 if NFC_STACK_POLL_V
 module = NFC_STACK_POLL_V
-module-str = nfc_stack_poll_v
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l2_poll_v
+rsource "log_level.kconfig"
 endif # NFC_STACK_POLL_V
 
 config NFC_STACK_POLL_B
@@ -519,8 +543,8 @@ config NFC_STACK_POLL_B
 
 if NFC_STACK_POLL_B
 module = NFC_STACK_POLL_B
-module-str = nfc_stack_poll_b
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l2_poll_b
+rsource "log_level.kconfig"
 endif # NFC_STACK_POLL_B
 
 config NFC_STACK_POLL_F
@@ -533,12 +557,10 @@ config NFC_STACK_POLL_F
 
 if NFC_STACK_POLL_F
 module = NFC_STACK_POLL_F
-module-str = nfc_stack_poll_f
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l2_poll_f
+rsource "log_level.kconfig"
 endif # NFC_STACK_POLL_F
 
-module = NFC_STACK
-module-str = nfc_stack
-source "subsys/logging/Kconfig.template.log_config"
+endmenu # Poll technologies and the digital backend
 
 endif # NFC_STACK

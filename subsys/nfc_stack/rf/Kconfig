@@ -55,8 +55,8 @@ config NFC_STACK_RF_FRAME_MAX
 	  radio drops unanswered.
 
 module = NFC_STACK_RF_ST25R3916
-module-str = nfc_stack_rf_st25r3916
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l1_st25r3916
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_RF_ST25R3916
 
@@ -71,7 +71,7 @@ config NFC_STACK_RF_SKELFE
 	  the chip layer are both on.
 
 module = NFC_STACK_RF
-module-str = nfc_stack_rf
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l1_rf
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_RF

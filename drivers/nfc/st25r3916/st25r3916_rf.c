@@ -32,7 +32,7 @@
 #include "st25r3916_priv.h"
 #include "st25r3916_reg.h"
 
-LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /* Every flag a frame may carry. */
 #define NFCA_FLAGS_ALL                                                                             \
@@ -84,7 +84,7 @@ BUILD_ASSERT(ST25R3916_NFCA_NO_RESPONSE_FC_MAX == NRT_COUNT_MAX * ST25R3916_NRT_
  * DS13541 Table 27), the only bit rate this layer sets. The value is the
  * public header's ST25R3916_NFCA_RX_START_DETECT_FC.
  *
- * Seen on the bench, 2026-11-17, on nrf54lm20dk/nrf54lm20b/cpuapp with an
+ * Seen on the bench, on nrf54lm20dk/nrf54lm20b/cpuapp with an
  * ST25R3916B: without the delay (the timer loaded with 1472/fc) no REQA was
  * answered, 20 of 20, in each of three runs with a Type 2 tag, with
  * rx_start_emv 0 or 1, so SDD_REQ and SEL_REQ (1536/fc) were never sent;

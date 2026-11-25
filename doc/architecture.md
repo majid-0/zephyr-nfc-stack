@@ -261,7 +261,8 @@ recorded budget.
 
 ## 9. Logging and diagnostics
 
-- One log module per component, registered once. Each has its own level symbol whose default is
+- One log module per component, named `nfcs_<layer>_<component>` (for example `nfcs_l2_nci`,
+  `nfcs_l0_st25r3916`), registered once. Each has its own level symbol whose default is
   `CONFIG_NFC_STACK_LOG_DEFAULT_LEVEL`.
 - Error level: only where the stack returns `-EIO` or `-ENODEV`, once, with the cause.
   Warning: a recovered fault. Info: start, stop, target found. Debug: every state change, every
@@ -335,9 +336,6 @@ minor release before it is removed.
 Checked against the tree when this document was written. Each line is a place the sections above
 describe a state the code has not reached; none of them changes a rule.
 
-- Log modules are named `nfc_stack_<component>` (for example `nfc_stack_nci`,
-  `nfc_stack_rf_st25r3916`) for the stack and `<chip>` (`st25r3916`, `pn7160`, `nfct`) for the chip
-  layers, not `nfcs_<layer>_<component>`; section 9 gives no name for that reason.
 - There is no `CONFIG_NFC_STACK_SHELL` and no shell command of the stack (sections 4, 8, 9).
 - There are two samples (`samples/tag_scan`, `samples/ndef_rw`), not six (section 8). Both show
   the recovery loop (section 11); neither runs the pump in a thread of its own (section 5).

@@ -73,7 +73,7 @@ static size_t chip_warnings_with(const char *word)
 {
 	const char *const words[] = {word, NULL};
 
-	return log_capture_find(LOG_LEVEL_WRN, "pn7160", word != NULL ? words : NULL);
+	return log_capture_find(LOG_LEVEL_WRN, "nfcs_l0_pn7160", word != NULL ? words : NULL);
 }
 
 /* Supply configuration 2 and a crystal, as the chip holds them by default: nothing written. */
@@ -606,7 +606,7 @@ static bool rf_logged(const char *name, const uint8_t *v, size_t n)
 	snprintk(len, sizeof(len), "%zu octets", n);
 	snprintk(sum, sizeof(sum), "checksum 0x%04x", fletcher16(v, n));
 
-	return log_capture_find(LOG_LEVEL_INF, "pn7160", words) >= 1U;
+	return log_capture_find(LOG_LEVEL_INF, "nfcs_l0_pn7160", words) >= 1U;
 }
 
 /* A block nobody declares is read and logged, never written: length and checksum. */
@@ -622,7 +622,7 @@ ZTEST(pn7160_config, test_rf_blocks_read_and_logged)
 		     "REXT_RSSI_CFG not logged");
 	zassert_equal(cfg_sets(c), 0U, "%u configuration writes", cfg_sets(c));
 	/* Nothing declared: the log says whose values are in use. */
-	zassert_equal(log_capture_find(LOG_LEVEL_INF, "pn7160",
+	zassert_equal(log_capture_find(LOG_LEVEL_INF, "nfcs_l0_pn7160",
 				       (const char *const[]){"no RF setting declared",
 							     "stored values", NULL}),
 		      1U);
@@ -767,7 +767,7 @@ static bool det_logged(const char *name)
 {
 	const char *const words[] = {name, "stored", "wanted", NULL};
 
-	return log_capture_find(LOG_LEVEL_INF, "pn7160", words) >= 1U;
+	return log_capture_find(LOG_LEVEL_INF, "nfcs_l0_pn7160", words) >= 1U;
 }
 
 /* Every declared setting equal to the chip's: read, logged, compared, nothing written. */

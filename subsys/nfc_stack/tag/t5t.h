@@ -204,7 +204,7 @@
  * for its final WRITE, and the image of the block being built. The caller's
  * buffers are borrowed for the call.
  *
- * Logging. Log module nfc_stack_t5t (Kconfig NFC_STACK_TAG_T5T). A debug line
+ * Logging. Log module nfcs_l4_t5t (Kconfig NFC_STACK_TAG_T5T). A debug line
  * gives the cause of every error return, with the tag's error code when it
  * sent one; every command and answer is dumped at debug level.
  */

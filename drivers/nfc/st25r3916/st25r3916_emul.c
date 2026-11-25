@@ -264,7 +264,7 @@
  *   (Digital 2.3 Req 6.4.1.3), over the reflected polynomial 1021h shifted right,
  *   least significant bit first, as Zephyr's crc16_ccitt() documents its routine
  *   (include/zephyr/sys/crc.h). Neither datasheet gives the polynomial; a card's
- *   CRC_A matched this routine with preset 6363h on the bench, 2026-11-17
+ *   CRC_A matched this routine with preset 6363h on the bench
  *   (digital_nfca.h, nfcs_dig_nfca_crc_a()).
  * - Superposition (not stated): answers are aligned at their starts. The reception
  *   starts with the earliest; a later one is shifted by whole bit periods of
@@ -282,7 +282,7 @@
  *   the FIFO holds the bits before it and nothing after. One step of the script
  *   per contested answer, in order; answers that are not contested, and frames
  *   that are not anticollision frames, are superposed as above and take no step.
- *   Seen on the bench, 2026-11-17, on an ST25R3916B with two Type 2 tags side by
+ *   Seen on the bench, on an ST25R3916B with two Type 2 tags side by
  *   side, NFCID1 04 2a b8 aa 28 63 80 (A) and 00 00 00 00 00 00 00 (B), SDD_REQ
  *   93 20: at the chip's reset collision level A's CL1 answer came back clean
  *   with no collision in 6 of 10 exchanges, with a collision at c_byte 6, c_bit
@@ -312,7 +312,7 @@
  *   anticollision frame only, as the table says it is not set in a longer message.
  *   c_byte and c_bit count the data bits before the first collided bit from the
  *   first bit of the frame sent, the bits sent included. That origin is no longer
- *   an assumption: seen on the bench, 2026-11-17, on an ST25R3916B with two tags
+ *   an assumption: seen on the bench, on an ST25R3916B with two tags
  *   stacked, the chip showed c_byte 3, c_bit 1 in most rounds for an SDD_REQ
  *   93 20 whose CL1 answers first differ there (88 04 .. against 88 02 ..),
  *   with the two bytes sent as bytes 0 and 1, and later differing bits (5.3,
@@ -343,7 +343,7 @@
  *   start than its delay_fc says (0 if less). st25r3916_emul_set_eof() chooses
  *   the reading and the pause; reading 1 and a pause of 32/fc by default
  *   (ST25R3916_EMUL_PAUSE_FC_DEFAULT). The bench excludes reading 1: on the
- *   bench, 2026-11-17, on an ST25R3916B, answers were clean with a mask of
+ *   bench, on an ST25R3916B, answers were clean with a mask of
  *   960/fc and damaged at 1024/fc, which reading 1 would leave clean (inferred;
  *   digital_nfca.h, NFCS_DIG_NFCA_MASK_RX_FC). The default stays 1; the
  *   suites run both.
@@ -355,7 +355,7 @@
  *   what becomes of an answer that started inside it is not stated): each listener
  *   answer that starts before the mask time ends is lost whole, as a scripted one
  *   is; the other answers are superposed without it. A known difference from the
- *   chip: on the bench, 2026-11-17, an ST25R3916B gave such an answer back
+ *   chip: on the bench, an ST25R3916B gave such an answer back
  *   damaged, not lost (REQA damaged, SDD_REQ as a collision or a parity error).
  * - Test faults, not chip behaviour: st25r3916_emul_fail_write() fails on the bus
  *   the next transfers that write a named register of space A (alone or in a burst
@@ -382,6 +382,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/spinlock.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
 #ifdef CONFIG_GPIO_EMUL
@@ -396,7 +397,7 @@
 #include "st25r3916_emul_regs.h"
 #include "st25r3916_reg.h"
 
-LOG_MODULE_REGISTER(st25r3916_emul, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l0_st25r3916_emul, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /* Top two bits of the first byte: the SPI operation mode. DS12484 Table 11; DS13541 Table 12. */
 #define EMUL_MODE_MASK GENMASK(7, 6)
@@ -1985,8 +1986,7 @@ static void rf_transmit(struct st25r3916_emul_data *data, struct emul_frame_stat
 	rec->rx_en = (op & ST25R3916_BIT_RX_EN) != 0;
 	rec->nrt_step = (tmr & ST25R3916_BIT_NRT_STEP) != 0;
 	rec->nrt_emv = (tmr & ST25R3916_BIT_NRT_EMV) != 0;
-	rec->nrt = ((uint16_t)regs[ST25R3916_REG_NO_RESPONSE_TIMER_1] << 8) |
-		   regs[ST25R3916_REG_NO_RESPONSE_TIMER_2];
+	rec->nrt = sys_get_be16(&regs[ST25R3916_REG_NO_RESPONSE_TIMER_1]);
 	rec->nrt_fc =
 		rec->nrt * (rec->nrt_step ? ST25R3916_NRT_STEP_LONG_FC : ST25R3916_NRT_STEP_FC);
 	rec->mrt = regs[ST25R3916_REG_MASK_RECEIVE_TIMER];

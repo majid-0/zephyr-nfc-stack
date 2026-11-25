@@ -28,7 +28,7 @@
 
 #include "t2t.h"
 
-LOG_MODULE_REGISTER(nfc_stack_t2t, CONFIG_NFC_STACK_TAG_T2T_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l4_t2t, CONFIG_NFC_STACK_TAG_T2T_LOG_LEVEL);
 
 /* CC1: major version, bits 7..4; minor version, bits 3..0. T2TOP section 6.1 item 2. */
 #define CC1_MAJOR GENMASK(7, 4)

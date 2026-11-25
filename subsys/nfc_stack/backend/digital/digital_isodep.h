@@ -183,7 +183,7 @@
  * or ACTIVE_A*) or activated; @p cancel is read before every frame and after
  * every sleep. Buffers are borrowed for the call. It logs the cause of every
  * error return at debug level and dumps every block sent and received at
- * debug level, in the log module nfc_stack_digital (LOG_MODULE_DECLARE).
+ * debug level, in the log module nfcs_l2_digital (LOG_MODULE_DECLARE).
  */
 
 #ifndef NFC_STACK_BACKEND_DIGITAL_ISODEP_H_

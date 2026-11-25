@@ -210,7 +210,7 @@
  * NFCS_RF_RX_CRC_ERR; on the ISO-DEP and on a vendor RF interface the whole
  * message. A CORE_INTERFACE_ERROR_NTF or no answer gives no call.
  *
- * Logging: log module nfc_stack_nci_backend, registered in nci_backend.c.
+ * Logging: log module nfcs_l2_nci_backend, registered in nci_backend.c.
  * A debug line at every state change and every error return, with the
  * cause. Nothing is logged in abort().
  */

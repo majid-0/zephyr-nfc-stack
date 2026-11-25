@@ -26,7 +26,7 @@
 #include "ce_t4t.h"
 #endif
 
-LOG_MODULE_DECLARE(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l4_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
 BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= NFCS_CE_ISODEP_FRAME_MIN,
 	     "a Type 4A listener announces FSC 32 or more (Digital 2.3 Table 114)");

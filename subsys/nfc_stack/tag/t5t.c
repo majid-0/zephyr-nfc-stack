@@ -29,7 +29,7 @@
 
 #include "t5t.h"
 
-LOG_MODULE_REGISTER(nfc_stack_t5t, CONFIG_NFC_STACK_TAG_T5T_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l4_t5t, CONFIG_NFC_STACK_TAG_T5T_LOG_LEVEL);
 
 /* CC byte 2 value that marks the 8-byte CC. T5T Table 4, Req 11.16. */
 #define CC2_LONG 0x00U

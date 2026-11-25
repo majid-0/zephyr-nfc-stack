@@ -11,7 +11,7 @@
 #include "digital_trace.h"
 
 /* Always at debug level: the option is the switch (digital_trace.h). */
-LOG_MODULE_REGISTER(nfc_stack_digital_trace, LOG_LEVEL_DBG);
+LOG_MODULE_REGISTER(nfcs_l2_digital_trace, LOG_LEVEL_DBG);
 
 void nfcs_digital_trace_field(const struct nfcs_rf *rf, bool on, const char *why, int err)
 {

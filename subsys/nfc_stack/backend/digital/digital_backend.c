@@ -42,7 +42,7 @@
 #include "digital_trace.h"
 #include "rf_provider.h"
 
-LOG_MODULE_REGISTER(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l2_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
 BUILD_ASSERT(NFCS_DIG_NFCF_NFCID2_LEN + 8U == NFCS_T3T_POLL_RD,
 	     "a T3T poll response is NFCID2, the eight PAD bytes, then RD");
@@ -62,7 +62,7 @@ BUILD_ASSERT(NFCS_DIGITAL_MAX_XFER == NFCS_DIG_ISODEP_MAX_XFER,
 	MAX((uint64_t)CONFIG_NFC_STACK_DIGITAL_POLL_PERIOD_MS * 1000U,                             \
 	    (uint64_t)NFCS_ACT_FIELD_OFF_US)
 
-static const char *const state_name[] = {
+static const char *const state_name[NFCS_DIGITAL_ACTIVE + 1U] = {
 	[NFCS_DIGITAL_IDLE] = "IDLE",
 	[NFCS_DIGITAL_POLLING] = "POLLING",
 	[NFCS_DIGITAL_CANDIDATES] = "CANDIDATES",
@@ -1550,7 +1550,7 @@ static int t2t_exchange(const struct nfcs_digital_config *cfg, struct nfcs_digit
 static int nfcv_exchange(const struct nfcs_digital_config *cfg, struct nfcs_xfer *xfer)
 {
 #ifdef CONFIG_NFC_STACK_POLL_V
-	return nfcs_dig_nfcv_exchange((void *)cfg->rf, xfer);
+	return nfcs_dig_nfcv_exchange_rf(cfg->rf, xfer);
 #else
 	ARG_UNUSED(cfg);
 	ARG_UNUSED(xfer);

@@ -77,7 +77,7 @@
 #include "power.h"
 #include "rf_provider.h"
 
-LOG_MODULE_DECLARE(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l1_nfct, CONFIG_NFC_STACK_RF_LOG_LEVEL);
 
 struct rf_nfct_config {
 	const struct device *dev;
@@ -280,7 +280,7 @@ static int rf_nfct_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_fr
 
 static int rf_nfct_listen_skip(const struct nfcs_rf *rf, enum nfcs_rf_listen_next next)
 {
-	static const enum nfct_next map[] = {
+	static const enum nfct_next map[NFCS_RF_LISTEN_GO_SLEEP + 1U] = {
 		[NFCS_RF_LISTEN_KEEP] = NFCT_NEXT_KEEP,
 		[NFCS_RF_LISTEN_GO_IDLE] = NFCT_NEXT_IDLE,
 		[NFCS_RF_LISTEN_GO_SLEEP] = NFCT_NEXT_SLEEP,

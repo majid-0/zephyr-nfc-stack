@@ -36,7 +36,7 @@
  * on; @p cancel is checked before every frame (by nfcs_dig_nfca_frame()), so
  * a cancel ends the activity before its next frame with -ECANCELED. It logs
  * the cause of every error return and every device found or put to sleep at
- * debug level, in the log module nfc_stack_digital.
+ * debug level, in the log module nfcs_l2_digital.
  */
 
 #ifndef NFC_STACK_BACKEND_DIGITAL_ACTIVITY_NFCA_H_

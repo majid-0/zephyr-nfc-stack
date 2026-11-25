@@ -149,7 +149,7 @@ config NFC_STACK_PN7160_EMUL
 	  emulated NCI controller.
 
 module = NFC_STACK_PN7160
-module-str = pn7160
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l0_pn7160
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_PN7160

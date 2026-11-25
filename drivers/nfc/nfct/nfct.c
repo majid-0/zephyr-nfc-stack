@@ -103,7 +103,7 @@
  * reset value back: the state tasks, the field loss, and AUTOCOLRESSTARTED
  * when collision resolution restarts by itself after a damaged frame. That
  * last write is made in the handler when the restart is reported; no other
- * event tells of it. Bench finding behind this (2026-11-23, nRF54LM20 DK):
+ * event tells of it. Bench finding behind this (doc/status.md):
  * with the largest window from listen start on, no FRAMEDELAYTIMEOUT came
  * after the SLP_REQ, and the answers after it were not taken by the readers.
  *
@@ -147,7 +147,7 @@
 
 #include "nfct_hw.h"
 
-LOG_MODULE_REGISTER(nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l0_nfct, CONFIG_NFC_STACK_NFCT_LOG_LEVEL);
 
 #if defined(CONFIG_NFC_PLATFORM)
 #error "NFC_STACK_NFCT and Nordic's NFC platform library (NFC_PLATFORM) both drive the NFCT"
@@ -1528,7 +1528,6 @@ static int send_buf(const struct device *dev, size_t bits, uint32_t cfg, size_t 
 	struct nfct_data *data = dev->data;
 	int ret;
 
-	LOG_HEXDUMP_DBG(data->buf, DIV_ROUND_UP(bits, 8U), "tx");
 	wr(dev, NFCT_TXD_FRAMECONFIG, cfg);
 	wr(dev, NFCT_TXD_AMOUNT, ((bits / 8U) << NFCT_AMOUNT_DATABYTES_SHIFT) | (bits % 8U));
 	wr(dev, NFCT_PACKETPTR, (uint32_t)(uintptr_t)data->buf);
@@ -1542,6 +1541,8 @@ static int send_buf(const struct device *dev, size_t bits, uint32_t cfg, size_t 
 	/* From here the handler sets MAXLEN back at STARTED. */
 	atomic_set_bit(&data->isr, ISR_TX);
 	wr(dev, NFCT_TASKS_STARTTX, NFCT_TRIGGER);
+	/* The frame is dumped once the transmit task is started, not before it. */
+	LOG_HEXDUMP_DBG(data->buf, DIV_ROUND_UP(bits, 8U), "tx");
 
 	ret = wait_tx(dev, NFCT_INT_STARTED, sys_timepoint_calc(K_MSEC(NFCT_TRANSPORT_MS)));
 	if (atomic_test_and_clear_bit(&data->isr, ISR_TX) && (ret == 0)) {

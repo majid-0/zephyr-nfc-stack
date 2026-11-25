@@ -82,7 +82,7 @@ config NFC_STACK_ST25R3916_EMUL
 	  Its NFC-B, NFC-F and NFC-V cards use Zephyr's CRC routines.
 
 module = NFC_STACK_ST25R3916
-module-str = st25r3916
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l0_st25r3916
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_ST25R3916

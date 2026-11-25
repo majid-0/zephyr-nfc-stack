@@ -34,7 +34,7 @@
 
 #include "stack_priv.h"
 
-LOG_MODULE_DECLARE(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l3_core, CONFIG_NFC_STACK_LOG_LEVEL);
 
 BUILD_ASSERT(NFCS_STATE_COUNT <= 8, "state masks are uint8_t");
 
@@ -92,6 +92,7 @@ int nfcs_state_set(struct nfcs_stack *stack, enum nfcs_state to)
 	k_spinlock_key_t key;
 
 	if ((uint32_t)to >= (uint32_t)NFCS_STATE_COUNT) {
+		LOG_DBG("state: target state %d does not exist", (int)to);
 		return -EINVAL;
 	}
 	to_def = &states[to];
@@ -104,6 +105,7 @@ int nfcs_state_set(struct nfcs_stack *stack, enum nfcs_state to)
 	}
 	if ((uint32_t)from >= (uint32_t)NFCS_STATE_COUNT) {
 		k_spin_unlock(&state_lock, key);
+		LOG_DBG("state: the current state %d does not exist", (int)from);
 		return -EINVAL;
 	}
 	from_def = &states[from];

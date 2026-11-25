@@ -46,7 +46,7 @@
 #define SW_WRONG_LENGTH_1 0x67U
 #define SW_WRONG_LENGTH_2 0x00U
 
-LOG_MODULE_REGISTER(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l4_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
 /* SEL_RES b7 and b6: 01b for a Type 4A tag. Digital 2.3 Table 20. */
 #define SEL_RES_PROTOCOL GENMASK(6, 5)
@@ -69,6 +69,7 @@ int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_c
 	if (p->kind == NFCS_CE_APDU) {
 		if ((p->apdu_fn == NULL) ||
 		    ((p->tech == (uint8_t)NFCS_TECH_B) && (p->listen_b == NULL))) {
+			LOG_DBG("start: malformed APDU profile");
 			return -EINVAL;
 		}
 		if (!IS_ENABLED(CONFIG_NFC_STACK_CE_APDU) || (p->apdu == NULL) ||
@@ -84,6 +85,7 @@ int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_c
 	}
 	if ((p->kind == NFCS_CE_T4T) &&
 	    (!IS_ENABLED(CONFIG_NFC_STACK_CE_T4T) || (p->t4t == NULL))) {
+		LOG_DBG("start: Type 4 tag emulation is not built or the profile has no tag");
 		return -ENOTSUP;
 	}
 	if (((p->listen_a->sel_res & SEL_RES_PROTOCOL) != SEL_RES_T4AT) ||
@@ -93,6 +95,7 @@ int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_c
 	}
 	ret = be->api->get_caps(be, &caps);
 	if (ret != 0) {
+		LOG_DBG("start: backend capabilities: %d", ret);
 		return ret;
 	}
 	if ((caps.listen_techs & NFCS_TECH_BIT(NFCS_TECH_A)) == 0U) {
@@ -103,6 +106,7 @@ int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_c
 	if (p->kind == NFCS_CE_T4T) {
 		ret = nfcs_ce_t4t_start(p);
 		if (ret != 0) {
+			LOG_DBG("start: Type 4 tag: %d", ret);
 			return ret;
 		}
 	}
@@ -121,6 +125,7 @@ int nfcs_ce_latency_attach(struct nfcs_stack *stack, struct nfcs_ce_latency *lat
 {
 	if ((stack == NULL) ||
 	    ((lat != NULL) && (lat->samples == NULL) && (lat->samples_cap != 0U))) {
+		LOG_DBG("latency: no stack, or samples missing for a capacity");
 		return -EINVAL;
 	}
 	if (lat != NULL) {
@@ -326,6 +331,7 @@ int nfcs_listen_be_process(struct nfcs_stack *stack, struct nfcs_event *event, k
 	ARG_UNUSED(event);
 	ARG_UNUSED(timeout);
 	/* No profile starts without an ISO-DEP kind built (nfcs_listen_be_start()). */
+	LOG_DBG("process: no ISO-DEP kind is built, nothing can be listening");
 	nfcs_fault_set(stack, NFCS_FAULT_CORE, -EIO, 0U);
 	return -EIO;
 #endif

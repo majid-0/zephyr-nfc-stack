@@ -203,7 +203,7 @@
  * smaller piece would only multiply the exchanges. The pure helpers use no
  * buffer of their own. The caller's buffers are borrowed for the call.
  *
- * Logging. Log module nfc_stack_t4t (Kconfig NFC_STACK_TAG_T4T). A debug line
+ * Logging. Log module nfcs_l4_t4t (Kconfig NFC_STACK_TAG_T4T). A debug line
  * gives the cause of every error return; every command and answer is dumped
  * at debug level.
  */

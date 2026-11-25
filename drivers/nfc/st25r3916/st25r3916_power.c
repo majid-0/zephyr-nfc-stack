@@ -30,7 +30,7 @@
 #include "st25r3916_priv.h"
 #include "st25r3916_reg.h"
 
-LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /* out_cl code that disables MCU_CLK. DS12484 Table 19; DS13541 Table 20. */
 #define OUT_CL_DISABLED 0x3

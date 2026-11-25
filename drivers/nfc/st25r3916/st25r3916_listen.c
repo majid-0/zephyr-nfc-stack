@@ -47,7 +47,7 @@
  *   confirms by "setting en and rx_en option bits"). With tx_en set in
  *   passive target mode "the pt_res setting is used to generate the RF
  *   field" (Table 24 note 2, B Table 25): the chip drives a carrier of its
- *   own. Seen on the bench, 2026-11-24, nrf54lm20dk with an ST25R3916B and a
+ *   own. Seen on the bench, nrf54lm20dk with an ST25R3916B and a
  *   PN7160 on stacked antennas: with tx_en set the PN7160 found neither the
  *   emulated tag nor a real NTAG lying on the stack, and the ST25R3916B saw
  *   no field (no I_eon) in 10 s, two runs. The load modulation needs no
@@ -91,7 +91,7 @@
 #include "st25r3916_priv.h"
 #include "st25r3916_reg.h"
 
-LOG_MODULE_DECLARE(st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /* om of ISO14443A passive target mode. DS12484 Table 24; DS13541 Table 25. */
 #define OM_PT_ISO14443A 1U

@@ -51,7 +51,7 @@
 
 #include "rf_provider.h"
 
-LOG_MODULE_REGISTER(nfc_stack_rf, CONFIG_NFC_STACK_RF_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l1_rf, CONFIG_NFC_STACK_RF_LOG_LEVEL);
 
 /* Bits of struct nfcs_rf_state.flags. */
 enum rf_flag {

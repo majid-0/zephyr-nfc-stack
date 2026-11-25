@@ -27,7 +27,7 @@
 
 #include "t4t.h"
 
-LOG_MODULE_REGISTER(nfc_stack_t4t, CONFIG_NFC_STACK_TAG_T4T_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l4_t4t, CONFIG_NFC_STACK_TAG_T4T_LOG_LEVEL);
 
 /* Mapping Version: major in bits 7..4, minor in bits 3..0. T4TOP section 5.1.1, Table 4. */
 #define CC_VERSION_MAJOR GENMASK(7, 4)
@@ -79,7 +79,7 @@ BUILD_ASSERT(NFCS_T4T_READ_CMD_LEN <= NFCS_T4T_SELECT_APP_LEN, "a ReadBinary mus
  * Names of the commands, for the log. Every caller passes an enum nfcs_t4t_cmd
  * value: nfcs_t4t_resp_check() refuses any other before it names one.
  */
-static const char *const cmd_names[] = {
+static const char *const cmd_names[NFCS_T4T_CMD_UPDATE + 1U] = {
 	[NFCS_T4T_CMD_SELECT_APP] = "SELECT APP",
 	[NFCS_T4T_CMD_SELECT_FILE] = "SELECT FILE",
 	[NFCS_T4T_CMD_READ] = "READ",

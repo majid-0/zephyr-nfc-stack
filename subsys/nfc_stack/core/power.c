@@ -20,7 +20,7 @@
 
 #include "power.h"
 
-LOG_MODULE_DECLARE(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l3_core, CONFIG_NFC_STACK_LOG_LEVEL);
 
 int nfcs_power_get(const struct device *dev)
 {

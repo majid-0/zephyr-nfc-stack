@@ -170,7 +170,7 @@ you press reset, so that the log is complete from its first line.
 
 ### The stack's own log lines
 
-The stack's modules (`nfc_stack`, `nfc_stack_digital`, `st25r3916`) log at
+The stack's modules (`nfcs_l3_core`, `nfcs_l2_digital`, `nfcs_l0_st25r3916`) log at
 their default level, which shows errors and warnings. Their debug lines give
 the cause of every error and every state change, but the backend writes
 about nine lines per poll. If a run shows errors, run it again with those
@@ -182,7 +182,7 @@ lines on and send that log as well:
 ```
 
 ISO-DEP activation (RATS and the card's ATS) and the release of an ISO-DEP
-target log to the backend's module, `nfc_stack_digital`.
+target log to the backend's module, `nfcs_l2_digital`.
 
 ## Type 4 cards
 
@@ -190,7 +190,7 @@ The same build; nothing to switch on. ISO-DEP is in the default build
 (`CONFIG_NFC_STACK_DIGITAL_ISODEP=y`); the banner line `ISO-DEP targets y`
 confirms it. The sample sends an ISO-DEP target no command and writes nothing
 to any tag, so any card can be used. A Type 4B card is not found: the sample
-polls NFC-A only (`poll_techs` in `src/main.c`). The debug lines of `nfc_stack_digital` (above) show what the stack took from each
+polls NFC-A only (`poll_techs` in `src/main.c`). The debug lines of `nfcs_l2_digital` (above) show what the stack took from each
 card's ATS (FSC, FWI, SFGI). The bench procedure for a run is in
 [doc/status.md](../../doc/status.md).
 

@@ -319,7 +319,7 @@ or "after the Nth summary line"), which tags A and B are, the board, how the chi
 
 Type 4 cards: C is an NFC Forum Type 4 tag of type A, D a second ISO-DEP card of type A (an
 access or transit card will do), A one of the Type 2 tags. One run from reset with the debug
-lines of `nfc_stack_digital` on: (1) nothing; (2) C alone, flat and still (expected one `found:`
+lines of `nfcs_l2_digital` on: (1) nothing; (2) C alone, flat and still (expected one `found:`
 line with `protocol ISO-DEP`, the `is an ISO-DEP target: activated, no command sent` line and
 `release SLEEP: 0 OK`, then only summary lines); (3) C taken away and put back (found again
 under a new tag number); (4) D alone, then away; (5) C and A together; (6) a phone holding a

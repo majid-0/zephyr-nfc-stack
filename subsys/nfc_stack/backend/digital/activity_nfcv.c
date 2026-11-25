@@ -25,7 +25,7 @@
 
 #include "activity_nfcv.h"
 
-LOG_MODULE_REGISTER(nfc_stack_poll_v, CONFIG_NFC_STACK_POLL_V_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l2_poll_v, CONFIG_NFC_STACK_POLL_V_LOG_LEVEL);
 
 /* REQ_FLAG b7, Option_flag. Type 5 Tag 1.0 Table 15. */
 #define NFCV_REQ_OPTION BIT(6)
@@ -279,7 +279,11 @@ int nfcs_act_nfcv_resolve(const struct nfcs_rf *rf, size_t limit, struct nfcs_ac
 
 int nfcs_dig_nfcv_exchange(void *ctx, struct nfcs_xfer *xfer)
 {
-	const struct nfcs_rf *rf = ctx;
+	return nfcs_dig_nfcv_exchange_rf(ctx, xfer);
+}
+
+int nfcs_dig_nfcv_exchange_rf(const struct nfcs_rf *rf, struct nfcs_xfer *xfer)
+{
 	bool write_alike;
 	uint32_t fwt;
 	int64_t ms;

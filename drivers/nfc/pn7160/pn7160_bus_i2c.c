@@ -23,7 +23,7 @@
 #include "pn7160_bus.h"
 #include "pn7160_priv.h"
 
-LOG_MODULE_DECLARE(pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l0_pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
 
 int pn7160_i2c_ready(const struct device *dev)
 {

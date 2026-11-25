@@ -24,7 +24,7 @@
 #include "digital_isodep.h"
 #include "digital_nfca.h"
 
-LOG_MODULE_DECLARE(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l2_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
 /* NFCID1 bytes a cascade level adds when its CLn starts with CT. Digital 2.3 Table 16. */
 #define CT_LEVEL_BYTES (NFCS_DIG_NFCA_CLN_LEN - 1U)

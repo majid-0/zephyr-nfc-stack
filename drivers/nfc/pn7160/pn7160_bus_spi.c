@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/spi.h>
@@ -27,7 +28,7 @@
 #include "pn7160_bus.h"
 #include "pn7160_priv.h"
 
-LOG_MODULE_DECLARE(pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l0_pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
 
 int pn7160_spi_ready(const struct device *dev)
 {
@@ -46,10 +47,11 @@ int pn7160_spi_write(const struct device *dev, const uint8_t *pkt, size_t len)
 	const struct pn7160_config *cfg = dev->config;
 	uint8_t dir = PN7160_SPI_DIR_WRITE;
 	uint8_t first = 0U;
-	/* The SPI API takes no const buffer; nothing is written to it. */
+	/* The SPI API takes no const buffer, so the packet goes out from a copy. */
+	uint8_t out[NFCS_NCI_PKT_MAX];
 	const struct spi_buf tx[] = {
 		{.buf = &dir, .len = 1U},
-		{.buf = (uint8_t *)pkt, .len = len},
+		{.buf = out, .len = len},
 	};
 	const struct spi_buf rx[] = {
 		{.buf = &first, .len = 1U},
@@ -57,6 +59,12 @@ int pn7160_spi_write(const struct device *dev, const uint8_t *pkt, size_t len)
 	const struct spi_buf_set tx_set = {.buffers = tx, .count = ARRAY_SIZE(tx)};
 	const struct spi_buf_set rx_set = {.buffers = rx, .count = ARRAY_SIZE(rx)};
 	int ret;
+
+	if (len > sizeof(out)) {
+		LOG_DBG("%s: SPI write of %zu bytes, at most %zu", dev->name, len, sizeof(out));
+		return -EMSGSIZE;
+	}
+	(void)memcpy(out, pkt, len);
 
 	ret = spi_transceive_dt(&cfg->bus.spi, &tx_set, &rx_set);
 	if (ret < 0) {

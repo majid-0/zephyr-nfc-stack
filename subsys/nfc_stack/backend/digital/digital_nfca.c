@@ -30,7 +30,7 @@
 
 #include "digital_nfca.h"
 
-LOG_MODULE_DECLARE(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l2_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
 /*
  * CRC_A needs Zephyr's software crc16_ccitt(): with the CRC hardware handler

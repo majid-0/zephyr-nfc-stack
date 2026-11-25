@@ -39,7 +39,7 @@
 #include "nci_trace.h"
 #include "power.h"
 
-LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l2_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVEL);
 
 /* Group Identifiers. NCI 2.0 Table 139. */
 #define GID_CORE 0x0U

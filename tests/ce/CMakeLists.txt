@@ -22,7 +22,7 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/common.c
   src/test_dt.c
-  ${NFC_STACK_ROOT}/subsys/nfc_stack/rf/rf_fake.c
+  ${NFC_STACK_ROOT}/tests/support/rf_fake.c
   ${NFC_STACK_ROOT}/tests/support/fake_backend.c
   ${NFC_STACK_ROOT}/tests/support/xfer_script.c
 )

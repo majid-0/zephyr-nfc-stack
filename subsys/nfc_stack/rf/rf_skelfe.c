@@ -49,7 +49,7 @@
 #include "power.h"
 #include "rf_provider.h"
 
-LOG_MODULE_DECLARE(skelfe, CONFIG_NFC_STACK_SKELFE_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l1_skelfe, CONFIG_NFC_STACK_RF_LOG_LEVEL);
 
 struct rf_skelfe_config {
 	const struct device *dev;

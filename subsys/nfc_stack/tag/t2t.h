@@ -258,7 +258,7 @@
  * derived before SECTOR SELECT was added, which put the selection's frames
  * below the READ of the write chain; they are lower bounds now.
  *
- * Logging. Log module nfc_stack_t2t (Kconfig NFC_STACK_TAG_T2T). A debug
+ * Logging. Log module nfcs_l4_t2t (Kconfig NFC_STACK_TAG_T2T). A debug
  * line gives the cause of every error return and every change of S; every
  * command and answer is dumped at debug level.
  */

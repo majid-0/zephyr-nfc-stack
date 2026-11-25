@@ -25,7 +25,7 @@
  *   24 note 2). The chip then drives a field of its own: a violation, and
  *   while it lasts the reader's field is not detected and its frames are not
  *   heard (ASSUMED: the two fields jam each other, as seen on the bench,
- *   2026-11-24, where a PN7160 found no tag at all while an ST25R3916B
+ *   where a PN7160 found no tag at all while an ST25R3916B
  *   listened with tx_en set). Target communication is set up with en and
  *   rx_en (section 4.2.14, Low power field detection: "setting en and rx_en
  *   option bits").
@@ -81,6 +81,8 @@
 
 #include <errno.h>
 #include <string.h>
+
+#include <zephyr/sys/byteorder.h>
 
 #include "st25r3916_emul_listen.h"
 #include "st25r3916_reg.h"
@@ -538,8 +540,7 @@ static int f_frame(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size_t l
 {
 	const uint8_t *pt = st25r3916_emul_lt_pt_memory(in->target);
 	bool sound = (flags & ST25R3916_EMUL_READER_BAD_CRC) == 0U;
-	bool crc_good =
-		(len > 2U) && (crc_f(f, len - 2U) == (((uint16_t)f[len - 2U] << 8) | f[len - 1U]));
+	bool crc_good = (len > 2U) && (crc_f(f, len - 2U) == sys_get_be16(&f[len - 2U]));
 	bool sensf = sound && crc_good && (len == F_REQ_LEN + 2U) && (f[0] == F_REQ_LEN) &&
 		     (f[1] == F_REQ_CODE);
 

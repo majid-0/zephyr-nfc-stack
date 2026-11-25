@@ -50,10 +50,9 @@ config NFC_STACK_NFCT_SELRES_RFU
 	  PROTOCOL (b7-b6) set is refused with -ENOTSUP. On: SEL_RES bits 0,
 	  3 and 4 (01h, 08h, 10h and their combinations) are written to
 	  SELRES as given and presented in collision resolution; bits 1 and
-	  7 stay refused. Bench-verified, not documented: on the owner's
-	  nRF54LM20 DK (2026-11-22 stress and soak run) the peripheral sent
-	  SEL_RES 08h, 09h, 18h and 19h written this way, and two readers
-	  took them. CASCADE stays the peripheral's.
+	  7 stay refused. Bench-verified, not documented: the SEL_RES
+	  values written this way went on air and readers took them (the
+	  bench report is in doc/status.md). CASCADE stays the peripheral's.
 
 config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	bool "Keep automatic collision resolution on while selected"
@@ -64,17 +63,16 @@ config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	  and GOSLEEP are triggered directly. A frame received with a CRC or
 	  parity error then restarts collision resolution and ends the
 	  selection (section 8.13.8). With this setting an ST25R3916 reader
-	  found and read the emulated tag on an nRF54LM20 DK on 2026-11-23,
-	  as a Type 2 and as a Type 4 tag (that run requested the crystal
-	  oscillator per field and had no activation delay).
+	  found and read the emulated tag, as a Type 2 and as a Type 4 tag,
+	  with the crystal oscillator requested per field and no activation
+	  delay (doc/status.md).
 	  Off: it is switched off at SELECTED, which the datasheet allows in
 	  ACTIVE_A (section 8.13.8), so that a damaged frame is dropped and
 	  the listener stays selected; every way back to idle or sleep then
 	  goes through TASKS_SENSE and TASKS_ACTIVATE, because the setting
 	  may be made only while the peripheral is not activated (section
-	  8.13.14.71). This did not work on an nRF54LM20 DK on 2026-11-23:
-	  no reader found the emulated tag (one activation in over a hundred
-	  field events). The cause is not yet known. It may still be wanted
+	  8.13.14.71). This did not work on the bench: no reader found
+	  the emulated tag (doc/status.md). The cause is not yet known. It may still be wanted
 	  for the damaged-frame behaviour once the cause is found.
 	  A listener started with caller parity switches it off at SELECTED
 	  either way (the peripheral model judges a caller-parity frame
@@ -99,8 +97,8 @@ config NFC_STACK_NFCT_ACTIVATE_DELAY_US
 	range 0 10000
 	default 0
 	help
-	  Bench candidate, 0 (none) by default: the run on an nRF54LM20 DK
-	  that found the emulated tag on 2026-11-23 had none. The driver
+	  Bench candidate, 0 (none) by default: the run that found the
+	  emulated tag had none (doc/status.md). The driver
 	  triggers TASKS_ACTIVATE no earlier than this after FIELDDETECTED,
 	  checks FIELDPRESENT (section 8.13.14.55) the same time again after
 	  TASKS_ACTIVATE and handles a field that has gone as a field loss;
@@ -129,7 +127,7 @@ config NFC_STACK_NFCT_TRACE
 	  not. No identity or payload bytes are printed.
 
 module = NFC_STACK_NFCT
-module-str = nfct
-source "subsys/logging/Kconfig.template.log_config"
+module-str = nfcs_l0_nfct
+rsource "../../../log_level.kconfig"
 
 endif # NFC_STACK_NFCT

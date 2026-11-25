@@ -32,7 +32,7 @@
 #include "nci.h"
 #include "skelnci.h"
 
-LOG_MODULE_REGISTER(skelnci, CONFIG_NFC_STACK_SKELNCI_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l0_skelnci, CONFIG_NFC_STACK_SKELNCI_LOG_LEVEL);
 
 struct skelnci_config {
 	/* The core's part; first member (nci.h, Instance). */

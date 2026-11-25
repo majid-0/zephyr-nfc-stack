@@ -20,7 +20,7 @@
 
 #include "ce_t4t.h"
 
-LOG_MODULE_DECLARE(nfc_stack_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l4_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
 /* C-APDU header CLA INS P1 P2, then Lc or Le. T4TOP Table 2. */
 #define HDR_LEN   4U

@@ -47,7 +47,7 @@
 #include "nci.h"
 #include "pn7160_priv.h"
 
-LOG_MODULE_DECLARE(pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l0_pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
 
 /* Lengths of the parameters' values. UM11495 Table 98. */
 #define CLOCK_SEL_LEN 1U
@@ -122,7 +122,7 @@ enum cfg_param {
 BUILD_ASSERT((PARAM_DET_FIRST + PN7160_DET_COUNT) == CFG_PARAMS_MAX);
 BUILD_ASSERT(CFG_PARAMS_MAX <= 16U, "the masks of parameters are 16 bits");
 
-static const uint8_t param_tag[] = {
+static const uint8_t param_tag[CFG_PARAMS_MAX] = {
 	[PARAM_CLOCK_SEL] = PN7160_CFG_CLOCK_SEL,
 	[PARAM_PMU] = PN7160_CFG_PMU,
 	[PARAM_PLL] = PN7160_CFG_PLL_SETTING,
@@ -136,7 +136,7 @@ static const uint8_t param_tag[] = {
 	[PARAM_DET_FIRST + PN7160_DET_GUARD_TIME] = PN7160_CFG_GT_NFCA,
 };
 
-static const uint8_t param_len[] = {
+static const uint8_t param_len[CFG_PARAMS_MAX] = {
 	[PARAM_CLOCK_SEL] = CLOCK_SEL_LEN,
 	[PARAM_PMU] = PMU_LEN,
 	[PARAM_PLL] = PLL_LEN,
@@ -150,7 +150,7 @@ static const uint8_t param_len[] = {
 	[PARAM_DET_FIRST + PN7160_DET_GUARD_TIME] = 2U,
 };
 
-static const char *const param_name[] = {
+static const char *const param_name[CFG_PARAMS_MAX] = {
 	[PARAM_CLOCK_SEL] = "CLOCK_SEL_CFG",
 	[PARAM_PMU] = "PMU_CFG",
 	[PARAM_PLL] = "PLL_SETTING",

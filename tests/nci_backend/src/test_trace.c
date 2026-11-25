@@ -27,7 +27,7 @@
 #include "log_capture.h"
 #include "pn7160_emul.h"
 
-#define TRACE "nfc_stack_nci_trace"
+#define TRACE "nfcs_l2_nci_trace"
 
 /* READ of block 4. T2TOP section 5.1. */
 static const uint8_t read4[] = {0x30, 0x04};
@@ -133,10 +133,10 @@ ZTEST(nci_backend, test_poll_cfg_logged)
 
 	log_capture_clear();
 	fx_start();
-	zassert_true(found(LOG_LEVEL_INF, "pn7160", "TOTAL_DURATION", "0x03e8") > 0U);
-	zassert_true(found(LOG_LEVEL_INF, "pn7160", "TAG_DETECTOR_CFG", "0x00") > 0U);
-	zassert_true(found(LOG_LEVEL_INF, "pn7160", "POLL_PROFILE_SEL_CFG", "0x00") > 0U);
-	zassert_equal(found(LOG_LEVEL_WRN, "pn7160", "tag detector is on", NULL), 0U);
+	zassert_true(found(LOG_LEVEL_INF, "nfcs_l0_pn7160", "TOTAL_DURATION", "0x03e8") > 0U);
+	zassert_true(found(LOG_LEVEL_INF, "nfcs_l0_pn7160", "TAG_DETECTOR_CFG", "0x00") > 0U);
+	zassert_true(found(LOG_LEVEL_INF, "nfcs_l0_pn7160", "POLL_PROFILE_SEL_CFG", "0x00") > 0U);
+	zassert_equal(found(LOG_LEVEL_WRN, "nfcs_l0_pn7160", "tag detector is on", NULL), 0U);
 	(void)fx_be->api->stop(fx_be);
 
 	zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), PN7160_EMUL_TAG_TAG_DETECTOR, on, 1U));
@@ -144,6 +144,6 @@ ZTEST(nci_backend, test_poll_cfg_logged)
 	nfcs_nci_power_lost(fx_dev);
 	log_capture_clear();
 	fx_start();
-	zassert_true(found(LOG_LEVEL_WRN, "pn7160", "tag detector is on", NULL) > 0U);
+	zassert_true(found(LOG_LEVEL_WRN, "nfcs_l0_pn7160", "tag detector is on", NULL) > 0U);
 }
 #endif /* CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG */

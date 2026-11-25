@@ -169,7 +169,9 @@ struct nfcs_target {
 	 * byte first; for NFC-V its 8-byte UID in the order INVENTORY_RES
 	 * carries it, least significant byte first and the E0h byte last
 	 * (Digital 2.3 sections 9.5.2 and 9.6.2; ISO/IEC 15693-3:2019 clause
-	 * 4.1). The printed form of a UID is the reverse.
+	 * 4.1). The printed form of a UID is the reverse. For NFC-F it is the 8-byte
+	 * NFCID2, the IDm of the card, first byte first as SENSF_RES carries it
+	 * (Digital 2.3 Tables 45 and 46).
 	 */
 	uint8_t id[NFCS_TARGET_ID_MAX];
 	/** Number of bytes at @c id; 0 when the backend has none. Bytes of @c id after these are 0.

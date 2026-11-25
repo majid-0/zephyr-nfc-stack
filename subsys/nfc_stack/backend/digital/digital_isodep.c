@@ -31,7 +31,7 @@
 #include "digital_isodep.h"
 #include "digital_nfca.h"
 
-LOG_MODULE_DECLARE(nfc_stack_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l2_digital, CONFIG_NFC_STACK_DIGITAL_LOG_LEVEL);
 
 /* The S(DESELECT) wait is FWT_ISODEP,DEACTIVATION itself, with no margin (header). */
 BUILD_ASSERT(NFCS_DIG_ISODEP_DESELECT_WAIT_FC == NFCS_DIG_ISODEP_FWT_DEACTIVATION_FC);
@@ -406,10 +406,10 @@ static int block_frame(const struct nfcs_rf *rf, const atomic_t *cancel, uint8_t
 	};
 	int ret;
 
-	LOG_HEXDUMP_DBG(buf, tx_len, "isodep tx");
-	LOG_DBG("isodep: waiting %u fc for the answer", frame.fwt_fc);
-
 	ret = nfcs_dig_nfca_frame(rf, cancel, &frame);
+	/* The block is dumped after the transmit, not before it (Architecture section 9). */
+	LOG_HEXDUMP_DBG(buf, tx_len, "isodep tx");
+	LOG_DBG("isodep: waited %u fc for the answer", frame.fwt_fc);
 	if (ret != 0) {
 		LOG_DBG("isodep: no usable answer (%d)", ret);
 		return ret;
@@ -556,19 +556,19 @@ enum xchg_event {
 	EV_TO,
 };
 
-static const char *const phase_name[] = {
+static const char *const phase_name[PH_RECV + 1U] = {
 	[PH_SEND] = "SEND",
 	[PH_RECV] = "RECV",
 };
 
-static const char *const last_name[] = {
+static const char *const last_name[LAST_WTX + 1U] = {
 	[LAST_I] = "I",
 	[LAST_NAK] = "NAK",
 	[LAST_ACK] = "ACK",
 	[LAST_WTX] = "WTX",
 };
 
-static const char *const event_name[] = {
+static const char *const event_name[EV_TO + 1U] = {
 	[EV_IV0] = "IV0", [EV_IV1] = "IV1", [EV_IVX] = "IVX", [EV_AKE] = "AK=",
 	[EV_AKX] = "AKX", [EV_NAK] = "NAK", [EV_WTX] = "WTX", [EV_DSL] = "DSL",
 	[EV_PE] = "PE",   [EV_TE] = "TE",   [EV_TO] = "TO",

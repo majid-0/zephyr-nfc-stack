@@ -42,7 +42,7 @@
 #include "ce_engine.h"
 #include "stack_priv.h"
 
-LOG_MODULE_REGISTER(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);
+LOG_MODULE_REGISTER(nfcs_l3_core, CONFIG_NFC_STACK_LOG_LEVEL);
 
 /* How often nfcs_stop() re-reads `in_backend` if a wake-up is missed. */
 #define NFCS_STOP_POLL K_MSEC(10)
@@ -131,9 +131,11 @@ int nfcs_last_fault(const struct nfcs_stack *stack, struct nfcs_fault *out)
 	k_spinlock_key_t key;
 
 	if ((stack == NULL) || (out == NULL)) {
+		LOG_DBG("last_fault: no stack or no record");
 		return -EINVAL;
 	}
 	if (k_is_in_isr()) {
+		/* No logging where an interrupt can run. */
 		return -EPERM;
 	}
 
@@ -154,6 +156,7 @@ int nfcs_backend_enter(struct nfcs_stack *stack)
 
 	if (!nfcs_is_running(stack)) {
 		nfcs_backend_leave(stack, 0);
+		LOG_DBG("a call came in after the stop");
 		return -ECANCELED;
 	}
 
@@ -273,11 +276,14 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 	int ret;
 
 	if ((stack == NULL) || (cfg == NULL)) {
+		LOG_DBG("start: no stack or no configuration");
 		return -EINVAL;
 	}
 
 	if (((cfg->poll_techs & ~NFCS_TECH_MASK) != 0U) ||
 	    ((cfg->poll_techs == 0U) && (cfg->listen == NULL))) {
+		LOG_DBG("start: technologies 0x%x, or nothing to poll or listen for",
+			(unsigned int)cfg->poll_techs);
 		return -EINVAL;
 	}
 
@@ -306,10 +312,12 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 
 	/* FAULT and STOPPING are started states: the call is -EALREADY there. */
 	if (!nfcs_state_allows(stack, NFCS_CALL_START)) {
+		LOG_DBG("start: refused in state %d", (int)nfcs_state_get(stack));
 		return -EALREADY;
 	}
 
 	if (atomic_test_and_set_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+		LOG_DBG("start: already started");
 		return -EALREADY;
 	}
 	/* The calling thread is the pump, and the record of an earlier run is over. */
@@ -391,6 +399,7 @@ int nfcs_stop(struct nfcs_stack *stack)
 	int ret;
 
 	if (stack == NULL) {
+		LOG_DBG("stop: no stack");
 		return -EINVAL;
 	}
 
@@ -409,10 +418,12 @@ int nfcs_stop(struct nfcs_stack *stack)
 	}
 
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+		LOG_DBG("stop: not started");
 		return -EALREADY;
 	}
 
 	if (atomic_test_and_set_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
+		LOG_DBG("stop: already stopping");
 		return -EALREADY;
 	}
 
@@ -489,6 +500,7 @@ int nfcs_set_event_cb(struct nfcs_stack *stack, nfcs_event_cb cb, void *user)
 	int ret;
 
 	if (stack == NULL) {
+		LOG_DBG("event callback: no stack");
 		return -EINVAL;
 	}
 	/* Legal while stopped: no pump yet, any thread, not an interrupt. */
@@ -498,6 +510,7 @@ int nfcs_set_event_cb(struct nfcs_stack *stack, nfcs_event_cb cb, void *user)
 	}
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
 	    !nfcs_state_allows(stack, NFCS_CALL_CONFIG)) {
+		LOG_DBG("event callback: the stack is started");
 		return -EBUSY;
 	}
 	stack->event_cb = cb;
@@ -512,6 +525,7 @@ int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user)
 	int ret;
 
 	if (stack == NULL) {
+		LOG_DBG("frame tap: no stack");
 		return -EINVAL;
 	}
 	/* Legal while stopped: no pump yet, any thread, not an interrupt. */
@@ -521,6 +535,7 @@ int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user)
 	}
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED) ||
 	    !nfcs_state_allows(stack, NFCS_CALL_CONFIG)) {
+		LOG_DBG("frame tap: the stack is started");
 		return -EBUSY;
 	}
 	be = stack->backend;
@@ -601,6 +616,7 @@ int nfcs_targets(struct nfcs_stack *stack, struct nfcs_candidate *out, size_t ca
 	int ret;
 
 	if ((stack == NULL) || (out == NULL) || (cap == 0U) || (count == NULL)) {
+		LOG_DBG("targets: a missing argument or no room");
 		return -EINVAL;
 	}
 	ret = nfcs_check_context(stack, true);
@@ -645,6 +661,7 @@ int nfcs_select(struct nfcs_stack *stack, uint8_t index, enum nfcs_protocol prot
 	int ret;
 
 	if ((stack == NULL) || (target == NULL)) {
+		LOG_DBG("select: no stack or no target");
 		return -EINVAL;
 	}
 	ret = nfcs_check_context(stack, true);
@@ -732,6 +749,7 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 	int ret;
 
 	if ((stack == NULL) || (event == NULL)) {
+		LOG_DBG("process: no stack or no event");
 		return -EINVAL;
 	}
 
@@ -746,10 +764,12 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 	}
 
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+		LOG_DBG("process: not started");
 		return -EBUSY;
 	}
 
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
+		LOG_DBG("process: stopping");
 		return -ECANCELED;
 	}
 
@@ -759,6 +779,7 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 	/* Read once: a stop may move the state on, and only a poll state has a backend to poll. */
 	state = nfcs_state_get(stack);
 	if (!nfcs_state_allows(stack, NFCS_CALL_PROCESS)) {
+		LOG_DBG("process: refused in state %d", (int)state);
 		return -EBUSY;
 	}
 

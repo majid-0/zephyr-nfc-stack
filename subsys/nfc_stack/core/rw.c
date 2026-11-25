@@ -20,7 +20,7 @@
 #include "t5t.h"
 #include "xfer_check.h"
 
-LOG_MODULE_DECLARE(nfc_stack, CONFIG_NFC_STACK_LOG_LEVEL);
+LOG_MODULE_DECLARE(nfcs_l3_core, CONFIG_NFC_STACK_LOG_LEVEL);
 
 /*
  * The checks every reader/writer call makes after its arguments, in the order
@@ -37,16 +37,23 @@ static int rw_allowed(struct nfcs_stack *stack)
 		return ret;
 	}
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+		LOG_DBG("reader/writer call: the stack is not started");
 		return -EBUSY;
 	}
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
+		LOG_DBG("reader/writer call: the stack is stopping");
 		return -ECANCELED;
 	}
 	if (!nfcs_state_allows(stack, NFCS_CALL_RW)) {
+		LOG_DBG("reader/writer call: refused in state %d", (int)nfcs_state_get(stack));
 		return -EBUSY;
 	}
+	if (nfcs_state_get(stack) != NFCS_STATE_ACTIVE) {
+		LOG_DBG("reader/writer call: no active target");
+		return -ENOTCONN;
+	}
 
-	return (nfcs_state_get(stack) == NFCS_STATE_ACTIVE) ? 0 : -ENOTCONN;
+	return 0;
 }
 
 int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
@@ -55,6 +62,7 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
 	int ret;
 
 	if ((stack == NULL) || (xfer == NULL)) {
+		LOG_DBG("exchange: no stack or no exchange");
 		return -EINVAL;
 	}
 
@@ -65,6 +73,7 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer)
 
 	ret = nfcs_xfer_check(xfer, stack->target.max_xfer);
 	if (ret != 0) {
+		LOG_DBG("exchange: refused by the checks of xfer.h: %d", ret);
 		return ret;
 	}
 
@@ -361,6 +370,7 @@ int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t
 	if ((stack == NULL) || (out_len == NULL) || ((in == NULL) && (in_len != 0U)) ||
 	    ((out == NULL) && (out_cap != 0U)) || K_TIMEOUT_EQ(timeout, K_NO_WAIT) ||
 	    K_TIMEOUT_EQ(timeout, K_FOREVER)) {
+		LOG_DBG("vendor primitive %u: a missing argument or a timeout of no bound", op);
 		return -EINVAL;
 	}
 
@@ -394,6 +404,7 @@ int nfcs_rw_presence(struct nfcs_stack *stack)
 	int ret;
 
 	if (stack == NULL) {
+		LOG_DBG("presence: no stack");
 		return -EINVAL;
 	}
 
@@ -422,6 +433,7 @@ int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode)
 
 	if ((stack == NULL) || ((mode != NFCS_RELEASE_SLEEP) && (mode != NFCS_RELEASE_DROP) &&
 				(mode != NFCS_RELEASE_FIELD_RESET))) {
+		LOG_DBG("release: no stack or release mode %d unknown", (int)mode);
 		return -EINVAL;
 	}
 
@@ -461,6 +473,7 @@ int nfcs_rw_reactivate(struct nfcs_stack *stack)
 	int ret;
 
 	if (stack == NULL) {
+		LOG_DBG("reactivate: no stack");
 		return -EINVAL;
 	}
 
@@ -524,6 +537,8 @@ int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t req
 	/* RC 00h to 02h, Digital 2.3 Table 43. */
 	if ((stack == NULL) || (res == NULL) || (res_count == NULL) || (res_cap == 0U) ||
 	    (request_code > 0x02U) || !tsn_valid(time_slots)) {
+		LOG_DBG("T3T poll: a missing argument, request code %u or time slots %u",
+			request_code, time_slots);
 		return -EINVAL;
 	}
 	*res_count = 0U;

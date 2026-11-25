@@ -242,6 +242,16 @@ int nfcs_act_nfcv_resolve(const struct nfcs_rf *rf, size_t limit, struct nfcs_ac
  */
 int nfcs_dig_nfcv_exchange(void *ctx, struct nfcs_xfer *xfer);
 
+/**
+ * @brief nfcs_dig_nfcv_exchange() for a caller that holds the radio as a const pointer.
+ *
+ * @param rf   The claimed radio.
+ * @param xfer The exchange.
+ *
+ * @return As nfcs_dig_nfcv_exchange().
+ */
+int nfcs_dig_nfcv_exchange_rf(const struct nfcs_rf *rf, struct nfcs_xfer *xfer);
+
 #ifdef __cplusplus
 }
 #endif
