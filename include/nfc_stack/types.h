@@ -14,6 +14,23 @@
  * nothing of the stack above it.
  */
 
+/**
+ * @defgroup nfc_stack NFC stack
+ * @brief The public API of the NFC stack: reader/writer and card emulation.
+ *
+ * One group per public header sits below this one; the headers of the chip
+ * layers are in @ref nfc_stack_drivers.
+ */
+
+/**
+ * @defgroup nfc_stack_drivers Chip layers
+ * @brief The public headers of the chip layers, one group per chip.
+ *
+ * A chip header is for a backend or a radio provider, and for an application
+ * only where a chip's own request (a vendor primitive, a version read) is
+ * wanted. A chip layer includes no other chip's header.
+ */
+
 #ifndef NFC_STACK_TYPES_H_
 #define NFC_STACK_TYPES_H_
 
@@ -23,6 +40,16 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup nfc_stack_types Shared types and version
+ * @ingroup nfc_stack
+ * @brief Radio technology, protocol and version names shared by rf.h and stack.h.
+ *
+ * Nothing here is a function: the macros and enumerations name things, and no
+ * run context applies.
+ * @{
+ */
 
 /**
  * @name Version
@@ -94,6 +121,8 @@ enum nfcs_protocol {
 #define NFCS_RF_DT_NAME(_node_id) UTIL_CAT(nfcs_rf_dt_, DT_DEP_ORD(_node_id))
 
 /** @endcond */
+
+/** @} */
 
 #ifdef __cplusplus
 }

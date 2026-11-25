@@ -12,7 +12,9 @@ and says where something is missing. A port starts from one of the two
 skeleton chips in the tree (section 2), which are built and run with every
 other suite, so they keep working as the code changes.
 
-The steps in short are in the skill `doc/skills/add-nfc-radio`.
+The steps in short are in the skill `doc/skills/add-nfc-radio`. Adding a
+poll technology and adding a card-emulation kind are sections 10 and 11, with
+the skills `doc/skills/add-nfc-technology` and `doc/skills/add-ce-kind`.
 
 ## 1. Choosing the path
 
@@ -521,3 +523,131 @@ hardware yet, and there is no check application for the PN7160.
 - [ ] Builds on Zephyr 4.5 and 4.4; renames only in `compat.h`
 - [ ] Constants cited, file headers, `verify.sh` green
 - [ ] `README.md` and `PROVENANCE.md` updated; a first bench run, its log kept
+
+## 10. Adding a technology
+
+This section is for a new poll technology on the host-run digital backend,
+such as NFC-V was. The steps in short, as a list to work through, are in the
+skill [add-nfc-technology](skills/add-nfc-technology/SKILL.md). Nothing in
+the code lists the technologies in one place: a contributor touches each of
+the places below, and the build or a test stops them if one is missed.
+
+NFC-V is the model, because it needs every step. Read `activity_nfcv.c` and
+`activity_nfcv.h` in `subsys/nfc_stack/backend/digital/` with this section.
+
+1. **The name.** The technology is a value of `enum nfcs_tech` in
+   `include/nfc_stack/types.h`, and a tag protocol of its own is a value of
+   `enum nfcs_protocol`. Both change the public API, so the change comes with
+   a `CHANGELOG.md` entry and `python3 scripts/check_api.py --update`.
+2. **The activity file.** Its frames and its procedures are one pair of files
+   next to the digital backend, written from the technology's documents:
+   builders and checkers of frames that are plain functions of bytes, the
+   radio mode, technology detection, collision resolution, and the exchange
+   function the tag layer calls. Every constant cites its document and
+   section, or is marked as chosen. The file reaches the radio through
+   `rf.h` only.
+3. **The Kconfig symbol.** `NFC_STACK_POLL_<T>` in the root `Kconfig`, which
+   depends on the digital backend, with a help text that says what it does
+   and cites its document, and its log module. The activity file is built
+   from `subsys/nfc_stack/CMakeLists.txt` under that symbol and listed for
+   the layering check beside the others.
+4. **The discovery loop.** `digital_backend.c` polls the technology after
+   NFC-A, in a fixed order: its bit joins the backend's technologies, a
+   `poll_<t>()` resolves the devices and reports one, and `poll_one_tech()`
+   sets the radio to the technology's bit rate and waits its guard time
+   before the first frame.
+5. **Candidates.** With several devices, or with manual selection, the
+   backend reports the poll's result as candidates: the technology's devices
+   are copied out with their identifier and the protocols they offer, and
+   `nfcs_select()` accepts the technology's protocol. Whether anything goes
+   on air to activate a device depends on the technology (a Type 5 device
+   needs none: its commands carry the UID). The byte order of the identifier
+   is documented in `stack.h`.
+6. **The radio.** The provider says in its capability table what it can do
+   for the technology (tier, largest frame, bit rates), and `rf.h` gets a bit
+   rate or a frame option when the technology has one the others lack; the
+   dispatch layer checks the option against the technology. An NCI controller
+   is the other path: the NCI backend maps the technology's RF Protocol in
+   the discovery map and reads its Poll Mode parameters.
+7. **The tag layer.** A technology with an NDEF tag type adds its tag layer
+   under its own symbols, and `core/rw.c` gets a check of the target and a
+   dispatch on its protocol in the NDEF calls (Type 5 has the read and the
+   write; the length and range calls dispatch Type 2 and Type 4 only and give
+   `-ENOTSUP` for Type 5). The layer reaches the tag only through the
+   exchange function the core hands it.
+8. **The documents.** `rw.h`, `stack.h` and `errors.h` say what the
+   technology adds, with the run context and the return codes of each call.
+9. **The tests.** A modelled tag in `tests/support`, a suite for the backend
+   part (`tests/backend/nfcv` is the shape: frames against the document's
+   bytes, detection, collision resolution, the exchange and its resends, the
+   tag layer on top, and a scenario that builds with the symbol off), a
+   mutation case for each parser of received bytes, the radio's conformance
+   cases unskipped for a radio that gains the technology, the core, tag
+   layer and integration suites for the NDEF calls on the new tag, and a
+   hardware scenario of `tests/hw/three_radios`.
+
+What is not there yet: no table or macro lists the technologies, so the
+places above are found by searching for the model's symbol
+(`git grep -n -i POLL_V`, `git grep -n NFCS_TECH_V`). A technology on a radio
+that does not poll through `rf.h` has no model in the tree.
+
+## 11. Adding a card-emulation kind
+
+This section is for a new kind of card the stack emulates, such as the APDU
+kind was. The steps in short are in the skill
+[add-ce-kind](skills/add-ce-kind/SKILL.md). The card-emulation engine
+(`subsys/nfc_stack/ce/ce_engine.c`) is the one place that decides what a kind
+needs from a radio and where a frame goes; the pieces around it are in other
+files, as below.
+
+The APDU kind (`NFCS_CE_APDU`) is the model for a kind with a handler of the
+application; the Type 2 kind (`NFCS_CE_T2T`) is the model for a kind the stack
+answers itself from a memory image.
+
+1. **The kind and the profile macro.** A value of `enum nfcs_ce_kind` in
+   `include/nfc_stack/ce.h`, appended at the end, its private fields in
+   `struct nfcs_ce_profile`, and one profile macro per technology
+   (`NFCS_CE_APDU_A_DEFINE()`). The macro defines the profile, not static,
+   and the kind's session state beside it, and checks what it can at build
+   time.
+2. **The handler.** The application's function type, with the thread it runs
+   in, how long it may take (the radio's reply time), and the actions it may
+   return. A kind the stack answers itself has none.
+3. **The profile check.** `check_profile()` refuses a malformed profile with
+   `-EINVAL` and a kind that is not built with `-ENOTSUP`, before the radio
+   is touched.
+4. **The radio capability.** `radio_can()` says what the radio must offer for
+   the kind: the listen tier and a listen bit rate for the technology, and
+   for NFC-A its automatic collision resolution and, for some kinds, a tier or
+   a feature (caller parity for the raw kind). A kind that needs something
+   no radio offers adds a feature to `rf.h`, to the providers that have it,
+   and a conformance case.
+5. **The engine hook.** `on_frame()` routes the kind's frames, and
+   `nfcs_listen_start()`, `nfcs_listen_process()` and `nfcs_listen_release()`
+   start, drive and end its session. The protocol code of the kind is in its
+   own file in `ce/` and the engine calls it through that file's header.
+6. **A controller.** On an NCI controller the card is emulated through
+   `core/listen_be.c`, which takes the ISO-DEP kinds only. A kind a
+   controller cannot serve is refused there with `-ENOTSUP`.
+7. **The symbol.** `NFC_STACK_CE_<KIND>` in the root `Kconfig`, inside
+   the card-emulation block, with its size symbol when it has a buffer, built
+   from `subsys/nfc_stack/CMakeLists.txt` under that symbol. Code two kinds
+   share has a hidden symbol that defaults to `y` when either is on
+   (`NFC_STACK_CE_ISODEP`).
+8. **The documents.** The file comment of `ce.h` lists the kind, `stack.h`
+   and `errors.h` the codes it adds, and a new symbol is a `CHANGELOG.md`
+   entry with `python3 scripts/check_api.py --update`.
+9. **The tests.** A suite in `tests/ce/src` over the scripted radio and,
+   for ISO-DEP, the modelled reader, with a stub file for the build without
+   the kind's symbol; scenarios in `tests/ce/testcase.yaml` without the
+   symbol, without the code kinds share, and with a small buffer; the
+   radio's conformance cases for a capability the kind adds; and a case in
+   `tests/hw/three_radios/src/test_ce.c` where one radio presents the card
+   and another reads it.
+
+What is not there yet: there is no table of kinds. The engine, the profile
+check, the controller path in `listen_be.c`, `ce.h`, the Kconfig symbols and
+the suite's file list each name the kinds, so a new kind is found by
+searching for the model's name (`git grep -n NFCS_CE_APDU`,
+`git grep -n CE_APDU`). The frame and raw kinds have no Kconfig symbol of
+their own.

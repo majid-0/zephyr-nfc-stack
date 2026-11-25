@@ -99,6 +99,13 @@
 extern "C" {
 #endif
 
+/**
+ * @defgroup nfc_stack_stack Stack instance, discovery and events
+ * @ingroup nfc_stack
+ * @brief Define a stack, start and stop discovery or card emulation, and take its events.
+ * @{
+ */
+
 /** What to do with the target when it is released. Discovery resumes either way. */
 enum nfcs_release {
 	/**
@@ -811,7 +818,9 @@ int nfcs_set_frame_tap(struct nfcs_stack *stack, nfcs_frame_tap tap, void *user)
  * Read only; the data is the stack's, filled in by its backend when it
  * activated the target. @p t must be the very pointer @c target of the
  * @ref NFCS_EVT_TARGET_FOUND event, not a copy of the structure: the data
- * is found from that address. Call it from the thread that runs the stack.
+ * is found from that address. Call it from the thread that runs the stack
+ * (the pump), not from an interrupt; it does not block. The same holds for
+ * nfcs_target_nfcb(), nfcs_target_iso_dep() and nfcs_target_vendor().
  *
  * @code{.c}
  * const struct nfcs_nfca_params *a = nfcs_target_nfca(event.target);
@@ -870,6 +879,8 @@ const struct nfcs_iso_dep_params *nfcs_target_iso_dep(const struct nfcs_target *
  *         @ref NFCS_PROTO_VENDOR, or it is no longer active.
  */
 const struct nfcs_vendor_params *nfcs_target_vendor(const struct nfcs_target *t);
+
+/** @} */
 
 #ifdef __cplusplus
 }

@@ -43,6 +43,13 @@
 extern "C" {
 #endif
 
+/**
+ * @defgroup nfc_stack_drivers_skelfe Skeleton front end
+ * @ingroup nfc_stack_drivers
+ * @brief The skeleton of a register-level chip layer, for a port to start from.
+ * @{
+ */
+
 /** Longest frame and longest answer, in bytes: the FIFO. */
 #define SKELFE_MAX_FRAME 64U
 
@@ -184,6 +191,8 @@ int skelfe_transceive(const struct device *dev, struct skelfe_frame *frame);
  * Any thread or interrupt; no bus access; does not block.
  */
 void skelfe_wake(const struct device *dev);
+
+/** @} */
 
 #ifdef __cplusplus
 }

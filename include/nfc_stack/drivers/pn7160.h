@@ -8,7 +8,11 @@
  *          Tables 49, 133, 134
  */
 
-/*
+/**
+ * @file
+ * @brief Chip part of the PN7160 and PN7161 NFC controllers: version read and
+ *        the TAG-CMD vendor interface.
+ *
  * The PN7160 and PN7161 NFC controllers: what the chip part adds to the
  * stack's shared NCI 2.0 core.
  *
@@ -115,6 +119,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @defgroup nfc_stack_drivers_pn7160 PN7160 and PN7161
+ * @ingroup nfc_stack_drivers
+ * @brief Chip part of the PN7160 and PN7161 on the stack's NCI core.
+ * @{
+ */
 
 /** Model ID of a PN7160. Data sheet section 6.1. */
 #define PN7160_MODEL_ID_PN7160 0x61U
@@ -241,6 +252,8 @@ struct pn7160_tagcmd_auth {
 
 /** Bytes of the authenticate parameters without a key. UM11495 Table 56. */
 #define PN7160_TAGCMD_AUTH_LEN_NO_KEY 2U
+
+/** @} */
 
 #ifdef __cplusplus
 }

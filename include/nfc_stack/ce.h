@@ -415,6 +415,13 @@
 extern "C" {
 #endif
 
+/**
+ * @defgroup nfc_stack_ce Card emulation
+ * @ingroup nfc_stack
+ * @brief Profiles of the card the stack presents to a reader, and the answer-time record.
+ * @{
+ */
+
 /** Kinds of profile. */
 enum nfcs_ce_kind {
 	/** A Type 2 tag memory image (NFC-A); the stack answers every command. */
@@ -982,7 +989,7 @@ static inline enum nfcs_tech nfcs_ce_profile_tech(const struct nfcs_ce_profile *
  * @brief Have the stack record its answer times into @p lat (ce.h, Latency).
  *
  * While the stack is stopped, or from the pump between nfcs_process()
- * calls. Clears the counters of @p lat (count, missed, min, max, sum, last)
+ * calls; never from an interrupt, and it does not block. Clears the counters of @p lat (count, missed, min, max, sum, last)
  * and keeps its @c samples and @c samples_cap. The record goes on across
  * nfcs_stop() and nfcs_start() until another call.
  *
@@ -996,6 +1003,8 @@ static inline enum nfcs_tech nfcs_ce_profile_tech(const struct nfcs_ce_profile *
  * @retval -ENOTSUP Built without CONFIG_NFC_STACK_CE.
  */
 int nfcs_ce_latency_attach(struct nfcs_stack *stack, struct nfcs_ce_latency *lat);
+
+/** @} */
 
 #ifdef __cplusplus
 }

@@ -146,6 +146,13 @@ extern "C" {
 #endif
 
 /**
+ * @defgroup nfc_stack_rf Radio interface
+ * @ingroup nfc_stack
+ * @brief What a radio provider offers the stack: poll and listen, frame by frame.
+ * @{
+ */
+
+/**
  * @name Tiers
  * What a radio carries for one role and technology; nfcs_rf_tiers() returns a
  * mask of these.
@@ -1245,6 +1252,8 @@ int nfcs_rf_listen_stop(const struct nfcs_rf *rf);
  * @param rf The radio.
  */
 void nfcs_rf_abort(const struct nfcs_rf *rf);
+
+/** @} */
 
 #ifdef __cplusplus
 }

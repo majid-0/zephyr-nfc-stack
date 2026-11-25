@@ -100,6 +100,13 @@ extern "C" {
 
 struct nfcs_stack;
 
+/**
+ * @defgroup nfc_stack_errors Error codes and fault record
+ * @ingroup nfc_stack
+ * @brief What each negative errno means across the stack, and the record behind @c -EIO.
+ * @{
+ */
+
 /** The layer that first saw a fault. */
 enum nfcs_fault_layer {
 	/** No fault: the record is empty. */
@@ -151,6 +158,8 @@ struct nfcs_fault {
  * @retval -EPERM  Called from an interrupt.
  */
 int nfcs_last_fault(const struct nfcs_stack *stack, struct nfcs_fault *out);
+
+/** @} */
 
 #ifdef __cplusplus
 }

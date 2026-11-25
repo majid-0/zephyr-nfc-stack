@@ -345,6 +345,13 @@ extern "C" {
 #endif
 
 /**
+ * @defgroup nfc_stack_rw Reader/writer
+ * @ingroup nfc_stack
+ * @brief Exchanges, NDEF reads and writes, and release of the active target.
+ * @{
+ */
+
+/**
  * @brief Exchange one command with the active target.
  *
  * A Type 2 tag through the digital backend. A READ or WRITE that is refused
@@ -904,6 +911,9 @@ int nfcs_rw_vendor(struct nfcs_stack *stack, uint32_t op, const void *in, size_t
 /**
  * @brief Check whether the active target is still there.
  *
+ * Thread only: the pump thread, never an interrupt. Blocks for the backend's
+ * presence check, within the bound its header states.
+ *
  * @param stack The stack.
  *
  * @retval 0          The target answered.
@@ -1041,6 +1051,10 @@ int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t req
 /**
  * @brief Release the active target.
  *
+ * Thread only: the pump thread, never an interrupt. Blocks while the backend
+ * deactivates the target, within the bound its header states; discovery then
+ * resumes.
+ *
  * @param stack The stack.
  * @param mode  What to do with the target.
  *
@@ -1058,6 +1072,8 @@ int nfcs_rw_t3t_poll(struct nfcs_stack *stack, uint16_t system_code, uint8_t req
  *                     "After -EIO"). nfcs_last_fault() says why.
  */
 int nfcs_rw_release(struct nfcs_stack *stack, enum nfcs_release mode);
+
+/** @} */
 
 #ifdef __cplusplus
 }

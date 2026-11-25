@@ -85,6 +85,13 @@
 extern "C" {
 #endif
 
+/**
+ * @defgroup nfc_stack_ndef NDEF record codec
+ * @ingroup nfc_stack
+ * @brief Walk the records of an NDEF message and build one.
+ * @{
+ */
+
 /** Type name format, the 3-bit TNF field of a record (NDEF 3.2.6, Table 1). */
 enum nfcs_ndef_tnf {
 	/** No type, no ID, no payload (NDEF Table 1: 0x00). */
@@ -464,6 +471,8 @@ struct nfcs_ndef_new_record {
  * @retval -EMSGSIZE The record does not fit (check 5).
  */
 int nfcs_ndef_append(uint8_t *buf, size_t cap, size_t *len, const struct nfcs_ndef_new_record *rec);
+
+/** @} */
 
 #ifdef __cplusplus
 }

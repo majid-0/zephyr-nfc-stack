@@ -1,0 +1,42 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+#
+# Doxygen configuration for the public headers of the nfc_stack module.
+# Run from the root of the repository: doxygen doc/Doxyfile
+# The run must end with no warning.
+
+PROJECT_NAME           = "zephyr-nfc-stack"
+OUTPUT_DIRECTORY       = build/doxygen
+CREATE_SUBDIRS         = NO
+OPTIMIZE_OUTPUT_FOR_C  = YES
+
+# What is documented: the public headers and the architecture document.
+# compat.h is internal: not API, not in the generated documentation.
+INPUT                  = include/nfc_stack doc/architecture.md
+FILE_PATTERNS          = *.h *.md
+RECURSIVE              = YES
+EXCLUDE                = include/nfc_stack/compat.h
+USE_MDFILE_AS_MAINPAGE = doc/architecture.md
+
+# Only what the headers document is shown; the parts marked
+# "@cond INTERNAL_HIDDEN" stay hidden because that section is not enabled.
+EXTRACT_ALL            = NO
+EXTRACT_STATIC         = YES
+ENABLED_SECTIONS       =
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = NO
+PREDEFINED             = __weak=
+
+# Warnings: every undocumented member is a warning, and a warning fails the run.
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_NO_PARAMDOC       = YES
+WARN_AS_ERROR          = YES
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+SOURCE_BROWSER         = NO

@@ -64,6 +64,13 @@
 extern "C" {
 #endif
 
+/**
+ * @defgroup nfc_stack_ndef_wkt NDEF Text and URI payloads
+ * @ingroup nfc_stack
+ * @brief Read and build the payloads of the well-known Text and URI records.
+ * @{
+ */
+
 /** Well-known name of the Text record: for nfcs_ndef_is_wkt(), and a record's TYPE (TEXT 3.2.1). */
 #define NFCS_NDEF_WKT_TEXT "T"
 
@@ -369,6 +376,8 @@ int nfcs_ndef_uri_parse(const uint8_t *payload, size_t len, struct nfcs_ndef_uri
  * @retval -EMSGSIZE The payload does not fit (check 4); *len is the length it needs.
  */
 int nfcs_ndef_uri_build(uint8_t *buf, size_t cap, size_t *len, const char *uri);
+
+/** @} */
 
 #ifdef __cplusplus
 }

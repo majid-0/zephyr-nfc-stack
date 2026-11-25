@@ -25,6 +25,13 @@
 extern "C" {
 #endif
 
+/**
+ * @defgroup nfc_stack_xfer Exchange structure
+ * @ingroup nfc_stack
+ * @brief One command to a tag and its answer, and the function type that carries it.
+ * @{
+ */
+
 /** No answer is expected. The call returns once the command has been sent. */
 #define NFCS_XFER_NO_RX BIT(0)
 
@@ -116,6 +123,11 @@ struct nfcs_xfer {
  * same library code runs over the stack, over a chip backend, or over a
  * scripted exchange in a test.
  *
+ * Run context. Thread only, never an interrupt, and the function blocks for
+ * one exchange: it is the pump thread when it runs over the stack
+ * (nfcs_rw_exchange()), and the bound of the time is the one @c timeout of
+ * struct nfcs_xfer and the backend's documentation give.
+ *
  * @param ctx  Context supplied together with the function.
  * @param xfer The exchange.
  *
@@ -137,6 +149,8 @@ struct nfcs_xfer {
  * @retval -EIO        The chip did not behave.
  */
 typedef int (*nfcs_exchange_fn)(void *ctx, struct nfcs_xfer *xfer);
+
+/** @} */
 
 #ifdef __cplusplus
 }

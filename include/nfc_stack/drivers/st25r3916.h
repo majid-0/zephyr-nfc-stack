@@ -8,7 +8,11 @@
  *          Protocol 2.3 sections 3.1, 6.3.2 and 6.3.3; NFC Forum Activity 2.3 Req 7.1.1.4
  */
 
-/*
+/**
+ * @file
+ * @brief Chip layer of the ST25R3916 and ST25R3916B: the RF side as a reader
+ *        and as a passive target.
+ *
  * The RF side of the ST25R3916 and ST25R3916B as a reader: the field, and one
  * frame out and one frame back, for NFC-A at 106 kbit/s.
  *
@@ -78,6 +82,16 @@
 #include <zephyr/device.h>
 #include <zephyr/sys/clock.h>
 #include <zephyr/sys/util.h>
+
+/**
+ * @defgroup nfc_stack_drivers_st25r3916 ST25R3916 and ST25R3916B
+ * @ingroup nfc_stack_drivers
+ * @brief Chip layer of the ST25R3916 and ST25R3916B.
+ *
+ * Run context, as the file comment says: a call that talks to the chip is
+ * thread only and blocks; the abort calls need no resumed device.
+ * @{
+ */
 
 /** FIFO depth in bytes. DS12484 section 4.3.1; DS13541 section 4.3.1. */
 #define ST25R3916_FIFO_SIZE 512
@@ -1056,5 +1070,7 @@ int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx
  * @retval -EIO on a bus error.
  */
 int st25r3916_listen_go(const struct device *dev, enum st25r3916_listen_next next);
+
+/** @} */
 
 #endif /* NFC_STACK_DRIVERS_ST25R3916_H_ */

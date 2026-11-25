@@ -56,6 +56,13 @@ extern "C" {
 #endif
 
 /**
+ * @defgroup nfc_stack_drivers_nfct NFCT of the nRF54 series
+ * @ingroup nfc_stack_drivers
+ * @brief Chip layer of the NFCT peripheral: an NFC-A listener at 106 kbit/s.
+ * @{
+ */
+
+/**
  * Largest frame, in bytes, either way, without its CRC_A: MAXLEN takes at
  * most 257 bytes, and a received frame brings its two CRC bytes into them
  * (datasheet sections 8.13.4, 8.13.14.60).
@@ -517,6 +524,8 @@ void nfct_wake(const struct device *dev);
  * @param dev The NFCT device.
  */
 void nfct_dump(const struct device *dev);
+
+/** @} */
 
 #ifdef __cplusplus
 }
