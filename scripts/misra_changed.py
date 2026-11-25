@@ -6,7 +6,7 @@
 # MISRA C:2012 and CERT C on the files a change touches.
 #
 #   python3 scripts/misra_changed.py [--base <rev>] [--all] [--cert] [--source]
-#                                    [--suppressions <file>]
+#                                    [--suppressions <file>] [--jobs <n>] [--parallel <n>]
 #                                    [--compile-commands <path>]... [<file>...]
 #
 # The files are the .c and .h files under subsys, drivers and include that
@@ -32,6 +32,11 @@
 #   MISRA=PASS   no MISRA finding is left after the suppressions, exit 0
 #   MISRA=FAIL   at least one is, exit 1
 #   MISRA=ERROR  cppcheck is missing or could not run the check, exit 2
+#
+# The load: cppcheck runs with -j <jobs> (default the number of CPUs) and starts a
+# process per file, so a run over many files fills the machine. --parallel <n>
+# hands the files to cppcheck n at a time, one run after the other, so that at most
+# n files are checked at once; the findings are the same.
 
 import argparse
 import fnmatch
@@ -148,12 +153,12 @@ def forced_include(database):
     return path
 
 
-def cppcheck_command(extra, database, files):
+def cppcheck_command(extra, database, files, jobs):
     # The addon reports a rule as severity "style", which cppcheck drops unless that is
     # enabled, and enabling it turns on all of cppcheck's own style checks (slow). The addon
     # takes the severity to report with instead.
     addon = json.dumps({"script": "misra", "args": ["--severity=error"]})
-    command = ["cppcheck", "--addon=" + addon, "--quiet", "-j", str(os.cpu_count() or 2),
+    command = ["cppcheck", "--addon=" + addon, "--quiet", "-j", str(jobs),
                "--relative-paths=" + REAL_ROOT, "-I", "include"] + extra
     if database is None:
         return command + files
@@ -165,12 +170,23 @@ def cppcheck_command(extra, database, files):
         ["--file-filter=" + os.path.join(REAL_ROOT, name) for name in files]
 
 
-def run_all(runs, extra):
+def batches(runs, parallel):
+    """The runs, each cut into runs of at most `parallel` files (0: no cut).
+
+    Cppcheck starts at most one process per file, so a run of N files is N processes at once.
+    """
+    if parallel <= 0:
+        return runs
+    return [(database, files[start:start + parallel])
+            for database, files in runs for start in range(0, len(files), parallel)]
+
+
+def run_all(runs, extra, jobs, parallel):
     """The output lines of every run, or (None, reason) when a run did not work."""
     lines = []
-    for database, files in runs:
+    for database, files in batches(runs, parallel):
         try:
-            run = subprocess.run(cppcheck_command(extra, database, files), cwd=ROOT,
+            run = subprocess.run(cppcheck_command(extra, database, files, jobs), cwd=ROOT,
                                  capture_output=True, text=True)
         except FileNotFoundError:
             return None, "cppcheck is not installed"
@@ -254,6 +270,12 @@ def main():
                              "may be given several times")
     parser.add_argument("--suppressions", default=SUPPRESSIONS, metavar="PATH",
                         help="the suppression list (default %s)" % SUPPRESSIONS)
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2, metavar="N",
+                        help="cppcheck's -j: processes at once in one run (default: the "
+                             "number of CPUs)")
+    parser.add_argument("--parallel", type=int, default=0, metavar="N",
+                        help="check at most N files at once: the files go to cppcheck N at "
+                             "a time, one run after the other (default 0: all at once)")
     parser.add_argument("--findings", metavar="PATH",
                         help="read the findings from the output of an earlier run, "
                              "do not run cppcheck")
@@ -282,7 +304,7 @@ def main():
             lines = [line for line in handle.read().splitlines()
                      if FINDING.match(line) and not line.startswith("    |")]
     else:
-        lines, reason = run_all(runs, ["--template=" + TEMPLATE])
+        lines, reason = run_all(runs, ["--template=" + TEMPLATE], args.jobs, args.parallel)
         if lines is None:
             return error(reason)
 
@@ -298,7 +320,8 @@ def main():
 
     cert = []
     if args.cert and not args.findings:
-        cert_lines, reason = run_all(runs, ["--report-type=cert-c-2016"])
+        cert_lines, reason = run_all(runs, ["--report-type=cert-c-2016"], args.jobs,
+                                     args.parallel)
         if cert_lines is None:
             return error(reason)
         cert = [line for line in cert_lines if CERT_LINE.search(line) and in_repo_dirs(line)]
