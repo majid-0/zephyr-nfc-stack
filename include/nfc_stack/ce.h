@@ -989,9 +989,9 @@ static inline enum nfcs_tech nfcs_ce_profile_tech(const struct nfcs_ce_profile *
  * @brief Have the stack record its answer times into @p lat (ce.h, Latency).
  *
  * While the stack is stopped, or from the pump between nfcs_process()
- * calls; never from an interrupt, and it does not block. Clears the counters of @p lat (count, missed, min, max, sum, last)
- * and keeps its @c samples and @c samples_cap. The record goes on across
- * nfcs_stop() and nfcs_start() until another call.
+ * calls; never from an interrupt, and it does not block. Clears the counters of @p lat (count,
+ * missed, min, max, sum, last) and keeps its @c samples and @c samples_cap. The record goes on
+ * across nfcs_stop() and nfcs_start() until another call.
  *
  * @param stack The stack.
  * @param lat   Where to record, owned by the caller and outliving the
