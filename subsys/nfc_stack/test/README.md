@@ -84,9 +84,16 @@ ZTEST(app, test_reads_the_tag)
 - `nfcs_card_model_place(reader, card)` puts the card on the antenna of the
   reader chip's device, in place of the card there; `NULL` or
   `nfcs_card_model_remove()` leaves it empty, and a reader then finds
-  nothing. Placing and removing work while the reader polls. One card per
-  antenna, one antenna per card (`-EBUSY`). A card placed again starts from
-  power-up.
+  nothing. Placing and removing work while the reader polls. One antenna per
+  card (`-EBUSY`). A card placed again starts from power-up.
+- `nfcs_card_model_add(reader, card)` puts a card beside the ones already on
+  the antenna, and `nfcs_card_model_remove_card(card)` takes one away. The
+  reader lists all of them in its discovery, so a test above the stack can
+  check `nfcs_targets()` and `nfcs_select()` with a Type 2 tag and a Type 4
+  tag in one field, on either chip. At most
+  `CONFIG_NFC_STACK_TEST_CARD_MODEL_CARDS` cards (default 4) are on an antenna
+  (`-ENOMEM` past that); `nfcs_card_model_cards()` lists them, the oldest
+  first, and `nfcs_card_model_on()` is the first.
 - `nfcs_card_model_fault()` makes the next commands go unanswered or damaged
   (after a number of good ones, for a number of them or all);
   `nfcs_card_model_stats_get()` counts field-ons, activations, frames,
@@ -107,7 +114,9 @@ excepted). The answer of a frame function holds at most
 
 On the emulated ST25R3916 the model takes every frame on air and does
 detection, collision resolution, selection, SLP_REQ, CRC_A, RATS and the
-ISO-DEP blocks itself. On the emulated PN7160 the controller does collision
+ISO-DEP blocks itself; with several cards each answers on its own and the
+emulator shows the collision, which the reader resolves with split SDD_REQ
+frames that the model answers. On the emulated PN7160 the controller does collision
 resolution and selection from the card's identity, sends the card's ATS as
 its RATS response and runs ISO-DEP itself (NCI 2.0 sections 7 and 8.3): the
 model sees Type 2 frames or whole APDUs, and its frame count stays 0 for an

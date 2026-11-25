@@ -40,6 +40,16 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   when the chip holds another value. With the low-power option every PN7160
   node must declare `nxp,tag-detector = "on"`, and the chip sleeps in Standby
   between its polls.
+- Several cards on one antenna in the test support
+  `<nfc_stack/test/card_model.h>`: `nfcs_card_model_add()` puts a card beside the
+  ones there, `nfcs_card_model_remove_card()` takes one away, and
+  `nfcs_card_model_cards()` lists them. The emulated reader lists them all in its
+  discovery, on the emulated ST25R3916 and on the emulated PN7160, so
+  `nfcs_targets()` and `nfcs_select()` can be tested above the stack.
+  `nfcs_card_model_place()` is as before: one card in place of the cards there.
+  `NFC_STACK_TEST_CARD_MODEL_CARDS` (default 4) bounds the cards of one antenna.
+  An NFC-A card now answers split SDD_REQ frames (NVB 20h to 67h), for a reader to
+  resolve a collision.
 
 ## [1.0.0] - 2026-11-25
 

@@ -5,10 +5,12 @@
  */
 
 /*
- * A card model (<nfc_stack/test/card_model.h>) as the remote target of the
- * generic emulated NCI controller (nci_emul_rf.h), for tests. The card takes
- * the last slot of the field. The controller resolves collisions and selects from
- * the card's identity (NCI 2.0 Table 68) and, for an APDU card, sends the
+ * A card model (<nfc_stack/test/card_model.h>) as a remote target of the
+ * generic emulated NCI controller (nci_emul_rf.h), for tests. The first card
+ * takes the last slot of the field, the next one the slot before it, and so on
+ * (up to NFCS_NCI_EMUL_RF_TARGETS_MAX cards), out of the way of a test that
+ * fills the field from slot 0. The controller resolves collisions and selects
+ * from each card's identity (NCI 2.0 Table 68) and, for an APDU card, sends the
  * card's ATS as its RATS response (Table 95) and hands over whole APDUs; a
  * Type 2 or frame card gets each frame of the Frame RF Interface. A poll
  * powers the card up; an activation selects it; a deactivation puts it to
@@ -26,12 +28,14 @@
 #include <nfc_stack/test/card_model.h>
 
 #include "nci_emul.h"
+#include "nci_emul_rf.h"
 
 /** One controller's antenna. */
 struct nfcs_nci_emul_card {
 	struct nfcs_card_model_antenna ant;
 	struct nfcs_nci_emul *nci;
-	struct nfcs_card_model *card;
+	/* The card at each slot of the controller's field, or NULL. */
+	struct nfcs_card_model *by_slot[NFCS_NCI_EMUL_RF_TARGETS_MAX];
 };
 
 /**

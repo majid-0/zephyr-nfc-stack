@@ -105,6 +105,91 @@ ZTEST(card_model_nfca, test_wrong_sel_req_is_ignored)
 	zassert_equal(rx.data[0], 0x00U);
 }
 
+/*
+ * Digital 2.3 Table 12: an SDD_REQ whose NVB says the bits a reader knows. The card answers
+ * with the rest of its NFCID1 CL1 and BCC if those bits are its first ones, and says nothing
+ * if they are not (several cards on one antenna: the reader resolves the collision).
+ */
+ZTEST(card_model_nfca, test_split_sdd_req_answers_the_rest)
+{
+	const struct nfcs_card_model_a a = id(4U);
+	const uint8_t bcc = (uint8_t)(a.nfcid1[0] ^ a.nfcid1[1] ^ a.nfcid1[2] ^ a.nfcid1[3]);
+	uint8_t whole[5];
+	uint8_t tx[AIR_MAX];
+	size_t first = 0U;
+	size_t end = 0U;
+	struct air_rx rx;
+	uint8_t req[7];
+
+	(void)memcpy(whole, a.nfcid1, 4);
+	whole[4] = bcc;
+	zassert_ok(nfcs_card_model_init_t2t(&card, &a, mem, sizeof(mem), false));
+	nfcs_card_model_field(&card, true);
+	air_short(&card, AIR_SENS_REQ, &rx);
+	zassert_true(rx.answered);
+
+	/* One whole byte known (NVB 30h): the other three and BCC, 32 bits. */
+	req[0] = 0x93U;
+	req[1] = 0x30U;
+	req[2] = a.nfcid1[0];
+	air_send_bits(&card, req, 24U, &rx);
+	zassert_true(rx.answered);
+	zassert_equal(rx.bits, 32U);
+	zassert_mem_equal(rx.data, &whole[1], 4);
+
+	/* Four bits of the next byte known as well (NVB 34h): the rest of that byte on. */
+	req[1] = 0x34U;
+	req[3] = (uint8_t)(a.nfcid1[1] & 0x0FU);
+	air_send_bits(&card, req, 28U, &rx);
+	zassert_true(rx.answered);
+	zassert_equal(rx.bits, 28U);
+	/* Bit 0 of the answer is the bit after the last one the reader sent: bit 12 of the 5 bytes.
+	 */
+	zassert_equal(rx.data[0] & 0x0FU, a.nfcid1[1] >> 4);
+	zassert_equal(rx.data[0] >> 4, a.nfcid1[2] & 0x0FU);
+	/* The same, whole: the 5 bytes, and the answer is their bits from 12 on. */
+	zassert_true(nfcs_card_model_rf_a_part(&card, req, 28U, tx, sizeof(tx), &first, &end));
+	zassert_equal(first, 12U);
+	zassert_equal(end, 40U);
+	zassert_mem_equal(tx, whole, sizeof(whole));
+
+	/* Bits that are not the card's: no answer, and the card stays in READY_A. */
+	req[1] = 0x34U;
+	req[3] = (uint8_t)(a.nfcid1[1] & 0x0FU) ^ 0x01U;
+	air_send_bits(&card, req, 28U, &rx);
+	zassert_false(rx.answered, "another NFCID1");
+	req[1] = 0x30U;
+	req[2] = (uint8_t)(a.nfcid1[0] ^ 0x80U);
+	air_send_bits(&card, req, 24U, &rx);
+	zassert_false(rx.answered, "another NFCID1, first bit");
+	req[2] = a.nfcid1[0];
+	air_send_bits(&card, req, 24U, &rx);
+	zassert_true(rx.answered);
+
+	/* NVB 20h as ever: all 5 bytes, from bit 0. */
+	req[1] = 0x20U;
+	zassert_true(nfcs_card_model_rf_a_part(&card, req, 16U, tx, sizeof(tx), &first, &end));
+	zassert_equal(first, 0U);
+	zassert_equal(end, 40U);
+
+	/* An NVB that does not say the length of the frame, or says what no SDD_REQ says. */
+	req[1] = 0x30U;
+	air_send_bits(&card, req, 16U, &rx);
+	zassert_false(rx.answered, "NVB 30h, 2 bytes");
+	req[1] = 0x38U;
+	air_send_bits(&card, req, 24U, &rx);
+	zassert_false(rx.answered, "NVB with 8 bits of a byte");
+	req[1] = 0x10U;
+	air_send_bits(&card, req, 8U, &rx);
+	zassert_false(rx.answered, "NVB 10h");
+	req[1] = 0x70U;
+	air_send_bits(&card, req, 24U, &rx);
+	zassert_false(rx.answered, "NVB 70h is SEL_REQ's");
+
+	/* After all that the card is still selected as a reader does. */
+	zassert_equal(air_select(&card, &a, false), 0x00);
+}
+
 ZTEST(card_model_nfca, test_slp_req_then_only_all_req_wakes)
 {
 	const struct nfcs_card_model_a a = id(7U);

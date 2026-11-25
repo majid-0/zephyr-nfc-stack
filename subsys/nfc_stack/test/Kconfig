@@ -43,4 +43,14 @@ config NFC_STACK_TEST_CARD_MODEL_ANTENNAS
 	help
 	  Emulated reader chips that can hold a card at once.
 
+config NFC_STACK_TEST_CARD_MODEL_CARDS
+	int "Cards on one antenna"
+	default 4
+	range 1 4
+	help
+	  Most cards that nfcs_card_model_add() puts on one antenna, each
+	  with its own place in a table of the antenna: no heap. The
+	  emulated PN7160 holds 4 targets at once and the emulated ST25R3916
+	  6 listeners, which this bound stays under.
+
 endif # NFC_STACK_TEST_CARD_MODEL

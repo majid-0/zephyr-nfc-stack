@@ -42,8 +42,7 @@ enum {
 /* Short frame commands. Digital 2.3 Table 6. */
 #define SENS_REQ    0x26U
 #define ALL_REQ     0x52U
-/* SEL_CMD of cascade levels 1 to 3 (Table 13); NVB of SDD_REQ and SEL_REQ (Tables 12, 18). */
-#define NVB_SDD     0x20U
+/* NVB of SEL_REQ; those of SDD_REQ are below it (Tables 12, 18). */
 #define NVB_SEL     0x70U
 /* Cascade tag (Table 17); SEL_RES b3, NFCID1 not complete (Table 20); b6, ISO-DEP. */
 #define CT          0x88U
@@ -585,25 +584,31 @@ static bool rf_short(struct nfcs_card_model *card, uint8_t cmd, uint8_t *tx, siz
 	return false;
 }
 
-static bool rf_ready(struct nfcs_card_model *card, const uint8_t *rx, size_t n, uint8_t *tx,
-		     size_t *tx_bits)
+static bool bit_at(const uint8_t *d, size_t i)
 {
-	uint8_t part[4];
-	uint8_t bcc;
+	return ((d[i / 8U] >> (i % 8U)) & 1U) != 0U;
+}
 
-	if ((n < 2U) || (rx[0] != sel_cmd[card->level])) {
+/*
+ * SDD_REQ and SEL_REQ of the card's cascade level. NVB 20h to 6Fh is SDD_REQ,
+ * whole or split (Digital 2.3 Table 12): the frame has NVB's high nibble bytes
+ * and its low nibble bits; the card answers with the part of its 5 bytes
+ * (CLn and BCC) after the data bits the reader sent, if those match. The
+ * answer is tx[*first .. *end).
+ */
+static bool rf_ready(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits, uint8_t *tx,
+		     size_t *first, size_t *end)
+{
+	const size_t n = rx_bits / 8U;
+	uint8_t part[5];
+
+	if ((rx_bits < 16U) || (rx[0] != sel_cmd[card->level])) {
 		return false;
 	}
 	part_of(card, card->level, part);
-	bcc = (uint8_t)(part[0] ^ part[1] ^ part[2] ^ part[3]);
-	if ((n == 2U) && (rx[1] == NVB_SDD)) {
-		(void)memcpy(tx, part, 4);
-		tx[4] = bcc;
-		*tx_bits = 40U;
-		return true;
-	}
-	if ((n == 9U) && (rx[1] == NVB_SEL) && crc_ok(rx, n) && (memcmp(&rx[2], part, 4) == 0) &&
-	    (rx[6] == bcc)) {
+	part[4] = (uint8_t)(part[0] ^ part[1] ^ part[2] ^ part[3]);
+	if (((rx_bits % 8U) == 0U) && (n == 9U) && (rx[1] == NVB_SEL) && crc_ok(rx, n) &&
+	    (memcmp(&rx[2], part, 4) == 0) && (rx[6] == part[4])) {
 		if ((card->level + 1U) < levels_of(card)) {
 			tx[0] = SAK_CASCADE;
 			card->level++;
@@ -612,19 +617,34 @@ static bool rf_ready(struct nfcs_card_model *card, const uint8_t *rx, size_t n, 
 			selected(card);
 		}
 		crc_a(tx, 1U, &tx[1]);
-		*tx_bits = 24U;
+		*end = 24U;
 		return true;
 	}
-	return false;
+	/* NVB says the length of the frame: bytes 2 to 6, and 0 to 7 bits of one more. */
+	if ((rx[1] >= NVB_SEL) || ((rx[1] >> 4) < 2U) || ((rx[1] & 0x0FU) > 7U) ||
+	    (rx_bits != (((size_t)(rx[1] >> 4) * 8U) + (size_t)(rx[1] & 0x0FU)))) {
+		return false;
+	}
+	/* The data bits the reader sent must be the card's first ones. */
+	for (size_t i = 0U; i < (rx_bits - 16U); i++) {
+		if (bit_at(&rx[2], i) != bit_at(part, i)) {
+			return false;
+		}
+	}
+	(void)memcpy(tx, part, sizeof(part));
+	*first = rx_bits - 16U;
+	*end = 40U;
+	return true;
 }
 
 static bool rf_locked(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits, uint8_t *tx,
-		      size_t *tx_bits)
+		      size_t *first, size_t *tx_bits)
 {
 	enum nfcs_card_model_reply r;
 	size_t n = rx_bits / 8U;
 	size_t bits = 0U;
 
+	*first = 0U;
 	if (card->state == ST_OFF) {
 		return false;
 	}
@@ -632,11 +652,15 @@ static bool rf_locked(struct nfcs_card_model *card, const uint8_t *rx, size_t rx
 	if (rx_bits == 7U) {
 		return rf_short(card, (uint8_t)(rx[0] & 0x7FU), tx, tx_bits);
 	}
-	if ((rx_bits < 8U) || ((rx_bits % 8U) != 0U)) {
+	if (rx_bits < 8U) {
 		return false;
 	}
 	if (card->state == ST_READY) {
-		return rf_ready(card, rx, n, tx, tx_bits);
+		/* A split SDD_REQ ends inside a byte. */
+		return rf_ready(card, rx, rx_bits, tx, first, tx_bits);
+	}
+	if ((rx_bits % 8U) != 0U) {
+		return false;
 	}
 	if ((card->state != ST_ACTIVE) || !crc_ok(rx, n)) {
 		return false;
@@ -668,21 +692,45 @@ static bool rf_locked(struct nfcs_card_model *card, const uint8_t *rx, size_t rx
 	return true;
 }
 
-bool nfcs_card_model_rf_a(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits,
-			  uint8_t *tx, size_t tx_cap, size_t *tx_bits)
+bool nfcs_card_model_rf_a_part(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits,
+			       uint8_t *tx, size_t tx_cap, size_t *tx_first, size_t *tx_end)
 {
 	k_spinlock_key_t key;
 	bool ret = false;
 
-	if ((card == NULL) || (rx == NULL) || (tx == NULL) || (tx_bits == NULL) ||
-	    (rx_bits == 0U) || (tx_cap < (FRAME_MAX + CRC_LEN)) ||
+	if ((card == NULL) || (rx == NULL) || (tx == NULL) || (tx_first == NULL) ||
+	    (tx_end == NULL) || (rx_bits == 0U) || (tx_cap < (FRAME_MAX + CRC_LEN)) ||
 	    (card->tech != NFCS_CARD_MODEL_TECH_A)) {
 		return false;
 	}
 	key = k_spin_lock(&card->lock);
-	ret = rf_locked(card, rx, rx_bits, tx, tx_bits);
+	ret = rf_locked(card, rx, rx_bits, tx, tx_first, tx_end);
 	k_spin_unlock(&card->lock, key);
 	return ret;
+}
+
+bool nfcs_card_model_rf_a(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits,
+			  uint8_t *tx, size_t tx_cap, size_t *tx_bits)
+{
+	size_t first = 0U;
+	size_t end = 0U;
+
+	if ((tx_bits == NULL) ||
+	    !nfcs_card_model_rf_a_part(card, rx, rx_bits, tx, tx_cap, &first, &end)) {
+		return false;
+	}
+	/* A split SDD_REQ's answer: the bits the reader has not sent, from bit 0. */
+	for (size_t i = first; i < end; i++) {
+		const uint8_t m = (uint8_t)BIT((i - first) % 8U);
+
+		if (bit_at(tx, i)) {
+			tx[(i - first) / 8U] |= m;
+		} else {
+			tx[(i - first) / 8U] &= (uint8_t)~m;
+		}
+	}
+	*tx_bits = end - first;
+	return true;
 }
 
 /* ---- NFC-B ---- */
@@ -1247,7 +1295,8 @@ int nfcs_card_model_antenna_register(struct nfcs_card_model_antenna *ant)
 	if (antenna_count >= ARRAY_SIZE(antennas)) {
 		return -ENOMEM;
 	}
-	ant->card = NULL;
+	(void)memset(ant->cards, 0, sizeof(ant->cards));
+	ant->count = 0U;
 	antennas[antenna_count] = ant;
 	antenna_count++;
 	return 0;
@@ -1277,17 +1326,17 @@ int nfcs_card_model_place(const struct device *reader, struct nfcs_card_model *c
 	} else if ((card != NULL) && (card->antenna != NULL) && (card->antenna != ant)) {
 		ret = -EBUSY;
 	} else {
-		struct nfcs_card_model *old = ant->card;
-
 		ret = ant->api->place(ant->ctx, card);
-		if (ret == 0) {
-			if ((old != NULL) && (old != card)) {
-				old->antenna = NULL;
-			}
-			if (card != NULL) {
-				card->antenna = ant;
-			}
-			ant->card = card;
+		/* The cards there left the field, also when the new one did not get in. */
+		for (size_t i = 0U; i < ant->count; i++) {
+			ant->cards[i]->antenna = NULL;
+			ant->cards[i] = NULL;
+		}
+		ant->count = 0U;
+		if ((ret == 0) && (card != NULL)) {
+			card->antenna = ant;
+			ant->cards[0] = card;
+			ant->count = 1U;
 		}
 	}
 	(void)k_mutex_unlock(&antenna_mutex);
@@ -1299,16 +1348,90 @@ int nfcs_card_model_remove(const struct device *reader)
 	return nfcs_card_model_place(reader, NULL);
 }
 
-struct nfcs_card_model *nfcs_card_model_on(const struct device *reader)
+int nfcs_card_model_add(const struct device *reader, struct nfcs_card_model *card)
 {
 	struct nfcs_card_model_antenna *ant;
-	struct nfcs_card_model *card = NULL;
+	int ret = 0;
+
+	if (card == NULL) {
+		return -EINVAL;
+	}
+	(void)k_mutex_lock(&antenna_mutex, K_FOREVER);
+	ant = find(reader);
+	if (ant == NULL) {
+		ret = -ENODEV;
+	} else if ((ant->api->techs & BIT(card->tech)) == 0U) {
+		ret = -ENOTSUP;
+	} else if (card->antenna == ant) {
+		/* Already here: as it is. */
+		ret = 0;
+	} else if (card->antenna != NULL) {
+		ret = -EBUSY;
+	} else if (ant->count >= ARRAY_SIZE(ant->cards)) {
+		ret = -ENOMEM;
+	} else {
+		ret = ant->api->add(ant->ctx, card);
+		if (ret == 0) {
+			card->antenna = ant;
+			ant->cards[ant->count] = card;
+			ant->count++;
+		}
+	}
+	(void)k_mutex_unlock(&antenna_mutex);
+	return ret;
+}
+
+int nfcs_card_model_remove_card(struct nfcs_card_model *card)
+{
+	struct nfcs_card_model_antenna *ant;
+	int ret = -ENOENT;
+
+	if (card == NULL) {
+		return -EINVAL;
+	}
+	(void)k_mutex_lock(&antenna_mutex, K_FOREVER);
+	ant = card->antenna;
+	if (ant != NULL) {
+		ant->api->remove(ant->ctx, card);
+		/* The others keep their order. */
+		for (size_t i = 0U; i < ant->count; i++) {
+			if (ant->cards[i] == card) {
+				for (size_t j = i + 1U; j < ant->count; j++) {
+					ant->cards[j - 1U] = ant->cards[j];
+				}
+				ant->count--;
+				ant->cards[ant->count] = NULL;
+				break;
+			}
+		}
+		card->antenna = NULL;
+		ret = 0;
+	}
+	(void)k_mutex_unlock(&antenna_mutex);
+	return ret;
+}
+
+size_t nfcs_card_model_cards(const struct device *reader, struct nfcs_card_model **out, size_t cap)
+{
+	struct nfcs_card_model_antenna *ant;
+	size_t count = 0U;
 
 	(void)k_mutex_lock(&antenna_mutex, K_FOREVER);
 	ant = find(reader);
 	if (ant != NULL) {
-		card = ant->card;
+		count = ant->count;
+		for (size_t i = 0U; (i < count) && (i < cap); i++) {
+			out[i] = ant->cards[i];
+		}
 	}
 	(void)k_mutex_unlock(&antenna_mutex);
+	return count;
+}
+
+struct nfcs_card_model *nfcs_card_model_on(const struct device *reader)
+{
+	struct nfcs_card_model *card = NULL;
+
+	(void)nfcs_card_model_cards(reader, &card, 1U);
 	return card;
 }

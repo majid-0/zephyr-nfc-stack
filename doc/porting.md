@@ -413,12 +413,13 @@ The transmitter gets 4.7 V and the TXLDO check is on.
   Both backends do so; a chip part under either gets it unchanged.
 - **Card models for applications' tests.** `<nfc_stack/test/card_model.h>`
   (`CONFIG_NFC_STACK_TEST_CARD_MODEL`, `subsys/nfc_stack/test/README.md`)
-  puts one NFC-A card on the antenna of an emulated reader, so that an
-  application tests its tag-handling code through the stack on each chip.
-  A new chip's emulator presents it too: it registers one
+  puts NFC-A cards, one or several, on the antenna of an emulated reader, so
+  that an application tests its tag-handling code through the stack on each
+  chip. A new chip's emulator presents them too: it registers one
   `struct nfcs_card_model_antenna` per instance at boot, with the
-  reader's device and a `place` function, and calls the model from its frame
-  path with its own lock held. A front-end emulator, which carries frames
+  reader's device and the `place`, `add` and `remove` functions (one card in
+  place of the cards there, one card beside them, one card out), and calls the
+  model from its frame path with its own lock held. A front-end emulator, which carries frames
   as they go on air, calls `nfcs_card_model_field()` and
   `nfcs_card_model_rf_a()` and adds parity and the answer time itself
   (`drivers/nfc/st25r3916/st25r3916_emul_card.c`). A controller emulator on

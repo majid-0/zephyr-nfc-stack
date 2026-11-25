@@ -23,4 +23,5 @@ target_sources(app PRIVATE
   src/test_t4t.c
   src/test_bv.c
   src/test_place.c
+  src/test_several.c
 )

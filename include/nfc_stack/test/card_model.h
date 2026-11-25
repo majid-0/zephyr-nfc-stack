@@ -41,11 +41,22 @@
  * Card-family logic stays in the application: the model knows only NFC-A,
  * Type 2 memory, ISO-DEP and the NDEF Tag Application.
  *
- * Which card is on the antenna. nfcs_card_model_place() puts a card in the
- * field of one reader, named by its device (DEVICE_DT_GET() of the chip
- * node); NULL, or nfcs_card_model_remove(), leaves the field empty. One card
- * per antenna; a card on one antenna at a time. Placing and removing work at
- * run time, also while the reader polls: the card enters or leaves at once.
+ * Which cards are on the antenna. The reader is named by its device
+ * (DEVICE_DT_GET() of the chip node). nfcs_card_model_place() puts one card in
+ * its field in place of the cards there; NULL, or nfcs_card_model_remove(),
+ * leaves the field empty. nfcs_card_model_add() puts a card beside the ones
+ * already there, and nfcs_card_model_remove_card() takes one card away: a
+ * test places several cards on one antenna and the reader lists them all in
+ * its discovery (the several-targets path of nfcs_targets() and
+ * nfcs_select()). At most CONFIG_NFC_STACK_TEST_CARD_MODEL_CARDS cards are on
+ * an antenna; nfcs_card_model_cards() lists them in the order they came, the
+ * oldest first, and nfcs_card_model_on() is the first of them. A card is on
+ * one antenna at a time. Placing, adding and removing work at run time, also
+ * while the reader polls: a card enters or leaves at once. A card that
+ * enters or leaves does not change the state of the others, but on the
+ * emulated ST25R3916 the other NFC-B and NFC-V cards power up again. Cards of
+ * different technologies may share an antenna; a poll sees the cards of the
+ * technologies it polls.
  *
  * Where the chip runs the protocol. The emulated ST25R3916 hands the model
  * every frame as it goes on air: the model does SENS_REQ, ALL_REQ,
@@ -76,8 +87,14 @@
  * - The card answers SENS_REQ in any state but SLEEP_A and ALL_REQ in any
  *   state, and goes to READY_A: a reader that wakes a card it already holds
  *   gets it back at once, where Activity 2.3 Req 6.6.1.5 makes it OTHER.
- * - Collision resolution takes SDD_REQ with NVB 20h only (one card, so a
- *   reader never needs a split frame); other NVB values are ignored.
+ * - Collision resolution takes SDD_REQ with any NVB from 20h to 67h (Digital
+ *   2.3 Table 12) so that a reader can resolve several cards on one antenna: a
+ *   card whose NFCID1 CLn begins with the bits the reader sent answers with
+ *   the rest of CLn and BCC, from the bit after the reader's last one; a card
+ *   that differs says nothing and stays in READY_A. NVB 20h gets the whole
+ *   of CLn and BCC, as it does for one card. A SEL_REQ for another NFCID1 is
+ *   ignored; the card stays in READY_A. A frame whose NVB does not say its
+ *   length is ignored.
  * - A frame with a wrong CRC_A where one is due, or of other than whole
  *   bytes after selection, is ignored and the card keeps its state.
  * - Type 2 memory: READ BNo returns 16 bytes from block BNo, rolling over to
@@ -455,11 +472,11 @@ int nfcs_card_model_init_v_frame(struct nfcs_card_model *card, const struct nfcs
 void nfcs_card_model_set_event_fn(struct nfcs_card_model *card, nfcs_card_model_event_fn fn);
 
 /**
- * @brief Put @p card on the antenna of @p reader, in place of the card there.
+ * @brief Put @p card on the antenna of @p reader, in place of the cards there.
  *
- * The card powers up when the field is on (NFCS_CARD_MODEL_EV_FIELD_ON); the
- * card it replaces leaves the field. A card placed again starts from
- * power-up.
+ * The card powers up when the field is on (NFCS_CARD_MODEL_EV_FIELD_ON); every
+ * card it replaces leaves the field. A card placed again starts from power-up.
+ * For a card beside the ones already there, see nfcs_card_model_add().
  *
  * @param reader The reader chip's device; its emulator presents the card.
  * @param card   The card, set up; NULL leaves the antenna empty.
@@ -468,15 +485,64 @@ void nfcs_card_model_set_event_fn(struct nfcs_card_model *card, nfcs_card_model_
  * @retval -ENODEV  @p reader has no emulated antenna in this image.
  * @retval -ENOTSUP the card's technology is not modelled on that reader.
  * @retval -EBUSY   @p card is on another antenna.
- * @retval -ENOMEM  the emulator has no room for one more listener or target.
+ * @retval -ENOMEM  the emulator has no room for one more listener or target;
+ *                  the antenna is left empty.
  */
 int nfcs_card_model_place(const struct device *reader, struct nfcs_card_model *card);
 
 /** @brief nfcs_card_model_place() with NULL: the antenna of @p reader empty. */
 int nfcs_card_model_remove(const struct device *reader);
 
-/** @brief The card on the antenna of @p reader, or NULL. */
+/**
+ * @brief Put @p card on the antenna of @p reader, beside the cards there.
+ *
+ * The card powers up when the field is on; the cards already there are not
+ * touched. A card already on this antenna stays as it is (0, no power-up). The
+ * reader lists all the cards of the technologies it polls: with the emulated
+ * ST25R3916 it resolves their collisions, and with the emulated PN7160 the
+ * controller does. At most CONFIG_NFC_STACK_TEST_CARD_MODEL_CARDS cards are on
+ * an antenna.
+ *
+ * @param reader The reader chip's device; its emulator presents the card.
+ * @param card   The card, set up.
+ *
+ * @retval 0        on success.
+ * @retval -EINVAL  @p card is NULL.
+ * @retval -ENODEV  @p reader has no emulated antenna in this image.
+ * @retval -ENOTSUP the card's technology is not modelled on that reader.
+ * @retval -EBUSY   @p card is on another antenna.
+ * @retval -ENOMEM  the antenna holds CONFIG_NFC_STACK_TEST_CARD_MODEL_CARDS
+ *                  cards, or the emulator has no room for one more listener
+ *                  or target.
+ */
+int nfcs_card_model_add(const struct device *reader, struct nfcs_card_model *card);
+
+/**
+ * @brief Take @p card off the antenna it is on; the other cards stay.
+ *
+ * The card leaves the field (NFCS_CARD_MODEL_EV_FIELD_OFF). It may be placed
+ * again, on any antenna, and starts from power-up.
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL @p card is NULL.
+ * @retval -ENOENT @p card is on no antenna.
+ */
+int nfcs_card_model_remove_card(struct nfcs_card_model *card);
+
+/** @brief The first card on the antenna of @p reader, or NULL. */
 struct nfcs_card_model *nfcs_card_model_on(const struct device *reader);
+
+/**
+ * @brief The cards on the antenna of @p reader, the oldest first.
+ *
+ * @param reader The reader chip's device.
+ * @param out    Where to write up to @p cap cards; may be NULL when @p cap is 0.
+ * @param cap    Cards that fit at @p out.
+ *
+ * @return The number of cards on the antenna, which may be more than @p cap;
+ *         0 for a @p reader that has no antenna.
+ */
+size_t nfcs_card_model_cards(const struct device *reader, struct nfcs_card_model **out, size_t cap);
 
 /**
  * @brief Play @p kind on commands of @p card: the next @p skip commands go
@@ -554,9 +620,25 @@ uint32_t nfcs_card_model_t4t_updates(const struct nfcs_card_model_t4t *t4t);
 struct nfcs_card_model_antenna_api {
 	/** Technologies it models, a bit per enum nfcs_card_model_tech. */
 	uint32_t techs;
-	/** Put @p card (NULL: none) in the field, in place of the one there. */
+	/** Put @p card (NULL: none) in the field, in place of the cards there. */
 	int (*place)(void *ctx, struct nfcs_card_model *card);
+	/**
+	 * Put @p card in the field beside the cards there; the model has checked
+	 * the technology and that there is room for it among its own
+	 * CONFIG_NFC_STACK_TEST_CARD_MODEL_CARDS. -ENOMEM if the emulator has none.
+	 */
+	int (*add)(void *ctx, struct nfcs_card_model *card);
+	/** Take @p card, which is in the field, out of it. The other cards stay. */
+	void (*remove)(void *ctx, struct nfcs_card_model *card);
 };
+
+/** @cond INTERNAL_HIDDEN */
+#if defined(CONFIG_NFC_STACK_TEST_CARD_MODEL)
+#define NFCS_CARD_MODEL_CARDS_ CONFIG_NFC_STACK_TEST_CARD_MODEL_CARDS
+#else
+#define NFCS_CARD_MODEL_CARDS_ 1
+#endif
+/** @endcond */
 
 /** One antenna: a reader device and its emulator. */
 struct nfcs_card_model_antenna {
@@ -564,7 +646,8 @@ struct nfcs_card_model_antenna {
 	const struct nfcs_card_model_antenna_api *api;
 	void *ctx;
 	/** @cond INTERNAL_HIDDEN */
-	struct nfcs_card_model *card;
+	struct nfcs_card_model *cards[NFCS_CARD_MODEL_CARDS_];
+	size_t count;
 	/** @endcond */
 };
 
@@ -595,7 +678,9 @@ void nfcs_card_model_field(struct nfcs_card_model *card, bool on);
  * @param card    The card.
  * @param rx      The frame's bits, bit 0 of rx[0] first, CRC_A as sent.
  * @param rx_bits Bits at @p rx; below 8 is a short frame.
- * @param tx      Out: the answer's bits, CRC_A included.
+ * @param tx      Out: the answer's bits, CRC_A included. The answer to a split
+ *                SDD_REQ frame is the bits the reader has not sent, from bit 0
+ *                (nfcs_card_model_rf_a_part() keeps the bytes whole, for parity).
  * @param tx_cap  Bytes at @p tx: at least CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX + 2.
  * @param tx_bits Out: bits of the answer, with true.
  *
@@ -603,6 +688,31 @@ void nfcs_card_model_field(struct nfcs_card_model *card, bool on);
  */
 bool nfcs_card_model_rf_a(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits,
 			  uint8_t *tx, size_t tx_cap, size_t *tx_bits);
+
+/**
+ * @brief nfcs_card_model_rf_a(), with the place where the answer starts.
+ *
+ * An answer to a SDD_REQ with an NVB above 20h (a split frame, Digital 2.3
+ * section 6.7) is the part of the 5 bytes of NFCID1 CLn and BCC that the
+ * reader has not sent, and starts inside them. @p tx then holds the 5 bytes
+ * whole, and the answer is the bits @p tx_first to @p tx_end - 1 of them, bit
+ * 0 of tx[0] first; with the odd parity bit after the eighth bit of each byte,
+ * also after a byte the reader began (Digital 2.3 Req 6.3.4.5). For every
+ * other answer @p tx_first is 0 and @p tx_end is what nfcs_card_model_rf_a()
+ * gives as @c tx_bits.
+ *
+ * @param card     The card.
+ * @param rx       The frame's bits, bit 0 of rx[0] first, CRC_A as sent.
+ * @param rx_bits  Bits at @p rx; below 8 is a short frame.
+ * @param tx       Out: the answer's bytes, CRC_A included.
+ * @param tx_cap   Bytes at @p tx: at least CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX + 2.
+ * @param tx_first Out, with true: index of the answer's first bit.
+ * @param tx_end   Out, with true: index after the answer's last bit.
+ *
+ * @return true to answer.
+ */
+bool nfcs_card_model_rf_a_part(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_bits,
+			       uint8_t *tx, size_t tx_cap, size_t *tx_first, size_t *tx_end);
 
 /**
  * @brief One NFC-B frame at 106 kbit/s as it went on air, CRC_B removed, and the answer.

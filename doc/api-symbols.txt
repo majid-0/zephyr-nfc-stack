@@ -300,6 +300,7 @@ kconfig NFC_STACK_TARGETS_MAX Kconfig
 kconfig NFC_STACK_TEST_CARD_MODEL subsys/nfc_stack/test/Kconfig
 kconfig NFC_STACK_TEST_CARD_MODEL_ANTENNAS subsys/nfc_stack/test/Kconfig
 kconfig NFC_STACK_TEST_CARD_MODEL_APDU_MAX subsys/nfc_stack/test/Kconfig
+kconfig NFC_STACK_TEST_CARD_MODEL_CARDS subsys/nfc_stack/test/Kconfig
 kconfig NFC_STACK_TEST_CARD_MODEL_FRAME_MAX subsys/nfc_stack/test/Kconfig
 macro NFCS_CE_APDU_A_DEFINE include/nfc_stack/ce.h
 macro NFCS_CE_APDU_B_DEFINE include/nfc_stack/ce.h
