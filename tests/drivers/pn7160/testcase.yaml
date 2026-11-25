@@ -11,11 +11,13 @@ common:
     - mps2/an385
 tests:
   # No device PM; the clock configuration is compared, not written; no
-  # crystal retry notification asked for.
+  # crystal retry notification asked for; no low-power card detection, so
+  # Standby stays off while the session discovers.
   nfc_stack.drivers.pn7160:
     extra_configs:
       - CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG=n
       - CONFIG_NFC_STACK_PN7160_XTAL_RETRY_NTF=n
+      - CONFIG_NFC_STACK_POLL_LPCD=n
   # Without the crystal kick boost: a cold start finds no target in its first
   # discovery (src/test_standby.c, test_chip_cold_start_target_found).
   nfc_stack.drivers.pn7160.kick_boost_off:
@@ -44,6 +46,13 @@ tests:
   nfc_stack.drivers.pn7160.tagcmd:
     extra_configs:
       - CONFIG_NFC_STACK_PN7160_TAGCMD=y
+  # Low-power card detection between polls: every node declares the detector
+  # on, and Standby is on while the session discovers (src/test_lpcd.c).
+  nfc_stack.drivers.pn7160.lpcd:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL_LPCD=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="lpcd.overlay"
   # Build only: a chip on I2C only, so no SPI transport is built.
   nfc_stack.drivers.pn7160.i2c_only:
     build_only: true

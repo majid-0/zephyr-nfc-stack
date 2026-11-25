@@ -4,7 +4,8 @@
  * Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 7, 11.1.2.1, Table 2;
  *          NXP UM11495 Rev 1.8 sections 5.2 (Table 8), 5.4.1 (Table 15), 5.4.4 (Table 18),
  *          6.2, 7.1.1, 7.1.3-7.1.7, 7.1.9, 7.1.10 (Table 60), 8.1, 13.2.1, Tables 35, 47, 49-51,
- *          55-58; NFC Forum NCI 2.0 section 6.2, Tables 49, 133, 134
+ *          55-58, 99 (sections 10.4.1, 10.5.1.1, 10.6.2, 11.2.1); NFC Forum NCI 2.0 section 6.2,
+ *          Tables 49, 133, 134
  */
 
 /*
@@ -35,6 +36,22 @@
  * (section 7.1): it is mapped in Poll Mode only, and nothing can be
  * emulated through it. The stack's NCI backend has no listen side yet: it
  * reports no listen technology at all.
+ *
+ * Low-power card detection. The chip's own detector (UM11495 section 10.4.1)
+ * sends pulses of unmodulated RF field between two discoveries and starts a
+ * technology detection only when the antenna's impedance changes; the time
+ * between the pulses is TOTAL_DURATION. It is set up from the devicetree:
+ * nxp,tag-detector, nxp,tag-detector-threshold, nxp,tag-detector-fallback-count,
+ * nxp,techdet-after-lpcd, nxp,poll-profile and nxp,guard-time-nfca (section
+ * 11.2.1, Table 99). A property left out is not touched; one that is declared
+ * is read at initialisation and written only if it differs (an EEPROM cycle),
+ * and the chip is then reset and initialised again. With
+ * CONFIG_NFC_STACK_POLL_LPCD every node must declare nxp,tag-detector "on", and
+ * the chip's Standby mode is on while the session discovers, so that the
+ * controller sleeps in the pause of its own discovery loop (section 10.6.2);
+ * without the option Standby stays off while discovering. The detector is off
+ * with the EMVCo poll profile (section 10.5.1.1, Note), which the build
+ * refuses to combine with it.
  *
  * Not done here, by design: firmware download (DWL_REQ is held inactive,
  * UM11495 section 13.2.1), the WKUP_REQ and CLK_REQ pins.

@@ -466,10 +466,14 @@ void test_before(void *fixture)
 	test_before_any(fixture);
 }
 
-void test_before_any(void *fixture)
+bool test_lpcd_active(void)
 {
-	ARG_UNUSED(fixture);
+	return IS_ENABLED(CONFIG_NFC_STACK_POLL_LPCD) &&
+	       IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_WAKE_UP);
+}
 
+static void before_setup(void)
+{
 	(void)BE_API->stop(&test_be);
 	(void)test_be2.api->stop(&test_be2);
 	st25r3916_emul_listeners_clear(test_emul);
@@ -493,6 +497,31 @@ void test_before_any(void *fixture)
 	st25r3916_emul_air_clear(test_emul2);
 	violations_at_start = st25r3916_emul_violations(test_emul);
 	violations2_at_start = st25r3916_emul_violations(test_emul2);
+}
+
+void test_before_any(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	/*
+	 * The suites below assume the radio is given back between polls
+	 * (test_expect_idle_power()); with low-power card detection it is held,
+	 * on purpose, and digital_lpcd is the suite that runs.
+	 */
+	if (test_lpcd_active()) {
+		ztest_test_skip();
+	}
+	before_setup();
+}
+
+void test_before_lpcd(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	if (!test_lpcd_active()) {
+		ztest_test_skip();
+	}
+	before_setup();
 }
 
 void test_after(void *fixture)

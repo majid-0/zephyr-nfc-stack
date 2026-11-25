@@ -228,6 +228,23 @@ config NFC_STACK_PM_DWELL_MS
 
 endif # NFC_STACK_PM
 
+config NFC_STACK_POLL_LPCD
+	bool "Low-power card detection between polls"
+	depends on NFC_STACK_POLL
+	help
+	  Between two polls the radio waits in the chip's low-power card
+	  detection instead of staying idle: a poll follows a change near the
+	  antenna or the poll period, whichever comes first. The digital
+	  backend uses it on a radio with NFCS_RF_FEAT_LPCD (include/nfc_stack/
+	  rf.h, nfcs_rf_lpcd_wait(); on the ST25R3916 its Wake-up mode, DS12484
+	  section 4.2.5, ST AN5320); on a radio without it the wait is the one
+	  without this option. The PN7160 gets its own low-power card detector
+	  configured from the devicetree (UM11495 sections 10.4 and 11.2.1,
+	  Table 99) and Standby in the pauses of its discovery loop (UM11495
+	  section 10.6.2). The detection's thresholds depend on the antenna;
+	  how a setting behaves on a board is in the hardware status
+	  (doc/status.md).
+
 rsource "subsys/nfc_stack/rf/Kconfig"
 
 config NFC_STACK_CE

@@ -28,6 +28,7 @@
 #include <zephyr/pm/device.h>
 
 #include "fixture.h"
+#include "pm_fault.h"
 #include "pn7160_emul.h"
 
 /* CORE_SET_POWER_MODE_CMD: GID 1111b, OID 0x00; Mode 0x00 disabled, 0x01 enabled. Table 93. */
@@ -413,3 +414,35 @@ ZTEST(nci_backend, test_session_end_with_another_holder)
 	pm_state_is(PM_DEVICE_STATE_SUSPENDED);
 	zassert_false(pn7160_emul_ven(fx_emul));
 }
+
+/*
+ * A stop whose runtime PM put fails returns -EIO and the device stays active: Zephyr keeps the
+ * usage count after a failed suspend, so the backend keeps its record too. The next start takes
+ * no second reference, and the stop after it suspends the device (no leaked count).
+ */
+#if defined(CONFIG_PM_DEVICE)
+ZTEST(nci_backend, test_session_failed_put_keeps_the_reference)
+{
+	int ret;
+
+	if (!runtime_pm()) {
+		ztest_test_skip();
+	}
+	zassert_ok(nci_rf_t2t_add(fx_nci(), 0, &fx_t2t_join[0], &conf_t2t[0], conf_id4, 4));
+	fx_start();
+	(void)fx_find();
+	pm_fault_arm(fx_dev);
+	ret = fx_be->api->stop(fx_be);
+	pm_fault_clear();
+	zassert_equal(ret, -EIO);
+	pm_state_is(PM_DEVICE_STATE_ACTIVE);
+	zassert_equal(pm_device_runtime_usage(fx_dev), 1);
+
+	fx_start();
+	zassert_equal(pm_device_runtime_usage(fx_dev), 1, "a second reference was taken");
+	zassert_ok(fx_be->api->stop(fx_be));
+	zassert_equal(pm_device_runtime_usage(fx_dev), 0);
+	pm_state_is(PM_DEVICE_STATE_SUSPENDED);
+	zassert_false(pn7160_emul_ven(fx_emul));
+}
+#endif

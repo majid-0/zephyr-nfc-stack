@@ -277,11 +277,25 @@ static int bring_up(const struct device *dev)
 	uint32_t osc_us = 0U;
 	uint32_t adjust_us = 0U;
 	uint32_t rc_us = 0U;
+	struct st25r3916_data *data = dev->data;
 	uint32_t start;
-	int ret;
+	int ret = 0;
+
+	/*
+	 * A delayed suspend that failed left the chip possibly in Ready mode: it is
+	 * in Power-down before the regulators are touched (reg_s below needs them off).
+	 */
+	if (data->power_down_due) {
+		ret = chip_power_down(dev);
+		if (ret == 0) {
+			data->power_down_due = false;
+		}
+	}
 
 	/* Only the two interrupts this sequence waits for, and none older (section 4.3.1). */
-	ret = st25r3916_irq_set_enabled(dev, ST25R3916_IRQ_OSC | ST25R3916_IRQ_DCT);
+	if (ret == 0) {
+		ret = st25r3916_irq_set_enabled(dev, ST25R3916_IRQ_OSC | ST25R3916_IRQ_DCT);
+	}
 	if (ret == 0) {
 		ret = st25r3916_irq_clear(dev);
 	}
@@ -317,7 +331,7 @@ static int bring_up(const struct device *dev)
 		return ret;
 	}
 	/* Ready mode: no bring-up is owed for a Wake-up mode left by an abort. */
-	((struct st25r3916_data *)dev->data)->resume_due = false;
+	data->resume_due = false;
 
 	return 0;
 }
@@ -345,6 +359,19 @@ static int chip_suspend(const struct device *dev)
 }
 
 /*
+ * Whether this suspend is the one Zephyr's delayed suspend work runs: the device state is
+ * suspending then. A put that suspends at once calls the action with the state still active.
+ */
+static bool suspend_is_delayed(const struct device *dev)
+{
+	enum pm_device_state state = PM_DEVICE_STATE_ACTIVE;
+
+	(void)pm_device_state_get(dev, &state);
+
+	return state == PM_DEVICE_STATE_SUSPENDING;
+}
+
+/*
  * Whether a suspend must be refused. With runtime PM the chip is in use while its usage count is
  * above 0; the count is already down by the put that asks for the suspend. A delayed suspend
  * runs in the suspending state, and a get that arrives meanwhile raises the count before it
@@ -364,8 +391,32 @@ static bool in_use(const struct device *dev)
 	return atomic_ptr_get(&data->holder) != NULL;
 }
 
+int st25r3916_power_cycle(const struct device *dev, void *who)
+{
+	const struct st25r3916_data *data = dev->data;
+	int ret;
+
+	if (who == NULL) {
+		return -EINVAL;
+	}
+	if (atomic_ptr_get(&data->holder) != who) {
+		return -EBUSY;
+	}
+
+	/* The two actions' own steps, with the chip held throughout. */
+	ret = chip_suspend(dev);
+	if (ret == 0) {
+		ret = bring_up(dev);
+	}
+
+	return ret;
+}
+
 int st25r3916_pm_action(const struct device *dev, enum pm_device_action action)
 {
+	struct st25r3916_data *data = dev->data;
+	int ret;
+
 	/*
 	 * Suspend and resume send SPI frames and wait for the chip's
 	 * interrupt, which needs a thread that may sleep. System-managed
@@ -387,7 +438,20 @@ int st25r3916_pm_action(const struct device *dev, enum pm_device_action action)
 			LOG_DBG("%s: suspend refused, the chip is in use", dev->name);
 			return -EBUSY;
 		}
-		return chip_suspend(dev);
+		ret = chip_suspend(dev);
+		if ((ret < 0) && suspend_is_delayed(dev)) {
+			/*
+			 * Zephyr's delayed suspend work asserts that this action returns 0, and
+			 * has restored the usage count, so nobody holds the device: it is
+			 * counted suspended whatever happens here. Put the chip in Power-down
+			 * if the bus allows; if not, the next RESUME starts with that write.
+			 */
+			LOG_ERR("%s: delayed suspend failed: %d; the device is counted suspended",
+				dev->name, ret);
+			data->power_down_due = (chip_power_down(dev) < 0);
+			ret = 0;
+		}
+		return ret;
 	default:
 		return -ENOTSUP;
 	}

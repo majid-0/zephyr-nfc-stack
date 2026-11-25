@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 7, 11.1.2.1, 11.2.1, 11.2.2,
  *          11.5.4, 15.2.1, Tables 2, 15, 36, 39; NXP UM11495 Rev 1.8 sections 4.2.1, 4.2.4,
- *          4.3.4, 5.3.1, 5.4.9, 7.3.2, 7.4, 10.2, 10.3, 10.7, 13.2.1, Tables 5, 14, 19, 24, 25, 68,
- *          77, 78; NFC Forum NCI 2.0 Tables 96, 139; NXP RN00185 Rev 3.0 section 4
+ *          4.3.4, 5.3.1, 5.4.9, 7.3.2, 7.4, 10.2, 10.3, 10.4.1, 10.5.1.1, 10.7, 11.2.1, 13.2.1,
+ *          Tables 5, 14, 19, 24, 25, 68, 77, 78, 99; NFC Forum NCI 2.0 Tables 96, 139; NXP RN00185
+ * Rev 3.0 section 4
  */
 
 /*
@@ -313,7 +314,17 @@ static int pn7160_pm_action(const struct device *dev, enum pm_device_action acti
 		/* VEN low: Hard Power Down, all state lost. Data sheet section 11.1.2.1. */
 		if (gpio_pin_set_dt(&cfg->ven, 0) < 0) {
 			LOG_ERR("%s: VEN could not be driven low", dev->name);
-			return -EIO;
+			/*
+			 * Zephyr's delayed suspend work asserts that this action returns 0 and has
+			 * given the device up already: it is counted suspended. The state is
+			 * dropped as for a suspend; nfcs_nci_init() resets the chip by VEN before
+			 * the next session, so whatever state it is in does not matter.
+			 */
+			if (state != PM_DEVICE_STATE_SUSPENDING) {
+				return -EIO;
+			}
+			LOG_ERR("%s: delayed suspend failed; the device is counted suspended",
+				dev->name);
 		}
 		data->version_valid = false;
 		nfcs_nci_power_lost(dev);
@@ -440,6 +451,66 @@ static int pn7160_init(const struct device *dev)
 		"TO_BEFORE_STDBY_CFG (UM11495, Table 98)");
 
 /*
+ * The poll settings of instance @p inst that the devicetree declares
+ * (UM11495 section 11.2.1, Table 99), within their ranges; the properties
+ * left out count as in range. nxp,tag-detector "on" is index 1 of its enum, and
+ * nxp,poll-profile "emvco" too: the chip disables the detector with the EMVCo
+ * profile (UM11495 section 10.5.1.1, Note). With CONFIG_NFC_STACK_POLL_LPCD the
+ * node declares the detector on.
+ */
+#define PN7160_DET(inst)                                                                           \
+	BUILD_ASSERT((DT_INST_PROP_OR(inst, nxp_tag_detector_threshold, 0) >= 0) &&                \
+			     (DT_INST_PROP_OR(inst, nxp_tag_detector_threshold, 0) <= 255),        \
+		     "nxp,tag-detector-threshold is outside 0 to 255, the range of "               \
+		     "TAG_DETECTOR_THRESHOLD_CFG (UM11495, Table 99)");                            \
+	BUILD_ASSERT((DT_INST_PROP_OR(inst, nxp_tag_detector_fallback_count, 0) == 0) ||           \
+			     ((DT_INST_PROP_OR(inst, nxp_tag_detector_fallback_count, 0) >= 2) &&  \
+			      (DT_INST_PROP_OR(inst, nxp_tag_detector_fallback_count, 0) <= 255)), \
+		     "nxp,tag-detector-fallback-count is not 0 or 2 to 255, the values of "        \
+		     "TAG_DETECTOR_FALLBACK_CNT_CFG (UM11495, Table 99)");                         \
+	BUILD_ASSERT((DT_INST_PROP_OR(inst, nxp_techdet_after_lpcd, 0) >= 0) &&                    \
+			     (DT_INST_PROP_OR(inst, nxp_techdet_after_lpcd, 0) <= 255),            \
+		     "nxp,techdet-after-lpcd is outside 0 to 255, the octet of "                   \
+		     "TechDet_AFTER_LPCD_CFG (UM11495, Table 99)");                                \
+	BUILD_ASSERT((DT_INST_PROP_OR(inst, nxp_guard_time_nfca, 1) >= 1) &&                       \
+			     (DT_INST_PROP_OR(inst, nxp_guard_time_nfca, 1) <= 65535),             \
+		     "nxp,guard-time-nfca is outside 1 to 65535, the range of GT_NFC-AP_CFG "      \
+		     "(UM11495, Table 99)");                                                       \
+	BUILD_ASSERT(!((DT_INST_ENUM_IDX_OR(inst, nxp_tag_detector, 0) == 1) &&                    \
+		       (DT_INST_ENUM_IDX_OR(inst, nxp_poll_profile, 0) == 1)),                     \
+		     "nxp,tag-detector \"on\" with nxp,poll-profile \"emvco\": the chip disables " \
+		     "the detector with the EMVCo profile (UM11495, section 10.5.1.1, Note)");     \
+	BUILD_ASSERT(!IS_ENABLED(CONFIG_NFC_STACK_POLL_LPCD) ||                                    \
+			     (DT_INST_NODE_HAS_PROP(inst, nxp_tag_detector) &&                     \
+			      (DT_INST_ENUM_IDX_OR(inst, nxp_tag_detector, 0) == 1)),              \
+		     "CONFIG_NFC_STACK_POLL_LPCD needs nxp,tag-detector = \"on\" on this node: "   \
+		     "Standby in the pauses of the discovery without the detector is the mode "    \
+		     "that found targets late on the bench (doc/status.md)");
+
+/* BIT(@p idx) of enum pn7160_det when instance @p inst declares property @p prop, else 0. */
+#define PN7160_DET_BIT(inst, prop, idx) (DT_INST_NODE_HAS_PROP(inst, prop) ? BIT(idx) : 0)
+
+/* The declared settings, as the det_declared and det members of struct pn7160_config. */
+#define PN7160_DET_DECLARED(inst)                                                                  \
+	(PN7160_DET_BIT(inst, nxp_tag_detector, PN7160_DET_TAG_DETECTOR) |                         \
+	 PN7160_DET_BIT(inst, nxp_tag_detector_threshold, PN7160_DET_THRESHOLD) |                  \
+	 PN7160_DET_BIT(inst, nxp_tag_detector_fallback_count, PN7160_DET_FALLBACK) |              \
+	 PN7160_DET_BIT(inst, nxp_techdet_after_lpcd, PN7160_DET_TECHDET) |                        \
+	 PN7160_DET_BIT(inst, nxp_poll_profile, PN7160_DET_PROFILE) |                              \
+	 PN7160_DET_BIT(inst, nxp_guard_time_nfca, PN7160_DET_GUARD_TIME))
+
+/* The enum indexes are the octets of TAG_DETECTOR_CFG and POLL_PROFILE_SEL_CFG: 0x00, 0x01. */
+#define PN7160_DET_VALUES(inst)                                                                    \
+	{                                                                                          \
+		[PN7160_DET_TAG_DETECTOR] = DT_INST_ENUM_IDX_OR(inst, nxp_tag_detector, 0),        \
+		[PN7160_DET_THRESHOLD] = DT_INST_PROP_OR(inst, nxp_tag_detector_threshold, 0),     \
+		[PN7160_DET_FALLBACK] = DT_INST_PROP_OR(inst, nxp_tag_detector_fallback_count, 0), \
+		[PN7160_DET_TECHDET] = DT_INST_PROP_OR(inst, nxp_techdet_after_lpcd, 0),           \
+		[PN7160_DET_PROFILE] = DT_INST_ENUM_IDX_OR(inst, nxp_poll_profile, 0),             \
+		[PN7160_DET_GUARD_TIME] = DT_INST_PROP_OR(inst, nxp_guard_time_nfca, 0),           \
+	}
+
+/*
  * The contactless interface block that property @p prop of instance @p inst
  * declares, as an array of its own; the build fails for a length other than
  * @p len, that of the block in UM11495 Table 101. Nothing without the property.
@@ -476,6 +547,7 @@ static int pn7160_init(const struct device *dev)
 #define PN7160_DEFINE(inst)                                                                        \
 	PN7160_SUPPLY(inst)                                                                        \
 	PN7160_STANDBY(inst)                                                                       \
+	PN7160_DET(inst)                                                                           \
 	PN7160_RF_ARRAYS(inst)                                                                     \
 	COND_CODE_1(DT_INST_ON_BUS(inst, i2c), (PN7160_BUS_I2C(inst)), (PN7160_BUS_SPI(inst)))                                                                                \
 	static const struct pn7160_config pn7160_config_##inst = {                                 \
@@ -498,6 +570,8 @@ static int pn7160_init(const struct device *dev)
 				[PN7160_RF_NFCLD] = PN7160_RF_DECL(inst, nxp_rf_nfcld),            \
 				[PN7160_RF_DPC] = PN7160_RF_DECL(inst, nxp_rf_dpc),                \
 			},                                                                         \
+		.det_declared = PN7160_DET_DECLARED(inst),                                         \
+		.det = PN7160_DET_VALUES(inst),                                                    \
 	};                                                                                         \
 	static struct pn7160_data pn7160_data_##inst;                                              \
 	PM_DEVICE_DT_INST_DEFINE(inst, pn7160_pm_action);                                          \

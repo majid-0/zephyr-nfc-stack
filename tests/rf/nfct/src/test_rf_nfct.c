@@ -15,11 +15,14 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/ztest.h>
 
 #include <nfc_stack/rf.h>
 
 #include "nfct_model.h"
+#include "pm_fault.h"
 
 #define T_WAIT K_MSEC(100)
 
@@ -134,6 +137,37 @@ ZTEST(rf_nfct, test_listen_send_cancelled_keeps_the_frame)
 	zassert_equal(nfcs_rf_listen_skip(rf, NFCS_RF_LISTEN_KEEP), 0);
 	reader_frame();
 	zassert_equal(nfcs_rf_listen_send(rf, &a), 0);
+}
+
+/*
+ * A release whose put fails returns -EIO and keeps the record of the reference, as Zephyr keeps
+ * the count: the next claim takes none, the next release suspends the peripheral. (The NFCT's
+ * own suspend refuses only while it is open, which the release has ended, so the failure is made
+ * in the PM action.)
+ */
+ZTEST(rf_nfct, test_failed_put_keeps_the_record)
+{
+#if defined(CONFIG_PM_DEVICE_RUNTIME)
+	const struct device *dev = DEVICE_DT_GET(DT_NODELABEL(nfct));
+	enum pm_device_state state;
+	int ret;
+
+	zassert_ok(nfcs_rf_claim(rf));
+	pm_fault_arm(dev);
+	ret = nfcs_rf_release(rf);
+	pm_fault_clear();
+	zassert_equal(ret, -EIO);
+	zassert_equal(pm_device_runtime_usage(dev), 1);
+
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_equal(pm_device_runtime_usage(dev), 1, "a second reference was taken");
+	zassert_ok(nfcs_rf_release(rf));
+	zassert_equal(pm_device_runtime_usage(dev), 0);
+	zassert_ok(pm_device_state_get(dev, &state));
+	zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
+#else
+	ztest_test_skip();
+#endif
 }
 
 static void before(void *fixture)

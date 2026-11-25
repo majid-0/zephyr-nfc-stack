@@ -782,4 +782,165 @@ TEST_BUS(st25r3916_power, test_other_actions_are_not_supported)
 	}
 }
 
+/*
+ * A delayed suspend never fails: Zephyr's work for it restores the usage count when the action
+ * fails, so nobody holds the device, and then asserts that the action returned 0. The action
+ * logs a failed power-down of a suspending device and returns 0; the next RESUME brings the chip
+ * up from wherever it was left.
+ */
+
+#if defined(CONFIG_PM_DEVICE_RUNTIME_ASYNC)
+
+/* Waits until a delayed suspend has run, in the state it ended in. */
+static void wait_suspend_done(const struct test_chip *chip)
+{
+	enum pm_device_state state = PM_DEVICE_STATE_SUSPENDING;
+
+	for (int i = 0; (i < 200) && (state == PM_DEVICE_STATE_SUSPENDING); i++) {
+		k_msleep(5);
+		zassert_ok(pm_device_state_get(chip->dev, &state), "%s", chip->name);
+	}
+	zassert_not_equal(state, PM_DEVICE_STATE_SUSPENDING, "%s: the suspend never ran",
+			  chip->name);
+}
+
+/* One failed delayed suspend of a chip held by one reference, then a get that brings it up. */
+static void failed_delayed_suspend(const struct test_chip *chip, uint32_t at, uint32_t count)
+{
+	enum pm_device_state state;
+
+	st25r3916_emul_fail(chip->emul, at, count, -EIO);
+	zassert_ok(pm_device_runtime_put_async(chip->dev, K_NO_WAIT), "%s", chip->name);
+	wait_suspend_done(chip);
+	st25r3916_emul_fail(chip->emul, 0, 0, 0);
+
+	zassert_ok(pm_device_state_get(chip->dev, &state));
+	zassert_equal(state, PM_DEVICE_STATE_SUSPENDED, "%s: frame %u, %u failing", chip->name, at,
+		      count);
+	zassert_equal(pm_device_runtime_usage(chip->dev), 0, "%s: frame %u, %u failing", chip->name,
+		      at, count);
+
+	zassert_ok(pm_device_runtime_get(chip->dev), "%s: frame %u, %u failing", chip->name, at,
+		   count);
+	test_expect_ready(chip, 0xB0, 0x04);
+	zassert_equal(st25r3916_emul_violations(chip->emul), 0, "%s: frame %u, %u failing: %s",
+		      chip->name, at, count, st25r3916_emul_violation_reason(chip->emul));
+}
+
+TEST_BUS(st25r3916_power, test_delayed_suspend_that_fails_still_suspends_the_device)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t base;
+		uint32_t steps;
+
+		if (!pm_device_runtime_is_enabled(chip->dev)) {
+			ztest_test_skip();
+		}
+		turn_on(chip);
+		st25r3916_emul_set_adjust_regulators(chip->emul, K_MSEC(2), 0xB0);
+		st25r3916_emul_set_rc_calibration(chip->emul, K_MSEC(2), 0x04);
+		zassert_ok(pm_device_runtime_get(chip->dev), "%s", chip->name);
+
+		/* A delayed suspend that works, to count its frames. */
+		base = st25r3916_emul_frame_count(chip->emul);
+		zassert_ok(pm_device_runtime_put_async(chip->dev, K_NO_WAIT), "%s", chip->name);
+		wait_suspend_done(chip);
+		steps = st25r3916_emul_frame_count(chip->emul) - base;
+		zassert_true(steps > 0, "%s", chip->name);
+		test_expect_power_down(chip);
+
+		for (uint32_t k = 0; k < steps; k++) {
+			/* One failing frame: the chip is then put in Power-down at once. */
+			zassert_ok(pm_device_runtime_get(chip->dev), "%s", chip->name);
+			failed_delayed_suspend(chip, k, 1);
+			/* Two: the power-down after the failure fails too, and RESUME does it. */
+			zassert_ok(pm_device_runtime_put(chip->dev), "%s", chip->name);
+			zassert_ok(pm_device_runtime_get(chip->dev), "%s", chip->name);
+			failed_delayed_suspend(chip, k, 2);
+			zassert_ok(pm_device_runtime_put(chip->dev), "%s", chip->name);
+		}
+		test_expect_power_down(chip);
+	}
+}
+
+#endif /* CONFIG_PM_DEVICE_RUNTIME_ASYNC */
+
+/*
+ * st25r3916_power_cycle(): Power-down and back to Ready mode for the holder, the chip held all
+ * along.
+ */
+
+static int other_owner;
+
+TEST_BUS(st25r3916_power, test_power_cycle_is_refused_for_another_holder_and_for_nobody)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t base;
+
+		turn_on(chip);
+		zassert_ok(st25r3916_pm_action(chip->dev, PM_DEVICE_ACTION_RESUME), "%s",
+			   chip->name);
+		base = st25r3916_emul_frame_count(chip->emul);
+
+		zassert_equal(st25r3916_power_cycle(chip->dev, NULL), -EINVAL, "%s", chip->name);
+		/* Nobody holds the chip. */
+		zassert_equal(st25r3916_power_cycle(chip->dev, &owner), -EBUSY, "%s", chip->name);
+
+		zassert_ok(st25r3916_take(chip->dev, &other_owner), "%s", chip->name);
+		zassert_equal(st25r3916_power_cycle(chip->dev, &owner), -EBUSY, "%s", chip->name);
+		st25r3916_give(chip->dev, &other_owner);
+
+		zassert_equal(st25r3916_emul_frame_count(chip->emul), base,
+			      "%s: a refused power cycle sent frames", chip->name);
+		test_expect_ready_mode(chip);
+	}
+}
+
+TEST_BUS(st25r3916_power, test_power_cycle_goes_through_power_down_with_the_chip_held)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		int down_at = -1;
+		int up_at = -1;
+		uint32_t base;
+		size_t n;
+		uint8_t val;
+
+		turn_on(chip);
+		zassert_ok(st25r3916_pm_action(chip->dev, PM_DEVICE_ACTION_RESUME), "%s",
+			   chip->name);
+		zassert_ok(st25r3916_take(chip->dev, &owner), "%s", chip->name);
+
+		st25r3916_emul_set_adjust_regulators(chip->emul, K_MSEC(2), 0xE0);
+		st25r3916_emul_set_rc_calibration(chip->emul, K_MSEC(2), 0x04);
+		base = st25r3916_emul_frame_count(chip->emul);
+		zassert_ok(st25r3916_power_cycle(chip->dev, &owner), "%s", chip->name);
+
+		/* Ready mode again, as a resume leaves it, and held still. */
+		test_expect_ready(chip, 0xE0, 0x04);
+		zassert_equal(st25r3916_take(chip->dev, &other_owner), -EBUSY,
+			      "%s: not held after the cycle", chip->name);
+		zassert_ok(st25r3916_take(chip->dev, &owner), "%s", chip->name);
+
+		/* Operation control 0 (Power-down), then en (Ready), in that order. */
+		n = collect(chip, base);
+		for (size_t k = 0; k < n; k++) {
+			if (frame_writes(&frames[k], ST25R3916_REG_OPERATION_CONTROL, &val)) {
+				if ((val == 0U) && (down_at < 0)) {
+					down_at = k;
+				}
+				if (((val & ST25R3916_BIT_EN) != 0U) && (up_at < 0)) {
+					up_at = k;
+				}
+			}
+		}
+		zassert_true((down_at >= 0) && (up_at > down_at),
+			     "%s: Power-down at frame %d, Ready at %d", chip->name, down_at, up_at);
+		expect_resume_order(chip, base, false);
+		st25r3916_give(chip->dev, &owner);
+	}
+}
+
 ZTEST_SUITE(st25r3916_power, NULL, test_setup, test_before, test_after, NULL);

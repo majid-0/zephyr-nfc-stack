@@ -156,6 +156,14 @@ static int field_off(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 	if (err != 0) {
 		LOG_DBG("field off failed (%d)", err);
 	}
+	if (err == -ECANCELED) {
+		/*
+		 * The radio's abort (abort() with CONFIG_NFC_STACK_POLL_LPCD) is pending and
+		 * stops the call (rf.h, Abort). Every caller gives the radio back next, and
+		 * nfcs_rf_release() switches the field off itself: not a chip fault.
+		 */
+		return 0;
+	}
 
 	return err;
 }
@@ -252,6 +260,82 @@ static int radio_error(const struct nfcs_digital_config *cfg, struct nfcs_digita
 	to_polling(data, "radio error", NFCS_ACT_FIELD_OFF_US);
 
 	return (code == 0) ? -EIO : code;
+}
+
+/*
+ * The wait between two polls, until @p until (the earlier of @c next_poll and
+ * the end of the caller's wait). 0 at @p until or on a detection, -ECANCELED
+ * on a cancel, else the code of radio_error().
+ *
+ * With CONFIG_NFC_STACK_POLL_LPCD and a radio with NFCS_RF_FEAT_LPCD the radio
+ * waits in low-power card detection (nfcs_rf_lpcd_wait()) instead: it is
+ * claimed if not held, in poll NFC-A mode, field off. A detection brings
+ * @c next_poll forward to now, though not before tFIELD_OFF since the field
+ * went off (Activity 2.3 Req 7.1.1.1, @c field_on_ok); the poll that follows
+ * finds the radio held. When the wait ends at @p until, the radio stays held
+ * if a poll is due, else it is given back, so that no call of wait_event()
+ * returns with the radio held (digital_backend.h, States). Without the option,
+ * or without the feature, a plain sleep.
+ */
+static int gap_wait(const struct nfcs_digital_config *cfg, struct nfcs_digital_data *data,
+		    k_timepoint_t until)
+{
+	int ret;
+
+	if (!IS_ENABLED(CONFIG_NFC_STACK_POLL_LPCD) || !nfcs_rf_has(cfg->rf, NFCS_RF_FEAT_LPCD) ||
+	    K_TIMEOUT_EQ(sys_timepoint_timeout(until), K_NO_WAIT)) {
+		return sleep_until(cfg, data, until);
+	}
+
+	if (atomic_get(&data->cancelled) != 0) {
+		return -ECANCELED;
+	}
+
+	if (!data->held) {
+		ret = nfcs_rf_claim_attached(cfg->rf);
+		if (ret != 0) {
+			return radio_error(cfg, data, "claim", ret);
+		}
+		data->held = true;
+		data->release_owed = false;
+		LOG_DBG("radio taken for the wait");
+	}
+
+	ret = nfcs_rf_set_mode(cfg->rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+			       NFCS_BITRATE_106);
+	if (ret != 0) {
+		return radio_error(cfg, data, "poll mode", ret);
+	}
+
+	/*
+	 * The claim and the set-mode clear the radio's abort (rf.h, Abort). An
+	 * abort() before them has set @c cancelled first: look once more, so
+	 * that the wait below is not one nobody can end.
+	 */
+	if (atomic_get(&data->cancelled) != 0) {
+		return -ECANCELED;
+	}
+
+	ret = nfcs_rf_lpcd_wait(cfg->rf, sys_timepoint_timeout(until));
+	switch (ret) {
+	case 0:
+		LOG_DBG("wait: a change near the antenna, poll now");
+		if (sys_timepoint_cmp(data->field_on_ok, data->next_poll) < 0) {
+			data->next_poll = data->field_on_ok;
+		}
+		/* A poll is due: run it on this radio, after the rest of tFIELD_OFF. */
+		return sleep_until(cfg, data, data->next_poll);
+	case -EAGAIN:
+		if (!sys_timepoint_expired(data->next_poll) && (give_radio(cfg, data) != 0)) {
+			return -EIO;
+		}
+		return 0;
+	case -ECANCELED:
+		LOG_DBG("wait ended: cancelled");
+		return -ECANCELED;
+	default:
+		return radio_error(cfg, data, "low-power detection", ret);
+	}
 }
 
 /*
@@ -1110,7 +1194,7 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 		}
 
 		until = (sys_timepoint_cmp(data->next_poll, end) < 0) ? data->next_poll : end;
-		ret = sleep_until(cfg, data, until);
+		ret = gap_wait(cfg, data, until);
 		if (ret != 0) {
 			return ret;
 		}
@@ -1880,6 +1964,16 @@ static void dig_abort(const struct nfcs_backend *be)
 
 	(void)atomic_set(&data->cancelled, 1);
 	k_sem_give(cfg->wake);
+	/*
+	 * The wait between polls may be the radio's low-power card detection,
+	 * which only nfcs_rf_abort() ends (rf.h, Abort). After the flag above,
+	 * so that a claim that clears the radio's abort sees the flag. Only an
+	 * attached radio is the backend's to abort, and only one that waits so.
+	 */
+	if (IS_ENABLED(CONFIG_NFC_STACK_POLL_LPCD) && data->attached &&
+	    nfcs_rf_has(cfg->rf, NFCS_RF_FEAT_LPCD)) {
+		nfcs_rf_abort(cfg->rf);
+	}
 }
 
 /*

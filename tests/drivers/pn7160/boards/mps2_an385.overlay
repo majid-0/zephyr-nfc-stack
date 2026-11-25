@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 section 4.2.1, Tables 5, 98; NXP PN7160/PN7161 data sheet Rev 4.2
+ * Sources: NXP UM11495 Rev 1.8 section 4.2.1, Tables 5, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
  *          section 11.2.2.1; NXP AN12988 Rev 1.6 section 7.5
  */
 
@@ -16,7 +16,9 @@
  * a 3.3 V board and a 5 V board with supply configuration 2 (AN12988
  * section 7.5, UM11495 Table 98), for the TXLDO setting the driver derives, and
  * one that names the time before Standby (TO_BEFORE_STDBY_CFG, Table 98). The
- * 3.3 V board also declares three contactless interface blocks (Table 101).
+ * 3.3 V board also declares three contactless interface blocks (Table 101). One
+ * more chip, on a second emulated GPIO controller (the first has no pin left),
+ * declares the low-power card detector and the poll settings of Table 99.
  */
 
 #include <zephyr/dt-bindings/i2c/i2c.h>
@@ -31,6 +33,19 @@
 			clock-frequency = <I2C_BITRATE_FAST>;
 			#address-cells = <1>;
 			#size-cells = <0>;
+			status = "okay";
+		};
+
+		/* The first emulated GPIO controller has no pin left. */
+		emul_gpio2: gpio@340 {
+			compatible = "zephyr,gpio-emul";
+			reg = <0x340 4>;
+			rising-edge;
+			falling-edge;
+			high-level;
+			low-level;
+			gpio-controller;
+			#gpio-cells = <2>;
 			status = "okay";
 		};
 	};
@@ -153,5 +168,25 @@
 		irq-gpios = <&emul_gpio 30 GPIO_ACTIVE_HIGH>;
 		ven-gpios = <&emul_gpio 31 GPIO_ACTIVE_HIGH>;
 		nxp,standby-timeout-ms = <2000>;
+	};
+
+	/*
+	 * A board that declares the low-power card detector and its poll
+	 * settings (UM11495 Table 99): each differs from the chip's own value but
+	 * the profile, which is the chip's. Test values, not those of an antenna.
+	 */
+	pn7160_spi_det: pn7160@7 {
+		compatible = "nxp,pn7160";
+		reg = <7>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio2 0 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio2 1 GPIO_ACTIVE_HIGH>;
+		dwl-req-gpios = <&emul_gpio2 2 GPIO_ACTIVE_HIGH>;
+		nxp,tag-detector = "on";
+		nxp,tag-detector-threshold = <6>;
+		nxp,tag-detector-fallback-count = <16>;
+		nxp,techdet-after-lpcd = <0x23>;
+		nxp,poll-profile = "nfc-forum";
+		nxp,guard-time-nfca = <0x1000>;
 	};
 };

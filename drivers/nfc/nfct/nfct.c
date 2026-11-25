@@ -1735,7 +1735,13 @@ static int nfct_pm_action(const struct device *dev, enum pm_device_action action
 			LOG_DBG("suspend refused: in use");
 			return -EBUSY;
 		}
-		/* Disabled is its lowest-power state; it is disabled already when not open. */
+		/*
+		 * Disabled is its lowest-power state; it is disabled already when not open.
+		 * The two register writes cannot fail, so this suspend never fails, and the
+		 * one Zephyr's delayed suspend work runs (it asserts a return of 0) needs no
+		 * case of its own. nfct_open() programs everything, so the next RESUME owes
+		 * no restore.
+		 */
 		ints(dev, 0U);
 		wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);
 		return 0;

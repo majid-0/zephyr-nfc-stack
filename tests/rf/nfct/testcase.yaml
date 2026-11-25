@@ -14,6 +14,13 @@ common:
 tests:
   # Automatic collision resolution kept on while selected (the default).
   nfc_stack.rf.nfct: {}
+  # Runtime PM: suspended until a claim, and again after the release.
+  nfc_stack.rf.nfct.pm_device_runtime:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
   # The alternative: automatic collision resolution switched off at selection.
   nfc_stack.rf.nfct.autocolres_off_at_selection:
     extra_configs:

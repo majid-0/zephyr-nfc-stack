@@ -84,6 +84,11 @@ struct st25r3916_data {
 	 */
 	bool resume_due;
 	/**
+	 * A delayed suspend failed, and neither did its own power-down write reach the chip: the
+	 * chip may still be in Ready mode, and the next resume starts by writing Power-down.
+	 */
+	bool power_down_due;
+	/**
 	 * The frame image (ST25R3916_FRAME_IMAGE_SIZE): the FIFO's bytes where they are not the
 	 * caller's own. One buffer for uses that never overlap: a poll frame's coded NFC-V stream
 	 * or NFC-F frame, built and read back inside st25r3916_poll_transceive(); a listen frame
@@ -152,7 +157,12 @@ bool st25r3916_abort_marked(const struct device *dev);
  *   with the last frame, so a suspend that fails earlier leaves the chip in
  *   Ready mode. Refused while the chip is in use: with runtime PM while its
  *   usage count is above 0, without it while an owner has taken it
- *   (st25r3916_take()).
+ *   (st25r3916_take()). A SUSPEND that Zephyr's delayed suspend work runs (the
+ *   device state is suspending) never fails: Zephyr asserts that it returns 0,
+ *   and counts the device suspended. If its steps fail, the failure is logged,
+ *   the chip is put in Power-down mode if that can be done, and the action
+ *   returns 0; the next RESUME starts by writing Power-down mode if it could not.
+ *   A suspend that runs at once returns its error.
  *
  * Adjust regulators switches the chip's transmitter and receiver on while it
  * runs, so every resume drives the antenna for up to 5 ms. Apart from that

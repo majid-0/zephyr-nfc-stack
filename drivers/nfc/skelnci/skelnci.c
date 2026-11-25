@@ -273,7 +273,19 @@ static int skelnci_pm_action(const struct device *dev, enum pm_device_action act
 		}
 		/* PORT: the chip's power-down. Here enable low; the chip loses its state. */
 		if (gpio_pin_set_dt(&cfg->en, 0) < 0) {
-			return -EIO;
+			/*
+			 * PORT: Zephyr's delayed suspend work asserts that this action returns 0
+			 * and has given the device up already, so a failure there is logged and
+			 * the device is counted suspended; the chip's state is dropped as for a
+			 * suspend. The next RESUME brings the chip up from whatever state it is
+			 * in: here nfcs_nci_init() resets it. A suspend that runs at once
+			 * returns its error.
+			 */
+			if (state != PM_DEVICE_STATE_SUSPENDING) {
+				return -EIO;
+			}
+			LOG_ERR("%s: delayed suspend failed; the device is counted suspended",
+				dev->name);
 		}
 		nfcs_nci_power_lost(dev);
 		return 0;

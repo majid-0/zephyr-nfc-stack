@@ -669,6 +669,34 @@ void st25r3916_abort(const struct device *dev, void *who);
  */
 void st25r3916_abort_clear(const struct device *dev, void *who);
 
+/**
+ * @brief Take the chip through Power-down and back to Ready mode, held all along.
+ *
+ * The same steps as the device's suspend and resume actions (DS12484 section 4.2, Power-down and
+ * Ready modes; DS13541 the same): interrupts masked and cleared, Operation control written to 0,
+ * then the bring-up of a resume: en set, the oscillator waited for, Adjust regulators and, on the
+ * ST25R3916B, Trigger RC calibration. The set-up the device's TURN_ON made is kept, as a suspend
+ * and resume keeps it; the field is off after it. The holder keeps the chip the whole time, so that
+ * no other user can take it in between, which a give, a suspend and a take cannot promise. It does
+ * not change the device's power state as runtime PM counts it; the caller holds its own reference,
+ * or runs without runtime PM.
+ *
+ * Thread only; blocks for the bring-up, 120 ms at most (the oscillator, Adjust regulators and RC
+ * calibration timeouts together), and a few SPI frames.
+ *
+ * @param dev Chip device, ready.
+ * @param who The token the caller gave to st25r3916_take().
+ *
+ * @retval 0       Ready mode again.
+ * @retval -EINVAL if @p who is NULL.
+ * @retval -EBUSY  if @p who does not hold the chip (another user does, or nobody); nothing is
+ *                 sent.
+ * @retval -EIO    A bus error, or the oscillator or a command did not report in time: the chip
+ *                 is in Power-down with every interrupt masked, or in Ready mode if the
+ *                 power-down failed, and the holder still holds it.
+ */
+int st25r3916_power_cycle(const struct device *dev, void *who);
+
 /*
  * Reader frames of NFC-B, NFC-F and NFC-V (st25r3916_poll.c).
  *

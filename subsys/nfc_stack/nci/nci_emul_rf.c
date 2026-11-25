@@ -55,13 +55,14 @@
 #define ST_TIMEOUT_EXC       0xB2U
 
 /* RF Protocols. NCI 2.0 Table 133. */
-#define PROTO_T2T        0x02U
-#define PROTO_T3T        0x03U
-#define PROTO_ISO_DEP    0x04U
-#define PROTO_T5T        0x06U
+#define PROTO_UNDETERMINED 0x00U
+#define PROTO_T2T          0x02U
+#define PROTO_T3T          0x03U
+#define PROTO_ISO_DEP      0x04U
+#define PROTO_T5T          0x06U
 /* The proprietary range. NCI 2.0 Table 133. */
-#define PROTO_PROP_FIRST 0x80U
-#define PROTO_PROP_LAST  0xFEU
+#define PROTO_PROP_FIRST   0x80U
+#define PROTO_PROP_LAST    0xFEU
 
 /* RF Interfaces; the proprietary range. NCI 2.0 Table 134. */
 #define INTF_FRAME      0x01U
@@ -173,7 +174,7 @@ static bool is_f(const struct nfcs_nci_emul_rf_target *t)
 
 static bool is_b(const struct nfcs_nci_emul_rf_target *t)
 {
-	return t->kind == NFCS_NCI_EMUL_RF_ISO_DEP_B;
+	return (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP_B) || (t->kind == NFCS_NCI_EMUL_RF_FRAME_B);
 }
 
 static bool is_v(const struct nfcs_nci_emul_rf_target *t)
@@ -209,7 +210,7 @@ static bool polled(const struct nfcs_nci_emul_rf *rf, const struct nfcs_nci_emul
 /* An ISO-DEP target: the protocol runs inside the controller (A or B). */
 static bool is_isodep(const struct nfcs_nci_emul_rf_target *t)
 {
-	return (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) || is_b(t);
+	return (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP) || (t->kind == NFCS_NCI_EMUL_RF_ISO_DEP_B);
 }
 
 /*
@@ -263,6 +264,9 @@ static uint8_t proto_of(const struct nfcs_nci_emul_rf_target *t)
 	}
 	if (is_v(t)) {
 		return PROTO_T5T;
+	}
+	if (t->kind == NFCS_NCI_EMUL_RF_FRAME_B) {
+		return PROTO_UNDETERMINED;
 	}
 
 	return is_isodep(t) ? PROTO_ISO_DEP : PROTO_T2T;
@@ -1252,12 +1256,11 @@ int nfcs_nci_emul_rf_add(struct nfcs_nci_emul *emul, uint8_t slot,
 
 	if (slot >= NFCS_NCI_EMUL_RF_TARGETS_MAX || target == NULL || target->frame == NULL ||
 	    (target->kind != NFCS_NCI_EMUL_RF_T3T && target->kind != NFCS_NCI_EMUL_RF_ISO_DEP_B &&
-	     target->kind != NFCS_NCI_EMUL_RF_T5T && target->nfcid1_len != 4U &&
-	     target->nfcid1_len != 7U && target->nfcid1_len != 10U) ||
+	     target->kind != NFCS_NCI_EMUL_RF_FRAME_B && target->kind != NFCS_NCI_EMUL_RF_T5T &&
+	     target->nfcid1_len != 4U && target->nfcid1_len != 7U && target->nfcid1_len != 10U) ||
 	    target->rats_res_len > NFCS_NCI_EMUL_RF_RATS_MAX ||
-	    (target->kind == NFCS_NCI_EMUL_RF_ISO_DEP_B &&
-	     ((target->sensb_res_len != 11U && target->sensb_res_len != 12U) ||
-	      target->attrib_res_len > NFCS_NCI_EMUL_RF_RATS_MAX)) ||
+	    (is_b(target) && ((target->sensb_res_len != 11U && target->sensb_res_len != 12U) ||
+			      target->attrib_res_len > NFCS_NCI_EMUL_RF_RATS_MAX)) ||
 	    (target->kind == NFCS_NCI_EMUL_RF_T5T &&
 	     target->nfcid1_len != NFCS_NCI_EMUL_RF_V_UID_LEN) ||
 	    (target->kind == NFCS_NCI_EMUL_RF_PROP &&

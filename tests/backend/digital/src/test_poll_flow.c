@@ -432,3 +432,189 @@ DTEST(digital_poll_flow, test_nonunique_nfcid1_two_tags)
 		test_settle();
 	}
 }
+
+/*
+ * Low-power card detection between polls (CONFIG_NFC_STACK_POLL_LPCD, on a
+ * radio with low-power card detection; digital_backend.h, "Power"): the radio
+ * is held and the chip waits in Wake-up mode (ST DS12484 section 4.2.5) from
+ * the end of a poll to the next one. A poll follows a detection or the poll
+ * period, whichever comes first; tFIELD_OFF still holds (Activity 2.3
+ * Req 7.1.1.1, Table 26). Only this suite runs when the option is on and the
+ * chip layer has Wake-up mode (test_lpcd_active()).
+ */
+ZTEST_SUITE(digital_lpcd, NULL, NULL, test_before_lpcd, test_after, NULL);
+
+/* Start time of the last air log event of @p kind from @p from on, -1 if none. */
+static int64_t last_event_us(uint32_t from, uint8_t kind)
+{
+	int64_t at = -1;
+
+	for (uint32_t i = from; i < test_air_count(); i++) {
+		struct st25r3916_emul_air_event ev = test_air(i);
+
+		if (ev.kind == kind) {
+			at = ev.start_us;
+		}
+	}
+
+	return at;
+}
+
+/* The wait between polls of a build with a short wait and a poll period that is not. */
+#define LPCD_FIRST_WAIT_MS (TEST_PERIOD_MS / 4)
+
+/*
+ * No card: after a poll that found nothing the chip enters Wake-up mode, the
+ * wait ends at the caller's end with the radio given back, and the next poll
+ * still comes at the poll period, with nothing on air in between.
+ */
+DTEST(digital_lpcd, test_no_card_waits_for_the_period)
+{
+	uint32_t entries = st25r3916_emul_wake_up_entries(test_emul);
+	uint32_t off_index;
+	int64_t off_us;
+	int64_t on_us;
+
+	test_start();
+	test_wait(K_MSEC(LPCD_FIRST_WAIT_MS), -EAGAIN);
+	zassert_true(st25r3916_emul_wake_up_entries(test_emul) > entries,
+		     "Wake-up mode not entered between polls");
+	zassert_false(test_data()->held, "the radio is held after the call ended");
+	zassert_equal(test_data()->state, NFCS_DIGITAL_POLLING);
+	zassert_false(st25r3916_emul_field_is_on(test_emul));
+	off_us = last_event_us(0, ST25R3916_EMUL_AIR_FIELD_OFF);
+	zassert_true(off_us >= 0, "the first poll did not end");
+	off_index = test_air_count();
+
+	/* Over the next poll, which is due one period after the field went off. */
+	test_wait(K_MSEC(TEST_PERIOD_MS), -EAGAIN);
+	on_us = last_event_us(off_index, ST25R3916_EMUL_AIR_FIELD_ON);
+	zassert_true(on_us >= 0, "no second poll within the period");
+	zassert_true(on_us - off_us >= (int64_t)TEST_PERIOD_MS * 1000, "second poll after %lld us",
+		     on_us - off_us);
+	zassert_true(on_us - off_us < (int64_t)TEST_PERIOD_MS * 1000 + 50000,
+		     "second poll after %lld us, the period is %d ms", on_us - off_us,
+		     TEST_PERIOD_MS);
+	zassert_equal(test_air_frames(off_index, TEST_CMD_OTHER), 0);
+	test_check_timing(0);
+}
+
+/*
+ * A card comes after a poll that found nothing, and Wake-up mode sees a
+ * change (a change pending before the mode is entered is seen when it is):
+ * the wait ends at once, the poll follows well before the period, and the
+ * card is activated, with GT_A and tFIELD_OFF kept.
+ */
+DTEST(digital_lpcd, test_detection_ends_the_wait)
+{
+	static const uint8_t id4[] = {0x11, 0x22, 0x33, 0x45};
+	struct nfcs_backend_event evt;
+	uint32_t from;
+	int64_t off_us;
+	int64_t on_us;
+
+	test_start();
+	test_wait(K_MSEC(LPCD_FIRST_WAIT_MS), -EAGAIN);
+	off_us = last_event_us(0, ST25R3916_EMUL_AIR_FIELD_OFF);
+	zassert_true(off_us >= 0, "the first poll did not end");
+	from = test_air_count();
+
+	test_card_add(0, id4, 4, NFCA_CARD_SEL_RES_T2T);
+	st25r3916_emul_wake_up_change(test_emul);
+	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+	test_expect_activated(&evt, id4, 4);
+
+	on_us = last_event_us(from, ST25R3916_EMUL_AIR_FIELD_ON);
+	zassert_true(on_us >= 0, "no field-on for the detected card");
+	zassert_true(on_us - off_us >= DOC_FIELD_OFF_US, "field back after %lld us",
+		     on_us - off_us);
+	zassert_true(on_us - off_us < (int64_t)TEST_PERIOD_MS * 1000 / 2,
+		     "the poll came %lld us after the last one, not before the period",
+		     on_us - off_us);
+	test_check_timing(0);
+}
+
+/*
+ * A change is pending before the first poll ends, so Wake-up mode sees it the
+ * moment it is entered, right after the field went off: the next poll still
+ * waits out tFIELD_OFF from that field-off (Activity 2.3 Req 7.1.1.1, Table
+ * 26), and comes well before the poll period.
+ */
+DTEST(digital_lpcd, test_detection_keeps_field_off_time)
+{
+	uint32_t off_index = 0U;
+	int64_t off_us = -1;
+	int64_t on_us = -1;
+
+	st25r3916_emul_wake_up_change(test_emul);
+	test_start();
+	test_wait(K_MSEC(LPCD_FIRST_WAIT_MS), -EAGAIN);
+
+	for (uint32_t i = 0; i < test_air_count(); i++) {
+		if (test_air(i).kind == ST25R3916_EMUL_AIR_FIELD_OFF) {
+			off_us = test_air(i).start_us;
+			off_index = i;
+			break;
+		}
+	}
+	zassert_true(off_us >= 0, "the first poll did not end");
+	for (uint32_t i = off_index; i < test_air_count(); i++) {
+		if (test_air(i).kind == ST25R3916_EMUL_AIR_FIELD_ON) {
+			on_us = test_air(i).start_us;
+			break;
+		}
+	}
+	zassert_true(on_us >= 0, "no poll after the detection");
+	zassert_true(on_us - off_us >= DOC_FIELD_OFF_US, "field back %lld us after it went off",
+		     on_us - off_us);
+	zassert_true(on_us - off_us < (int64_t)TEST_PERIOD_MS * 1000 / 2,
+		     "the poll came %lld us after the last one, not before the period",
+		     on_us - off_us);
+	test_check_timing(0);
+}
+
+static void abort_expired(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+	BE_API->abort(&test_be);
+}
+
+static K_TIMER_DEFINE(abort_timer, abort_expired, NULL);
+
+/* The bound rf.h gives a call blocked in the chip after nfcs_rf_abort(), chosen there. */
+#define LPCD_ABORT_BOUND_US 30000
+
+/*
+ * abort() from an interrupt while the chip waits in Wake-up mode: wait_event()
+ * returns -ECANCELED within rf.h's bound, stop() gives the radio back, and a
+ * new discovery runs.
+ */
+DTEST(digital_lpcd, test_abort_ends_the_wait)
+{
+	const int64_t delay_us = 20000;
+	int64_t t0;
+	int64_t dt;
+
+	test_start();
+	test_wait(K_MSEC(LPCD_FIRST_WAIT_MS), -EAGAIN);
+
+	k_timer_start(&abort_timer, K_USEC(delay_us), K_NO_WAIT);
+	t0 = test_now_us();
+	test_wait(TEST_EVENT_TIMEOUT, -ECANCELED);
+	dt = test_now_us() - t0;
+	zassert_true(dt >= delay_us - test_tick_us(), "returned after %lld us, before the abort",
+		     dt);
+	zassert_true(dt <= delay_us + LPCD_ABORT_BOUND_US + 2 * test_tick_us(),
+		     "returned %lld us after the start of the wait, abort at %lld us", dt,
+		     delay_us);
+
+	test_stop();
+	test_expect_idle_power();
+	zassert_false(test_data()->held);
+
+	/* The radio's abort does not outlive the stop: a new discovery polls and waits again. */
+	test_settle();
+	test_start();
+	test_wait(K_MSEC(LPCD_FIRST_WAIT_MS), -EAGAIN);
+	test_stop();
+}

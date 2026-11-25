@@ -12,5 +12,6 @@ project(nfc_stack_rf_nfct_conformance)
 
 include(${NFC_STACK_ROOT}/tests/rf/conformance/lib/rf_conf.cmake)
 
-target_include_directories(app PRIVATE ${NFC_STACK_ROOT}/drivers/nfc/nfct)
+target_include_directories(app PRIVATE ${NFC_STACK_ROOT}/drivers/nfc/nfct
+  ${NFC_STACK_ROOT}/tests/support)
 target_sources(app PRIVATE src/nfct_target.c src/test_rf_nfct.c)

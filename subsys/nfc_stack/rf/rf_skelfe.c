@@ -38,6 +38,7 @@
  */
 
 #include <errno.h>
+#include <stdbool.h>
 
 #include <zephyr/device.h>
 #include <zephyr/logging/log.h>
@@ -54,10 +55,19 @@ struct rf_skelfe_config {
 	const struct device *dev;
 };
 
-/* PORT: what the provider remembers between calls (rf->data). Nothing, here. */
+/*
+ * PORT: what the provider remembers between calls (rf->data). Here: whether the provider holds
+ * the chip's runtime PM reference, so that a put that failed is retried and a get is never taken
+ * twice.
+ */
 struct rf_skelfe_data {
-	uint8_t reserved;
+	bool pm_held;
 };
+
+static struct rf_skelfe_data *data_of(const struct nfcs_rf *rf)
+{
+	return rf->data;
+}
 
 static const struct device *dev_of(const struct nfcs_rf *rf)
 {
@@ -74,19 +84,77 @@ static bool rf_skelfe_aborted(const void *ctx)
  * before the chip layer opens the chip, given back after it closes it. The chip layer refuses a
  * suspend while it is open (or while a reference is counted), so the order matters. Without runtime
  * PM the helper does nothing.
+ * PORT: the record (pm_held) follows the count. Zephyr keeps the count after a failed suspend, so a
+ * put that failed keeps the record and the next release retries it; a get is taken only when none
+ * is held, or the next put would leave a count behind and the chip would never suspend again.
  */
+static int pm_get(const struct nfcs_rf *rf)
+{
+	struct rf_skelfe_data *data = data_of(rf);
+	int ret;
+
+	if (data->pm_held) {
+		return 0;
+	}
+	ret = nfcs_power_get(dev_of(rf));
+	if (ret != 0) {
+		LOG_DBG("power get: %d", ret);
+		return -EIO;
+	}
+	data->pm_held = true;
+	return 0;
+}
+
+/*
+ * The record after a put that returned @p ret: given back on 0; on -EALREADY someone else gave the
+ * reference back, so none is counted for the radio now; on another failure the reference stays
+ * counted and is kept, for the next release. 0 or -EIO.
+ */
+static int pm_put_result(struct rf_skelfe_data *data, int ret)
+{
+	if ((ret == 0) || (ret == -EALREADY)) {
+		data->pm_held = false;
+	}
+	if (ret != 0) {
+		LOG_DBG("power put: %d", ret);
+		return -EIO;
+	}
+	return 0;
+}
+
+/* Give the reference back; the suspend may be delayed (power.h). */
+static int pm_put(const struct nfcs_rf *rf)
+{
+	struct rf_skelfe_data *data = data_of(rf);
+
+	if (!data->pm_held) {
+		return 0;
+	}
+	return pm_put_result(data, nfcs_power_put(dev_of(rf)));
+}
+
+/* The same, with the suspend done before the call returns. */
+static int pm_put_now(const struct nfcs_rf *rf)
+{
+	struct rf_skelfe_data *data = data_of(rf);
+
+	if (!data->pm_held) {
+		return 0;
+	}
+	return pm_put_result(data, nfcs_power_put_now(dev_of(rf)));
+}
+
 static int rf_skelfe_claim(const struct nfcs_rf *rf)
 {
-	int ret = nfcs_power_get(dev_of(rf));
+	int ret = pm_get(rf);
 
 	if (ret != 0) {
-		LOG_DBG("claim: power get %d", ret);
 		return ret;
 	}
 	ret = skelfe_open(dev_of(rf), rf_skelfe_aborted, rf);
 	if (ret != 0) {
 		LOG_DBG("claim: open %d", ret);
-		(void)nfcs_power_put_now(dev_of(rf));
+		(void)pm_put_now(rf);
 	}
 	return ret;
 }
@@ -95,8 +163,7 @@ static int rf_skelfe_release(const struct nfcs_rf *rf)
 {
 	int ret = skelfe_close(dev_of(rf));
 
-	if (nfcs_power_put(dev_of(rf)) != 0) {
-		LOG_DBG("release: power put failed");
+	if (pm_put(rf) != 0) {
 		return -EIO;
 	}
 	return ret;

@@ -19,7 +19,23 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- `NFC_STACK_POLL_LPCD` (default n): between two polls the radio waits in its
+  low-power card detection, and a poll follows a detection or the poll period,
+  whichever comes first. The digital backend uses it on a radio that has
+  `NFCS_RF_FEAT_LPCD`; on one without it nothing changes.
+- `st25r3916_power_cycle()`: takes an ST25R3916 or ST25R3916B through Power-down
+  and back to Ready mode while the caller keeps holding it. The ST25R3916
+  provider's chip reset without runtime PM uses it, so no other user can take the
+  chip in between.
+- PN7160 devicetree properties `nxp,tag-detector`, `nxp,tag-detector-threshold`,
+  `nxp,tag-detector-fallback-count`, `nxp,techdet-after-lpcd`,
+  `nxp,poll-profile` and `nxp,guard-time-nfca`: the PN7160 configures its own
+  low-power card detector and poll settings from them, writing a setting only
+  when the chip holds another value. With the low-power option every PN7160
+  node must declare `nxp,tag-detector = "on"`, and the chip sleeps in Standby
+  between its polls.
 
 ## [1.0.0] - 2026-11-25
 

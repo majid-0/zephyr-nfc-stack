@@ -1,8 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.4, 6.5, 11 (preamble), Tables 97, 98; NXP PN7160
- *          data sheet Rev 4.2 Table 20; NXP AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0
+ * Sources: NXP UM11495 Rev 1.8 sections 5.4.7, 6.4, 6.5, 11 (preamble), 11.2.1, Tables 97, 98, 99;
+ * NXP PN7160 data sheet Rev 4.2 Table 20; NXP AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0
  *          sections 1.11, 4.3, 7.1, Tables 11, 12
  */
 
@@ -698,6 +698,196 @@ ZTEST(pn7160_config, test_rf_declared_not_readable)
 	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_DLMA_CTRL), 0U);
 	zassert_true(chip_warnings_with("DLMA_CTRL") >= 1U, "no warning naming the block");
 	chip_assert_clean(c);
+}
+
+/*
+ * The low-power card detector and the poll settings of UM11495 Table 99 that
+ * the devicetree declares: Poll Mode configuration, proprietary tags A040h,
+ * A041h, A043h, A061h, A044h and A047h (two octets, little endian as NCI 2.0
+ * section 1.11 orders them).
+ */
+#define TAG_TAG_DETECTOR  0xA040U
+#define TAG_TD_THRESHOLD  0xA041U
+#define TAG_TD_FALLBACK   0xA043U
+#define TAG_POLL_PROFILE  0xA044U
+#define TAG_GT_NFCA       0xA047U
+#define TAG_TECHDET_AFTER 0xA061U
+
+static const struct {
+	uint16_t tag;
+	const char *name;
+	uint8_t len;
+	/* What overlay boards/mps2_an385.overlay declares for pn7160_spi_det. */
+	uint8_t declared[2];
+} det_param[] = {
+	{TAG_TAG_DETECTOR, "TAG_DETECTOR_CFG", 1U, {0x01U, 0x00U}},
+	{TAG_TD_THRESHOLD, "TAG_DETECTOR_THRESHOLD_CFG", 1U, {0x06U, 0x00U}},
+	{TAG_TD_FALLBACK, "TAG_DETECTOR_FALLBACK_CNT_CFG", 1U, {0x10U, 0x00U}},
+	{TAG_TECHDET_AFTER, "TechDet_AFTER_LPCD_CFG", 1U, {0x23U, 0x00U}},
+	{TAG_POLL_PROFILE, "POLL_PROFILE_SEL_CFG", 1U, {0x00U, 0x00U}},
+	{TAG_GT_NFCA, "GT_NFC-AP_CFG", 2U, {0x00U, 0x10U}},
+};
+
+/* The chip holds the declared value of every setting but the one at @p except, or none (-1). */
+static void det_stored(const struct chip *c, int except)
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(det_param); i++) {
+		if ((int)i != except) {
+			zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), det_param[i].tag,
+							 det_param[i].declared, det_param[i].len));
+		}
+	}
+}
+
+static void det_assert_in_place(const struct chip *c)
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(det_param); i++) {
+		uint8_t got[NFCS_NCI_EMUL_CFG_VAL_MAX];
+		size_t len = 0U;
+
+		get_param(c, det_param[i].tag, got, sizeof(got), &len);
+		zassert_equal(len, det_param[i].len, "%s", det_param[i].name);
+		zassert_mem_equal(got, det_param[i].declared, len, "%s not in place",
+				  det_param[i].name);
+	}
+}
+
+static size_t det_writes(const struct chip *c)
+{
+	size_t n = 0U;
+
+	for (size_t i = 0U; i < ARRAY_SIZE(det_param); i++) {
+		n += nfcs_nci_emul_cfg_writes(chip_nci(c), det_param[i].tag);
+	}
+
+	return n;
+}
+
+static bool det_logged(const char *name)
+{
+	const char *const words[] = {name, "stored", "wanted", NULL};
+
+	return log_capture_find(LOG_LEVEL_INF, "pn7160", words) >= 1U;
+}
+
+/* Every declared setting equal to the chip's: read, logged, compared, nothing written. */
+ZTEST(pn7160_config, test_det_equal_nothing_written)
+{
+	struct chip *c = &chip_spi_det;
+
+	det_stored(c, -1);
+	nci_test_init(&c->t, NULL);
+	zassert_equal(cfg_sets(c), 0U, "%u configuration writes", cfg_sets(c));
+	zassert_equal(det_writes(c), 0U);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 1U, "a second reset");
+	/* One read for the time before Standby and the detector settings, one for each block. */
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x03U), 1U + RF_BLOCKS);
+	for (size_t i = 0U; i < ARRAY_SIZE(det_param); i++) {
+		zassert_true(det_logged(det_param[i].name), "%s not logged", det_param[i].name);
+	}
+	zassert_equal(chip_warnings_with("EEPROM"), 0U, "a write was logged");
+	chip_assert_clean(c);
+}
+
+/* One differs: only that one is written, once, then reset, init again, and the check. */
+ZTEST(pn7160_config, test_det_one_differs)
+{
+	struct chip *c = &chip_spi_det;
+	const size_t k = 1U;
+	static const uint8_t other[] = {0x04U};
+
+	det_stored(c, (int)k);
+	zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), det_param[k].tag, other, sizeof(other)));
+	nci_test_init(&c->t, NULL);
+	zassert_equal(cfg_sets(c), 1U, "%u configuration writes", cfg_sets(c));
+	zassert_equal(det_writes(c), 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), det_param[k].tag), 1U);
+	det_assert_in_place(c);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 2U, "no second reset");
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x01U), 2U);
+	zassert_true(chip_warnings_with(det_param[k].name) >= 1U, "write not logged by name");
+	chip_assert_clean(c);
+}
+
+/* The chip's own values: all of them but the profile, which is the chip's, in one command. */
+ZTEST(pn7160_config, test_det_all_differ_one_write)
+{
+	struct chip *c = &chip_spi_det;
+
+	nci_test_init(&c->t, NULL);
+	zassert_equal(cfg_sets(c), 1U, "%u configuration writes", cfg_sets(c));
+	zassert_equal(det_writes(c), ARRAY_SIZE(det_param) - 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_POLL_PROFILE), 0U);
+	det_assert_in_place(c);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 2U);
+	chip_assert_clean(c);
+
+	/* Once written, the next init writes nothing. */
+	pn7160_emul_restart(c->emul);
+	det_stored(c, -1);
+	nci_test_init(&c->t, NULL);
+	zassert_equal(cfg_sets(c), 0U);
+}
+
+/* The value does not stick: -EIO after the check of the second pass, one write only. */
+ZTEST(pn7160_config, test_det_does_not_stick)
+{
+	struct chip *c = &chip_spi_det;
+	static const uint8_t other[] = {0x04U};
+
+	det_stored(c, 1);
+	zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), TAG_TD_THRESHOLD, other, sizeof(other)));
+	zassert_ok(nfcs_nci_emul_cfg_freeze(chip_nci(c), TAG_TD_THRESHOLD, true));
+	zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO);
+	zassert_equal(cfg_sets(c), 1U, "%u writes", cfg_sets(c));
+	zassert_equal(nfcs_nci_emul_cfg_writes(chip_nci(c), TAG_TD_THRESHOLD), 1U);
+}
+
+/* A chip that does not return a declared setting: -EIO, nothing written. */
+ZTEST(pn7160_config, test_det_not_returned)
+{
+	struct chip *c = &chip_spi_det;
+	/*
+	 * Status OK and six of the seven parameters asked for, as tag, Len, Val (NCI 2.0
+	 * Table 13, UM11495 Tables 98, 99): TO_BEFORE_STDBY_CFG and five detector settings;
+	 * TAG_DETECTOR_CFG (A040h), which the node declares, is left out.
+	 */
+	static const uint8_t six[] = {
+		0x40U, 0x03U, 0x1CU, 0x00U, 0x06U, 0xA0U, 0x09U, 0x02U, 0xE8U, 0x03U, 0xA0U,
+		0x41U, 0x01U, 0x06U, 0xA0U, 0x43U, 0x01U, 0x10U, 0xA0U, 0x61U, 0x01U, 0x23U,
+		0xA0U, 0x44U, 0x01U, 0x00U, 0xA0U, 0x47U, 0x02U, 0x00U, 0x10U,
+	};
+	static const struct nfcs_nci_emul_pkt raw[] = {{six, sizeof(six)}};
+	struct nfcs_nci_emul_script g = {
+		.gid = 0x0U,
+		.oid = 0x03U,
+		.mode = NFCS_NCI_EMUL_RAW,
+		.raw = raw,
+		.raw_count = 1U,
+	};
+
+	zassert_ok(nfcs_nci_emul_script(chip_nci(c), &g));
+	zassert_equal(nci_test_try_init(&c->t, false, NULL), -EIO);
+	zassert_equal(cfg_sets(c), 0U);
+}
+
+/* Nothing declared: the detector settings are neither compared nor written. */
+ZTEST(pn7160_config, test_det_undeclared_nothing_written)
+{
+	struct chip *const undeclared[] = {&chip_i2c,     &chip_spi,     &chip_i2c_cfg,
+					   &chip_spi_cfg, &chip_i2c_pll, &chip_spi_pll,
+					   &chip_spi_3v3, &chip_spi_5v,  &chip_spi_stby};
+
+	ARRAY_FOR_EACH(undeclared, _k) {
+		struct chip *c = undeclared[_k];
+
+		nci_test_init(&c->t, NULL);
+		zassert_equal(det_writes(c), 0U, "%s: a detector setting written", c->t.name);
+		for (size_t i = 0U; i < ARRAY_SIZE(det_param); i++) {
+			zassert_false(det_logged(det_param[i].name), "%s: %s compared", c->t.name,
+				      det_param[i].name);
+		}
+	}
 }
 
 ZTEST_SUITE(pn7160_config, NULL, NULL, before, after, NULL);

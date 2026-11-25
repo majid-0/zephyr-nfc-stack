@@ -173,18 +173,149 @@ ZTEST(nci_backend, test_start_one_technology)
 	zassert_mem_equal(buf, disc_v, sizeof(disc_v));
 }
 
-/* NFC-B is polled for ISO-DEP: a controller without the ISO-DEP RF Interface cannot. */
-ZTEST(nci_backend, test_nfcb_needs_isodep_interface)
+static struct nci_rf_t4t b_join;
+static const uint8_t b_pupi[4] = {0x1AU, 0x2BU, 0x3CU, 0x4DU};
+
+/* NFC-B Poll Mode parameters of the targets below: SENSB_RES Response of 11 octets, Table 70. */
+static const uint8_t fb_pupi[4] = {0x5AU, 0x6BU, 0x7CU, 0x8DU};
+static const uint8_t fb_answer[2] = {0xCAU, 0xFEU};
+static uint8_t fb_last[16];
+static size_t fb_last_len;
+static uint32_t fb_frames;
+
+/* A frame of the NFC-B target without protocol: noted as the controller hands it over, answered. */
+static enum nfcs_nci_emul_rf_result fb_frame(void *ctx, const uint8_t *cmd, size_t len,
+					     uint8_t *ans, size_t cap, size_t *ans_len,
+					     uint8_t *last_bits)
+{
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(cap);
+	fb_last_len = MIN(len, sizeof(fb_last));
+	memcpy(fb_last, cmd, fb_last_len);
+	fb_frames++;
+	memcpy(ans, fb_answer, sizeof(fb_answer));
+	*ans_len = sizeof(fb_answer);
+	*last_bits = 0U;
+
+	return NFCS_NCI_EMUL_RF_ANSWER;
+}
+
+static void fb_add(uint8_t slot)
+{
+	struct nfcs_nci_emul_rf_target t = {
+		.kind = NFCS_NCI_EMUL_RF_FRAME_B,
+		.sensb_res_len = 11U,
+		.frame = fb_frame,
+	};
+
+	memcpy(t.sensb_res, fb_pupi, sizeof(fb_pupi));
+	fb_frames = 0U;
+	zassert_ok(nfcs_nci_emul_rf_add(fx_nci(), slot, &t));
+}
+
+/*
+ * NCI 2.0 Table 133 (PROTOCOL_UNDETERMINED), sections 6.2, 8.2.1, 8.2.3.2: an NFC-B device the
+ * controller found no protocol for is reported with NFCS_PROTO_NONE, its NFCID0 and SENSB_RES, on
+ * the Frame RF Interface (the default mapping), and its frames go through as they are.
+ */
+ZTEST(nci_backend, test_nfcb_without_protocol_is_reported_as_none)
+{
+	static const uint8_t cmd[] = {0x05U, 0x00U, 0x08U};
+	struct nfcs_backend_event evt = {0};
+	uint8_t rx[16];
+	struct nfcs_xfer x = {
+		.tx = cmd,
+		.tx_len = sizeof(cmd),
+		.rx = rx,
+		.rx_cap = sizeof(rx),
+		.timeout = K_MSEC(500),
+	};
+
+	fb_add(0);
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_B));
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.tech, NFCS_TECH_B);
+	zassert_equal(evt.target.protocol, NFCS_PROTO_NONE);
+	zassert_equal(evt.target.id_len, 4U);
+	zassert_mem_equal(evt.target.id, fb_pupi, 4U);
+	zassert_equal(evt.nfcb.sensb_res_len, 11U);
+	zassert_mem_equal(evt.nfcb.sensb_res, fb_pupi, 4U);
+	zassert_equal(evt.nfcb.attrib_res_len, 0U);
+	zassert_equal(evt.iso_dep.ats_len, 0U);
+	zassert_not_equal(evt.target.max_xfer, NFCS_NCI_BACKEND_APDU_MAX);
+	zassert_equal(fx_rf_cmds(DOC_OID_SELECT), 0U);
+	zassert_ok(fx_be->api->exchange(fx_be, &x));
+	zassert_equal(x.rx_len, sizeof(fb_answer));
+	zassert_mem_equal(rx, fb_answer, sizeof(fb_answer));
+	zassert_equal(fb_frames, 1U);
+	zassert_equal(fb_last_len, sizeof(cmd));
+	zassert_mem_equal(fb_last, cmd, sizeof(cmd));
+}
+
+/*
+ * NFC-B is polled without the ISO-DEP RF Interface too (NCI 2.0 section 6.2): the start goes
+ * through, a device without protocol is found and an ISO-DEP card, which needs that interface, is
+ * not.
+ */
+ZTEST(nci_backend, test_nfcb_polled_without_isodep_interface)
 {
 	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_B)};
 	struct nfcs_nci_emul_init_info ii;
+	struct nfcs_backend_event evt = {0};
 
 	nfcs_nci_emul_init_info_get(fx_nci(), &ii);
 	ii.intf_count = 1U;
 	ii.intf[0] = DOC_INTF_FRAME;
 	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
-	zassert_equal(fx_be->api->discovery_start(fx_be, &cfg), -ENOTSUP);
-	zassert_equal(fx_rf_cmds(DOC_OID_DISCOVER), 0U);
+	zassert_ok(nci_rf_t4t_b_add(fx_nci(), 0, &b_join, &conf_t4t[0], b_pupi));
+	zassert_ok(fx_be->api->discovery_start(fx_be, &cfg));
+	zassert_equal(fx_rf_cmds(DOC_OID_DISCOVER), 1U);
+	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_MSEC(300)), -EAGAIN);
+	nfcs_nci_emul_rf_remove(fx_nci(), 0);
+	fb_add(1);
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.tech, NFCS_TECH_B);
+	zassert_equal(evt.target.protocol, NFCS_PROTO_NONE);
+	zassert_mem_equal(evt.target.id, fb_pupi, 4U);
+}
+
+/*
+ * Two NFC-B devices, one with ISO-DEP and one without: both are candidates, the second with
+ * NFCS_PROTO_NONE, and selecting it names PROTOCOL_UNDETERMINED and the Frame RF Interface.
+ */
+ZTEST(nci_backend, test_nfcb_candidates_with_and_without_protocol)
+{
+	struct nfcs_backend_event evt = {0};
+	struct nfcs_candidate c[4] = {0};
+	uint8_t count = 0U;
+	uint8_t buf[8];
+	size_t n;
+
+	zassert_ok(nci_rf_t4t_b_add(fx_nci(), 0, &b_join, &conf_t4t[0], b_pupi));
+	fb_add(1);
+	start_techs(NFCS_TECH_BIT(NFCS_TECH_B));
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_DISCOVERED);
+	zassert_equal(evt.count, 2U);
+	zassert_ok(fx_be->api->candidates(fx_be, c, ARRAY_SIZE(c), &count));
+	zassert_equal(count, 2U);
+	zassert_equal(c[0].protocols, BIT(NFCS_PROTO_ISO_DEP));
+	zassert_equal(c[1].tech, NFCS_TECH_B);
+	zassert_equal(c[1].protocols, BIT(NFCS_PROTO_NONE));
+	zassert_mem_equal(c[1].id, fb_pupi, 4U);
+	zassert_equal(c[1].nfcb.sensb_res_len, 11U);
+	zassert_equal(fx_be->api->select(fx_be, 1U, NFCS_PROTO_ISO_DEP), -EINVAL);
+	zassert_ok(fx_be->api->select(fx_be, 1U, NFCS_PROTO_NONE));
+	fx_rf_cmd_last(DOC_OID_SELECT, buf, sizeof(buf), &n);
+	zassert_equal(n, 3U);
+	zassert_equal(buf[0], 2U);
+	zassert_equal(buf[1], 0x00U);
+	zassert_equal(buf[2], DOC_INTF_FRAME);
+	zassert_ok(fx_be->api->wait_event(fx_be, &evt, K_SECONDS(2)));
+	zassert_equal(evt.type, NFCS_BE_EVT_ACTIVATED);
+	zassert_equal(evt.target.protocol, NFCS_PROTO_NONE);
 }
 
 /* What the controller offers: all four technologies of Poll Mode. */
@@ -198,10 +329,8 @@ ZTEST(nci_backend, test_caps_poll_techs)
 					       NFCS_TECH_BIT(NFCS_TECH_V));
 }
 
-static struct nci_rf_t4t b_join;
 static struct nci_rf_t5t v_join;
 static struct t5t_tag v_tag;
-static const uint8_t b_pupi[4] = {0x1AU, 0x2BU, 0x3CU, 0x4DU};
 static const uint8_t v_uid[8] = {0x01U, 0x02U, 0x03U, 0x04U, 0x05U, 0x06U, 0x07U, 0xE0U};
 
 static void v_add(uint8_t slot)

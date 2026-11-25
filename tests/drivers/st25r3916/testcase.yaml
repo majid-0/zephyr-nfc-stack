@@ -24,6 +24,14 @@ tests:
       - CONFIG_PM_DEVICE_RUNTIME=y
     extra_args:
       - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # Runtime PM with delayed suspends: a suspend whose power-down fails still ends SUSPENDED.
+  nfc_stack.drivers.st25r3916.pm_device_runtime_async:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+      - CONFIG_PM_DEVICE_RUNTIME_ASYNC=y
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
   # No device PM, at a 10 ms tick: the driver's 10 ms timeouts are one tick long.
   nfc_stack.drivers.st25r3916.tick_100hz:
     extra_configs:

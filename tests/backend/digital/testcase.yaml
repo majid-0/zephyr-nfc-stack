@@ -41,6 +41,20 @@ tests:
   nfc_stack.backend.digital.period_1ms:
     extra_configs:
       - CONFIG_NFC_STACK_DIGITAL_POLL_PERIOD_MS=1
+  # Low-power card detection between polls: the radio is held and the chip
+  # waits in Wake-up mode, so only the digital_lpcd suite runs; every other
+  # suite expects the radio given back and the chip in Power-down between
+  # polls, which this option changes on purpose (common.c, test_before_any()).
+  nfc_stack.backend.digital.lpcd:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL_LPCD=y
+  # The same option on a chip layer without Wake-up mode: the radio has no
+  # low-power card detection, the wait is the one without the option, and the
+  # whole suite passes as it does without it.
+  nfc_stack.backend.digital.lpcd_no_wake_up:
+    extra_configs:
+      - CONFIG_NFC_STACK_POLL_LPCD=y
+      - CONFIG_NFC_STACK_ST25R3916_WAKE_UP=n
   # Without ISO-DEP: cards whose SEL_RES names ISO-DEP are found and left
   # alone, Type 2 tags work as ever.
   # The work buffer stays at the radio's frame size here: the suite exchanges

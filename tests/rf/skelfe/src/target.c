@@ -26,8 +26,10 @@
 #include <zephyr/drivers/emul.h>
 #include <zephyr/init.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/util.h>
 
+#include "pm_fault.h"
 #include "rf_conf.h"
 #include "rf_provider.h"
 #include "skelfe_emul.h"
@@ -188,6 +190,70 @@ ZTEST(rf_skelfe_power, test_claim_resumes_release_suspends)
 	zassert_ok(pm_device_state_get(dev, &state));
 	zassert_equal(state, IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME) ? PM_DEVICE_STATE_SUSPENDED
 								  : PM_DEVICE_STATE_ACTIVE);
+#else
+	ztest_test_skip();
+#endif
+}
+
+/*
+ * A release whose put fails returns -EIO and keeps the record of the reference, as Zephyr keeps
+ * the count: the next claim takes none, the next release suspends the chip.
+ */
+ZTEST(rf_skelfe_power, test_failed_put_keeps_the_record)
+{
+#if defined(CONFIG_PM_DEVICE_RUNTIME)
+	const struct nfcs_rf *rf = rf_conf_target.rf;
+	const struct device *dev = DEVICE_DT_GET(CHIP_NODE);
+	enum pm_device_state state;
+	int ret;
+
+	zassert_ok(nfcs_rf_claim(rf));
+	pm_fault_arm(dev);
+	ret = nfcs_rf_release(rf);
+	pm_fault_clear();
+	zassert_equal(ret, -EIO);
+	zassert_equal(pm_device_runtime_usage(dev), 1);
+
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_equal(pm_device_runtime_usage(dev), 1, "a second reference was taken");
+	zassert_ok(nfcs_rf_release(rf));
+	zassert_equal(pm_device_runtime_usage(dev), 0);
+	zassert_ok(pm_device_state_get(dev, &state));
+	zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
+#else
+	ztest_test_skip();
+#endif
+}
+
+/*
+ * A delayed suspend never fails: Zephyr's work for it asserts that the action returned 0. The
+ * power-down that fails is logged, the device ends SUSPENDED with no reference, and the next claim
+ * brings the chip up.
+ */
+ZTEST(rf_skelfe_power, test_failed_delayed_suspend_still_suspends_the_device)
+{
+#if defined(CONFIG_PM_DEVICE_RUNTIME_ASYNC)
+	const struct nfcs_rf *rf = rf_conf_target.rf;
+	const struct device *dev = DEVICE_DT_GET(CHIP_NODE);
+	enum pm_device_state state = PM_DEVICE_STATE_SUSPENDING;
+
+	zassert_ok(pm_device_runtime_get(dev));
+	skelfe_emul_fail_next(chip, -EIO);
+	zassert_ok(pm_device_runtime_put_async(dev, K_NO_WAIT));
+	for (int i = 0; (i < 200) && (state == PM_DEVICE_STATE_SUSPENDING); i++) {
+		k_msleep(5);
+		zassert_ok(pm_device_state_get(dev, &state));
+	}
+	zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
+	zassert_equal(pm_device_runtime_usage(dev), 0);
+
+	/* The next claim brings the chip up and works. */
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(pm_device_state_get(dev, &state));
+	zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
+	zassert_ok(nfcs_rf_release(rf));
+	zassert_ok(pm_device_state_get(dev, &state));
+	zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
 #else
 	ztest_test_skip();
 #endif

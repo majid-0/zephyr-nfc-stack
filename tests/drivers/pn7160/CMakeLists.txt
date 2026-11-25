@@ -22,25 +22,36 @@ if(CONFIG_NFC_STACK_PN7160_I2C AND CONFIG_NFC_STACK_PN7160_SPI)
   # The chip suite, and the core suite again on the PN7160 on each bus. The
   # core suite is declared in src/core_suite.c, its cases come from tests/nci.
   set(NCI_TESTS ${NFC_STACK_ROOT}/tests/nci/src)
-  target_sources(app PRIVATE
-    src/core_suite.c
-    src/fixture.c
-    src/test_chip.c
-    src/test_config.c
-    src/test_emul.c
-    src/test_hook.c
-    src/test_power.c
-    src/test_standby.c
-    ${NCI_TESTS}/nci_test.c
-    ${NCI_TESTS}/test_cmd.c
-    ${NCI_TESTS}/test_data.c
-    ${NCI_TESTS}/test_init.c
-    ${NCI_TESTS}/test_msg.c
-    ${NCI_TESTS}/test_state.c
-    ${NFC_STACK_ROOT}/tests/support/log_capture.c
-  )
-  if(CONFIG_NFC_STACK_PN7160_TAGCMD)
-    target_sources(app PRIVATE src/test_tagcmd.c)
+  if(CONFIG_NFC_STACK_POLL_LPCD)
+    # Every node declares the detector on (lpcd.overlay), so the chip writes it at
+    # each start: the suites above count writes. This build runs its own suite.
+    target_sources(app PRIVATE
+      src/fixture.c
+      src/test_lpcd.c
+      ${NCI_TESTS}/nci_test.c
+      ${NFC_STACK_ROOT}/tests/support/log_capture.c
+    )
+  else()
+    target_sources(app PRIVATE
+      src/core_suite.c
+      src/fixture.c
+      src/test_chip.c
+      src/test_config.c
+      src/test_emul.c
+      src/test_hook.c
+      src/test_power.c
+      src/test_standby.c
+      ${NCI_TESTS}/nci_test.c
+      ${NCI_TESTS}/test_cmd.c
+      ${NCI_TESTS}/test_data.c
+      ${NCI_TESTS}/test_init.c
+      ${NCI_TESTS}/test_msg.c
+      ${NCI_TESTS}/test_state.c
+      ${NFC_STACK_ROOT}/tests/support/log_capture.c
+    )
+    if(CONFIG_NFC_STACK_PN7160_TAGCMD)
+      target_sources(app PRIVATE src/test_tagcmd.c)
+    endif()
   endif()
 else()
   # A chip on one bus only (i2c_only.overlay, spi_only.overlay): build and link.

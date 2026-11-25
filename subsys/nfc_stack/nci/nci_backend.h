@@ -35,15 +35,21 @@
  * NFC-F having no sleep state (chosen, as the digital backend does), and never on the sleep list.
  * NFC-B, when asked for (NFC_B_PASSIVE_POLL_MODE, Table 66): an ISO-DEP card on the ISO-DEP RF
  * Interface, its identifier its NFCID0, its SENSB_RES (Table 70) and ATTRIB Response (Table 96) in
- * the event; needs the ISO-DEP RF Interface; released with SLEEP as with DROP (the controller
- * deselects the card, section 8.3.2.3). NFC-V, when asked for
+ * the event; released with SLEEP as with DROP (the controller deselects the card, section
+ * 8.3.2.3). An NFC-B device the controller found no protocol for (PROTOCOL_UNDETERMINED,
+ * Table 133) is reported with NFCS_PROTO_NONE, its NFCID0 and SENSB_RES in the event, activated on
+ * the Frame RF Interface (the default mapping, section 6.2); its exchanges are Frame RF Interface
+ * data, the controller adding and checking the CRC_B (section 8.2.1), at most the Max Data Packet
+ * Payload Size of the activation (CHOSEN: as for a Type 2 tag); released with SLEEP as with DROP.
+ * NFC-B is polled without the ISO-DEP RF Interface too: only such devices are reported then.
+ * NFC-V, when asked for
  * (NFC_V_PASSIVE_POLL_MODE): a Type 5 tag (PROTOCOL_T5T) on the Frame RF
  * Interface, its identifier its UID as INVENTORY_RES carries it (Table 74);
  * an exchange carries the request from its REQ_FLAG on and the answer from
  * its response flags on, the backend setting High Data Rate and clearing
  * Single Subcarrier in the request (section 8.2.1.1), at most
  * 64 octets (the Max NFC-V RF Frame Size Table 8 guarantees); released with SLEEP as with DROP,
- * NFC-V having no sleep state here. NFC-B without ISO-DEP is not reported. Also a target on a
+ * NFC-V having no sleep state here. Also a target on a
  * vendor RF interface (struct nfcs_nci_vendor_intf of nci.h: a proprietary RF Protocol mapped to a
  * proprietary RF Interface, NCI 2.0 Tables 133, 134). No other protocol: a target of any other
  * protocol is deactivated and not reported. Listen: host card emulation of an ISO-DEP card on NFC-A
@@ -377,6 +383,12 @@ struct nfcs_nci_backend_cand {
 	uint8_t attrib_res_len;
 	/** Reported in the last DISCOVERED and not yet selected or put to sleep. */
 	bool open;
+	/**
+	 * An activation whose technology and RF Protocol this backend does not report
+	 * together: not a target of it. Apart from @c protocol, which can be
+	 * PROTOCOL_UNDETERMINED (0x00, NCI 2.0 Table 133) on NFC-B.
+	 */
+	bool foreign;
 };
 
 /** One NFCID1 of the sleep list. */
@@ -604,8 +616,7 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   0          started.
  *   -EINVAL    @p cfg is NULL.
  *   -ENOTSUP   cfg->poll_techs is 0 or has a bit that is no technology
- *              (NFCS_TECH_MASK), or has NFC-B and CORE_INIT_RSP lists no ISO-DEP RF
- *              Interface.
+ *              (NFCS_TECH_MASK).
  *   With cfg->flags NFCS_DISCOVERY_SELECT_MANUAL the backend activates nothing by
  *   itself (Manual selection above).
  *   -ENODEV    the controller's device is not ready.
@@ -651,7 +662,7 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   - DISCOVERY: RF_DISCOVER_NTF entries are kept (NCI 2.0 section 7.1,
  *     Tables 66, 68) until the last of the series (Notification Type 0 or
  *     1). Of those, the ones of protocol T2T, or ISO-DEP when mapped, on NFC-A
- *     whose NFCID1 is not remembered (sleep list), ISO-DEP on NFC-B, T3T on
+ *     whose NFCID1 is not remembered (sleep list), ISO-DEP or no protocol on NFC-B, T3T on
  *     NFC-F and T5T on NFC-V (each of a technology polled) are reported:
  *     DISCOVERED, count their number, -> CANDIDATES; none: Restart.
  *     RF_INTF_ACTIVATED_NTF (Table 78) of an NFC-A poll, a T2T target on the
@@ -677,9 +688,9 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   ACTIVATED fills target: tech NFCS_TECH_A, protocol NFCS_PROTO_T2T,
  *   NFCS_PROTO_ISO_DEP or NFCS_PROTO_VENDOR; tech NFCS_TECH_B with
  *   NFCS_PROTO_ISO_DEP (id the NFCID0, evt->nfcb the SENSB_RES and the ATTRIB
- *   Response); NFCS_TECH_F with NFCS_PROTO_T3T; NFCS_TECH_V with NFCS_PROTO_T5T
- *   (id the UID, max_xfer at most 64) (with evt->vendor the two
- *   values; max_xfer the Max Data Packet Payload Size less the interface's
+ *   Response), or NFCS_PROTO_NONE (id the NFCID0, evt->nfcb the SENSB_RES); NFCS_TECH_F with
+ * NFCS_PROTO_T3T; NFCS_TECH_V with NFCS_PROTO_T5T (id the UID, max_xfer at most 64) (with
+ * evt->vendor the two values; max_xfer the Max Data Packet Payload Size less the interface's
  *   xchg_overhead, and not reported when that leaves nothing), id the
  *   NFCID1 of Table 68, nfcid10 first; max_xfer for T2T the Max Data
  *   Packet Payload Size of the activation (octet 4, Table 78: one command,

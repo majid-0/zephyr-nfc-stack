@@ -48,7 +48,13 @@
  * Cancel. abort() sets @c cancelled and gives @c wake. The flag is read
  * before every frame and after every sleep; a blocked op then returns
  * -ECANCELED. A frame already handed to the radio runs to its end (the
- * radio's own abort, nfcs_rf_abort(), is not used). Until
+ * radio's own abort, nfcs_rf_abort(), is not used) unless
+ * CONFIG_NFC_STACK_POLL_LPCD is set and the radio has NFCS_RF_FEAT_LPCD:
+ * then abort() also calls it on the attached radio (a frame in flight is cut
+ * short, -ECANCELED), since the wait between polls is blocked in the chip and
+ * only that call ends it (rf.h, Abort: within 30 ms). The radio's abort is
+ * sticky until a claim or a release; stop() gives the radio back, and a
+ * call that finds it pending returns -ECANCELED, never -EIO. Until
  * stop(), every op but get_caps(), presence(), send(), abort() and stop()
  * returns -ECANCELED at once, before any other code it could return (for
  * example before discovery_start()'s -EBUSY in POLLING). send() returns
@@ -69,10 +75,21 @@
  * claims it, sets poll NFC-A at 106 kbit/s and switches the field on.
  * Thread: the radio is claimed by the thread that calls wait_event() (the
  * pump); stop() may give it back from another thread (rf.h, Run context).
+ * With CONFIG_NFC_STACK_POLL_LPCD, on a radio with NFCS_RF_FEAT_LPCD, the
+ * radio is also held, in poll NFC-A mode with the field off, during the wait
+ * between polls inside wait_event() (Power, below); when wait_event() returns
+ * -EAGAIN it has been given back.
  *
  * Power. Between polls the radio is released, so the chip is in its
  * lowest-power state (rf.h, nfcs_rf_release(); with runtime PM the radio
- * provider suspends its chip there).
+ * provider suspends its chip there). With CONFIG_NFC_STACK_POLL_LPCD, on a
+ * radio with NFCS_RF_FEAT_LPCD, wait_event() instead keeps the radio held and
+ * the chip in its low-power card detection (nfcs_rf_lpcd_wait(); on the
+ * ST25R3916 its Wake-up mode) for the wait between two polls: the next poll
+ * follows a detection, not before tFIELD_OFF (Activity 2.3 Req 7.1.1.1), or
+ * the poll period, whichever comes first. The radio is given back when the
+ * caller's wait ends before the poll is due. Without the option or the
+ * feature the wait is the one above.
  *
  * A failed release. nfcs_rf_release() releases the radio whatever it
  * returns, but after -EIO the chip may not have reached its lowest-power
@@ -93,8 +110,9 @@
  * | ACTIVE     | on, held      | wait_event() reporting ACTIVATED           |
  *
  * (*) On and held only inside wait_event() while a poll runs, and after a
- * cancel until stop(). After a failed release one is owed (above); IDLE
- * likewise.
+ * cancel until stop(). With CONFIG_NFC_STACK_POLL_LPCD the radio is held,
+ * the field off, also while wait_event() waits for the next poll (The radio,
+ * above). After a failed release one is owed (above); IDLE likewise.
  *
  * The sleep list. NFCS_RELEASE_SLEEP keeps its meaning in stack.h although
  * the field goes off between polls and with it every device's SLEEP_A
@@ -533,8 +551,9 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *   SELECTED the activation's 4 frames, I and E come before the loop below.
  *   In POLLING: loop { if @c next_poll has come, run a poll (file comment);
  *   if it gives an event, return it; else sleep until the earlier of
- *   @c next_poll and the end of @p timeout; at the end of @p timeout return
- *   -EAGAIN }. With K_NO_WAIT one poll runs if it is due.
+ *   @c next_poll and the end of @p timeout (with CONFIG_NFC_STACK_POLL_LPCD,
+ *   in low-power card detection, which a detection ends early: Power); at
+ *   the end of @p timeout return -EAGAIN }. With K_NO_WAIT one poll runs if it is due.
  *   In SELECTED: nfcs_act_nfca_activate() on the chosen device, for the
  *   protocol NFCS_PROTO_ISO_DEP then nfcs_dig_isodep_activate(); on 0 -> ACTIVE and
  *   ACTIVATED; on an air error from either the device is gone (field off,
@@ -857,9 +876,11 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *
  * abort(be)
  *   Any thread or an interrupt; does not block; does not log. Sets
- *   @c cancelled and gives @c wake. Nothing else. An abort() that arrives
- *   while stop() runs may stay pending after it (stop() clears the flag at
- *   one point in its run); the core does not abort during stop().
+ *   @c cancelled and gives @c wake; with CONFIG_NFC_STACK_POLL_LPCD, on an
+ *   attached radio with NFCS_RF_FEAT_LPCD, it also calls nfcs_rf_abort()
+ *   (Cancel). An abort() that arrives while stop() runs may stay pending
+ *   after it (stop() clears the flag at one point in its run); the core does
+ *   not abort during stop().
  *
  * stop(be)
  *   Any state, also IDLE; any thread (rf.h lets another thread give the

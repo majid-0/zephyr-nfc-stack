@@ -554,16 +554,8 @@ static int rf_st_chip_reset(const struct nfcs_rf *rf)
 			ret = pm_get(rf);
 		}
 	} else {
-		/* The chip layer refuses a suspend while an owner has the chip. */
-		st25r3916_give(chip, rf->data);
-		ret = pm_device_action_run(chip, PM_DEVICE_ACTION_SUSPEND);
-		if (ret == 0) {
-			ret = pm_device_action_run(chip, PM_DEVICE_ACTION_RESUME);
-		}
-		if (st25r3916_take(chip, rf->data) != 0) {
-			LOG_DBG("chip_reset: the chip was taken meanwhile");
-			ret = -EIO;
-		}
+		/* Power-down and Ready mode again, the chip held throughout. */
+		ret = st25r3916_power_cycle(chip, rf->data);
 	}
 	if (ret != 0) {
 		LOG_DBG("chip_reset: suspend and resume %d", ret);

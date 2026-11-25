@@ -2,10 +2,10 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.3, 4.3.3, 5.3.1, 5.3.5, 5.4.5, 5.4.7, 5.4.9, 6.1-6.5,
- *          7.3.3, 10.6.1, 10.6.2, 10.7, 11 (preamble), 13.2.1, Tables 14, 19, 24, 25, 35-38, 73,
- *          92-95, 98; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 11.1.2.1, 11.4.3,
- *          11.5.4, 13, 15.2.1, Tables 19, 20, 30, 35, 36, 39; NXP AN12988 Rev 1.6 section 7.5;
- *          NFC Forum NCI 2.0 Tables 5, 11, 12
+ *          7.3.3, 10.4.1, 10.6.1, 10.6.2, 10.7, 11 (preamble), 11.2.1, 13.2.1, Tables 14, 19,
+ *          24, 25, 35-38, 73, 92-95, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
+ * sections 6.1, 11.1.2.1, 11.4.3, 11.5.4, 13, 15.2.1, Tables 19, 20, 30, 35, 36, 39; NXP AN12988
+ * Rev 1.6 section 7.5; NFC Forum NCI 2.0 Tables 5, 11, 12
  */
 
 /*
@@ -163,6 +163,18 @@
 #define PN7160_STANDBY_TIMEOUT_MIN_MS 50U
 /** See PN7160_STANDBY_TIMEOUT_MIN_MS. */
 #define PN7160_STANDBY_TIMEOUT_MAX_MS 65535U
+/** TAG_DETECTOR_CFG, 1 byte, default 0x00. UM11495 section 11.2.1, Table 99. */
+#define PN7160_CFG_TAG_DETECTOR       0x40U
+/** TAG_DETECTOR_THRESHOLD_CFG, 1 byte, default 0x04. UM11495 Table 99. */
+#define PN7160_CFG_TD_THRESHOLD       0x41U
+/** TAG_DETECTOR_FALLBACK_CNT_CFG, 1 byte, default 0x50. UM11495 Table 99. */
+#define PN7160_CFG_TD_FALLBACK        0x43U
+/** POLL_PROFILE_SEL_CFG, 1 byte, default 0x00. UM11495 Table 99. */
+#define PN7160_CFG_POLL_PROFILE       0x44U
+/** GT_NFC-AP_CFG, 2 bytes, default 0x21C4. UM11495 Table 99. */
+#define PN7160_CFG_GT_NFCA            0x47U
+/** TechDet_AFTER_LPCD_CFG, 1 byte, default 0x00. UM11495 Table 99. */
+#define PN7160_CFG_TECHDET_AFTER_LPCD 0x61U
 /** PMU_CFG, 11 bytes. UM11495 Table 98. */
 #define PN7160_CFG_PMU                0x0EU
 /** PLL_SETTING, 8 bytes. UM11495 Table 98. */
@@ -249,6 +261,28 @@ struct pn7160_rf_decl {
 	uint8_t len;
 };
 
+/**
+ * The poll settings of UM11495 section 11.2.1, Table 99, that the devicetree
+ * may declare (nxp,tag-detector and the properties that follow it in the
+ * binding), in the order of the properties. A setting not declared is neither
+ * compared nor written.
+ */
+enum pn7160_det {
+	/** TAG_DETECTOR_CFG (A040h), 1 octet: 0x00 off, 0x01 on. */
+	PN7160_DET_TAG_DETECTOR,
+	/** TAG_DETECTOR_THRESHOLD_CFG (A041h), 1 octet. */
+	PN7160_DET_THRESHOLD,
+	/** TAG_DETECTOR_FALLBACK_CNT_CFG (A043h), 1 octet: 0 or 2 to 255. */
+	PN7160_DET_FALLBACK,
+	/** TechDet_AFTER_LPCD_CFG (A061h), 1 octet. */
+	PN7160_DET_TECHDET,
+	/** POLL_PROFILE_SEL_CFG (A044h), 1 octet: 0x00 NFC Forum, 0x01 EMVCo. */
+	PN7160_DET_PROFILE,
+	/** GT_NFC-AP_CFG (A047h), 2 octets, 1 to 65535. */
+	PN7160_DET_GUARD_TIME,
+	PN7160_DET_COUNT,
+};
+
 /** The chip's constant part of an instance, from devicetree. */
 struct pn7160_config {
 	/** The core's part; first member (nci.h, Instance). */
@@ -280,6 +314,10 @@ struct pn7160_config {
 	uint16_t standby_ms;
 	/** The nxp,rf-* properties, by enum pn7160_rf_block; none declared: @c len 0. */
 	struct pn7160_rf_decl rf[PN7160_RF_BLOCKS];
+	/** The settings of enum pn7160_det that are declared: BIT(enum pn7160_det). */
+	uint8_t det_declared;
+	/** Their values, by enum pn7160_det; 0 where not declared. */
+	uint16_t det[PN7160_DET_COUNT];
 };
 
 /** What the driver knows of the chip's Standby mode (UM11495 section 10.6.1, Table 93). */
@@ -409,6 +447,13 @@ int pn7160_hard_reset(const struct device *dev);
  *      If the result differs from what was read, PMU_CFG is written back with
  *      only those fields changed. The derived voltage and the check are
  *      logged once at info level.
+ *    - The poll settings the devicetree declares (nxp,tag-detector, nxp,tag-
+ *      detector-threshold, nxp,tag-detector-fallback-count, nxp,techdet-
+ *      after-lpcd, nxp,poll-profile, nxp,guard-time-nfca; UM11495 Table 99,
+ *      tags A040h, A041h, A043h, A061h, A044h, A047h) are read in the same
+ *      command, each logged at info level with the stored and the wanted
+ *      value, and written when they differ. One not declared is not read and
+ *      not written. GT_NFC-AP_CFG is two octets, little endian.
  *    - Clock: if a clock parameter differs, it is written only with
  *      CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG; without it a warning names
  *      the difference and the option, and nothing is written.
@@ -452,12 +497,17 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
  *   armed as a card it idles in Standby, the state of lowest current (data
  *   sheet Rev 4.2 Table 35), and the RF level detector wakes it (UM11495
  *   section 10.6.2).
- * - DISCOVERING, TARGET and CARD_ACTIVE: Standby mode disabled (Mode 0x00).
- *   The bench found targets late or missed after Standby in a polling session
- *   (doc/status.md): each pause of the discovery loop would be a crystal cold
- *   start. A target and an activated card must not wait for the controller to
- *   wake either. The manual restricts disabling Standby to debug sessions
- *   (UM11495 section 10.6.1, note); this is chosen on the bench result.
+ * - DISCOVERING: with CONFIG_NFC_STACK_POLL_LPCD, Standby mode enabled: the
+ *   controller sleeps in the pause of its own discovery loop (UM11495 section
+ *   10.6.2), whose period is TOTAL_DURATION (section 5.3.5, Table 14), and
+ *   every node declares the low-power card detector on. Without the option,
+ *   disabled (Mode 0x00): the bench found targets late or missed after Standby
+ *   in a polling session without the detector (doc/status.md): each pause of
+ *   the discovery loop would be a crystal cold start.
+ * - TARGET and CARD_ACTIVE: Standby mode disabled (Mode 0x00). A target and an
+ *   activated card must not wait for the controller to wake. The manual
+ *   restricts disabling Standby to debug sessions (UM11495 section 10.6.1,
+ *   note); this is chosen on the bench result.
  * A refused command is logged at warning level, and the mode is then not
  * known, so that the next state asks again.
  *

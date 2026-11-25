@@ -53,6 +53,8 @@ extern struct chip chip_spi_3v3;
 extern struct chip chip_spi_5v;
 /** SPI only: 2000 ms before Standby named (TO_BEFORE_STDBY_CFG), no DWL_REQ. */
 extern struct chip chip_spi_stby;
+/** SPI only: the low-power card detector and its poll settings declared (UM11495 Table 99). */
+extern struct chip chip_spi_det;
 /** Driver never initialised: the emulated chip alone on its bus. */
 extern struct chip chip_i2c_raw;
 extern struct chip chip_spi_raw;
@@ -61,8 +63,11 @@ extern struct chip *const main_chips[2];
 extern struct chip *const cfg_chips[2];
 extern struct chip *const pll_chips[2];
 extern struct chip *const all_driver_chips[6];
-/** The chips with a supply voltage or the time before Standby named; not in the lists above. */
-extern struct chip *const vdd_chips[3];
+/**
+ * The chips with a supply voltage, the time before Standby or the detector
+ * settings named; not in the lists above.
+ */
+extern struct chip *const vdd_chips[4];
 
 /** Restart the emulators of every driver chip, clear aborts and the log capture. */
 void chip_before(void);

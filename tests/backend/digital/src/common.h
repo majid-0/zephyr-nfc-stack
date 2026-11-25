@@ -401,6 +401,15 @@ bool test_period_short(const void *state);
 /** Suite hooks. test_before() skips the test when the poll period is not the default one. */
 void test_before(void *fixture);
 void test_before_any(void *fixture);
+/**
+ * Whether the backend waits in low-power card detection between polls in this
+ * build: CONFIG_NFC_STACK_POLL_LPCD and a chip layer with Wake-up mode. Every
+ * hook but test_before_lpcd() skips the test then (the radio is held between
+ * polls, which the other suites do not expect); test_before_lpcd() skips it
+ * when not.
+ */
+bool test_lpcd_active(void);
+void test_before_lpcd(void *fixture);
 void test_after(void *fixture);
 
 /** Asserts that the emulated chip counted no violation since the test started. */

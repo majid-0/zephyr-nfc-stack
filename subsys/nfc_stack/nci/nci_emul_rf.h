@@ -83,7 +83,9 @@
  *   PROTOCOL_ISO_DEP, on the ISO-DEP RF Interface when that is mapped, with
  *   its ATTRIB Response as Activation Parameters (Table 96); an NFC-V one the
  *   parameters of Table 74 and PROTOCOL_T5T on the Frame RF Interface, data
- *   exchanged at 26 kbit/s (Table 132).
+ *   exchanged at 26 kbit/s (Table 132). An NFC-B target the controller found no
+ *   protocol for (NFCS_NCI_EMUL_RF_FRAME_B) is reported with the same
+ *   parameters, PROTOCOL_UNDETERMINED and the Frame RF Interface.
  * - A reset (CORE_RESET_CMD, a hard reset, power off): RFST_IDLE.
  *
  * Listen side: a remote reader (struct nfcs_nci_emul_rf_reader) that finds
@@ -193,6 +195,15 @@ enum nfcs_nci_emul_rf_kind {
 	 * on the Frame RF Interface from REQ_FLAG on (NCI 2.0 section 8.2.1).
 	 */
 	NFCS_NCI_EMUL_RF_T5T,
+	/**
+	 * A target on NFC-B the controller found no protocol for: found as
+	 * NFCS_NCI_EMUL_RF_ISO_DEP_B is, with the parameters of Table 70 (its
+	 * @c sensb_res), but PROTOCOL_UNDETERMINED (Table 133, section 8.2.4.2) and
+	 * activated on the Frame RF Interface, the default mapping (section 6.2),
+	 * with no Activation Parameters (section 8.2.3.2); frames from the payload
+	 * on, the CRC_B left to the controller (section 8.2.1).
+	 */
+	NFCS_NCI_EMUL_RF_FRAME_B,
 };
 
 /** Bytes of SENSB_RES Response, from its byte 2 on (NCI 2.0 Table 70): 11 or 12. */

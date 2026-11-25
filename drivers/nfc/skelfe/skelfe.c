@@ -412,6 +412,7 @@ static int skelfe_pm_action(const struct device *dev, enum pm_device_action acti
 {
 	const struct skelfe_data *data = dev->data;
 	enum pm_device_state state = PM_DEVICE_STATE_ACTIVE;
+	int ret;
 
 	switch (action) {
 	case PM_DEVICE_ACTION_SUSPEND:
@@ -429,7 +430,21 @@ static int skelfe_pm_action(const struct device *dev, enum pm_device_action acti
 			return -EBUSY;
 		}
 		/* PORT: the chip's lowest power state. Here: oscillator off. */
-		return reg_set(dev, SKELFE_REG_CTRL, 0U);
+		ret = reg_set(dev, SKELFE_REG_CTRL, 0U);
+		if ((ret != 0) && (state == PM_DEVICE_STATE_SUSPENDING)) {
+			/*
+			 * PORT: Zephyr's delayed suspend work asserts that this action returns 0
+			 * and has given the device up already, so a failed power-down is logged
+			 * and the device counted suspended. The next RESUME brings the chip up
+			 * from whatever state it is in: here skelfe_open() writes the oscillator
+			 * on and resets the chip, whatever it was. A suspend that runs at once
+			 * returns its error.
+			 */
+			LOG_ERR("%s: delayed suspend failed: %d; the device is counted suspended",
+				dev->name, ret);
+			ret = 0;
+		}
+		return ret;
 	case PM_DEVICE_ACTION_RESUME:
 		/* skelfe_open() starts the oscillator. */
 		return 0;

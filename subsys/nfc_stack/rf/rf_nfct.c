@@ -84,6 +84,8 @@ struct rf_nfct_config {
 };
 
 struct rf_nfct_data {
+	/* A runtime PM reference is held. */
+	bool pm_held;
 	bool mode_set;
 };
 
@@ -102,21 +104,64 @@ static bool rf_nfct_aborted(const void *ctx)
 	return nfcs_rf_abort_pending(ctx);
 }
 
+/* Take the runtime PM reference, unless the record says one is held. 0 or -EIO. */
+static int pm_get(const struct nfcs_rf *rf)
+{
+	struct rf_nfct_data *data = data_of(rf);
+	int ret;
+
+	if (data->pm_held) {
+		return 0;
+	}
+	ret = nfcs_power_get(dev_of(rf));
+	if (ret != 0) {
+		LOG_DBG("power get: %d", ret);
+		return -EIO;
+	}
+	data->pm_held = true;
+	return 0;
+}
+
+/*
+ * Give the reference back, synchronously: the claim spans the whole listen, so its release is the
+ * end of the stack's session, the peripheral disabled when the stop returns. The record after a
+ * put that returned: given back on 0; on -EALREADY someone else gave the reference back, so none
+ * is counted for the radio now; on another failure the reference stays counted, as Zephyr keeps
+ * the count after a failed suspend, and is kept, for the next release. 0 or -EIO.
+ */
+static int pm_put_now(const struct nfcs_rf *rf)
+{
+	struct rf_nfct_data *data = data_of(rf);
+	int ret;
+
+	if (!data->pm_held) {
+		return 0;
+	}
+	ret = nfcs_power_put_now(dev_of(rf));
+	if ((ret == 0) || (ret == -EALREADY)) {
+		data->pm_held = false;
+	}
+	if (ret != 0) {
+		LOG_DBG("power put: %d", ret);
+		return -EIO;
+	}
+	return 0;
+}
+
 /* The runtime PM reference is taken before the peripheral opens, given back after it closes. */
 static int rf_nfct_claim(const struct nfcs_rf *rf)
 {
 	int ret;
 
 	data_of(rf)->mode_set = false;
-	ret = nfcs_power_get(dev_of(rf));
+	ret = pm_get(rf);
 	if (ret != 0) {
-		LOG_DBG("claim: power get %d", ret);
 		return ret;
 	}
 	ret = nfct_open(dev_of(rf), rf_nfct_aborted, rf);
 	if (ret != 0) {
 		LOG_DBG("claim: open %d", ret);
-		(void)nfcs_power_put_now(dev_of(rf));
+		(void)pm_put_now(rf);
 	}
 	return ret;
 }
@@ -126,19 +171,14 @@ static int rf_nfct_release(const struct nfcs_rf *rf)
 	int ret = nfct_close(dev_of(rf));
 
 	data_of(rf)->mode_set = false;
-	if (ret == -EALREADY) {
-		/* Not open: no reference was taken by a claim either. */
+	/* Not open and no reference held: nothing was claimed. */
+	if ((ret == -EALREADY) && !data_of(rf)->pm_held) {
 		return 0;
 	}
-	/*
-	 * The claim spans the whole listen, so its release is the end of the stack's session:
-	 * synchronous, the peripheral disabled when the stop returns.
-	 */
-	if (nfcs_power_put_now(dev_of(rf)) != 0) {
-		LOG_DBG("release: power put failed");
+	if (pm_put_now(rf) != 0) {
 		return -EIO;
 	}
-	return ret;
+	return (ret == -EALREADY) ? 0 : ret;
 }
 
 static int rf_nfct_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum nfcs_tech tech,

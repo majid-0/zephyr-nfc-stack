@@ -827,6 +827,61 @@ ZTEST(rf_st25r3916, test_chip_reset_then_frames_work)
 		      st25r3916_emul_violation_reason(target_emul));
 }
 
+/* A second user that tries to take the chip all the time, from its own thread. */
+#define THIEF_STACK_SIZE 1024
+#define THIEF_PRIORITY   5
+
+static K_THREAD_STACK_DEFINE(thief_stack, THIEF_STACK_SIZE);
+static struct k_thread thief_thread;
+static int thief_token;
+static volatile bool thief_run;
+static volatile bool thief_took;
+
+static void thief_main(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	while (thief_run) {
+		if (st25r3916_take(chip, &thief_token) == 0) {
+			thief_took = true;
+			st25r3916_give(chip, &thief_token);
+		}
+		k_msleep(1);
+	}
+}
+
+/*
+ * Without runtime PM the chip reset runs the chip's power-down and bring-up with the chip held:
+ * no other user can take it at any time in between, and the radio still holds it after.
+ */
+ZTEST(rf_st25r3916, test_chip_reset_without_runtime_pm_never_frees_the_chip)
+{
+	k_tid_t tid;
+
+	if (!IS_ENABLED(CONFIG_PM_DEVICE) || IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)) {
+		ztest_test_skip();
+		return;
+	}
+	poll_a(rf);
+	/* A start-up that takes time: the other user has every chance to run meanwhile. */
+	st25r3916_emul_set_osc_delay(target_emul, K_MSEC(20));
+	thief_took = false;
+	thief_run = true;
+	tid = k_thread_create(&thief_thread, thief_stack, K_THREAD_STACK_SIZEOF(thief_stack),
+			      thief_main, NULL, NULL, NULL, K_PRIO_PREEMPT(THIEF_PRIORITY), 0,
+			      K_NO_WAIT);
+
+	zassert_ok(nfcs_rf_chip_reset(rf));
+
+	thief_run = false;
+	zassert_ok(k_thread_join(tid, K_SECONDS(1)));
+	st25r3916_emul_set_osc_delay(target_emul, K_MSEC(1));
+	zassert_false(thief_took, "another user took the chip during the chip reset");
+	zassert_equal(st25r3916_take(chip, &thief_token), -EBUSY, "the radio lost the chip");
+}
+
 static const struct nfcs_rf *timer_rf;
 
 static void provider_abort_fn(struct k_timer *t)

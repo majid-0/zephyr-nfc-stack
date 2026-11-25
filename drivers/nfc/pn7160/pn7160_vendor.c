@@ -1,8 +1,9 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 5.3.5, 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.4, 10.5.1,
- *          10.6.1, 11 (preamble), 11.2.1, 11.3, Tables 14, 22, 34-38, 92-95, 98, 99, 101; NXP
+ * Sources: NXP UM11495 Rev 1.8 sections 5.3.5, 5.4.7, 6.1, 6.2, 6.3.1, 6.4, 6.5, 10.1, 10.4,
+ *          10.5.1, 10.6.1, 10.6.2, 11 (preamble), 11.2.1, 11.3, Tables 14, 22, 34-38, 92-95, 98,
+ *          99, 101; NXP
  * PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 6.3, 11.4.3.1, 11.4.3.4, Tables 20, 30; NXP
  *          AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11,
  *          12, 13, 46
@@ -21,7 +22,10 @@
  * (TO_BEFORE_STDBY_CFG) is always declared, by nxp,standby-timeout-ms. The
  * contactless interface blocks of UM11495 Table 101 (the antenna's, AN12988)
  * are read at every initialisation and logged with their length and checksum;
- * those the devicetree declares (nxp,rf-*) are written when they differ.
+ * those the devicetree declares (nxp,rf-*) are written when they differ. So
+ * are the low-power card detector and the poll settings of UM11495 Table 99
+ * that it declares (nxp,tag-detector and the five properties that follow it
+ * in the binding).
  *
  * Also the chip's power mode for the state of a session (CORE_SET_POWER_MODE):
  * session_state() and session_end().
@@ -50,6 +54,8 @@ LOG_MODULE_DECLARE(pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
 #define PMU_LEN       11U
 #define PLL_LEN       8U
 #define STBY_LEN      2U
+/* Longest value of the poll settings of UM11495 Table 99: GT_NFC-AP_CFG, 2 octets. */
+#define DET_LEN_MAX   2U
 
 /* Index of the crystal in the nxp,clock enum; the PLL inputs follow it. */
 #define CLOCK_XTAL 0
@@ -59,9 +65,9 @@ LOG_MODULE_DECLARE(pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
 
 /*
  * Most parameters read or written at once: CLOCK_SEL_CFG, PMU_CFG, PLL_SETTING,
- * DPLL_SETTING, TO_BEFORE_STDBY_CFG.
+ * DPLL_SETTING, TO_BEFORE_STDBY_CFG, and the poll settings of enum pn7160_det.
  */
-#define CFG_PARAMS_MAX 5U
+#define CFG_PARAMS_MAX (5U + PN7160_DET_COUNT)
 
 /*
  * PLL_SETTING and DPLL_SETTING for each PLL input of nxp,clock, in its enum
@@ -93,8 +99,13 @@ struct cfg_now {
 	 * it gave the default 0x03e8 of UM11495 Table 98 (doc/status.md).
 	 */
 	uint8_t stby[STBY_LEN];
+	/*
+	 * The poll settings of enum pn7160_det, UM11495 Table 99, by that enum;
+	 * GT_NFC-AP_CFG little endian as the other two-octet values.
+	 */
+	uint8_t det[PN7160_DET_COUNT][DET_LEN_MAX];
 	/* Which of them the chip returned: BIT(tag index). */
-	uint8_t have;
+	uint16_t have;
 };
 
 /* Tags and where each goes in struct cfg_now. */
@@ -104,14 +115,25 @@ enum cfg_param {
 	PARAM_PLL,
 	PARAM_DPLL,
 	PARAM_STBY,
+	/* The poll settings, in the order of enum pn7160_det. */
+	PARAM_DET_FIRST,
 };
 
-BUILD_ASSERT(PARAM_STBY < CFG_PARAMS_MAX);
+BUILD_ASSERT((PARAM_DET_FIRST + PN7160_DET_COUNT) == CFG_PARAMS_MAX);
+BUILD_ASSERT(CFG_PARAMS_MAX <= 16U, "the masks of parameters are 16 bits");
 
 static const uint8_t param_tag[] = {
-	[PARAM_CLOCK_SEL] = PN7160_CFG_CLOCK_SEL,  [PARAM_PMU] = PN7160_CFG_PMU,
-	[PARAM_PLL] = PN7160_CFG_PLL_SETTING,      [PARAM_DPLL] = PN7160_CFG_DPLL_SETTING,
+	[PARAM_CLOCK_SEL] = PN7160_CFG_CLOCK_SEL,
+	[PARAM_PMU] = PN7160_CFG_PMU,
+	[PARAM_PLL] = PN7160_CFG_PLL_SETTING,
+	[PARAM_DPLL] = PN7160_CFG_DPLL_SETTING,
 	[PARAM_STBY] = PN7160_CFG_TO_BEFORE_STDBY,
+	[PARAM_DET_FIRST + PN7160_DET_TAG_DETECTOR] = PN7160_CFG_TAG_DETECTOR,
+	[PARAM_DET_FIRST + PN7160_DET_THRESHOLD] = PN7160_CFG_TD_THRESHOLD,
+	[PARAM_DET_FIRST + PN7160_DET_FALLBACK] = PN7160_CFG_TD_FALLBACK,
+	[PARAM_DET_FIRST + PN7160_DET_TECHDET] = PN7160_CFG_TECHDET_AFTER_LPCD,
+	[PARAM_DET_FIRST + PN7160_DET_PROFILE] = PN7160_CFG_POLL_PROFILE,
+	[PARAM_DET_FIRST + PN7160_DET_GUARD_TIME] = PN7160_CFG_GT_NFCA,
 };
 
 static const uint8_t param_len[] = {
@@ -120,12 +142,26 @@ static const uint8_t param_len[] = {
 	[PARAM_PLL] = PLL_LEN,
 	[PARAM_DPLL] = PLL_LEN,
 	[PARAM_STBY] = STBY_LEN,
+	[PARAM_DET_FIRST + PN7160_DET_TAG_DETECTOR] = 1U,
+	[PARAM_DET_FIRST + PN7160_DET_THRESHOLD] = 1U,
+	[PARAM_DET_FIRST + PN7160_DET_FALLBACK] = 1U,
+	[PARAM_DET_FIRST + PN7160_DET_TECHDET] = 1U,
+	[PARAM_DET_FIRST + PN7160_DET_PROFILE] = 1U,
+	[PARAM_DET_FIRST + PN7160_DET_GUARD_TIME] = 2U,
 };
 
 static const char *const param_name[] = {
-	[PARAM_CLOCK_SEL] = "CLOCK_SEL_CFG",  [PARAM_PMU] = "PMU_CFG",
-	[PARAM_PLL] = "PLL_SETTING",          [PARAM_DPLL] = "DPLL_SETTING",
+	[PARAM_CLOCK_SEL] = "CLOCK_SEL_CFG",
+	[PARAM_PMU] = "PMU_CFG",
+	[PARAM_PLL] = "PLL_SETTING",
+	[PARAM_DPLL] = "DPLL_SETTING",
 	[PARAM_STBY] = "TO_BEFORE_STDBY_CFG",
+	[PARAM_DET_FIRST + PN7160_DET_TAG_DETECTOR] = "TAG_DETECTOR_CFG",
+	[PARAM_DET_FIRST + PN7160_DET_THRESHOLD] = "TAG_DETECTOR_THRESHOLD_CFG",
+	[PARAM_DET_FIRST + PN7160_DET_FALLBACK] = "TAG_DETECTOR_FALLBACK_CNT_CFG",
+	[PARAM_DET_FIRST + PN7160_DET_TECHDET] = "TechDet_AFTER_LPCD_CFG",
+	[PARAM_DET_FIRST + PN7160_DET_PROFILE] = "POLL_PROFILE_SEL_CFG",
+	[PARAM_DET_FIRST + PN7160_DET_GUARD_TIME] = "GT_NFC-AP_CFG",
 };
 
 static uint8_t *param_value(struct cfg_now *now, enum cfg_param param)
@@ -139,9 +175,19 @@ static uint8_t *param_value(struct cfg_now *now, enum cfg_param param)
 		return now->pll;
 	case PARAM_STBY:
 		return now->stby;
-	default:
+	case PARAM_DPLL:
 		return now->dpll;
+	default:
+		return now->det[param - PARAM_DET_FIRST];
 	}
+}
+
+/* One value of one or two octets, little endian (NCI 2.0 section 1.11). */
+static unsigned int param_number(struct cfg_now *now, enum cfg_param param)
+{
+	const uint8_t *v = param_value(now, param);
+
+	return (param_len[param] == 2U) ? sys_get_le16(v) : v[0];
 }
 
 /* NCI_PROPRIETARY_ACT_CMD; only the Status of its response is read. UM11495 6.3.1, Table 38. */
@@ -169,7 +215,7 @@ static int prop_act(const struct device *dev)
  * CORE_GET_CONFIG_CMD for the parameters in @p want (BIT(enum cfg_param)).
  * NCI 2.0 Table 12, with the chip's two-octet tags (UM11495 section 5.4.7).
  */
-static int config_read(const struct device *dev, uint8_t want, struct cfg_now *now)
+static int config_read(const struct device *dev, uint16_t want, struct cfg_now *now)
 {
 	struct pn7160_data *data = dev->data;
 	uint8_t cmd[1U + (2U * CFG_PARAMS_MAX)];
@@ -239,9 +285,11 @@ static int config_read(const struct device *dev, uint8_t want, struct cfg_now *n
 struct cfg_diff {
 	struct cfg_now want;
 	/* BIT(enum cfg_param) of the parameters that differ. */
-	uint8_t pmu;
-	uint8_t clock;
-	uint8_t stby;
+	uint16_t pmu;
+	uint16_t clock;
+	uint16_t stby;
+	/* The declared poll settings that differ. */
+	uint16_t det;
 	/* The transmitter voltage derived from nxp,vdd-up-microvolt, in uV; 0 when not derived. */
 	uint32_t tx_uv;
 };
@@ -332,7 +380,26 @@ static void config_compare(const struct pn7160_config *cfg, struct cfg_now *now,
 	diff->pmu = 0U;
 	diff->clock = 0U;
 	diff->stby = 0U;
+	diff->det = 0U;
 	diff->tx_uv = 0U;
+
+	/* The declared poll settings: the octets as the chip takes them, compared with its own. */
+	for (unsigned int i = 0U; i < PN7160_DET_COUNT; i++) {
+		enum cfg_param param = (enum cfg_param)(PARAM_DET_FIRST + i);
+		uint8_t *want = param_value(&diff->want, param);
+
+		if ((cfg->det_declared & BIT(i)) == 0U) {
+			continue;
+		}
+		if (param_len[param] == 2U) {
+			sys_put_le16(cfg->det[i], want);
+		} else {
+			want[0] = (uint8_t)cfg->det[i];
+		}
+		if (memcmp(want, param_value(now, param), param_len[param]) != 0) {
+			diff->det |= BIT(param);
+		}
+	}
 
 	/* The time before Standby is always declared (the binding's default is the chip's). */
 	sys_put_le16(cfg->standby_ms, diff->want.stby);
@@ -393,11 +460,11 @@ static void config_compare(const struct pn7160_config *cfg, struct cfg_now *now,
  * One CORE_SET_CONFIG_CMD with the parameters in @p which, from @p want.
  * NCI 2.0 Table 11, with the chip's two-octet tags (UM11495 Table 22).
  */
-static int config_write(const struct device *dev, uint8_t which, struct cfg_now *want)
+static int config_write(const struct device *dev, uint16_t which, struct cfg_now *want)
 {
 	struct pn7160_data *data = dev->data;
 	uint8_t cmd[1U + (CFG_PARAMS_MAX * TLV_HDR_LEN) + CLOCK_SEL_LEN + PMU_LEN + (2U * PLL_LEN) +
-		    STBY_LEN];
+		    STBY_LEN + (PN7160_DET_COUNT * DET_LEN_MAX)];
 	size_t cmd_len = 1U;
 	size_t len = 0U;
 	int ret;
@@ -431,7 +498,7 @@ static int config_write(const struct device *dev, uint8_t which, struct cfg_now 
 	return 0;
 }
 
-static void log_diff(const struct device *dev, uint8_t which, const char *what)
+static void log_diff(const struct device *dev, uint16_t which, const char *what)
 {
 	for (unsigned int i = 0U; i < CFG_PARAMS_MAX; i++) {
 		if ((which & BIT(i)) != 0U) {
@@ -943,15 +1010,19 @@ int pn7160_session_state(const struct device *dev, enum nfcs_nci_session_state s
 		/* The RF level detector wakes the chip from Standby. UM11495 section 10.6.2. */
 		return standby_set(dev, true);
 	case NFCS_NCI_SESSION_DISCOVERING:
+		/*
+		 * With the low-power option (every node declares the detector on) the
+		 * controller sleeps in the pause of its own discovery loop, which
+		 * lasts TOTAL_DURATION (UM11495 sections 10.6.2, 10.1, 10.4.1,
+		 * Table 14), and the detector wakes it. Without the option the bench
+		 * found targets late or missed after Standby in a polling session:
+		 * every late or absent find was a crystal cold start, one for each
+		 * pause of the discovery loop (doc/status.md); Standby is off.
+		 */
+		return standby_set(dev, IS_ENABLED(CONFIG_NFC_STACK_POLL_LPCD));
 	case NFCS_NCI_SESSION_TARGET:
 	case NFCS_NCI_SESSION_CARD_ACTIVE:
-		/*
-		 * Standby off. In a polling session the bench found targets late or
-		 * missed after Standby: every late or absent find was a crystal
-		 * cold start (doc/status.md). The pauses of the discovery loop would
-		 * each be one, and a target or an activated card must not wait for
-		 * the controller to wake either.
-		 */
+		/* A target or an activated card must not wait for the controller to wake. */
 		return standby_set(dev, false);
 	default:
 		LOG_DBG("%s: session state %d unknown", dev->name, (int)state);
@@ -982,7 +1053,7 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 	struct pn7160_data *data = dev->data;
 	struct cfg_now now = {0};
 	struct cfg_diff diff = {0};
-	uint8_t want = 0U;
+	uint16_t want = 0U;
 	bool again = false;
 	int ret;
 
@@ -1016,6 +1087,9 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		}
 	}
 
+	/* The declared poll settings follow the others in enum cfg_param. */
+	want |= (uint16_t)((unsigned int)cfg->det_declared << PARAM_DET_FIRST);
+
 	ret = config_read(dev, want, &now);
 	if (ret < 0) {
 		return ret;
@@ -1026,6 +1100,15 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 	if (pass == 0U) {
 		LOG_INF("%s: stored TO_BEFORE_STDBY_CFG %u ms, wanted %u ms", dev->name,
 			(unsigned int)sys_get_le16(now.stby), (unsigned int)cfg->standby_ms);
+		for (unsigned int i = 0U; i < PN7160_DET_COUNT; i++) {
+			enum cfg_param param = (enum cfg_param)(PARAM_DET_FIRST + i);
+
+			if ((cfg->det_declared & BIT(i)) != 0U) {
+				LOG_INF("%s: stored %s 0x%02x, wanted 0x%02x", dev->name,
+					param_name[param], param_number(&now, param),
+					param_number(&diff.want, param));
+			}
+		}
 	}
 
 	if ((pass == 0U) && (diff.tx_uv != 0U)) {
@@ -1042,9 +1125,10 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 
 	if (pass > 0U) {
 		/* What pass 0 wrote must now be in place. */
-		if ((diff.pmu != 0U) || (diff.stby != 0U) ||
+		if ((diff.pmu != 0U) || (diff.stby != 0U) || (diff.det != 0U) ||
 		    (IS_ENABLED(CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG) && (diff.clock != 0U))) {
-			log_diff(dev, diff.pmu | diff.clock | diff.stby, "still after the write");
+			log_diff(dev, diff.pmu | diff.clock | diff.stby | diff.det,
+				 "still after the write");
 			return -EIO;
 		}
 	}
@@ -1079,8 +1163,8 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 	}
 	again = again || (ret > 0);
 
-	if ((pass == 0U) && ((diff.pmu | diff.clock | diff.stby) != 0U)) {
-		ret = config_write(dev, diff.pmu | diff.clock | diff.stby, &diff.want);
+	if ((pass == 0U) && ((diff.pmu | diff.clock | diff.stby | diff.det) != 0U)) {
+		ret = config_write(dev, diff.pmu | diff.clock | diff.stby | diff.det, &diff.want);
 		if (ret < 0) {
 			return ret;
 		}

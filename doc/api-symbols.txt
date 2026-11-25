@@ -211,6 +211,7 @@ func st25r3916_nfca_setup include/nfc_stack/drivers/st25r3916.h
 func st25r3916_nfca_transceive include/nfc_stack/drivers/st25r3916.h
 func st25r3916_poll_setup include/nfc_stack/drivers/st25r3916.h
 func st25r3916_poll_transceive include/nfc_stack/drivers/st25r3916.h
+func st25r3916_power_cycle include/nfc_stack/drivers/st25r3916.h
 func st25r3916_take include/nfc_stack/drivers/st25r3916.h
 func st25r3916_wake_up_finish include/nfc_stack/drivers/st25r3916.h
 func st25r3916_wake_up_wait include/nfc_stack/drivers/st25r3916.h
@@ -265,6 +266,7 @@ kconfig NFC_STACK_POLL Kconfig
 kconfig NFC_STACK_POLL_A Kconfig
 kconfig NFC_STACK_POLL_B Kconfig
 kconfig NFC_STACK_POLL_F Kconfig
+kconfig NFC_STACK_POLL_LPCD Kconfig
 kconfig NFC_STACK_POLL_RADIO Kconfig
 kconfig NFC_STACK_POLL_V Kconfig
 kconfig NFC_STACK_RF subsys/nfc_stack/rf/Kconfig

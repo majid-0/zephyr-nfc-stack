@@ -17,5 +17,6 @@ project(nfc_stack_rf_skelfe)
 
 include(${NFC_STACK_ROOT}/tests/rf/conformance/lib/rf_conf.cmake)
 
-target_include_directories(app PRIVATE ${NFC_STACK_ROOT}/drivers/nfc/skelfe)
+target_include_directories(app PRIVATE ${NFC_STACK_ROOT}/drivers/nfc/skelfe
+  ${NFC_STACK_ROOT}/tests/support)
 target_sources(app PRIVATE src/target.c)

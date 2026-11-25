@@ -112,7 +112,9 @@
  * state. The holder takes the device's runtime PM reference through the
  * stack's one power helper (CONFIG_NFC_STACK_PM): a radio provider from
  * claim to release (the digital backend claims the radio for each poll and
- * while a target is active), the NCI backend from nfcs_start() to
+ * while a target is active, and with CONFIG_NFC_STACK_POLL_LPCD on a radio
+ * with @ref NFCS_RF_FEAT_LPCD also for the wait between two polls, which it
+ * spends in nfcs_rf_lpcd_wait()), the NCI backend from nfcs_start() to
  * nfcs_stop(). A release between two polls may delay the suspend
  * (CONFIG_NFC_STACK_PM_DWELL_MS); when nfcs_stop() returns the radio is
  * suspended. The device's suspend is the power-down: the ST25R3916 and

@@ -79,8 +79,9 @@ LOG_MODULE_REGISTER(nfc_stack_nci_backend, CONFIG_NFC_STACK_NCI_BACKEND_LOG_LEVE
 #define ST_PROPRIETARY_FIRST 0xE0U
 
 /* RF Protocols. NCI 2.0 Table 133. */
-#define PROTO_T2T 0x02U
-#define PROTO_T3T 0x03U
+#define PROTO_UNDETERMINED 0x00U
+#define PROTO_T2T          0x02U
+#define PROTO_T3T          0x03U
 
 /*
  * NFCID2 length; LEN of an NFC-F frame, counting itself, at most 255.
@@ -530,7 +531,9 @@ static int session_take(struct nfcs_nci_backend_data *d, const struct device *de
  * The end of a session: the chip part's session end (nfcs_nci_session_end()),
  * then the runtime PM reference given back at once, which suspends the device
  * when it was the last one. A failed session end is logged, not returned. 0,
- * or -EIO if the put failed.
+ * or -EIO if the put failed; the record of the reference is then kept, as the
+ * count is (a failed suspend keeps it), so the next take adds none and the next
+ * give retries.
  */
 static int session_give(struct nfcs_nci_backend_data *d, const struct device *dev, const char *what)
 {
@@ -544,7 +547,11 @@ static int session_give(struct nfcs_nci_backend_data *d, const struct device *de
 		LOG_DBG("%s: session end: %d", what, ret);
 	}
 	ret = nfcs_power_put_now(dev);
-	d->pm_held = false;
+	if ((ret == 0) || (ret == -EALREADY)) {
+		/* -EALREADY: no reference is counted for the backend now. */
+		d->pm_held = false;
+	}
+	/* Another failure keeps the reference counted (power.h): kept, for the next give. */
 	d->reported = 0U;
 	nfcs_nci_tracef("backend: %s: %s runtime PM put: %d; device %s", what, dev->name, ret,
 			pm_state_name(dev));
@@ -1009,7 +1016,8 @@ static int parse_tech_v(const uint8_t *t, size_t tl, struct nfcs_nci_backend_can
 /*
  * The technology-specific parameters of @p mode into @p c, which has its RF
  * Protocol already. 0, or -EIO. Those of NFC-B and NFC-V are read for the
- * protocol that is reported with them, ISO-DEP and T5T (reportable()); any
+ * protocols that are reported with them, ISO-DEP or none (PROTOCOL_UNDETERMINED,
+ * NCI 2.0 Table 133) and T5T (reportable()); any
  * other target of those technologies is not reported and its parameters are
  * not looked at.
  */
@@ -1032,7 +1040,9 @@ static int parse_tech(uint8_t mode, const uint8_t *t, size_t tl, struct nfcs_nci
 	}
 	if (mode == MODE_B_POLL) {
 		c->tech = NFCS_TECH_B;
-		return (c->protocol == PROTO_ISO_DEP) ? parse_tech_b(t, tl, c) : 0;
+		return ((c->protocol == PROTO_ISO_DEP) || (c->protocol == PROTO_UNDETERMINED))
+			       ? parse_tech_b(t, tl, c)
+			       : 0;
 	}
 	if (mode == MODE_V_POLL) {
 		c->tech = NFCS_TECH_V;
@@ -1059,6 +1069,7 @@ static int parse_discover(const struct nfcs_nci_msg *m, struct nfcs_nci_backend_
 	c->protocol = p[DISC_PROTO];
 	c->nfcid1_len = 0U;
 	c->open = false;
+	c->foreign = false;
 	if (parse_tech(p[DISC_MODE], &p[DISC_TECH], tl, c) < 0) {
 		return -EIO;
 	}
@@ -1121,7 +1132,7 @@ static bool proto_fits_tech(const struct nfcs_nci_backend_cand *c)
 	case NFCS_TECH_A:
 		return true;
 	case NFCS_TECH_B:
-		return c->protocol == PROTO_ISO_DEP;
+		return (c->protocol == PROTO_ISO_DEP) || (c->protocol == PROTO_UNDETERMINED);
 	case NFCS_TECH_F:
 		return c->protocol == PROTO_T3T;
 	case NFCS_TECH_V:
@@ -1160,10 +1171,8 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 	if (parse_tech(p[ACT_MODE], &p[ACT_TECH], tl, c) < 0) {
 		return -EIO;
 	}
-	if (!proto_fits_tech(c)) {
-		/* A technology and protocol this backend does not report: not a target of it. */
-		c->protocol = 0U;
-	}
+	/* A technology and protocol this backend does not report: not a target of it. */
+	c->foreign = !proto_fits_tech(c);
 	memset(ats, 0, sizeof(*ats));
 	if ((c->protocol == PROTO_ISO_DEP) && (p[ACT_INTF] == NFCS_NCI_RF_INTF_ISO_DEP)) {
 		/* Data Exchange Mode and two Bit Rates, then the Activation Parameters Length. */
@@ -1205,7 +1214,8 @@ static const struct nfcs_nci_vendor_intf *vendor_of(const struct nfcs_backend *b
 }
 
 /*
- * Whether @p c is reported: T2T and ISO-DEP on NFC-A; ISO-DEP on NFC-B, T3T on
+ * Whether @p c is reported: T2T and ISO-DEP on NFC-A; ISO-DEP, or none (PROTOCOL_UNDETERMINED,
+ * NCI 2.0 Table 133, on the Frame RF Interface), on NFC-B, T3T on
  * NFC-F and T5T on NFC-V, each when that technology is polled; and the
  * protocol of a vendor RF interface.
  */
@@ -1214,7 +1224,7 @@ static bool reportable(const struct nfcs_backend *be, const struct nfcs_nci_back
 	const struct nfcs_nci_backend_data *d = be->data;
 	bool polled;
 
-	if (c->tech >= NFCS_TECH_COUNT) {
+	if ((c->tech >= NFCS_TECH_COUNT) || c->foreign) {
 		/* A mode this backend does not poll: no target, whatever its protocol. */
 		return false;
 	}
@@ -1227,7 +1237,8 @@ static bool reportable(const struct nfcs_backend *be, const struct nfcs_nci_back
 		return (c->protocol == PROTO_T2T) ||
 		       ((c->protocol == PROTO_ISO_DEP) && d->isodep_intf);
 	case NFCS_TECH_B:
-		return polled && (c->protocol == PROTO_ISO_DEP) && d->isodep_intf;
+		return polled && (((c->protocol == PROTO_ISO_DEP) && d->isodep_intf) ||
+				  (c->protocol == PROTO_UNDETERMINED));
 	case NFCS_TECH_F:
 		return polled && (c->protocol == PROTO_T3T);
 	case NFCS_TECH_V:
@@ -1264,6 +1275,11 @@ static enum nfcs_protocol proto_of(const struct nfcs_backend *be,
 	}
 	if (vendor_of(be, c->protocol) != NULL) {
 		return NFCS_PROTO_VENDOR;
+	}
+
+	if ((c->tech == NFCS_TECH_B) && (c->protocol == PROTO_UNDETERMINED)) {
+		/* No protocol above the technology: its frames go as they are. */
+		return NFCS_PROTO_NONE;
 	}
 
 	return (c->protocol == PROTO_ISO_DEP) ? NFCS_PROTO_ISO_DEP : NFCS_PROTO_T2T;
@@ -2083,13 +2099,6 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 			d->isodep_intf = true;
 		}
 	}
-	if (((cfg->poll_techs & NFCS_TECH_BIT(NFCS_TECH_B)) != 0U) && !d->isodep_intf) {
-		/* NFC-B is polled for ISO-DEP cards: without that interface there is no target. */
-		LOG_DBG("start: NFC-B asked for, no ISO-DEP RF Interface");
-		ret = -ENOTSUP;
-		goto fail;
-	}
-
 	/* Mapping configurations: RF Protocol, Mode, RF Interface. NCI 2.0 Table 48. */
 	d->poll_techs = (uint8_t)cfg->poll_techs;
 	map[n++] = PROTO_T2T;
