@@ -1,0 +1,23 @@
+# Copyright (c) 2026 zephyr-nfc-stack contributors
+# SPDX-License-Identifier: Apache-2.0
+# Sources: none
+
+# Add these entries to the manifest (west.yml) of your application or workspace,
+# under `manifest:`, then run `west update`.
+#
+# The module is `nfc_stack`; its zephyr/module.yml is picked up from the
+# project path. Pin `revision` to a release tag. The versions of Zephyr that
+# were run are listed in doc/status.md.
+#
+# The host in `url-base` and the project name must be checked against the
+# published repository before a release (doc/release.md, "For the owner").
+
+manifest:
+  remotes:
+    - name: nfc-stack
+      url-base: https://github.com/majid-0
+  projects:
+    - name: zephyr-nfc-stack
+      remote: nfc-stack
+      revision: v1.0.0
+      path: modules/lib/nfc_stack

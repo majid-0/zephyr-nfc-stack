@@ -41,6 +41,9 @@ Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
    and section** in a comment next to it, for example
    `/* DS12484 Rev 8, Table 17 */`. If no document gives the value, do not
    invent it: stop and say so. A value tuned on the bench is marked as tuned.
+   Kconfig help text carries no bench counts, which go stale: it says what the
+   option does, cites its document, and for a measurement names
+   `doc/status.md`, where the counts are.
 4. **Every file starts with three lines**: a copyright line, an SPDX licence
    identifier, and a `Sources:` line naming the documents it was written from
    (`Sources: none` for files with no chip or protocol content).
@@ -57,17 +60,28 @@ Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
 ## Layout and names
 
 ```
-include/nfc_stack/            public API (stack.h, rw.h, xfer.h)
+include/nfc_stack/            public API (stack.h, rw.h, xfer.h, ndef.h, ce.h, rf.h, errors.h, types.h)
 include/nfc_stack/drivers/    chip-specific public headers
+include/nfc_stack/test/       test support for applications (the card model)
 subsys/nfc_stack/core/        discovery pump, stop protocol, reader/writer path
+subsys/nfc_stack/backend/     backend interface and the backends (digital/ is the host-side digital protocol over rf.h)
+subsys/nfc_stack/nci/         the chip-independent NCI 2.0 core and an emulated NCI controller
+subsys/nfc_stack/rf/          the dispatch layer behind rf.h and the radio providers
 subsys/nfc_stack/ce/          card emulation: the listen engine (ce_engine.h is what the core calls) and the Type 2 and Type 4 tags
-subsys/nfc_stack/backend/     backend interface and the backends
-drivers/nfc/<chip>/           chip layers; one chip never includes another's headers
+subsys/nfc_stack/tag/         tag layers: Type 2, Type 4, Type 5
+subsys/nfc_stack/ndef/        the NDEF record codec and the Text and URI payloads
+subsys/nfc_stack/test/        the card model (CONFIG_NFC_STACK_TEST_CARD_MODEL)
+drivers/nfc/<chip>/           chip layers (st25r3916, pn7160, nfct, and the skeletons skelfe and skelnci); one chip never includes another's headers
 dts/bindings/nfc/             devicetree bindings
 tests/support/                fakes and scripts shared by tests
 tests/<area>/                 ztest suites, run on qemu_cortex_m3 and mps2/an385
 tests/hw/                     check applications a person runs on a board; they print a log
 samples/                      applications on the public API
+scripts/                      the checks: verify.sh, check_headers.sh, check_gates.sh, check_api.py, footprint.py, misra_changed.py
+doc/                          status.md, porting.md, testing.md, footprint.md, misra-deviations.md, release.md, api-symbols.txt, west-snippet.yml
+doc/skills/                   public skills, one directory per skill with a SKILL.md
+zephyr/                       module.yml
+.github/workflows/            the CI workflow, started by hand
 ```
 
 | Thing | Name |
@@ -158,6 +172,20 @@ To format:
 ```bash
 clang-format -i --style=file:$ZEPHYR_BASE/.clang-format $(git ls-files '*.c' '*.h')
 ```
+
+Three more checks have a command of their own. A change that touches their
+area runs them, and `doc/release.md` runs them on the whole tree:
+
+```bash
+python3 scripts/check_api.py                                    # the public API against doc/api-symbols.txt
+python3 scripts/footprint.py --build-root <directory> --check   # flash and RAM against tests/footprint/budgets.txt
+python3 scripts/misra_changed.py --all                          # MISRA C:2012 on subsys, drivers and include
+```
+
+`scripts/check_api.py` also runs inside `scripts/check_gates.sh`. The
+footprint builds are described in `doc/footprint.md`. Without `--all`,
+`scripts/misra_changed.py` checks the files that differ from `HEAD~1`
+(`--base <rev>` changes that).
 
 ## Versions and the public API
 

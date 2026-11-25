@@ -11,23 +11,9 @@ target (a Type 4A card) without sending it anything. It uses only the stack's
 public API (`<nfc_stack/stack.h>`, `<nfc_stack/rw.h>`, `<nfc_stack/xfer.h>`):
 `NFCS_STACK_DT_DEFINE()` defines its stack on the chip's devicetree node.
 
-**What has run on hardware.** Seen on the bench, 2026-11-17, at commit
-60949db, on `nrf54lm20dk/nrf54lm20b/cpuapp` with an ST25R3916B (revision 1)
-on ST's antenna board MB1749-B: the app ran 12 minutes, found and read two
-Type 2 tags, an NTAG213 card and an ST25TN01K sticker (140 READ commands),
-with no error and no restart; its main stack had 3048 of 4096 bytes never
-used. That build had ISO-DEP switched off. In a second run, the same day
-and board, at commit 3dae432, in the default build: with the NTAG213 and
-the ST25TN01K side by side and both lying still, the app reported the
-ST25TN01K 155 times in about six minutes, every read complete and equal,
-no error counted, and the NTAG213 once per placement. An explanation, not
-seen: the stack of that commit forgot the weaker tag in polls in which the
-chip reported no collision; another, that the tag missed whole polls, is
-not excluded. The stack's poll was changed after that run (below, "Two
-tags, and tags that stay"). Not run on hardware: that changed poll; this
-app's handling of an ISO-DEP target; Zephyr's device PM
-(`CONFIG_PM_DEVICE`, runtime PM). On `mps2/an385` in QEMU it runs against
-the emulated chip, with no card in the field.
+What has run on hardware, and on which Zephyr tree, is in
+[doc/status.md](../../doc/status.md). On `mps2/an385` in QEMU the app runs
+against the emulated chip, with no card in the field.
 
 ## What it does
 
@@ -90,9 +76,8 @@ again, until nothing answers or four tags have been resolved, so a tag
 whose answer is hidden under a stronger tag's is found in a later round of
 the same poll when the stronger tag's answer came back clean. When the chip
 reports the collision at a later one of the 32 identifier bits than the
-first one in which the two tags' answers differ (seen on the bench,
-2026-11-17, the board above: such positions at the chip's reset collision
-level), the poll ends with nothing reported and nothing forgotten, and the
+first one in which the two tags' answers differ (the chip does this at its
+reset collision level), the poll ends with nothing reported and nothing forgotten, and the
 next poll tries again. When it first reports the collision in the check
 byte, all 32 bits are known: the stack selects the tag they belong to and
 the poll goes on to find the other. A tag that
@@ -199,64 +184,15 @@ lines on and send that log as well:
 ISO-DEP activation (RATS and the card's ATS) and the release of an ISO-DEP
 target log to the backend's module, `nfc_stack_digital`.
 
-## What to send back
+## Type 4 cards
 
-One run, from reset. Use two different Type 2 tags, called A and B here, and
-keep each step until at least one summary line has come after it:
-
-1. Nothing on the antenna.
-2. Tag A alone, flat on the antenna, held still.
-3. Tags A and B together.
-4. Tag A taken away, B left in place.
-5. Tag A put back next to B.
-
-Send:
-
-- the whole console log, from the boot banner on;
-- when you did each step, either as uptimes or as "after the Nth summary
-  line";
-- which tags A and B are (product name or type printed on them);
-- the board, how the chip is supplied (VDD, VDD_IO), and the overlay used.
-
-## Run on a Type 4 tag
-
-The same sample, the same build; nothing to switch on. ISO-DEP is in the
-default build (`CONFIG_NFC_STACK_DIGITAL_ISODEP=y`); the banner line
-`ISO-DEP targets y` confirms it. The sample sends an ISO-DEP target no
-command and writes nothing to any tag, so any card can be used.
-
-Cards to use:
-
-- C: a card sold as an NFC Forum Type 4 tag, with ISO/IEC 14443 type A
-  (Type 4A). A Type 4B card is not found: the stack polls NFC-A only.
-- D: a second ISO-DEP card of type A, for example an access or transit card
-  that works with ISO/IEC 14443-4. It need not hold NDEF data.
-- A: one of the Type 2 tags from the run above.
-
-One run, from reset, with the debug lines of `nfc_stack_digital` on (above),
-since they show what the stack took from each card's ATS (FSC, FWI,
-SFGI). Keep each step until at least one
-summary line has come after it:
-
-1. Nothing on the antenna.
-2. Card C alone, flat on the antenna, held still. Expected: one
-   `found: ... tech NFC-A, protocol ISO-DEP, max_xfer ...` line, the
-   `is an ISO-DEP target: activated, no command sent` line and
-   `release SLEEP: 0 OK`, then only summary lines while it stays.
-3. Card C taken away, then put back: found again under a new tag number.
-4. Card D alone, then taken away.
-5. Card C and tag A together.
-6. A phone holding a card (a payment card in a wallet app, for example)
-   over the antenna, if one is at hand; a random identifier is likely
-   (above).
-
-Send:
-
-- **the whole console log**, from the boot banner on, not an excerpt;
-- when you did each step;
-- what cards C and D are (product name, issuer, or what is printed on
-  them), and the phone if step 6 was done;
-- the board, the supply, and the overlay used.
+The same build; nothing to switch on. ISO-DEP is in the default build
+(`CONFIG_NFC_STACK_DIGITAL_ISODEP=y`); the banner line `ISO-DEP targets y`
+confirms it. The sample sends an ISO-DEP target no command and writes nothing
+to any tag, so any card can be used. A Type 4B card is not found: the sample
+polls NFC-A only (`poll_techs` in `src/main.c`). The debug lines of `nfc_stack_digital` (above) show what the stack took from each
+card's ATS (FSC, FWI, SFGI). The bench procedure for a run is in
+[doc/status.md](../../doc/status.md).
 
 ## What each line means
 
@@ -314,6 +250,5 @@ on the path are fixed.
 How much logging and the SPI driver add has not been analysed for this
 build, and the analysis has not been checked on a board, so the sample sets
 4096 bytes for now. On a board, the summary's
-`main stack:` line reports what was really used; please include it. In the
-bench run of 2026-11-17 (above, ISO-DEP off) it read 3048 of 4096 bytes
-never used.
+`main stack:` line reports what was really used; the figures seen on a board
+are in [doc/status.md](../../doc/status.md).

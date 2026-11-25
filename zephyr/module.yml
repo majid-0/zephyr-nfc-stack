@@ -10,3 +10,5 @@ build:
     dts_root: .
 tests:
   - tests
+samples:
+  - samples

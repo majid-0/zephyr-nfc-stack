@@ -19,23 +19,9 @@ public API: `NFCS_STACK_DT_DEFINE()`, `nfcs_rw_read_ndef()`,
 `nfcs_ndef_text_parse()`, `nfcs_ndef_text_build()`, `nfcs_ndef_uri_parse()`
 and `nfcs_ndef_uri_build()`.
 
-**What has run on hardware.** Seen on the bench, 2026-11-17, at commit
-60949db, on `nrf54lm20dk/nrf54lm20b/cpuapp` with an ST25R3916B (revision 1)
-on ST's antenna board MB1749-B, with ISO-DEP switched off in the build: the
-default build read a 131-byte NDEF message (a Text record, a URI record, a
-Text record) from an NTAG213 card; the write build wrote its 61-byte
-message (below) to an ST25TN01K sticker, read it back equal, and a phone
-then read the three records. The main stack had 2976 of 4096 bytes never
-used in the read build and 2936 in the write build. In a second run, the
-same day and board, at commit 3dae432, the default build (ISO-DEP on) read
-the NTAG213 as before; in that run ISO-DEP and the Type 4 tag layer ran
-against an NFC-A listener emulated by the DK's own nRF54 NFCT peripheral,
-not a physical tag: found as ISO-DEP, a 46-byte message read, 61 bytes
-written and read back equal, and a phone read the result, with no
-waiting-time extension, R-block or retransmission in those exchanges. Not
-run on hardware: a physical Type 4 tag; ISO-DEP's error recovery; a tag
-above 1 KB, a locked or read-only tag, Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM). On `mps2/an385` in QEMU the emulated chip has no card in
-its field, so only start-up and empty polls run there.
+What has run on hardware, and on which Zephyr tree, is in
+[doc/status.md](../../doc/status.md). On `mps2/an385` in QEMU the emulated chip
+has no card in its field, so only start-up and empty polls run there.
 
 ## What it does
 
@@ -240,8 +226,7 @@ the names; the Text RTD and the URI RTD for the payloads of the first two):
 The codec sets the flags: MB on the first record, ME on the last, SR for a
 payload of at most 255 bytes, IL only with an ID. A phone may show the text
 and offer to open the URI, or show the records only in a generic NFC tool
-(one that lists records and their types). On the bench (2026-11-17, above)
-a phone read the three records from an ST25TN01K.
+(one that lists records and their types).
 
 ## Build and run
 
@@ -304,76 +289,11 @@ which gives the cause of a malformed message or payload and dumps each
 record and each Text and URI payload; see
 `samples/tag_scan/README.md` for the others. They are many.
 
-## On the bench
-
-One run per step, each from reset, and each with its own log. Keep a tag
-still on the antenna until a summary line has come after it.
-
-a. **A tag a phone has written, read only** (default build). Write a short
-   message to a Type 2 tag with a phone first (for example a URL or a
-   text), and note what it was.
-b. **With the write option, a blank formatted Type 2 tag.** Then hold the
-   tag to a phone with a generic NFC tool and note what it shows. Repeat
-   with the tag from (a) if you are willing to lose its message (the log
-   holds its bytes).
-c. **A tag with more than 1 KiB of memory**, if one is at hand, read only,
-   then with the write option.
-d. **A read-only tag** (locked, or one sold read-only), with the write
-   option: the write must be refused with `-EACCES` and leave the tag as it
-   was.
-
-Send back for each run:
-
-- the whole console log, from the boot banner on;
-- the tag (product name or chip, memory size if known) and what the phone
-  wrote or showed;
-- the build options used, the board, and the overlay.
-
-## Run on a Type 4 tag
-
-**With the write option, every tag that reads cleanly is overwritten**:
-every Type 2 or Type 4 tag whose read returns `0` (its message is printed
-first, then replaced) or `-ENOENT`. Do steps 1 to 3 with the default build,
-and keep every card you care about away from the antenna in steps 4 and 5.
-
-Cards to use:
-
-- C: a card sold as an NFC Forum Type 4 tag, ISO/IEC 14443 type A (Type
-  4A), that a phone can write. A Type 4B card is not found: the stack polls
-  NFC-A only.
-- E: a blank Type 4A tag, or a second one whose message you are willing to
-  lose.
-- D: an ISO-DEP card of type A that is not an NDEF tag, for example an access
-  or transit card. Read only: use it in steps 1 to 3, never with the write
-  option.
-- R: a read-only Type 4A tag, if one is at hand.
-
-One run per step, each from reset and each with its own log, with
-`-DCONFIG_NFC_STACK_TAG_T4T_LOG_LEVEL_DBG=y` and
-`-DCONFIG_NFC_STACK_DIGITAL_LOG_LEVEL_DBG=y`. Keep a card still on the
-antenna until a summary line has come after it.
-
-1. **Default build, card C.** Write a short message to C with a phone first
-   (a URL or a text), and note what it was. Expected: `found: ... protocol
-   ISO-DEP, max_xfer ...`, then `read: 0 OK` and the message in hex.
-2. **Default build, card D.** Expected: `read: -2 ENOENT` with the Type 4
-   wording, then `release SLEEP: 0 OK`.
-3. **Default build, smaller buffer**: add `-DCONFIG_NDEF_RW_MSG_SIZE=16`,
-   card C, whose message from step 1 must then be longer than 16 bytes (the
-   length step 1 printed). Expected: `-122 EMSGSIZE` with that length.
-4. **Write option, card E.** Expected: `write 61 bytes: 0 OK`, `read back:
-   0 OK`, `compare: match`. Take E away, present it again: its first read
-   shows the sample's message. Then hold E to a phone with a generic NFC
-   tool and note what it shows.
-5. **Write option, card R**, if you have one: the write must be refused with
-   `-13 EACCES` and leave the tag as it was.
-
-Send back for each run:
-
-- **the whole log**, from the boot banner on, not an excerpt;
-- the card (product name or chip, and memory size if known) and what the
-  phone wrote or showed;
-- the build options used, the board, and the overlay.
+**With the write option, every tag that reads cleanly is overwritten**: every
+Type 2 or Type 4 tag whose read returns `0` (its message is printed first, then
+replaced) or `-ENOENT`. A Type 4B card is not found: the sample polls NFC-A
+only. The bench procedure for a run, with the write option and without, is in
+[doc/status.md](../../doc/status.md).
 
 ## What each line means
 
@@ -418,10 +338,8 @@ tick (the banner gives the rate).
 
 `prj.conf` sets `CONFIG_MAIN_STACK_SIZE=4096`, as `samples/tag_scan` does.
 The summary's `main stack:` line shows what was really used, so please
-include it. In the bench run of 2026-11-17 (above, Type 2 tags, ISO-DEP
-off) it read 2976 of 4096 bytes never used in the read build and 2936 in
-the write build; the Type 4 path, the deepest
-in the analysis below, has not run on a board.
+include it. The figures seen on a board are in
+[doc/status.md](../../doc/status.md).
 
 The deepest path was found by a static analysis of the
 `nrf54lm20dk/nrf54lm20b/cpuapp` build (Cortex-M33, `-Os`, GCC 14.3) with the
