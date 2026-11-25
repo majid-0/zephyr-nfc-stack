@@ -21,6 +21,11 @@ target_include_directories(app PRIVATE
   ${NFC_STACK_ROOT}/tests/tag/t2t/src
 )
 
+# Every file builds in every scenario (doc/testing.md, Variants): all of them
+# call it_expect_idle_power() or it_stop_idle() (itest.c), which assert the
+# runtime PM usage count and the chip's power mode, and it_find() and
+# it_check_air() (itest.c), which wait up to IT_FIND_TIMEOUT and assert the
+# 500 us gap between frames: they read the power state and a time.
 target_sources(app PRIVATE
   src/itest.c
   src/test_range.c

@@ -26,6 +26,18 @@
 #       to the suites under the given directories and building incrementally.
 #       For work in progress; it does not replace the whole check.
 #
+#   scripts/verify.sh --build-only [--rev <commit>] [--scope <dir>...]
+#       Builds every scenario and runs none: Twister with --build-only over
+#       tests and samples (or the scoped directories) on qemu_cortex_m3,
+#       mps2/an385 and nrf54lm20dk/nrf54lm20a/cpuapp, warnings as errors.
+#       The third board is there because suites such as tests/hw/three_radios
+#       allow only it. Only the line "builds" is printed: every name under
+#       "tests:" in every testcase.yaml and sample.yaml found must be built on
+#       at least one board, and the line says how many were. The directories
+#       are found, not named. The self-test and the header, gate, format and
+#       style checks are skipped: the gate runs them itself. A build does not
+#       show a red case: the gate also runs the suites a change maps to.
+#
 #   --coverage  builds with coverage and lists, per source file of the stack
 #               and the chip layers, the lines that no test ran. The gate run
 #               is the one without it.
@@ -33,6 +45,7 @@
 # ZEPHYR_BASE must point at the Zephyr tree. When west is not on the PATH,
 # the Python virtual environment at $ZEPHYR_BASE/../.venv is used when it
 # exists.
+# VERIFY_JOBS, when set, is the -j value of the one Twister call in every mode.
 # Output goes under $VERIFY_OUT (default: ${TMPDIR:-/tmp}/nfcs-verify).
 
 set -uo pipefail
@@ -40,6 +53,7 @@ set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 rev=HEAD
 coverage=0
+build_only=0
 scopes=()
 
 while [ $# -gt 0 ]; do
@@ -56,8 +70,12 @@ while [ $# -gt 0 ]; do
 		coverage=1
 		shift
 		;;
+	--build-only)
+		build_only=1
+		shift
+		;;
 	*)
-		echo "usage: $0 [--rev <commit>] [--scope <dir>...] [--coverage]" >&2
+		echo "usage: $0 [--rev <commit>] [--scope <dir>...] [--coverage] [--build-only]" >&2
 		exit 2
 		;;
 	esac
@@ -112,6 +130,14 @@ fi
 # testcase.yaml or sample.yaml names which of the two it runs on.
 platforms=(-p qemu_cortex_m3 -p mps2/an385)
 
+# One -j for the one Twister call, in every mode, when VERIFY_JOBS is set (the
+# gate runs beside other workers). The ${a[@]+...} form: bash 3.2 with set -u
+# fails on an empty array.
+jobs=()
+if [ -n "${VERIFY_JOBS:-}" ]; then
+	jobs=(-j "$VERIFY_JOBS")
+fi
+
 fail=0
 result() { # result <name> <status> [<detail>]
 	printf '%-13s %s%s\n' "$1" "$2" "${3:+  $3}"
@@ -121,6 +147,82 @@ result() { # result <name> <status> [<detail>]
 }
 
 echo "verify: $what"
+
+# Every scenario builds. The third board is the one tests/hw/three_radios and
+# tests/hw/nfct_check allow alone; without it no check ever built them.
+if [ "$build_only" -eq 1 ]; then
+	twister_out="$twister_out-build"
+	(cd "$ZEPHYR_BASE/.." && west twister "${twister_dirs[@]}" "${platforms[@]}" \
+		-p nrf54lm20dk/nrf54lm20a/cpuapp "${twister_mode[@]}" --build-only --report-filtered \
+		-x CONFIG_COMPILER_WARNINGS_AS_ERRORS=y ${jobs[@]+"${jobs[@]}"} -O "$twister_out") >>"$log" 2>&1
+	twister_rc=$?
+	roots=()
+	for d in "${twister_dirs[@]}"; do
+		[ "$d" = "-T" ] || roots+=("$d")
+	done
+	summary="$(python3 - "$twister_rc" "$twister_out/twister.json" "$src" "${roots[@]}" <<'EOF'
+import json
+import os
+import sys
+
+try:
+    import yaml
+except ImportError:
+    print("FAIL  PyYAML is not installed for python3")
+    sys.exit(0)
+
+rc, report, src = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+named = {}
+for root in sys.argv[4:]:
+    for where, _, files in os.walk(root):
+        for f in files:
+            if f not in ("testcase.yaml", "sample.yaml"):
+                continue
+            path = os.path.join(where, f)
+            with open(path) as fh:
+                data = yaml.safe_load(fh) or {}
+            for name in data.get("tests") or {}:
+                named[name] = os.path.relpath(path, src)
+try:
+    with open(report) as fh:
+        suites = json.load(fh)["testsuites"]
+except (OSError, ValueError, KeyError):
+    print("FAIL  no Twister report (exit status %d)" % rc)
+    sys.exit(0)
+built = {}
+failed = {}
+filtered = {}
+for s in suites:
+    name = s["name"]
+    status = s.get("status")
+    note = "%s: %s" % (s.get("platform"), s.get("reason") or status)
+    if status in ("not run", "passed"):
+        built[name] = built.get(name, 0) + 1
+    elif status in ("filtered", "skipped"):
+        filtered.setdefault(name, set()).add(note)
+    else:
+        failed.setdefault(name, set()).add(note)
+ok = [n for n in named if n in built and n not in failed]
+configs = sum(built.get(n, 0) for n in ok)
+nowhere = [n for n in sorted(named) if n not in built and n not in failed]
+good = len(ok) == len(named) and not failed and rc == 0
+print("%s  %d of %d scenarios built in %d configurations"
+      % ("PASS" if good else "FAIL", len(ok), len(named), configs))
+for n in sorted(failed):
+    print("  %s: did not build, %s" % (n, "; ".join(sorted(failed[n]))))
+for n in nowhere:
+    why = "; ".join(sorted(filtered.get(n, ()))) or "Twister selected no configuration"
+    print("  %s (%s): built on no board, %s" % (n, named[n], why))
+if good is False and not failed and not nowhere:
+    print("  Twister exited with status %d" % rc)
+EOF
+)"
+	first="$(head -n 1 <<<"$summary")"
+	result builds "${first%% *}" "${first#*  }"
+	tail -n +2 <<<"$summary"
+	echo "log: $log"
+	exit "$fail"
+fi
 
 # The gates' self-test, from the tree under test, before anything else. Its
 # scratch copy goes under the output directory.
@@ -132,7 +234,7 @@ fi
 
 # Twister
 (cd "$ZEPHYR_BASE/.." && west twister "${twister_dirs[@]}" "${platforms[@]}" "${twister_mode[@]}" \
-	-x CONFIG_COMPILER_WARNINGS_AS_ERRORS=y -O "$twister_out") >>"$log" 2>&1
+	-x CONFIG_COMPILER_WARNINGS_AS_ERRORS=y ${jobs[@]+"${jobs[@]}"} -O "$twister_out") >>"$log" 2>&1
 twister_rc=$?
 summary="$(python3 - "$twister_out/twister.json" "$out/failed-cases.txt" <<'EOF'
 import json

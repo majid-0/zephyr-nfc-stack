@@ -89,10 +89,16 @@ These rules say how much to test and where.
    suite. No suite has one today, so the first one is new work.
 7. Hardware has one suite, where each radio is the other's card. It does not
    exist yet; until it does, do not add a second hardware suite.
-8. Run only what the change touches: `nfcs gate` (changed files and the
-   suites they map to) and `nfcs verify --scope <dirs>`. A full
-   `scripts/verify.sh` with no scope runs once, at a release verification,
-   never for an ordinary change.
+8. Build everything, run what the change touches. `nfcs gate` builds every
+   scenario of every `testcase.yaml` and `sample.yaml` without running it, so
+   no merge leaves a suite that does not build, and it runs the suites the
+   changed files map to. `nfcs verify --build-only` is the same build by
+   hand: Twister with `--build-only` over `tests` and `samples` on the three
+   boards, one line `builds` that says how many of the named scenarios were
+   built (a scenario built on no board fails it). A build does not show a red
+   case; the run of the mapped suites does, and `nfcs verify --scope <dirs>`
+   runs the ones you work in. A full `scripts/verify.sh` with no scope runs
+   once, at a release verification, never for an ordinary change.
 
 ## Variants
 
@@ -124,28 +130,70 @@ it. Today these suites do it:
   `CONFIG_NFC_STACK_PN7160_TAGCMD`.
 - `tests/tag/t5t`: the layer's files only with `CONFIG_NFC_STACK_TAG_T5T`.
 
-None of these conditions is on device PM, runtime PM or the tick rate. Those
-variants still re-run the whole suite:
+The power-state and time variants are `pm_device`, `pm_device_runtime`
+(`CONFIG_PM_DEVICE`, `CONFIG_PM_DEVICE_RUNTIME`), `tick_100hz`
+(`CONFIG_SYS_CLOCK_TICKS_PER_SEC=100`) and `period_1ms`
+(`tests/backend/digital`). A power-state scenario (`pm_device`,
+`pm_device_runtime`) builds the files that read the power state: they name
+`pm_device` or `PM_DEVICE`, or call a helper that does. A time scenario
+(`tick_100hz`, `period_1ms`) builds the files that read a time: they name
+`k_uptime`, `k_sleep`, `k_busy_wait`, `sys_timepoint`, `K_MSEC`, `K_USEC`,
+`K_TICKS`, `CONFIG_SYS_CLOCK_TICKS_PER_SEC`, or a constant of the stack whose
+name ends in `_MS` or `_US` (a constant a test defines for itself does not
+count), or call a helper that does. The rule applies to the file and to every
+header of its own suite and of `tests/support` that it includes; a mention in a
+comment does not count. A file that reads neither runs in the base scenario
+only, and when in doubt a file stays. The helpers that read a power state are
+named in the `CMakeLists.txt` that uses them (`test_expect_idle_power()` of
+`tests/backend/digital`, `it_expect_idle_power()` and `it_stop_idle()` of the
+`itest.c` files, the `test_expect_*` mode checks of `tests/drivers/st25r3916`).
 
-- `pm_device`: `tests/drivers/pn7160`, `tests/drivers/skelnci`,
-  `tests/drivers/st25r3916`, `tests/drivers/nfct`,
-  `tests/hw/st25r3916_check`, `tests/backend/digital`,
-  `tests/rf/st25r3916`, `tests/rf/skelfe`.
-- `pm_device_runtime`: the same eight, plus `tests/nci_backend` (also as
-  `trace_pm_device_runtime`), `tests/integration/st25r_ce`,
-  `tests/integration/t2t_ndef`, `tests/integration/t4t_ndef`,
-  `tests/integration/three_radios`, and the build-only `tests/build/pn7160`.
-- `tick_100hz` (`CONFIG_SYS_CLOCK_TICKS_PER_SEC=100`): `tests/nci`,
-  `tests/drivers/pn7160`, `tests/drivers/st25r3916`, `tests/rf/st25r3916`,
-  `tests/backend/digital`, `tests/integration/card_model`,
-  `tests/integration/pn7160_ndef`, `tests/integration/t2t_ndef`,
-  `tests/integration/t4t_ndef`.
-- `period_1ms`: `tests/backend/digital`.
+Today these suites leave files out of the variants:
 
-In those scenarios every file of the suite is built and run. Some files
-compile a case in or out with `#if` on the option (for example
-`tests/drivers/pn7160/src/test_power.c` and `tests/drivers/nfct/src/test_power.c`),
-but the other cases of the suite run again too.
+- `tests/rf/conformance/lib` (`rf_conf.cmake`): no file of the library names a
+  power state, so a power-state scenario of a provider does not build the
+  library at all; the slow-tick scenario of a provider (it passes
+  `RF_CONF_TIMED_ONLY=y`: the tick rate is an argument because `qemu_cortex_m3`
+  runs at 100 Hz by default) builds every file but `rf_conf_frame.c` (attach and
+  claim read a time through `rf_conf_later()` and `rf_conf_join()`). The suite
+  itself runs on one platform per pose. `tests/rf/st25r3916` does not build
+  `test_card_model.c` in a power-state scenario.
+- `tests/drivers/st25r3916`: by file, in its `CMakeLists.txt`.
+- `tests/drivers/pn7160`: a power-state scenario builds the standby, power,
+  chip, config and emul files (they assert the VEN pin and Hard Power Down),
+  the fixture and the helper library, and not the core suite's cases of
+  `tests/nci/src` or `test_hook.c`.
+- `tests/drivers/nfct`: a power-state scenario builds `test_power.c` and
+  `test_open.c`.
+- `tests/drivers/skelnci`: a power-state scenario does not build the core
+  suite's cases of `tests/nci/src` (they name time but no power state, and
+  `tests/nci` runs its own `tick_100hz`).
+- `tests/backend/digital`: a power-state scenario builds the files that call
+  the power helpers; a time scenario everything but `test_mutate.c` and
+  `test_isodep_card.c`.
+- `tests/nci_backend`: a power-state scenario does not build `test_faults.c`,
+  `test_mutate.c`, `test_vendor.c` and `test_card_model.c`.
+- `tests/integration/t4t_ndef`: a power-state scenario does not build
+  `test_activation.c`, which calls `it_find()` (a time) and no power helper. The
+  other files of the two integration suites call both kinds of helper of
+  `itest.c` (`it_expect_idle_power()`, `it_stop_idle()`, `it_find()`,
+  `it_check_air()`) and stay in every scenario.
+
+Everything else in these variants still builds and runs, among them
+`tests/hw/st25r3916_check`, `tests/rf/nfct`, `tests/integration/st25r_ce`,
+`tests/integration/three_radios`, `tests/integration/card_model`,
+`tests/integration/pn7160_ndef`, `tests/nci`, the build-only
+`tests/build/pn7160`, and the backend conformance library (`be_conf.cmake`) in
+every suite that builds it. Some files compile a case in or out with `#if` on
+the option (for example `tests/drivers/pn7160/src/test_power.c` and
+`tests/drivers/nfct/src/test_power.c`).
+
+Twister scans the C files of a suite's own `src` directory for `ZTEST_SUITE`
+names and fails a scenario ("Testsuite mismatch") when a suite from outside
+`src` runs while a scanned one does not, an empty suite included. So a scenario
+either builds none of a library's files (`rf_conf` in a power-state scenario)
+or keeps every suite of its own `src` (`test_card_model.c` in the slow-tick
+scenario of `tests/rf/st25r3916`).
 
 To add a variant, follow `tests/drivers/nfct`: put the cases that read the
 power state or a time bound in their own files, build them in the scenario
@@ -167,6 +215,7 @@ option holds.
 | `tests/support/isodep_card.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/integration/t4t_ndef` |
 | `tests/support/isodep_card_emul.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/integration/t4t_ndef` |
 | `tests/support/log_capture.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci`, `tests/nci_backend` (if `CONFIG_NFC_STACK_NCI_TRACE`), `tests/backend/digital` (if `CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE`) |
+| `tests/support/nci_be_conf.c` | `tests/nci_backend`, `tests/drivers/skelnci`: the fixture of the backend conformance library for the NCI backend; a chip part defines its `struct nci_be_chip` and its `be_conf_target` with `NCI_BE_CONF_COMMON` |
 | `tests/support/nci_rf_tags.c` | `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/three_radios` |
 | `tests/support/ndef_raw.c` | `tests/ndef` |
 | `tests/support/nfca_card.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/drivers/st25r3916`, `tests/rf/st25r3916`, `tests/integration/t2t_ndef`, `tests/integration/t4t_ndef`, `tests/integration/three_radios` |

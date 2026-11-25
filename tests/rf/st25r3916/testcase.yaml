@@ -57,6 +57,8 @@ tests:
   nfc_stack.rf.st25r3916.tick_100hz:
     extra_configs:
       - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+    extra_args:
+      - RF_CONF_TIMED_ONLY=y
   # NFC-F passive target mode on, which is off by default: the provider offers listen NFC-F and the
   # conformance listen cases run on it too.
   nfc_stack.rf.st25r3916.listen_f:

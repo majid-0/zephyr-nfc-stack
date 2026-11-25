@@ -20,14 +20,13 @@ target_include_directories(app PRIVATE
 
 target_sources(app PRIVATE
   src/itest.c
-  src/test_range.c
-  src/test_read.c
-  src/test_write.c
   src/test_chaining.c
   src/test_failures.c
+  src/test_range.c
+  src/test_read.c
   src/test_stop.c
+  src/test_write.c
   src/test_wtx_budget.c
-  src/test_activation.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
   ${NFC_STACK_ROOT}/tests/support/isodep_card.c
@@ -35,3 +34,13 @@ target_sources(app PRIVATE
   ${NFC_STACK_ROOT}/tests/support/t4t_tag.c
   ${NFC_STACK_ROOT}/tests/support/t4t_isodep_app.c
 )
+
+# Every file builds in every scenario but one (doc/testing.md, Variants): they
+# call it_expect_idle_power() or it_stop_idle() (itest.c), which assert the
+# runtime PM usage count and the chip's power mode, and it_find() and
+# it_check_air() (itest.c), which wait up to IT_FIND_TIMEOUT and assert the gap
+# between frames. test_activation.c calls only it_find(): it reads a time and no
+# power state, so a power-state scenario does not build it.
+if(NOT CONFIG_PM_DEVICE)
+  target_sources(app PRIVATE src/test_activation.c)
+endif()

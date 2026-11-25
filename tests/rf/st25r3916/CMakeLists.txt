@@ -24,8 +24,15 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/target.c
   src/test_provider.c
-  src/test_card_model.c
   ${NFC_STACK_ROOT}/tests/support/mutate.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
 )
+
+# test_card_model.c names neither a power state nor a time, nor does a header it
+# includes: a power-state scenario does not build it. A slow-tick scenario does:
+# Twister fails ("Testsuite mismatch") a scenario that runs a library suite
+# (rf_conf) without one of the suites of this directory's src.
+if(NOT CONFIG_PM_DEVICE)
+  target_sources(app PRIVATE src/test_card_model.c)
+endif()

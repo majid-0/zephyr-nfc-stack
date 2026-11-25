@@ -32,23 +32,36 @@ if(CONFIG_NFC_STACK_PN7160_I2C AND CONFIG_NFC_STACK_PN7160_SPI)
       ${NFC_STACK_ROOT}/tests/support/log_capture.c
     )
   else()
+    # A power-state scenario (CONFIG_PM_DEVICE) builds the files that read the
+    # power state (doc/testing.md, Variants): the chip's power cases, the standby
+    # cases, and test_chip.c, test_config.c and test_emul.c, which assert the VEN
+    # pin and Hard Power Down (pn7160_emul_ven, traffic_in_hpd, ven_pulses,
+    # chip_assert_clean). The cases below do not; they name time (nci_test.h),
+    # which the 100 Hz tick scenario keeps. nci_test.c is the helper library the
+    # fixture and the chip files call.
     target_sources(app PRIVATE
-      src/core_suite.c
       src/fixture.c
       src/test_chip.c
       src/test_config.c
       src/test_emul.c
-      src/test_hook.c
       src/test_power.c
       src/test_standby.c
       ${NCI_TESTS}/nci_test.c
-      ${NCI_TESTS}/test_cmd.c
-      ${NCI_TESTS}/test_data.c
-      ${NCI_TESTS}/test_init.c
-      ${NCI_TESTS}/test_msg.c
-      ${NCI_TESTS}/test_state.c
       ${NFC_STACK_ROOT}/tests/support/log_capture.c
     )
+    if(NOT CONFIG_PM_DEVICE)
+      # The hook cases and the core suite on the PN7160 (tests/nci has its own
+      # tick_100hz scenario).
+      target_sources(app PRIVATE
+        src/core_suite.c
+        src/test_hook.c
+        ${NCI_TESTS}/test_cmd.c
+        ${NCI_TESTS}/test_data.c
+        ${NCI_TESTS}/test_init.c
+        ${NCI_TESTS}/test_msg.c
+        ${NCI_TESTS}/test_state.c
+      )
+    endif()
     if(CONFIG_NFC_STACK_PN7160_TAGCMD)
       target_sources(app PRIVATE src/test_tagcmd.c)
     endif()

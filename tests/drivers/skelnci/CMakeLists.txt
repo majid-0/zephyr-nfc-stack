@@ -34,15 +34,23 @@ target_sources(app PRIVATE
   src/fixture.c
   # What the chip part shows of the session hooks and of the -EBUSY rule.
   src/test_session.c
-  # The core suite's cases.
+  # The helper library of the core suite, which the fixture calls.
   ${NCI_TESTS}/nci_test.c
-  ${NCI_TESTS}/test_cmd.c
-  ${NCI_TESTS}/test_data.c
-  ${NCI_TESTS}/test_init.c
-  ${NCI_TESTS}/test_msg.c
-  ${NCI_TESTS}/test_state.c
   # What the conformance fixture puts in the field of the emulated controller.
   ${NFC_STACK_ROOT}/tests/support/log_capture.c
+  ${NFC_STACK_ROOT}/tests/support/nci_be_conf.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
   ${NFC_STACK_ROOT}/tests/support/t5t_tag.c
 )
+
+# The core suite's cases. They name time but no power state (tests/nci has its
+# own tick_100hz scenario): a device PM scenario does not run them again.
+if(NOT CONFIG_PM_DEVICE)
+  target_sources(app PRIVATE
+    ${NCI_TESTS}/test_cmd.c
+    ${NCI_TESTS}/test_data.c
+    ${NCI_TESTS}/test_init.c
+    ${NCI_TESTS}/test_msg.c
+    ${NCI_TESTS}/test_state.c
+  )
+endif()

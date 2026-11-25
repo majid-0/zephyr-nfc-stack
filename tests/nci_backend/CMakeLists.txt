@@ -34,20 +34,28 @@ include(${NFC_STACK_ROOT}/tests/backend/conformance/lib/be_conf.cmake)
 target_sources(app PRIVATE
   src/fixture.c
   src/test_conformance.c
-  src/test_faults.c
-  src/test_mutate.c
   src/test_nci.c
-  src/test_vendor.c
   src/test_listen.c
   src/test_session_power.c
   ${NFC_STACK_ROOT}/tests/support/mutate.c
+  ${NFC_STACK_ROOT}/tests/support/nci_be_conf.c
   ${NFC_STACK_ROOT}/tests/support/nci_rf_tags.c
   ${NFC_STACK_ROOT}/tests/support/t5t_tag.c
 )
 
-if(CONFIG_NFC_STACK_TEST_CARD_MODEL)
-  # The backend against the card models of the public test support.
-  target_sources(app PRIVATE src/test_card_model.c)
+# A power-state scenario (CONFIG_PM_DEVICE) builds the files that read the power
+# state (doc/testing.md, Variants): the three above name pm_device_runtime_*,
+# CONFIG_PM_DEVICE_RUNTIME or the VEN pin. The four below name no power state.
+if(NOT CONFIG_PM_DEVICE)
+  target_sources(app PRIVATE
+    src/test_faults.c
+    src/test_mutate.c
+    src/test_vendor.c
+  )
+  if(CONFIG_NFC_STACK_TEST_CARD_MODEL)
+    # The backend against the card models of the public test support.
+    target_sources(app PRIVATE src/test_card_model.c)
+  endif()
 endif()
 
 if(CONFIG_NFC_STACK_NCI_TRACE)
