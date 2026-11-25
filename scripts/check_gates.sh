@@ -8,7 +8,8 @@
 # allocates from a heap, that every
 # feature that can be switched off has a scenario that builds without it, and
 # that nothing cites a working document from outside the repository or
-# names a change by its working label.
+# names a change by its working label; and that the public API (headers and
+# Kconfig symbols) is the one doc/api-symbols.txt freezes (scripts/check_api.py).
 #
 #   scripts/check_gates.sh              the gates, on this tree
 #   scripts/check_gates.sh --self-test  plants one violation per gate in a
@@ -138,6 +139,9 @@ self_test() {
 		subsys/nfc_stack/nci/selftest_chip.c '/* Written for an NXP controller. */'
 	printf 'config NFC_STACK_SELFTEST\n\tbool "Self-test option"\n' >"$tree/Kconfig.selftest"
 	printf '%s\t\n' "kconfig: no test or sample scenario builds with CONFIG_NFC_STACK_SELFTEST=n" >>"$expect"
+	printf '%s\n' 'int nfcs_selftest_api(void);' >>"$tree/include/nfc_stack/types.h"
+	printf '%s\t%s\n' "api: the public headers or Kconfig symbols differ from doc/api-symbols.txt" \
+		"+ func nfcs_selftest_api include/nfc_stack/types.h" >>"$expect"
 
 	bash "$tree/scripts/check_gates.sh" >"$scratch/stdout" 2>"$scratch/stderr" || rc=$?
 	if [ "$rc" -ne 1 ]; then
@@ -500,6 +504,17 @@ while IFS= read -r sym; do
 		fail=1
 	fi
 done <<<"$kconfig_syms"
+
+# The public API: the functions, types, enumerators and macros of the public
+# headers and the NFC_STACK Kconfig symbols are those of doc/api-symbols.txt.
+# scripts/check_api.py prints what differs; --update refreshes the snapshot.
+api_rc=0
+api_out="$(python3 scripts/check_api.py 2>&1)" || api_rc=$?
+if [ "$api_rc" -ne 0 ]; then
+	echo "api: the public headers or Kconfig symbols differ from doc/api-symbols.txt" >&2
+	echo "$api_out" | sed 's/^/  /' >&2
+	fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then
 	exit 1

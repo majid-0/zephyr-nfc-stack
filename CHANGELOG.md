@@ -1,0 +1,243 @@
+<!--
+Copyright (c) 2026 zephyr-nfc-stack contributors
+SPDX-License-Identifier: Apache-2.0
+Sources: none
+-->
+
+# Changelog
+
+All notable changes to the public API of this module are recorded here. The
+layout follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)
+and the version numbers follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
+
+The public API is the symbols of the headers in `include/nfc_stack/` and
+`include/nfc_stack/drivers/` outside `@cond INTERNAL_HIDDEN`, and the
+`NFC_STACK_*` Kconfig symbols. `doc/api-symbols.txt` records them, and
+`scripts/check_api.py` compares the headers and the Kconfig files with that
+record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
+`NFCS_VERSION_PATCH` in `<nfc_stack/types.h>`.
+
+## [Unreleased]
+
+Nothing yet.
+
+## [1.0.0] - 2026-11-25
+
+The first release with a recorded API. The entries below say what changed for
+an application, against the state of the repository on 2026-11-24.
+
+### Added
+
+- `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and `NFCS_VERSION_PATCH` in
+  `<nfc_stack/types.h>`: 1.0.0.
+
+Stack states and errors:
+
+- The stack has one state at a time: stopped, discovering, holding candidates,
+  active, listening, card emulation active, fault, stopping. Each call is legal
+  in some of them and returns the same code in the others.
+- `<nfc_stack/errors.h>` holds the one table of error codes, with what the
+  caller does for each, and the order in which every call checks its
+  arguments (`-EINVAL`), its calling context (`-EPERM`), its state (`-EBUSY`,
+  `-EALREADY`, `-ECANCELED`) and its session (`-ENOTCONN`).
+- `-EPERM`: a call made from an interrupt, from a thread other than the pump,
+  or `nfcs_stop()` made from inside a card-emulation handler or the frame tap.
+- The fault record: `nfcs_last_fault()`, `struct nfcs_fault` and
+  `enum nfcs_fault_layer` (`NFCS_FAULT_NONE`, `NFCS_FAULT_CORE`,
+  `NFCS_FAULT_BACKEND`, `NFCS_FAULT_NCI`, `NFCS_FAULT_RADIO`). It tells which
+  layer first saw a fault behind `-EIO` and why. The next accepted
+  `nfcs_start()` clears it.
+- `nfcs_set_event_cb()` and `nfcs_event_cb`: a listener that sees every event
+  `nfcs_process()` returns.
+- `nfcs_set_frame_tap()` and `nfcs_frame_tap`: a trace of the frames of a
+  polling session.
+
+Several targets in the field:
+
+- `NFCS_DISCOVERY_SELECT_MANUAL` and the new field `flags` of
+  `struct nfcs_discovery_cfg`. With it a poll that finds targets activates
+  none and reports `NFCS_EVT_TARGETS_FOUND` (the new field `count` of
+  `struct nfcs_event`).
+- `nfcs_targets()` lists the candidates (`struct nfcs_candidate`: technology,
+  identifier, NFC-A and NFC-B data, the protocols on offer) and
+  `nfcs_select()` activates one of them with a protocol it offers.
+- `NFCS_RELEASE_FIELD_RESET`: forget the target and switch the field off for at
+  least 5.1 ms, so that every card in the field starts again.
+- `nfcs_rw_reactivate()`: activate the active NFC-A target again in place, for
+  a card that went idle after an error.
+- `nfcs_rw_t3t_poll()` with `NFCS_T3T_POLL_RES_LEN` and `NFCS_T3T_POLL_RD`:
+  a SENSF_REQ while a Type 3 target is active.
+- `NFCS_PROTO_NONE`: a target that offers no protocol above its technology,
+  such as a Type B card without ISO-DEP. Exchanges carry its frames as they
+  are and the NDEF calls return `-ENOTSUP`.
+- `struct nfcs_nfcb_params`, `NFCS_NFCB_SENSB_RES_MAX`,
+  `NFCS_NFCB_ATTRIB_RES_MAX` and `nfcs_target_nfcb()`: the NFC-B activation
+  data of a target.
+
+Technologies:
+
+- The digital backend polls NFC-B, NFC-F and NFC-V after NFC-A, each when its
+  `NFC_STACK_POLL_B`, `NFC_STACK_POLL_F` or `NFC_STACK_POLL_V` is set (off by
+  default, as before), and the NCI
+  backend polls NFC-B and NFC-V beside NFC-A and NFC-F, with the PN7160 and
+  with the emulated controller. An NFC-B device that names a Type 4B Tag
+  Platform is an ISO-DEP target; any other is activated with
+  `NFCS_PROTO_NONE` on the digital backend.
+- ST25R3916: NFC-F passive target mode (`st25r3916_listen_setup_f()`,
+  `st25r3916_listen_start_f()`, `st25r3916_listen_send_f()`,
+  `st25r3916_listen_tsn_refill()`, `st25r3916_listen_crc_f()`,
+  `struct st25r3916_listen_f`, `ST25R3916_LISTEN_ACTIVE_F`,
+  `ST25R3916_LISTEN_SLOTS_LOW`), `st25r3916_frame_image()` and
+  `ST25R3916_FRAME_IMAGE_SIZE`.
+- Card model (`<nfc_stack/test/card_model.h>`): NFC-B and NFC-V cards,
+  `struct nfcs_card_model_b`, `struct nfcs_card_model_v`,
+  `nfcs_card_model_init_b_frame()`, `nfcs_card_model_init_b_apdu()`,
+  `nfcs_card_model_init_v_frame()`, `nfcs_card_model_rf_b()` and
+  `nfcs_card_model_rf_v()`.
+
+Power:
+
+- One rule for every radio and backend: a radio is powered only while the
+  stack state needs it, and is suspended otherwise in the chip's lowest-power
+  state. It takes effect on a radio whose node has runtime device PM
+  (`CONFIG_PM_DEVICE_RUNTIME` and `zephyr,pm-device-runtime-auto`, or
+  `CONFIG_PM_DEVICE_RUNTIME_DEFAULT_ENABLE`). When `nfcs_stop()` returns the
+  radio is suspended. The ST25R3916 goes to Power-down, the PN7160 to VEN low
+  and the NFCT is disabled with its crystal request given back.
+- `NFC_STACK_PM` and `NFC_STACK_PM_DWELL_MS`.
+- PN7160 devicetree properties `nxp,standby-timeout-ms`,
+  `nxp,vdd-up-microvolt`, `nxp,rf-dlma-ctrl`, `nxp,rf-dlma-rssi`,
+  `nxp,rf-dlma-tx`, `nxp,rf-rext-rssi`, `nxp,rf-rfld`, `nxp,rf-nfcld` and
+  `nxp,rf-dpc`.
+
+New Kconfig symbols (each new symbol that can leave a part out defaults to `y`,
+so a configuration of the baseline builds what it built before):
+
+- `NFC_STACK_LOG_DEFAULT_LEVEL`: a log level for the modules of the stack. No
+  module reads it yet; each module's own level symbol sets its level.
+- `NFC_STACK_POLL`: the reader role as a whole.
+- `NFC_STACK_POLL_A`: the NFC-A poll activities of the digital backend.
+- `NFC_STACK_TARGETS_MAX`: how many targets one discovery holds.
+- `NFC_STACK_TAG_T2T_WRITE`, `NFC_STACK_TAG_T2T_DYNAMIC`,
+  `NFC_STACK_TAG_T4T_WRITE`, `NFC_STACK_TAG_T5T_WRITE` and
+  `NFC_STACK_TAG_T5T_EXTENDED`: parts of the tag layers that can be left out.
+- `NFC_STACK_NDEF_BUILD` and `NFC_STACK_NDEF_WKT`: the NDEF builders and the
+  Text and URI records.
+- `NFC_STACK_CE_T2T`: Type 2 tag emulation.
+- `NFC_STACK_DIGITAL_ISODEP_CHAINING` and `NFC_STACK_DIGITAL_BUF_SIZE`.
+- `NFC_STACK_NCI_BACKEND_RX_BUF_SIZE` and the hidden `NFC_STACK_NCI_ISODEP`.
+- `NFC_STACK_RF_FRAME_MAX`: the largest frame of the ST25R3916 radio.
+- `NFC_STACK_ST25R3916_LISTEN`, `NFC_STACK_ST25R3916_LISTEN_F` (off by
+  default) and `NFC_STACK_ST25R3916_WAKE_UP`.
+- `NFC_STACK_PN7160_TOTAL_DURATION_MS`, `NFC_STACK_PN7160_XTAL_RETRY_NTF` and
+  `NFC_STACK_PN7160_XTAL_KICK_BOOST` (on by default).
+
+### Changed
+
+Errors and calling rules:
+
+- `-EBUSY` means that the state does not allow the call, or that another user
+  holds the radio. It no longer means that a second thread is inside the
+  stack: such a call returns `-EPERM`.
+- Every call of `<nfc_stack/stack.h>` and `<nfc_stack/rw.h>` other than
+  `nfcs_stop()`, `nfcs_last_fault()`, `nfcs_start()`, `nfcs_set_event_cb()` and
+  `nfcs_set_frame_tap()` must come from the pump, the thread that called
+  `nfcs_start()`, and returns `-EPERM` from any other thread or from an
+  interrupt. `nfcs_start()` records the pump.
+- After `-EIO` the stack is in the fault state: only `nfcs_stop()` is legal,
+  every other call returns `-EBUSY`, `nfcs_start()` returns `-EALREADY`, and
+  `nfcs_stop()` drops any target. `nfcs_rw_release()` failing with `-EIO` no
+  longer leaves the target active. This holds on the card-emulation side too.
+- `nfcs_stop()` returns `-EIO` also when the radio's release failed; the step
+  and its cause are in `nfcs_last_fault()`.
+- `nfcs_start()` returns `-EINVAL` for an unknown flag, or a flag given with a
+  card to emulate, and `-ENOTSUP` for `NFCS_DISCOVERY_SELECT_MANUAL` on a
+  backend that does not offer it.
+- `nfcs_rw_ndef_len()`, `nfcs_rw_read_ndef()`, `nfcs_rw_read_ndef_range()`
+  and `nfcs_rw_write_ndef()` return `-ENOTSUP` for a Type 2 tag with more than
+  48 data bytes or a Lock or Memory Control TLV when
+  `NFC_STACK_TAG_T2T_DYNAMIC` is off, and for a Type 5 tag with 2-byte block
+  addresses when `NFC_STACK_TAG_T5T_EXTENDED` is off. The writing call returns
+  `-ENOTSUP` when the matching `_WRITE` symbol is off.
+- `-ENOTCONN` from the NDEF calls means that the stack polls and has found no
+  target, or that the target was released.
+
+Headers:
+
+- `enum nfcs_tech`, `NFCS_TECH_BIT()`, `NFCS_TECH_MASK` and
+  `enum nfcs_protocol` moved from `<nfc_stack/stack.h>` into
+  `<nfc_stack/types.h>`. `<nfc_stack/stack.h>` includes it, so code that
+  includes `<nfc_stack/stack.h>` or `<nfc_stack/rf.h>` builds as before.
+  `<nfc_stack/rf.h>` no longer includes `<nfc_stack/stack.h>`.
+- `<nfc_stack/compat.h>` is internal and is left out of the API.
+- `ST25R3916_POLL_V_FRAME_MAX` follows `NFC_STACK_RF_FRAME_MAX`: it is 127 with
+  the default of 512.
+
+Card emulation:
+
+- ce: a Type 2 profile has a session (struct nfcs_ce_t2t_data;
+  NFCS_CE_T2T_DEFINE defines it beside the profile); the dynamic lock layout is
+  read from the image at nfcs_start() and kept until nfcs_stop(). A Type 2
+  image whose CC is written by a reader after nfcs_start() has no dynamic lock
+  bits for that run.
+- `struct nfcs_ce_profile` has a new internal member, `t2t`, for that
+  session (the session type is internal too). Profiles defined with
+  `NFCS_CE_T2T_DEFINE()` need no change; a Type 2 profile built without it is
+  refused by `nfcs_start()` with `-EINVAL`.
+- A card-emulation handler and the frame tap must not call `nfcs_stop()`; it
+  returns `-EPERM`.
+
+Backends and radios:
+
+- NCI backend: a Type 2 READ or WRITE that times out is sent once more after a
+  new activation (NFC Forum Digital 2.3 Req 12.6.1.2). It is not sent again
+  when a SECTOR SELECT was sent since the activation.
+- NCI backend: manual selection is supported, also with one target. A chip
+  with a discovery floor (the PN7160: 25 ms after a deactivation to idle) is
+  not asked to discover sooner.
+- The NCI backend ends a wait for an event, a reactivation and a Type 3 poll
+  at its deadline.
+- `nfct_open()` and `skelfe_open()` take no runtime PM reference; the holder
+  of the radio takes it. `skelfe_open()` no longer powers the chip up and
+  `skelfe_close()` no longer powers it down.
+- The ST25R3916 and PN7160 drivers suspend the chip as the power rule says.
+
+Kconfig:
+
+- `NFC_STACK_RW` depends on `NFC_STACK_POLL`.
+- `NFC_STACK_DIGITAL` depends on `NFC_STACK_POLL_A`.
+- `NFC_STACK_POLL_B`, `NFC_STACK_POLL_F` and `NFC_STACK_POLL_V` depend on
+  `NFC_STACK_DIGITAL` where they depended on `NFC_STACK_RF`; the digital
+  backend polls them.
+- `NFC_STACK_NFCT` selects `NFC_STACK_RF` where it depended on it.
+- `NFC_STACK_NFCT_CLOCK_PER_FIELD` is on by default: the crystal is requested
+  at each field detection and released at each field loss. Set it to `n` to
+  hold the crystal from the start of listening to its end.
+- `NFC_STACK_NCI_RX_BUF_SIZE` defaults to 516 without ISO-DEP (1032 with it).
+- `NFC_STACK_ST25R3916_LISTEN_TRACE` depends on `NFC_STACK_ST25R3916_LISTEN`.
+- `nxp,vdd-up-microvolt` and the PN7160 power configuration: the chip's
+  transmitter voltage follows the board's supply when it is declared.
+
+### Removed
+
+- `NFC_STACK_PN7160_STANDBY_OFF`, which kept the PN7160 out of Standby. Use
+  `nxp,standby-timeout-ms` to set the time before Standby, and the power rule
+  to power the chip down between sessions.
+- `NFCS_STACK_RF_DT_NAME()` of `<nfc_stack/stack.h>` (internal, hidden);
+  `NFCS_RF_DT_NAME()` is now in `<nfc_stack/types.h>` and is hidden too.
+- The member `pump` of the hidden state of card emulation: the pump is recorded
+  by `nfcs_start()` in the stack.
+- No function, type, enumerator or Kconfig symbol of the API was renamed.
+
+### Deprecated
+
+Nothing.
+
+### Fixed
+
+- PN7160 discovery after Standby or VEN low: a crystal board could retry the
+  crystal's start-up kick and leave the field off for whole discovery periods.
+  The driver now asks the chip for a higher voltage during the kick
+  (`NFC_STACK_PN7160_XTAL_KICK_BOOST`).
+- Waits of the NCI backend (discovery, reactivation, Type 3 polling) ended
+  late, after their deadline.

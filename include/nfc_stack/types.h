@@ -24,6 +24,23 @@
 extern "C" {
 #endif
 
+/**
+ * @name Version
+ *
+ * The version of the stack's API, by semantic versioning 2.0.0: the major
+ * number changes when a symbol of the public API is removed or changed, the
+ * minor number when one is added, the patch number for a change that touches
+ * no symbol. CHANGELOG.md lists the changes of each version.
+ * @{
+ */
+/** Major version of the API. */
+#define NFCS_VERSION_MAJOR 1
+/** Minor version of the API. */
+#define NFCS_VERSION_MINOR 0
+/** Patch version of the API. */
+#define NFCS_VERSION_PATCH 0
+/** @} */
+
 /** Radio technology. */
 enum nfcs_tech {
 	NFCS_TECH_A,

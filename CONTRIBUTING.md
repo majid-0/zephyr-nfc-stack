@@ -159,6 +159,25 @@ To format:
 clang-format -i --style=file:$ZEPHYR_BASE/.clang-format $(git ls-files '*.c' '*.h')
 ```
 
+## Versions and the public API
+
+From 1.0.0 the module follows semantic versioning. The version is
+`NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and `NFCS_VERSION_PATCH` in
+`<nfc_stack/types.h>`; `CHANGELOG.md` lists the changes of each version.
+
+- The public API is the symbols of `include/nfc_stack/*.h` and
+  `include/nfc_stack/drivers/*.h` outside `@cond INTERNAL_HIDDEN`, and the
+  `NFC_STACK_*` Kconfig symbols.
+- `doc/api-symbols.txt` is the snapshot of that API. A change to it goes with
+  an entry in `CHANGELOG.md` under Unreleased that names each added or removed
+  symbol, then `python3 scripts/check_api.py --update` rewrites the snapshot.
+- A symbol is deprecated for one minor release before it is removed: it is
+  marked `__deprecated` (a Kconfig symbol gets a `deprecated` text) and listed
+  under Deprecated in `CHANGELOG.md`.
+- Removing or changing a symbol is a major release, and comes at least one
+  minor release after the one that deprecated it. Adding a symbol is a minor
+  release. A change that touches no symbol is a patch release.
+
 ## Gates
 
 Each concern below is a check with a named checker, not an intention. A
@@ -175,6 +194,7 @@ change that fails one is not done.
 | Power | A chip layer's suspend and resume are tested without device PM, with it, and with runtime PM. The field is off and the chip in its lowest-power state whenever nothing is armed, and a test checks the chip's state after stop | Twister |
 | Kconfig | One symbol per component, with its dependencies stated. A feature that can be switched off has a Twister scenario that builds without it | `scripts/check_gates.sh` (the scenario exists); Twister (it builds) |
 | Zephyr usage | Zephyr's API is used as its source and documentation in `$ZEPHYR_BASE` say, not from memory. The Zephyr skills, where installed, are checklists; the Zephyr tree is the authority | Review |
+| API | The public headers and `NFC_STACK_*` symbols match `doc/api-symbols.txt`; a difference goes with a `CHANGELOG.md` entry | `scripts/check_api.py`, called by `scripts/check_gates.sh` |
 | Sources | Rules 1 to 7 above. A comment states the fact and the public document's section; it does not cite a review, a ruling or any other working document that is not in this repository | `scripts/check_headers.sh`; `scripts/check_gates.sh` (citations of working documents); review |
 
 ## Done means
