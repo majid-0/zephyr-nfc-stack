@@ -210,7 +210,9 @@
  *   its end (not stated). An error or a collision in the first four bits, after
  *   which Table 38 has no reception start with rx_start_emv 0, is not modelled:
  *   every answer's start is detected. rx_start_emv 1 is not modelled either: the
- *   start is detected the same way whatever its value.
+ *   start is detected the same way whatever its value. An NFC-B answer's start is
+ *   detected at the end of its SoS instead (st25r3916_emul_bfv.c, BFV_B_SOS_ETU:
+ *   a reading of the datasheets, not stated).
  * - nrt_on in the Bit rate detection display register (Table 72) reads 1 while
  *   the No-response timer runs, by the rules above; the register's other bits
  *   read 0.
@@ -556,6 +558,11 @@ struct emul_answer {
 	bool raw;
 	/* Time on air in carrier periods; 0 to compute it from the length. */
 	uint32_t air_fc;
+	/*
+	 * From the first edge to the start the chip detects, carrier periods; 0
+	 * for four bit periods (answer_start_fc()).
+	 */
+	uint32_t start_fc;
 	uint16_t len;
 	uint8_t last_bits;
 	uint8_t collision_display;
@@ -1561,6 +1568,7 @@ static void air_listen(struct st25r3916_emul_data *data, const struct st25r3916_
 	} else {
 		air_decode(data, rec, total, &air_no_inject);
 	}
+	data->answer.start_fc = 0U;
 	data->answer_valid = true;
 }
 
@@ -1576,6 +1584,7 @@ static void air_bfv(struct st25r3916_emul_data *data, const struct st25r3916_emu
 	}
 	data->answer.delay_fc = out.delay_fc;
 	data->answer.air_fc = out.air_fc;
+	data->answer.start_fc = out.start_fc;
 	data->answer.len = out.len;
 	data->answer.last_bits = out.last_bits;
 	data->answer.flags = out.flags;
@@ -1617,10 +1626,14 @@ static uint64_t answer_fc(const struct emul_answer *a)
 /*
  * Carrier periods from the answer's first edge to the start the chip
  * detects: four bit periods, or the whole answer if it is shorter (Table 38;
- * assumptions at the top).
+ * assumptions at the top); an NFC-B answer's own value (start_fc,
+ * st25r3916_emul_bfv.c: the end of its SoS).
  */
 static uint64_t answer_start_fc(const struct emul_answer *a)
 {
+	if (a->start_fc != 0U) {
+		return MIN(answer_fc(a), (uint64_t)a->start_fc);
+	}
 	return MIN(answer_fc(a), (uint64_t)EMUL_RX_START_BITS * EMUL_BIT_FC);
 }
 
@@ -3242,6 +3255,7 @@ int st25r3916_emul_answer_push(const struct emul *target,
 	slot = &data->answers[(data->answer_head + data->answer_count) %
 			      ST25R3916_EMUL_ANSWER_QUEUE_DEPTH];
 	slot->delay_fc = answer->delay_fc;
+	slot->start_fc = 0U;
 	slot->len = answer->len;
 	slot->last_bits = answer->last_bits;
 	slot->flags = answer->flags;

@@ -117,6 +117,11 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   the same after the raw NFC-A card's sessions. The peripheral is no longer
   activated without a field, which it could not leave (doc/status.md, "NFCT without
   a field").
+- ST25R3916 and ST25R3916B: the NFC-B poll found no card on hardware. The wait
+  for an answer ended before the chip counted the card's SENSB_RES as started,
+  which it does only after the answer's SoS; an NFC-B frame now waits that SoS
+  too, 1824 carrier periods (Digital 2.3 Table 110) on top of the frame wait
+  (doc/status.md, finding 5).
 
 ## [1.0.0] - 2026-11-25
 

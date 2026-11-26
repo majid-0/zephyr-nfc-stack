@@ -76,7 +76,8 @@ Path column.
 | PN7160 | NFCT | VEN pulsed low for 20 ms in a session, then stop and start (`test_pn7160_reset_through_ven_in_a_session`) | pass: the read after the reset gives -EIO after the 5 s credit timeout (layer 3, `no credit back within 5000 ms`), stop returns 0, the restart finds and reads |
 | each | n/a | current per state | not possible: no current measurement hands-free |
 | PN7160 | ST25R3916 listening NFC-F | the find (`test_pn7160_finds_st25r_listening_nfcf`) | fail (finding 4): the PN7160 reports ten times that a target answered and its activation failed; no find in 15 s |
-| ST25R3916 | PN7160 presenting a Type 4 tag over NFC-B | (`test_st25r_reads_pn7160_type4_over_nfcb`) | fails on the reader's side: the PN7160 presents the NFC-B card and a phone reads it (`124312-nfcb-hand2`), the ST25R3916's NFC-B poll finds nothing in 15 s (`115902-nfcb`, `130344-nfcb-final`, 2026-11-26; finding 5) |
+| ST25R3916 | PN7160 presenting a Type 4 tag over NFC-B | (`test_st25r_reads_pn7160_type4_over_nfcb`) | failed before 2026-11-26 (`115902-nfcb`, `130344-nfcb-final`: nothing found in 15 s, finding 5: the wait); pass on 2026-11-26 at ac3434b, 3 of 3 runs (`164142-nfcb-fix-1`, `164246-nfcb-fix-2`, `164424-nfcb-fix-3`): SENSB_RES `08 11 22 33 5a 6b 7c 8d 80 81 70` (the profile's NFCID0 and Application Data; Protocol Info 80h, FSCI 8, Type 4B, FWI 7, ADC 0, no DID), found in the first poll round, one APDU answered |
+| ST25R3916 | PN7160 with an NFC-A APDU profile, polled on NFC-B | the NFCID0 it presents with LB_NFCID0 written back to 00000000h, notes only (`test_st25r_reads_nfcb_nfcid0_of_an_nfca_card`) | 2026-11-26 at ac3434b, the same in each of the 3 runs above: the NFC-A profile is found on NFC-B too and presents NFCID0 `00000000`, twice in one boot; the NFC-B card `08112233`; the NFC-A profile after it `00000000` again. In these readings the PN7160 presented 00000000h as written, not an NFCID0 of its own |
 | each reader | NFCT | 20 rounds per tree, failed rounds counted | NCS v3.4.1: 0 of 20 for the ST25R3916 (find 30 to 1128 ms), 0 of 20 for the PN7160 (16 to 17 ms); upstream Zephyr: not run (flash fails, above) |
 | NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail on 2026-11-25: `nfcs_start()` returns -EIO (finding 1); pass on 2026-11-26 at 6afe06f, 2 of 2 runs (`051808-nfct-stop`, `051935-nfct-stop-repeat`); fail again on 2026-11-26 at 5129540, 2 of 2 runs (`142329-ats`, `142450-ats212`): the raw case's card stop gives `fault: layer 1, cause -5` and every start after it -EIO, as finding 1 |
 | NFCT | none | a Type 2 card started and stopped with no reader polling, 20 rounds, every other one stopped after 2 s; no fault recorded (`test_zzzzz_nfct_stops_without_a_field`) | 2026-11-26 at 6afe06f: pass, 20 of 20 in each of the 2 runs above, no `fault: layer 1` line in either console |
@@ -133,9 +134,31 @@ reads none of them (the row above).
    ST25R3916's NFC-B poll, which has never found a card, while a phone reads the PN7160's. In
    `112500-nfcb`
    the ST25R3916 answered IC type 0x00 at boot and did not start at all.
+   Cause, found 2026-11-26: the wait. The chip layer loaded the No-response timer with the frame
+   wait (FWTB,SENSB, 7680/fc) plus 512/fc, a start detection copied from NFC-A; the chip counts
+   an NFC-B answer as started only after its SoS, so the timer ran out first. With the debug log
+   (`141538-nfcb-st-dbg`) each of 72 rounds ended on I_nre 8192/fc after the ALLB_REQ, with no
+   start of reception, no error and an empty FIFO; with the wait alone lengthened
+   (`141806-nfcb-r2-tbpoll`) the first ALLB_REQ was answered and the case passed, and the chip
+   reported the start about 630 us after the end of the frame (`142025-nfcb-r3-timing`, an upper
+   bound). The modulation, the receiver and the ISO14443B registers were left at their reset
+   values in all of these runs. An NFC-B frame now waits the longest SoS, 1824/fc (Digital 2.3
+   Table 110), on top of the frame wait: where the chip counts an ISO14443B answer as started is
+   a reading of the datasheets ("start of reception, after SOF", stated for the General purpose
+   timer only, DS13541 section 4.2.6), not a stated fact.
 6. Seen once, not repeated in the five runs after it: the ST25R3916 returned -77 (EBADMSG) 14 ms
    into a run of T2T READs to the NFCT's frame card (`082510-paths-digital3`, the first form of
    the stop case).
+7. NFC-F polling of the ST25R3916 has not found a card on hardware either, and its frames still
+   get the 512/fc start detection copied from NFC-A (`st25r3916_poll.c`,
+   `ST_F_RX_START_DETECT_FC`), which finding 5 showed to be too short for NFC-B. Whether it is too
+   short for an NFC-F answer (its preamble comes before the Sync bytes) is not known: no NFC-F card
+   was polled on the bench. Not changed.
+8. At its reset values the ST25R3916B modulates with the regulator (Auxiliary modulation setting
+   dis_reg_am 0) while IO configuration 2 has act_amsink 0, a pair DS13541 Table 79 does not list
+   (it pairs dis_reg_am 0 with act_amsink 1 and a 2.2 uF VDD_AM capacitor, dis_reg_am 1 with
+   act_amsink 0 and 10 to 50 nF); the chip layer writes neither. The PN7160 heard the NFC-B poll
+   at those values (finding 5). Not changed.
 7. Warnings seen in the logs and not looked into: `Standby mode not switched off (Status
    0x06)` after the first start of each image; one `CORE_INTERFACE_ERROR_NTF, Status 0xb2,
    not handled` at the end of the raw NFC-A case; and `CORE_SET_CONFIG_CMD writes the controller's
@@ -222,7 +245,8 @@ Not run on hardware, for the ST25R3916 and ST25R3916B:
 - Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM), though the chip layer's suspend and
   resume ran, called directly by the check application;
 - the ST25R3916 without the B;
-- NFC-B, NFC-F and NFC-V poll, and NFC-V's Sub-carrier stream mode;
+- NFC-F and NFC-V poll, and NFC-V's Sub-carrier stream mode (NFC-B poll ran on 2026-11-26:
+  matrix, finding 5);
 - the low-power card detection (Wake-up mode);
 - listening (card emulation) with the corrected set-up ran on 2026-11-25 (matrix: the PN7160
   reads the ST25R3916's Type 4 tag in manual discovery, not in automatic discovery; the
@@ -240,8 +264,8 @@ APDU card on NFC-A, read by the ST25R3916; a start without a reset after a stop,
 NFC-F polling, which sees the ST25R3916's answer and does not activate it.
 
 Not run on hardware: the SPI transport (it ran on the emulated chip only); NFC-B and NFC-V
-polling; NFC-B card emulation read by a reader of the bench (a phone reads it, 2026-11-26,
-finding 5); firmware download.
+polling; firmware download. (NFC-B card emulation: read by a phone and, on 2026-11-26, by the
+ST25R3916, matrix and finding 5.)
 
 ### Discovery after sleep (accepted limit)
 

@@ -240,6 +240,73 @@ ZTEST(st25r3916_poll_bfv, test_b_two_cards)
 		      -EBADMSG);
 }
 
+/*
+ * A SENSB_RES whose SoS starts at the latest a listener may start it, TR0B,MAX + TR1B,MAX =
+ * 4096 + 3200 = 7296/fc (listen values, Digital 2.3 Table 110), is received with the wait set to
+ * FWTB,SENSB, 7680/fc (Req 7.9.1.5, Table 110): the wait covers the SoS the chip receives before
+ * it counts the answer as started (st25r3916_emul_bfv.c, BFV_B_SOS_ETU). Seen on the bench with
+ * a PN7160 card: with 512/fc on top of the wait, no SENSB_RES was ever received.
+ */
+ZTEST(st25r3916_poll_bfv, test_b_sensb_res_at_the_latest_sos)
+{
+	static const uint8_t req[] = {0x05, 0x00, 0x08};
+	static const uint8_t res[] = {0x50, 0x08, 0x11, 0x22, 0x33, 0x5A,
+				      0x6B, 0x7C, 0x8D, 0x00, 0x81, 0x70};
+
+	for (size_t c = 0; c < ARRAY_SIZE(test_chips); c++) {
+		const struct test_chip *chip = test_chips[c];
+		struct st25r3916_poll_frame f;
+		uint8_t rx[16];
+
+		memset(cards, 0, sizeof(cards));
+		memcpy(cards[0].answer, res, sizeof(res));
+		cards[0].answer_len = sizeof(res);
+		cards[0].delay_fc = 4096U + 3200U;
+		card_in(chip, ST25R3916_EMUL_CARD_B, 0);
+		reader(chip, ST25R3916_POLL_B);
+		f = (struct st25r3916_poll_frame){
+			.flags = ST25R3916_POLL_TX_CRC | ST25R3916_POLL_RX_CRC,
+			.tx = req,
+			.tx_len = sizeof(req),
+			.no_response_fc = 7680U,
+			.rx = rx,
+			.rx_cap = sizeof(rx),
+		};
+		zassert_ok(st25r3916_poll_transceive(chip->dev, &f), "%s", chip->name);
+		zassert_equal(f.rx_len, sizeof(res));
+		zassert_mem_equal(rx, res, sizeof(res));
+		st25r3916_emul_cards_clear(chip->emul);
+	}
+}
+
+/*
+ * An NFC-B answer whose SoS ends after the wait plus the longest SoS, FWTB,SENSB + 1424 + 400 =
+ * 9504/fc (Table 110, poll values of tB,LISTEN,S,1 and S,2; the No-response timer's 64/fc step
+ * makes it 9536/fc), is not received: the chip layer does not wait for it.
+ */
+ZTEST(st25r3916_poll_bfv, test_b_answer_after_the_wait)
+{
+	static const uint8_t req[] = {0x05, 0x00, 0x08};
+	const struct test_chip *chip = &test_chip_b;
+	struct st25r3916_poll_frame f = {
+		.flags = ST25R3916_POLL_TX_CRC | ST25R3916_POLL_RX_CRC,
+		.tx = req,
+		.tx_len = sizeof(req),
+		.no_response_fc = 7680U,
+	};
+	uint8_t rx[16];
+
+	f.rx = rx;
+	f.rx_cap = sizeof(rx);
+	cards[0].answer[0] = 0x50;
+	cards[0].answer_len = 12U;
+	/* SoS start 8064/fc, its end (12 etu, 1536/fc) at 9600/fc. */
+	cards[0].delay_fc = 8064U;
+	card_in(chip, ST25R3916_EMUL_CARD_B, 0);
+	reader(chip, ST25R3916_POLL_B);
+	zassert_equal(st25r3916_poll_transceive(chip->dev, &f), -ETIMEDOUT);
+}
+
 /* NFC-F: LEN first both ways (Digital 2.3 section 8.4); CRC_F of the chip layer. */
 ZTEST(st25r3916_poll_bfv, test_f_frame_and_answer)
 {

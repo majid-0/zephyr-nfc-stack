@@ -4,9 +4,9 @@
  * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 2.2.12, 2.2.13, 4.2.7 (B 4.2.6), 4.2.13,
  *          4.3.1, 4.4.4, 4.5.3 to 4.5.11, Tables 22 to 37 (DS13541 Tables 23 to 38), 48 to 51,
  *          66, 67, 70, 71;
- *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 7.1, 8.1, 8.4, 9.1 to 9.4, 9.7.1
- * and Appendix B.5 (Table 112); ISO/IEC 15693-2:2019 clauses 7 and 8; ISO/IEC 13239 (CRC_V, through
- * Digital 2.3 9.4.1.3)
+ *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 7.1, 7.9.1, 8.1, 8.4, 9.1 to 9.4,
+ *          9.7.1 and Appendices B.3 (Table 110), B.5 (Table 112); ISO/IEC 15693-2:2019 clauses 7
+ * and 8; ISO/IEC 13239 (CRC_V, through Digital 2.3 9.4.1.3)
  */
 
 /*
@@ -181,11 +181,24 @@ static const uint8_t v_rx_eof[ST_V_RX_EOF_LEN] = {1, 0, 1, 1, 1, 0, 0, 0};
 #define ST_V_RX_START_DETECT_FC (4U * 512U)
 
 /*
- * CHOSEN, a bench value: the start detection of NFC-B and NFC-F, as long
- * as NFC-A's four bit durations at fc/128 (st25r3916_rf.c,
- * ST25R3916_NFCA_RX_START_DETECT_FC); the datasheets give none for them.
+ * NFC-B: what is added to the frame wait for the chip to count an answer as
+ * started, the longest SoS of the answer, tB,LISTEN,S,1 + tB,LISTEN,S,2 at
+ * their poll maxima, 1424 + 400 = 1824/fc (Digital 2.3 Table 110). The frame
+ * wait runs to the start of the SoS (Req 7.9.1.5). READING, not stated: the
+ * datasheets put "start of reception" "after SOF" for the General purpose
+ * timer (DS13541 section 4.2.6 p34, DS12484 section 4.2.7 p36), and this
+ * takes I_rxs and the stop of the No-response timer to come there as well.
+ * Seen on the bench, nrf54lm20dk with an ST25R3916B and a PN7160 card: with
+ * 512/fc added, the No-response timer ran out before every SENSB_RES.
  */
-#define ST_BF_RX_START_DETECT_FC ST25R3916_NFCA_RX_START_DETECT_FC
+#define ST_B_RX_START_DETECT_FC (1424U + 400U)
+
+/*
+ * CHOSEN, a bench value: the start detection of NFC-F, as long as NFC-A's
+ * four bit durations at fc/128 (st25r3916_rf.c,
+ * ST25R3916_NFCA_RX_START_DETECT_FC); the datasheets give none for it.
+ */
+#define ST_F_RX_START_DETECT_FC ST25R3916_NFCA_RX_START_DETECT_FC
 
 /*
  * Mask receive time. NFC-V: 4096/fc, below FDTV,LISTEN,MIN 4310/fc (Digital
@@ -214,7 +227,13 @@ static const uint8_t v_rx_eof[ST_V_RX_EOF_LEN] = {1, 0, 1, 1, 1, 0, 0, 0};
 #define POLL_RX_REPORTS                                                                            \
 	(ST25R3916_IRQ_COL | ST25R3916_IRQ_CRC | ST25R3916_IRQ_PAR | ST25R3916_IRQ_ERR2 |          \
 	 ST25R3916_IRQ_ERR1)
-#define POLL_IRQS (ST25R3916_IRQ_TXE | ST25R3916_IRQ_RXE | ST25R3916_IRQ_NRE | POLL_RX_REPORTS)
+/*
+ * With the debug log, I_rxs is unmasked too, so that the frame log shows
+ * whether the chip saw an answer start; no wait ends on it.
+ */
+#define POLL_IRQS                                                                                  \
+	(ST25R3916_IRQ_TXE | ST25R3916_IRQ_RXE | ST25R3916_IRQ_NRE | POLL_RX_REPORTS |             \
+	 (IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL_DBG) ? ST25R3916_IRQ_RXS : 0U))
 
 /* ntx bits in Number of transmitted bytes register 2 (Tables 70, 71). */
 #define NTX_REG2_SPAN (FIELD_GET(ST25R3916_FIELD_NTX, ST25R3916_FIELD_NTX) + 1U)
@@ -238,42 +257,68 @@ struct poll_timers {
 };
 
 /*
- * NFC-V observation for the bench, debug log only; reads, never writes.
- * Space A 02h to 12h (Mode definition to Timer and EMV control) and the
- * correlator configuration registers (space B 0Ch, 0Dh) as read back.
+ * NFC-B and NFC-V observation for the bench, debug log only; reads, never
+ * writes. Space A 00h to 12h (IO configuration 1 to Timer and EMV control),
+ * the TX driver register (A 28h), and in space B the Subcarrier start timer
+ * (06h), the correlator configuration registers (0Ch, 0Dh), the Auxiliary
+ * modulation setting (28h), Resistive AM modulation (2Ah), the Regulator
+ * display (2Ch) and, on the ST25R3916B only, AWS config 1 and 2 (2Eh, 2Fh;
+ * DS13541 Tables 96, 97), as read back.
  */
-#define V_LOG_REG_FIRST ST25R3916_REG_OPERATION_CONTROL
-#define V_LOG_REG_LAST  ST25R3916_REG_TIMER_AND_EMV_CONTROL
+#define SETUP_LOG_REG_FIRST ST25R3916_REG_IO_CONFIGURATION_1
+#define SETUP_LOG_REG_LAST  ST25R3916_REG_TIMER_AND_EMV_CONTROL
 
-static void v_setup_log(const struct device *dev)
+static void setup_log(const struct device *dev, const char *tech)
 {
-	uint8_t a[V_LOG_REG_LAST - V_LOG_REG_FIRST + 1];
-	uint8_t c1 = 0U;
-	uint8_t c2 = 0U;
+	const struct st25r3916_config *cfg = dev->config;
+	uint8_t a[SETUP_LOG_REG_LAST - SETUP_LOG_REG_FIRST + 1];
+	static const uint16_t b_regs[] = {
+		ST25R3916_REG_TX_DRIVER,
+		ST25R3916_REG_SUBCARRIER_START_TIMER,
+		ST25R3916_REG_CORRELATOR_CONFIGURATION_1,
+		ST25R3916_REG_CORRELATOR_CONFIGURATION_2,
+		ST25R3916_REG_AUXILIARY_MODULATION_SETTING,
+		ST25R3916_REG_RESISTIVE_AM_MODULATION,
+		ST25R3916_REG_REGULATOR_DISPLAY,
+		ST25R3916_REG_AWS_CONFIG_1,
+		ST25R3916_REG_AWS_CONFIG_2,
+	};
+	uint8_t b[ARRAY_SIZE(b_regs)] = {0U};
+	size_t nb = ARRAY_SIZE(b_regs);
 
 	if (!IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL_DBG)) {
 		return;
 	}
-	if ((st25r3916_reg_read_burst(dev, V_LOG_REG_FIRST, a, sizeof(a)) != 0) ||
-	    (st25r3916_reg_read(dev, ST25R3916_REG_CORRELATOR_CONFIGURATION_1, &c1) != 0) ||
-	    (st25r3916_reg_read(dev, ST25R3916_REG_CORRELATOR_CONFIGURATION_2, &c2) != 0)) {
-		LOG_DBG("NFC-V setup: read back failed");
+	if (cfg->ic_type != ST25R3916_IC_TYPE_ST25R3916B) {
+		/* No AWS registers on the ST25R3916 (DS12484 Table 18). */
+		nb -= 2U;
+	}
+	if (st25r3916_reg_read_burst(dev, SETUP_LOG_REG_FIRST, a, sizeof(a)) != 0) {
+		LOG_DBG("NFC-%s setup: read back failed", tech);
 		return;
 	}
-	LOG_DBG("NFC-V setup: A02-A08 %02x %02x %02x %02x %02x %02x %02x", a[0], a[1], a[2], a[3],
-		a[4], a[5], a[6]);
-	LOG_DBG("NFC-V setup: A09-A12 %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", a[7],
-		a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15], a[16]);
-	LOG_DBG("NFC-V setup: B0C %02x B0D %02x", c1, c2);
+	for (size_t i = 0; i < nb; i++) {
+		if (st25r3916_reg_read(dev, b_regs[i], &b[i]) != 0) {
+			LOG_DBG("NFC-%s setup: read back failed", tech);
+			return;
+		}
+	}
+	LOG_DBG("NFC-%s setup: A00-A09 %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", tech,
+		a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]);
+	LOG_DBG("NFC-%s setup: A0A-A12 %02x %02x %02x %02x %02x %02x %02x %02x %02x", tech, a[10],
+		a[11], a[12], a[13], a[14], a[15], a[16], a[17], a[18]);
+	LOG_DBG("NFC-%s setup: A28 %02x B06 %02x B0C %02x B0D %02x B28 %02x B2A %02x B2C %02x "
+		"B2E %02x B2F %02x",
+		tech, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8]);
 }
 
 /*
- * After an NFC-V frame: the outcome, the interrupts still collected (I_rxs
- * among them: the frame waits for I_rxe or I_nre only), the RSSI display
- * (peak hold while rx_on is high, DS13541 section 4.2.2, "RSSI"), the gain
- * reduction state and the FIFO status. Named values only.
+ * After an NFC-B or NFC-V frame: the outcome, the interrupts still collected
+ * (I_rxs among them: the frame waits for I_rxe or I_nre only), the RSSI
+ * display (peak hold while rx_on is high, DS13541 section 4.2.2, "RSSI"),
+ * the gain reduction state and the FIFO status. Named values only.
  */
-static void v_frame_log(const struct device *dev, int result)
+static void frame_log(const struct device *dev, const char *tech, int result)
 {
 	uint8_t rssi = 0U;
 	uint8_t gain = 0U;
@@ -287,10 +332,20 @@ static void v_frame_log(const struct device *dev, int result)
 	(void)st25r3916_reg_read(dev, ST25R3916_REG_RSSI_DISPLAY, &rssi);
 	(void)st25r3916_reg_read(dev, ST25R3916_REG_GAIN_REDUCTION_STATE, &gain);
 	(void)st25r3916_reg_read_burst(dev, ST25R3916_REG_FIFO_STATUS_1, st, sizeof(st));
-	LOG_DBG("NFC-V frame: result %d, irq left 0x%08x, rssi am %u pm %u, gain 0x%02x, "
+	LOG_DBG("NFC-%s frame: result %d, irq left 0x%08x, rssi am %u pm %u, gain 0x%02x, "
 		"fifo1 0x%02x fifo2 0x%02x",
-		result, (unsigned int)left, (unsigned int)FIELD_GET(ST25R3916_FIELD_RSSI_AM, rssi),
+		tech, result, (unsigned int)left,
+		(unsigned int)FIELD_GET(ST25R3916_FIELD_RSSI_AM, rssi),
 		(unsigned int)FIELD_GET(ST25R3916_FIELD_RSSI_PM, rssi), gain, st[0], st[1]);
+	if ((result != 0) && (st[0] != 0U)) {
+		/* What a damaged or unfinished answer left in the FIFO, at most 16 bytes. */
+		uint8_t fifo[16];
+		size_t n = MIN((size_t)st[0], sizeof(fifo));
+
+		if (st25r3916_fifo_read(dev, fifo, n) == 0) {
+			LOG_HEXDUMP_DBG(fifo, n, "FIFO left");
+		}
+	}
 }
 
 static uint8_t poll_mode_value(uint8_t om, bool am)
@@ -388,7 +443,7 @@ int st25r3916_poll_setup(const struct device *dev, enum st25r3916_poll_tech tech
 
 	ret = st25r3916_irq_set_enabled(dev, POLL_IRQS);
 	if ((ret == 0) && (tech == ST25R3916_POLL_V)) {
-		v_setup_log(dev);
+		setup_log(dev, "V");
 	}
 
 	return ret;
@@ -780,6 +835,8 @@ static int rx_wait(const struct device *dev, enum poll_kind kind, const struct p
 		if (ret < 0) {
 			return ret;
 		}
+		LOG_DBG("%s: no end of reception in its bound, irq 0x%08x", dev->name,
+			(unsigned int)seen);
 		if ((seen & ST25R3916_IRQ_NRE) != 0U) {
 			return -ETIMEDOUT;
 		}
@@ -966,8 +1023,9 @@ int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_fr
 		return ret;
 	}
 	ret = timers_choose(no_rx ? 1U : frame->no_response_fc,
-			    (kind == POLL_KIND_V) ? ST_V_RX_START_DETECT_FC
-						  : ST_BF_RX_START_DETECT_FC,
+			    (kind == POLL_KIND_V)   ? ST_V_RX_START_DETECT_FC
+			    : (kind == POLL_KIND_B) ? ST_B_RX_START_DETECT_FC
+						    : ST_F_RX_START_DETECT_FC,
 			    (kind == POLL_KIND_V) ? ST_V_MASK_RX_FC : ST_BF_MASK_RX_FC, &t);
 	if (ret < 0) {
 		return ret;
@@ -976,6 +1034,10 @@ int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_fr
 	ret = frame_prepare(dev, frame, kind, &t);
 	if (ret == 0) {
 		ret = frame_load(dev, frame, kind, img, &bits, &cmd);
+	}
+	if ((ret == 0) && (kind == POLL_KIND_B)) {
+		/* For the NFC-B reading on the bench: the registers as the frame goes out. */
+		setup_log(dev, "B");
 	}
 	if (ret == 0) {
 		ret = st25r3916_cmd(dev, cmd);
@@ -1013,7 +1075,10 @@ int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_fr
 		return frame_cancel(dev);
 	}
 	if (kind == POLL_KIND_V) {
-		v_frame_log(dev, ret);
+		frame_log(dev, "V", ret);
+	} else if (kind == POLL_KIND_B) {
+		LOG_DBG("NFC-B frame: reports 0x%08x", (unsigned int)reports);
+		frame_log(dev, "B", ret);
 	}
 
 	return ret;

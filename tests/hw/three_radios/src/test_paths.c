@@ -978,6 +978,65 @@ ZTEST(three_radios_paths, test_st25r_reads_pn7160_type4_over_nfcb)
 	zassert_true(hw_emu_activated(0U) >= 1, "the card was never activated");
 }
 
+/* How long one NFCID0 reading polls NFC-B before it notes that no card was found. */
+#define NFCID0_READING_MS 3000
+
+/*
+ * One reading for the case below: the PN7160 presents @p profile, the ST25R3916 polls NFC-B for
+ * at most NFCID0_READING_MS and prints the NFCID0 of the SENSB_RES it reads, or that it found
+ * none. Asserts nothing; both stacks are stopped after it.
+ */
+static void nfcid0_reading(const char *when, const struct nfcs_ce_profile *profile)
+{
+	struct nfcs_event evt = {0};
+	const struct nfcs_nfcb_params *b = NULL;
+	int64_t end = k_uptime_get() + NFCID0_READING_MS;
+	int ret = hw_emu_start(0U, &hw_nci_stack, profile);
+
+	printk("NOTE nfcid0 %s: pn7160 start %d\n", when, ret);
+	if (ret == 0) {
+		ret = nfcs_start(&hw_st_stack, &hw_poll_b);
+	}
+	while ((ret == 0) || (ret == -EAGAIN)) {
+		ret = nfcs_process(&hw_st_stack, &evt, K_MSEC(100));
+		if ((ret == 0) && (evt.type == NFCS_EVT_TARGET_FOUND) && (evt.target != NULL)) {
+			b = nfcs_target_nfcb(evt.target);
+			break;
+		}
+		if (k_uptime_get() >= end) {
+			break;
+		}
+	}
+	if ((b != NULL) && (b->sensb_res_len >= 4U)) {
+		printk("NOTE nfcid0 %s: NFCID0 %02x%02x%02x%02x (SENSB_RES of %u bytes)\n", when,
+		       b->sensb_res[0], b->sensb_res[1], b->sensb_res[2], b->sensb_res[3],
+		       b->sensb_res_len);
+		(void)nfcs_rw_release(&hw_st_stack, NFCS_RELEASE_DROP);
+	} else {
+		printk("NOTE nfcid0 %s: no NFC-B card found (last %d)\n", when, ret);
+	}
+	(void)nfcs_stop(&hw_st_stack);
+	(void)hw_emu_stop(0U);
+}
+
+/*
+ * Notes only, for the owner: what the PN7160 presents on NFC-B for an NFC-A APDU profile, with
+ * LB_NFCID0 written back to 00000000h (NCI 2.0 Table 35: the NFCC generates it; UM11495 Table 14
+ * does not say what 00000000h presents). Two readings in one boot, then one with pn_b_id's
+ * NFC-B card presented, then one more with the NFC-A profile. "No NFC-B card found" is a reading.
+ */
+ZTEST(three_radios_paths, test_st25r_reads_nfcb_nfcid0_of_an_nfca_card)
+{
+	hw_skip_without_digital();
+	if (!IS_ENABLED(CONFIG_NFC_STACK_POLL_B)) {
+		ztest_test_skip();
+	}
+	nfcid0_reading("1, nfc-a profile", &hw_apdu_pn);
+	nfcid0_reading("2, nfc-a profile", &hw_apdu_pn);
+	nfcid0_reading("3, nfc-b card", &hw_apdu_b_pn);
+	nfcid0_reading("4, nfc-a profile after the nfc-b card", &hw_apdu_pn);
+}
+
 /*
  * The pump's peak stack use, a value checked on a board (doc/footprint.md): the thread of this
  * case is the pump of the reader; the card's pump is the thread of its slot. Named to run last.

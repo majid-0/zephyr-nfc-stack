@@ -78,7 +78,8 @@ struct st25r3916_emul_card_tx {
 	/**
 	 * From the end of the frame received to the start of the answer, in
 	 * carrier periods; 0 for the technology's default (st25r3916_emul_bfv.c).
-	 * NFC-V: from the rising edge of the poller's EoF to the start of the
+	 * NFC-B: to the start of the answer's SoS (FDTB,LISTEN, Digital 2.3
+	 * section 7.9.1). NFC-V: from the rising edge of the poller's EoF to the start of the
 	 * answer's SoF, its unloaded part included (t1).
 	 */
 	uint32_t delay_fc;
@@ -129,6 +130,12 @@ struct st25r3916_emul_bfv_answer {
 	uint32_t delay_fc;
 	/** The answer's time on air, carrier periods. */
 	uint32_t air_fc;
+	/**
+	 * From the answer's first edge to the start the chip detects, carrier
+	 * periods; 0 for the emulator's default (four bit periods). NFC-B: the
+	 * end of the answer's SoS.
+	 */
+	uint32_t start_fc;
 	/** FIFO bytes, counting a partial last byte. */
 	uint16_t len;
 	/** Valid bits of a partial last byte, or 0. */

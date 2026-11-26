@@ -110,8 +110,19 @@
  */
 #define BFV_B_ETU_FC      128U
 #define BFV_B_SOF_EOF_ETU 22U
-#define BFV_F_OVERHEAD    8U
-#define BFV_V_PERIOD_FC   256U
+
+/*
+ * Where the chip detects the start of an NFC-B answer: at the end of its
+ * SoS. The datasheets tie "start of reception" to "after SOF" for the
+ * General purpose timer only (DS13541 section 4.2.6 p34, DS12484 section
+ * 4.2.7 p36); that I_rxs comes and the No-response timer stops there too is
+ * a reading, not stated. A card's delay_fc counts to the start of the SoS (FDTB,LISTEN to
+ * the SoS, Digital 2.3 section 7.9.1); the SoS is 10 etu low and 2 etu high
+ * here, inside tB,LISTEN,S,1 and tB,LISTEN,S,2 (Table 110).
+ */
+#define BFV_B_SOS_ETU   12U
+#define BFV_F_OVERHEAD  8U
+#define BFV_V_PERIOD_FC 256U
 
 /* NFC-V TX coding steps (Digital 2.3 Reqs 9.1.1.7 to 9.1.1.12): see st25r3916_poll.c. */
 #define BFV_V_SOF_STEPS    8U
@@ -520,6 +531,7 @@ bool st25r3916_emul_bfv_frame(const struct emul *target, const uint8_t *regs, ui
 				   : first;
 	answer->flags = 0;
 	answer->last_bits = 0;
+	answer->start_fc = (tech == ST25R3916_EMUL_CARD_B) ? (BFV_B_SOS_ETU * BFV_B_ETU_FC) : 0U;
 	if (tech == ST25R3916_EMUL_CARD_V) {
 		size_t periods = 0;
 
