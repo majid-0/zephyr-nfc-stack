@@ -9,10 +9,11 @@
  * Card emulation on a backend (ce.h): the controller answers collision
  * resolution, the activation and the ISO-DEP blocks itself, and the backend
  * hands the core one command APDU at a time (backend.h,
- * NFCS_BE_EVT_LISTEN_DATA). So only ISO-DEP cards on NFC-A are served here:
- * a Type 4 tag, by its NDEF Tag Application (ce/ce_t4t.h), and an APDU
- * profile, by its handler; ce/ce_isodep.c, the host's ISO-DEP of a radio,
- * is not used.
+ * NFCS_BE_EVT_LISTEN_DATA). So only ISO-DEP cards are served here: a Type 4
+ * tag, by its NDEF Tag Application (ce/ce_t4t.h), and an APDU profile on
+ * NFC-A or NFC-B, by its handler, each on a backend that listens on the
+ * profile's technology (backend.h, listen_techs); ce/ce_isodep.c, the host's
+ * ISO-DEP of a radio, is not used.
  *
  * It runs in the pump, between nfcs_backend_enter() and
  * nfcs_backend_leave(), as the poll path does: nfcs_stop() ends a wait with
@@ -68,18 +69,18 @@ int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_c
 	}
 	if (p->kind == NFCS_CE_APDU) {
 		if ((p->apdu_fn == NULL) ||
-		    ((p->tech == (uint8_t)NFCS_TECH_B) && (p->listen_b == NULL))) {
+		    ((p->tech == (uint8_t)NFCS_TECH_B) &&
+		     ((p->listen_b == NULL) || (nfcs_ce_listen_b_check(p->listen_b, true) != 0)))) {
 			LOG_DBG("start: malformed APDU profile");
 			return -EINVAL;
 		}
 		if (!IS_ENABLED(CONFIG_NFC_STACK_CE_APDU) || (p->apdu == NULL) ||
-		    (p->tech != (uint8_t)NFCS_TECH_A)) {
-			/* NFC-B: no NFC-B identity is configured on a controller yet (ce.h). */
+		    ((p->tech != (uint8_t)NFCS_TECH_A) && (p->tech != (uint8_t)NFCS_TECH_B))) {
 			LOG_DBG("start: APDU card on technology %u not served", p->tech);
 			return -ENOTSUP;
 		}
 	}
-	if (p->listen_a == NULL) {
+	if ((p->tech == (uint8_t)NFCS_TECH_A) && (p->listen_a == NULL)) {
 		LOG_DBG("start: malformed profile");
 		return -EINVAL;
 	}
@@ -88,7 +89,8 @@ int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_c
 		LOG_DBG("start: Type 4 tag emulation is not built or the profile has no tag");
 		return -ENOTSUP;
 	}
-	if (((p->listen_a->sel_res & SEL_RES_PROTOCOL) != SEL_RES_T4AT) ||
+	if (((p->tech == (uint8_t)NFCS_TECH_A) &&
+	     ((p->listen_a->sel_res & SEL_RES_PROTOCOL) != SEL_RES_T4AT)) ||
 	    ((p->kind == NFCS_CE_T4T) && ((p->msg_len == NULL) || (p->mem == NULL)))) {
 		LOG_DBG("start: malformed ISO-DEP profile");
 		return -EINVAL;
@@ -98,8 +100,8 @@ int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_c
 		LOG_DBG("start: backend capabilities: %d", ret);
 		return ret;
 	}
-	if ((caps.listen_techs & NFCS_TECH_BIT(NFCS_TECH_A)) == 0U) {
-		LOG_DBG("start: the backend does not listen");
+	if ((caps.listen_techs & NFCS_TECH_BIT((enum nfcs_tech)p->tech)) == 0U) {
+		LOG_DBG("start: the backend does not listen on technology %u", p->tech);
 		return -ENOTSUP;
 	}
 #if defined(CONFIG_NFC_STACK_CE_T4T)

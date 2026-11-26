@@ -4,7 +4,8 @@
  * Sources: NFC Forum Digital Protocol 2.3, sections 6.3.2.1 (Short Frame length), 6.3.3 (Standard
  *          Frame), 6.3.4.2 (Bit Oriented SDD Frame, part 1 length), 6.6.3 (Table 10, NFCID1
  *          size and bit frame SDD in SENS_RES), 6.7.2 (Table 16, cascade tag), 6.8.2 (Table 20,
- *          cascade bit), 9.3.1.3, 9.3.2 and 9.3.3 (NFC-V frames)
+ *          cascade bit), 7.6.2 (Table 28, the length of Protocol Info), 9.3.1.3, 9.3.2 and 9.3.3
+ *          (NFC-V frames)
  */
 
 /*
@@ -127,6 +128,11 @@ enum rf_flag {
 
 /* SEL_RES b3: cascade bit, 1b = NFCID1 not complete (Digital 2.3, 6.8.2, Table 20). */
 #define RF_SEL_RES_CASCADE 0x04U
+
+/* Protocol Info of SENSB_RES: 3 bytes, or 4 with the extended byte (Digital 2.3, 7.6.2, Table 28).
+ */
+#define RF_PI_LEN     3U
+#define RF_PI_LEN_EXT 4U
 
 /* The frame options of which a frame carries at most one. */
 #define RF_FRAME_KINDS                                                                             \
@@ -1249,6 +1255,12 @@ static int listen_start_b_call(const struct nfcs_rf *rf, const struct nfcs_liste
 
 	if ((rf == NULL) || (id == NULL)) {
 		LOG_DBG("listen_start_b: no radio or identity");
+		return -EINVAL;
+	}
+	if ((id->protocol_info_len != 0U) && (id->protocol_info_len != RF_PI_LEN) &&
+	    (id->protocol_info_len != RF_PI_LEN_EXT)) {
+		/* Protocol Info is 3 bytes, or 4 with the extended byte. Digital 2.3 Table 28. */
+		LOG_DBG("listen_start_b: Protocol Info of %u bytes", id->protocol_info_len);
 		return -EINVAL;
 	}
 	ret = listen_enter(rf, rf->api->listen_start_b != NULL, NFCS_TECH_B, "listen_start_b");

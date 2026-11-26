@@ -493,10 +493,12 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
  * Opens the session (see pn7160_session_end()), then sets the mode
  * with CORE_SET_POWER_MODE_CMD (UM11495 section 10.6.1, Tables 92 to 95), and
  * only when it differs from the mode the chip is in:
- * - LISTENING: Standby mode enabled (Mode 0x01), the chip's default; while
- *   armed as a card it idles in Standby, the state of lowest current (data
- *   sheet Rev 4.2 Table 35), and the RF level detector wakes it (UM11495
- *   section 10.6.2).
+ * - LISTENING: Standby mode disabled (Mode 0x00), set in RFST_IDLE before the
+ *   listen discovery. Once a reader has activated the card the chip refuses
+ *   the mode command (STATUS_SEMANTIC_ERROR, UM11495 Table 95, on the bench on
+ *   every activation), and in Standby it may NACK the host (section 4.2.3),
+ *   which ended a card session with a failed read on the bench. It costs the
+ *   Standby current while armed (data sheet Rev 4.2 Table 35); chosen.
  * - DISCOVERING: with CONFIG_NFC_STACK_POLL_LPCD, Standby mode enabled: the
  *   controller sleeps in the pause of its own discovery loop (UM11495 section
  *   10.6.2), whose period is TOTAL_DURATION (section 5.3.5, Table 14), and
@@ -505,7 +507,8 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
  *   in a polling session without the detector (doc/status.md): each pause of
  *   the discovery loop would be a crystal cold start.
  * - TARGET and CARD_ACTIVE: Standby mode disabled (Mode 0x00). A target and an
- *   activated card must not wait for the controller to wake. The manual
+ *   activated card must not wait for the controller to wake; after LISTENING
+ *   CARD_ACTIVE sends nothing, the chip being in that mode already. The manual
  *   restricts disabling Standby to debug sessions (UM11495 section 10.6.1,
  *   note); this is chosen on the bench result.
  * A refused command is logged at warning level, and the mode is then not

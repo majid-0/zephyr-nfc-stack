@@ -280,10 +280,18 @@ static const struct nfcs_listen_f st_f_id = {
 	.pad = {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
 };
 
-/* NFC-B identity of the PN7160 (Digital 2.3 Table 28). */
+/*
+ * NFC-B identity of the PN7160 (Digital 2.3 Table 28), with a Protocol Info (Table 30): 106 kbit/s
+ * only; FSCI 8 (the controller's), Type 4B; FWI 7, ADC b3 0, no DID. FWI, ADC b3 and DID differ
+ * from the PN7160's default (UM11495 Table 14: LB_FWI_ADC_FO 05h), and so do the NFCID0 and the
+ * Application Data; the bit rate and the ISO-DEP bit are the defaults' (106 kbit/s; Type 4B, which
+ * the kind needs), and no SFGI is stated (3 bytes).
+ */
 static const struct nfcs_listen_b pn_b_id = {
 	.nfcid0 = {0x08, 0x11, 0x22, 0x33},
-	.application_data = {0x00, 0x00, 0x00, 0x00},
+	.application_data = {0x5A, 0x6B, 0x7C, 0x8D},
+	.protocol_info = {0x00, 0x81, 0x70},
+	.protocol_info_len = 3U,
 };
 
 /* The command APDU every reader sends, and what the card answers: "ok", then 9000h. */
@@ -441,6 +449,38 @@ void hw_skip_with_digital(void)
 }
 
 /* ---- the cases ------------------------------------------------------------------------ */
+
+/*
+ * Bench aid for a reader held by hand (a phone): built only with
+ * --cmake-arg -DEXTRA_CFLAGS=-DHW_HAND_READER_S=<seconds>, skipped otherwise. The PN7160 presents
+ * pn_b_id's NFC-B card (NFCS_CE_APDU_B_DEFINE()) for that long while no other radio polls; each
+ * new activation and answered command is printed. Named to run first in this suite.
+ */
+ZTEST(three_radios_paths, test_a_pn7160_nfcb_card_for_a_hand_held_reader)
+{
+#if defined(HW_HAND_READER_S)
+	int seen = 0;
+	int ret = hw_emu_start(0U, &hw_nci_stack, &hw_apdu_b_pn);
+
+	zassert_ok(ret, "the PN7160 did not start the NFC-B card: %d", ret);
+	printk("HAND LISTENING NOW: NFC-B, NFCID0 %02x%02x%02x%02x, for %d s\n", pn_b_id.nfcid0[0],
+	       pn_b_id.nfcid0[1], pn_b_id.nfcid0[2], pn_b_id.nfcid0[3], HW_HAND_READER_S);
+	for (int s = 0; s < HW_HAND_READER_S; s++) {
+		int now = hw_emu_activated(0U);
+
+		if (now != seen) {
+			printk("HAND t=%d s: activations %d\n", s, now);
+			seen = now;
+		}
+		k_sleep(K_SECONDS(1));
+	}
+	zassert_ok(hw_emu_stop(0U));
+	hw_emu_report(0U, "pn7160", "apdu_b_hand");
+	printk("HAND END: activations %d\n", hw_emu_activated(0U));
+#else
+	ztest_test_skip();
+#endif
+}
 
 /* An ISO-DEP card by APDU: the reader finds it as ISO-DEP and exchanges one APDU. */
 static void apdu_case(struct nfcs_stack *reader, const char *radio, unsigned int slot,
@@ -792,32 +832,84 @@ ZTEST(three_radios_paths, test_pn7160_finds_st25r_listening_nfcf)
 	hw_emu_report(0U, "st25r3916", "frame_f");
 }
 
+/* SENSB_RES from byte 2 (stack.h): NFCID0, Application Data, Protocol Info. Digital 2.3 Table 28.
+ */
+#define SENSB_APP          4U
+#define SENSB_PI           8U
+/* Bit_Rate_Capability: a divisor above 1 either way (b7-b5, b3-b1). Digital 2.3 Table 31. */
+#define PI_RATES_ABOVE_106 0x77U
+/* Protocol_Type b1, Type 4B (Table 33); FWI, ADC b3 and DID (Tables 30, 35, 36; NCI 2.0 Table 37).
+ */
+#define PI_ISO_DEP         0x01U
+#define PI_HOST_BYTE3      0xF5U
+
 /*
- * Leftover row, open since the baseline: the PN7160 presents a Type 4 tag over NFC-B and the
- * ST25R3916 reads it. The NOTE lines say which side fails: the PN7160's start, or the
- * ST25R3916's poll. The NCI backend listens ISO-DEP on NFC-A only (listen_be.c).
+ * Leftover row, open since the baseline: the PN7160 presents an ISO-DEP card over NFC-B with the
+ * profile's identity and the ST25R3916 reads it. The SENSB_RES the reader reports carries the
+ * NFCID0, the Application Data and the host's fields of the Protocol Info (ce.h, Controller); the
+ * others are the controller's and are printed.
  */
 ZTEST(three_radios_paths, test_st25r_reads_pn7160_type4_over_nfcb)
 {
 	struct nfcs_event evt = {0};
+	const struct nfcs_target *tgt;
+	const struct nfcs_nfcb_params *b;
+	const uint8_t *pi;
+	uint8_t rx[16];
+	size_t rx_len = 0U;
 	int ret;
 
 	hw_skip_without_digital();
-	ret = hw_emu_start(0U, &hw_nci_stack, &hw_apdu_b_pn);
-	printk("NOTE nfcb pn7160 side: nfcs_start %d\n", ret);
-	if (ret != 0) {
-		printk("NOTE nfcb st25r3916 side: not run, nothing is presented\n");
-		(void)hw_emu_stop(0U);
-		ztest_test_skip();
-	}
 	if (!IS_ENABLED(CONFIG_NFC_STACK_POLL_B)) {
 		printk("NOTE nfcb st25r3916 side: NFC-B poll not built\n");
 		ztest_test_skip();
 	}
-	(void)hw_find(&hw_st_stack, &hw_poll_b, "st25r3916", "B", &evt);
+	ret = hw_emu_start(0U, &hw_nci_stack, &hw_apdu_b_pn);
+	printk("NOTE nfcb pn7160 side: nfcs_start %d\n", ret);
+	zassert_ok(ret, "the PN7160 did not start the NFC-B card");
+	printk("NOTE nfcb profile: NFCID0 %02x%02x%02x%02x app %02x%02x%02x%02x pi %02x %02x "
+	       "%02x\n",
+	       pn_b_id.nfcid0[0], pn_b_id.nfcid0[1], pn_b_id.nfcid0[2], pn_b_id.nfcid0[3],
+	       pn_b_id.application_data[0], pn_b_id.application_data[1],
+	       pn_b_id.application_data[2], pn_b_id.application_data[3], pn_b_id.protocol_info[0],
+	       pn_b_id.protocol_info[1], pn_b_id.protocol_info[2]);
+
+	tgt = hw_find(&hw_st_stack, &hw_poll_b, "st25r3916", "B", &evt);
+	b = nfcs_target_nfcb(tgt);
+	zassert_not_null(b, "no NFC-B data");
+	printk("NOTE nfcb st25r3916 side: protocol %d SENSB_RES of %u bytes:", tgt->protocol,
+	       b->sensb_res_len);
+	for (uint8_t i = 0U; i < b->sensb_res_len; i++) {
+		printk(" %02x", b->sensb_res[i]);
+	}
+	printk("\n");
+	zassert_true(b->sensb_res_len >= (SENSB_PI + 3U), "SENSB_RES of %u bytes",
+		     b->sensb_res_len);
+	pi = &b->sensb_res[SENSB_PI];
+	printk("NOTE nfcb protocol info read: bit rates %02x FSCI %u type %x FWI %u ADC %u FO "
+	       "%u%s\n",
+	       pi[0], pi[1] >> 4, pi[1] & 0x0FU, pi[2] >> 4, (pi[2] >> 2) & 0x03U, pi[2] & 0x03U,
+	       (b->sensb_res_len > (SENSB_PI + 3U)) ? " (extended byte sent)" : "");
+	zassert_mem_equal(b->sensb_res, pn_b_id.nfcid0, 4U, "NFCID0");
+	zassert_mem_equal(&b->sensb_res[SENSB_APP], pn_b_id.application_data, 4U,
+			  "Application Data");
+	/* The host's fields (NCI 2.0 Tables 35 to 37): at most 106 kbit/s; Type 4B; FWI, ADC, DID.
+	 */
+	zassert_equal(pi[0] & PI_RATES_ABOVE_106, 0U, "bit rates %02x", pi[0]);
+	zassert_equal(pi[1] & PI_ISO_DEP, PI_ISO_DEP, "Protocol_Type %x", pi[1] & 0x0FU);
+	zassert_equal(pi[2] & PI_HOST_BYTE3, pn_b_id.protocol_info[2] & PI_HOST_BYTE3,
+		      "byte 3 %02x", pi[2]);
+
+	zassert_equal(tgt->protocol, NFCS_PROTO_ISO_DEP, "protocol %d", tgt->protocol);
+	zassert_ok(hw_exchange(&hw_st_stack, select_apdu, sizeof(select_apdu), rx, sizeof(rx),
+			       &rx_len, 1000));
+	zassert_equal(rx_len, sizeof(apdu_answer), "answer %zu bytes", rx_len);
+	zassert_mem_equal(rx, apdu_answer, sizeof(apdu_answer));
 	zassert_ok(nfcs_rw_release(&hw_st_stack, NFCS_RELEASE_DROP));
 	zassert_ok(nfcs_stop(&hw_st_stack));
 	zassert_ok(hw_emu_stop(0U));
+	hw_emu_report(0U, "pn7160", "apdu_b");
+	zassert_true(hw_emu_activated(0U) >= 1, "the card was never activated");
 }
 
 /*

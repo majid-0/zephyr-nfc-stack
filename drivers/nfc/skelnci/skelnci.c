@@ -79,6 +79,8 @@ static const struct nfcs_nci_chip_desc skelnci_desc = {
 	/* STATUS_OK, NCI 2.0 section 8.3.2.5: the chip keeps to the standard. */
 	.nak_presence_ok = 0x00U,
 	.discovery_period_ms = SKELNCI_DISCOVERY_PERIOD_MS,
+	/* None: a chip of this skeleton states no Listen B defaults, so it keeps what it holds. */
+	.listen_b_defaults = NULL,
 };
 
 static int skelnci_ready(const struct device *dev)

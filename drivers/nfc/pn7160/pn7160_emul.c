@@ -19,6 +19,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/printk.h>
 #include <zephyr/sys/util.h>
 
 #ifdef CONFIG_NFC_STACK_PN7160_I2C
@@ -56,6 +57,7 @@
 #define EMUL_OID_POWER_MODE    0x00U
 #define EMUL_POWER_MODE_MAX    0x03U
 #define EMUL_STATUS_INVALID    0x09U
+#define EMUL_STATUS_SEMANTIC   0x06U
 /* Reset Trigger "assert" of the chip. UM11495 section 5.4.9, Table 24. */
 #define EMUL_TRIGGER_ASSERT    0xA0U
 /* First octet of a proprietary configuration tag. UM11495 section 5.4.7. */
@@ -376,6 +378,14 @@ static int chip_cmd(struct nfcs_nci_emul *nci, uint8_t gid, uint8_t oid, const u
 		data->stats.power_modes++;
 		if ((len != 1U) || (payload[0] > EMUL_POWER_MODE_MAX)) {
 			st = EMUL_STATUS_INVALID;
+		} else if (nfcs_nci_emul_rf_state(nci) == NFCS_NCI_EMUL_RFST_LISTEN_ACTIVE) {
+			/*
+			 * STATUS_SEMANTIC_ERROR (UM11495 Table 95) with a reader on the card: what
+			 * the chip on the bench answers there; UM11495 does not state the rule.
+			 */
+			st = EMUL_STATUS_SEMANTIC;
+		} else {
+			/* Accepted as the test set it (pn7160_emul_power_mode_status()). */
 		}
 		if (st == 0x00U) {
 			data->standby_off = payload[0] == 0x00U;
@@ -537,11 +547,28 @@ static const struct nfcs_nci_emul_ops chip_ops = {
 };
 
 /*
+ * Define a parameter with its default. One the emulator's table cannot hold is a
+ * fault of this emulator, not of the host, and would leave the chip without it:
+ * the image stops.
+ */
+static void cfg_define(struct pn7160_emul_data *data, uint16_t id, const uint8_t *def, uint8_t len,
+		       bool nonvolatile)
+{
+	int ret = nfcs_nci_emul_cfg_define(&data->nci, id, def, len, nonvolatile);
+
+	if (ret != 0) {
+		printk("pn7160_emul: parameter 0x%04x not defined: %d\n", id, ret);
+		k_panic();
+	}
+}
+
+/*
  * The chip's listen side: the NCI 2.0 Listen A, Listen B and Listen ISO-DEP
  * parameters (NCI 2.0 Table 138) with the defaults of UM11495 section 5.3.5,
  * Table 14, lost with a Reset Configuration (UM11495 Table 34); and the
  * routing CORE_INIT_RSP announces: technology, protocol and AID based (the
  * three kinds UM11495 Tables 81 and 82 use; NCI 2.0 Table 10, octet 1).
+ * LI_B_H_INFO_RESP is not defined: Table 14, "No Support".
  */
 static void load_listen_state(struct pn7160_emul_data *data)
 {
@@ -549,16 +576,25 @@ static void load_listen_state(struct pn7160_emul_data *data)
 	static const uint8_t zero[] = {0x00U};
 	static const uint8_t nfcid1[] = {0x00U, 0x00U, 0x00U, 0x00U};
 	static const uint8_t sensb_info[] = {0x81U};
+	static const uint8_t nfcid0[] = {0x00U, 0x00U, 0x00U, 0x00U};
+	static const uint8_t fwi_adc_fo[] = {0x05U};
 	/* Table 14 gives no default for LI_A_RATS_TC1; test value. */
 	static const uint8_t tc1[] = {0x02U};
 	struct nfcs_nci_emul_init_info ii;
 
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x30U, sdd, sizeof(sdd), false);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x31U, zero, sizeof(zero), false);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x32U, zero, sizeof(zero), false);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x33U, nfcid1, sizeof(nfcid1), false);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x38U, sensb_info, sizeof(sensb_info), false);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x5CU, tc1, sizeof(tc1), false);
+	cfg_define(data, 0x30U, sdd, sizeof(sdd), false);
+	cfg_define(data, 0x31U, zero, sizeof(zero), false);
+	cfg_define(data, 0x32U, zero, sizeof(zero), false);
+	cfg_define(data, 0x33U, nfcid1, sizeof(nfcid1), false);
+	cfg_define(data, 0x38U, sensb_info, sizeof(sensb_info), false);
+	/* LB_NFCID0 00000000h; LB_APPLICATION_DATA "Empty" (no octet). */
+	cfg_define(data, 0x39U, nfcid0, sizeof(nfcid0), false);
+	cfg_define(data, 0x3AU, zero, 0U, false);
+	/* LB_SFGI 00h, LB_FWI_ADC_FO 05h, LB_BIT_RATE 00h (106 kbit/s). */
+	cfg_define(data, 0x3BU, zero, sizeof(zero), false);
+	cfg_define(data, 0x3CU, fwi_adc_fo, sizeof(fwi_adc_fo), false);
+	cfg_define(data, 0x3EU, zero, sizeof(zero), false);
+	cfg_define(data, 0x5CU, tc1, sizeof(tc1), false);
 
 	nfcs_nci_emul_init_info_get(&data->nci, &ii);
 	ii.features[1] |= BIT(1) | BIT(2) | BIT(3);
@@ -619,29 +655,25 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 	ii.intf[3] = 0x80U;
 	nfcs_nci_emul_init_info_set(&data->nci, &ii);
 
-	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_CLOCK_SEL, clock_sel,
-				       sizeof(clock_sel), true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_PMU, pmu, sizeof(pmu), true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_PLL, pll, sizeof(pll), true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_DPLL, dpll, sizeof(dpll), true);
+	cfg_define(data, PN7160_EMUL_TAG_CLOCK_SEL, clock_sel, sizeof(clock_sel), true);
+	cfg_define(data, PN7160_EMUL_TAG_PMU, pmu, sizeof(pmu), true);
+	cfg_define(data, PN7160_EMUL_TAG_PLL, pll, sizeof(pll), true);
+	cfg_define(data, PN7160_EMUL_TAG_DPLL, dpll, sizeof(dpll), true);
 
 	/* TOTAL_DURATION 1000 ms, little endian. UM11495 section 5.3.5, Table 14. */
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0x00U, total_duration, sizeof(total_duration),
-				       true);
+	cfg_define(data, 0x00U, total_duration, sizeof(total_duration), true);
 	/* Poll Mode configuration defaults. UM11495 section 11.2.1, Table 99. */
-	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_TAG_DETECTOR, zero, 1U, true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA041U, td_threshold, 1U, true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA043U, td_fallback, 1U, true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, PN7160_EMUL_TAG_POLL_PROFILE, zero, 1U, true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA047U, gt_a, sizeof(gt_a), true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA061U, zero, 1U, true);
+	cfg_define(data, PN7160_EMUL_TAG_TAG_DETECTOR, zero, 1U, true);
+	cfg_define(data, 0xA041U, td_threshold, 1U, true);
+	cfg_define(data, 0xA043U, td_fallback, 1U, true);
+	cfg_define(data, PN7160_EMUL_TAG_POLL_PROFILE, zero, 1U, true);
+	cfg_define(data, 0xA047U, gt_a, sizeof(gt_a), true);
+	cfg_define(data, 0xA061U, zero, 1U, true);
 	/* ENABLE_OTHER_NTF_CFG, default 0x00. UM11495 Table 98. */
-	(void)nfcs_nci_emul_cfg_define(&data->nci, EMUL_TAG_OTHER_NTF, zero, 1U, true);
+	cfg_define(data, EMUL_TAG_OTHER_NTF, zero, 1U, true);
 	/* Read by the poll configuration log; defaults of UM11495 Table 98. */
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA009U, to_before_stdby,
-				       sizeof(to_before_stdby), true);
-	(void)nfcs_nci_emul_cfg_define(&data->nci, 0xA0A7U, xtal_settings, sizeof(xtal_settings),
-				       true);
+	cfg_define(data, 0xA009U, to_before_stdby, sizeof(to_before_stdby), true);
+	cfg_define(data, 0xA0A7U, xtal_settings, sizeof(xtal_settings), true);
 	load_listen_state(data);
 }
 

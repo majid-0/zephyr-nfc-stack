@@ -5,8 +5,9 @@
  *          66-68, 77-81, 95, 97, 129-134, 139; NFC Forum Digital Protocol 2.3 (2021-08-03)
  *          section 6.9 (SLP_REQ, Table 21), Table 17 (nfcid10) and Table 114 (FWT);
  *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2.1, 4.2.2, Tables 2, 3;
- *          NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3, 8.3.3, Tables 10, 33-36,
- *          42, 43, 50-55, 59, 98, 99, 116, 130 (listen side); NCI 2.0 section 4.1 (CORE_RESET_CMD
+ *          NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3, 8.3.3, Tables 10, 33-37,
+ *          42, 43, 50-55, 59, 98, 99, 116, 130, 132 (listen side); Digital Protocol 2.3
+ *          section 7.6.2, Tables 30, 31 (Protocol Info); NCI 2.0 section 4.1 (CORE_RESET_CMD
  *          starts the controller's reset procedure); NCI 2.0 sections 8.2.1.1, 8.3.2.2, Tables 8,
  *          70, 74, 96, 131, 133 (NFC-B and NFC-V in Poll Mode); NFC Forum Type 5 Tag 1.0
  *          Table 15 (request flags)
@@ -100,9 +101,10 @@
  * NFCS_NCI_SESSION_DISCOVERING; CANDIDATES, SELECTING, ACTIVE and SLEPT are
  * NFCS_NCI_SESSION_TARGET; LISTEN is NFCS_NCI_SESSION_LISTENING; LISTEN_ACTIVE is
  * NFCS_NCI_SESSION_CARD_ACTIVE. The chip part sets its power mode for it
- * (its driver header says which mode each state gets). stop() deactivates RF (field off,
- * RFST_IDLE), ends
- * the session on the controller with nfcs_nci_session_end() (the chip part
+ * (its driver header says which mode each state gets); LISTENING is reported in
+ * RFST_IDLE, before the listen discovery, and again after the reset that follows
+ * a listen configuration write, which puts the chip back as it boots. stop() deactivates RF (field
+ * off, RFST_IDLE), ends the session on the controller with nfcs_nci_session_end() (the chip part
  * gives its saving mode back where the device stays powered), and gives the
  * reference back at once (nfcs_power_put_now()), so that the controller is
  * in its lowest-power mode when stop() returns. A start that fails after the
@@ -176,13 +178,25 @@
  * remembered. NFCS_RELEASE_DROP remembers nothing; stop() forgets all.
  *
  * Listen. discovery_start() with a profile (cfg->listen; include/nfc_stack/ce.h)
- * makes the controller answer a reader as an ISO-DEP card on NFC-A and
- * NFC-B; the controller runs collision resolution, RATS or ATTRIB and the
- * ISO-DEP blocks, and the host sees one command APDU per data message and
- * sends one response APDU per data message (NCI 2.0 section 8.3.3). The
- * profile gives the NFC-A identity (its struct nfcs_listen_a); on NFC-B the
- * controller presents an NFCID0 and Protocol Info of its own and only the
- * ISO-DEP bit is set (chosen: the profile has no NFC-B identity).
+ * makes the controller answer a reader as an ISO-DEP card, on NFC-A and NFC-B
+ * for a profile on NFC-A, on NFC-B alone for one on NFC-B; the controller runs
+ * collision resolution, RATS or ATTRIB and the ISO-DEP blocks, and the host
+ * sees one command APDU per data message and sends one response APDU per data
+ * message (NCI 2.0 section 8.3.3). A profile on NFC-A gives the NFC-A identity
+ * (its struct nfcs_listen_a); on NFC-B the controller then presents an
+ * identity of its own (chosen: the profile has none): the Listen B
+ * parameters go back to their defaults, LB_APPLICATION_DATA 00000000h and
+ * LB_BIT_RATE 106 kbit/s as NCI 2.0 Table 35 gives them, LB_NFCID0, LB_SFGI and
+ * the host's bits of LB_FWI_ADC_FO as the chip's description gives them
+ * (listen_b_defaults, nci.h), left as they are when it gives none; only the
+ * ISO-DEP bit of LB_SENSB_INFO is set. A profile on NFC-B gives LB_NFCID0 and
+ * LB_APPLICATION_DATA, and from a Protocol Info it states (struct nfcs_listen_b)
+ * LB_BIT_RATE (the highest divisor byte 1 offers either way, chosen; Digital
+ * 2.3 Table 31, NCI 2.0 Table 132), the host's bits of LB_FWI_ADC_FO (byte 3:
+ * FWI, b3 of ADC, DID; Table 37) and, with 4 bytes, LB_SFGI (b8-b5 of byte 4, as
+ * the integer, chosen: Table 35 names the SFGI, not a byte of Protocol Info);
+ * a field it does not state goes back to its default as above. Its Listen A
+ * parameters and LI_A_RATS_TC1 are neither read nor written.
  * Configuration writes are kept to what differs: a controller may store
  * every CORE_SET_CONFIG_CMD in non-volatile memory (config_nonvolatile of
  * its description), so the backend reads the parameters it needs with
@@ -627,11 +641,15 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *
  *   With cfg->listen set (Listen above), IDLE only: the runtime PM reference,
  *   the reset and initialisation with Reset Type 0x00 unless the controller
- *   is still initialised in RFST_IDLE; CORE_GET_CONFIG_CMD of LA_BIT_FRAME_SDD
- *   (SENS_RES byte 1, b5-b1), LA_PLATFORM_CONFIG (byte 2, b4-b1), LA_SEL_INFO
- *   (b7 and b6 of SEL_RES), LA_NFCID1, LB_SENSB_INFO (b0, ISO-DEP) and
- *   LI_A_RATS_TC1 (b1 clear: no DID, chosen; the controller runs ISO-DEP) (NCI
- *   2.0 Tables 33-36, 42, 43, 138), then one CORE_SET_CONFIG_CMD of those that
+ *   is still initialised in RFST_IDLE; CORE_GET_CONFIG_CMD, for a profile on
+ *   NFC-A, of LA_BIT_FRAME_SDD (SENS_RES byte 1, b5-b1), LA_PLATFORM_CONFIG
+ *   (byte 2, b4-b1), LA_SEL_INFO (b7 and b6 of SEL_RES), LA_NFCID1, the Listen
+ *   B parameters below and LI_A_RATS_TC1 (b1 clear: no DID, chosen; the
+ *   controller runs ISO-DEP); for one on NFC-B of the Listen B parameters only:
+ *   LB_SENSB_INFO (b0, ISO-DEP), LB_NFCID0, LB_APPLICATION_DATA, LB_SFGI,
+ *   LB_FWI_ADC_FO (b7-b4, b2, b0) and LB_BIT_RATE, each with the value Listen
+ *   above gives it, LB_NFCID0, LB_SFGI and LB_FWI_ADC_FO left out where it gives
+ *   none (NCI 2.0 Tables 33-37, 42, 43, 138), then one CORE_SET_CONFIG_CMD of those that
  *   differ, and when it wrote any to a controller whose description says
  *   config_nonvolatile, nfcs_nci_init() with Reset Type 0x00 again so that
  *   they take effect (chosen: such a controller may apply a stored value at
@@ -639,16 +657,19 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   ISO-DEP RF Interface in Listen Mode (Tables 48, 49);
  *   RF_SET_LISTEN_MODE_ROUTING_CMD with ISO-DEP to the DH-NFCEE in the Switched
  *   On state when CORE_INIT_RSP announces protocol-based routing,
- *   else NFC-A and NFC-B to it when it announces technology-based routing,
- *   else none (NCI 2.0 section 6.3.2, Tables 10, 50-55, 59, 116);
- *   RF_DISCOVER_CMD with NFC_A_PASSIVE_LISTEN_MODE and
- *   NFC_B_PASSIVE_LISTEN_MODE, every period (Tables 66, 131). -> LISTEN.
+ *   else NFC-A and NFC-B (NFC-B alone for a profile on NFC-B) to it when it
+ *   announces technology-based routing, else none (NCI 2.0 section 6.3.2,
+ *   Tables 10, 50-55, 59, 116); RF_DISCOVER_CMD with NFC_A_PASSIVE_LISTEN_MODE
+ *   and NFC_B_PASSIVE_LISTEN_MODE, or NFC_B_PASSIVE_LISTEN_MODE alone for a
+ *   profile on NFC-B, every period (Tables 66, 131). -> LISTEN.
  *   Bound: twice that of nfcs_nci_init() and five waits of rsp (one of them
  *   config_rsp_timeout_ms of a non-volatile controller).
  *   On STATUS_INVALID_PARAM to CORE_GET_CONFIG_CMD the parameters are read
  *   one by one, and one the controller does not have is neither compared nor
- *   written (up to six more waits of rsp).
- *   -EINVAL    the profile has no NFC-A identity.
+ *   written (up to eleven more waits of rsp).
+ *   -EINVAL    the profile has no identity of its technology, is on another
+ *              technology than NFC-A or NFC-B, or states a Protocol Info of
+ *              another length than 3 or 4 bytes.
  *   -ENOTSUP   cfg->poll_techs is set too; CORE_INIT_RSP lists no ISO-DEP RF
  *              Interface; the routing does not fit the Max Routing Table
  *              Size (NCI 2.0 section 6.3.2: smaller than it).

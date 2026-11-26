@@ -6,7 +6,9 @@
  *          Digital Protocol 2.3 (2021-08-03) section 6.9 (Table 21), Table 17, Reqs 12.3.1.1
  *          and 12.4.1.1 (4-bit ACK); NFC Forum Digital Protocol 1.0 (2010-11-17) Table 55
  *          (ACK value); NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3.2, 8.3.3,
- *          Tables 10-12, 33-36, 42, 43, 49-55, 59, 98, 99, 116, 130, 138 (listen side); NCI 2.0
+ *          Tables 10-12, 33-37, 42, 43, 49-55, 59, 98, 99, 116, 130, 132, 138 (listen side);
+ *          NFC Forum Digital Protocol 2.3 section 7.6.2, Tables 28, 30, 31, 35, 36 (the Protocol
+ *          Info of SENSB_RES); NCI 2.0
  *          sections 4.1, 8.3.2.4, Table 129 (the Status codes of nci_status_to_errno() and
  *          the proprietary range; CORE_RESET_CMD starts the controller's reset procedure)
  */
@@ -1537,20 +1539,56 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 #define CFG_LA_SEL_INFO        0x32U
 #define CFG_LA_NFCID1          0x33U
 #define CFG_LB_SENSB_INFO      0x38U
+#define CFG_LB_NFCID0          0x39U
+#define CFG_LB_APP_DATA        0x3AU
+#define CFG_LB_SFGI            0x3BU
+#define CFG_LB_FWI_ADC_FO      0x3CU
+#define CFG_LB_BIT_RATE        0x3EU
 #define CFG_LI_A_RATS_TC1      0x5CU
 
-/* Bits the host sets. NCI 2.0 Tables 33 (SDD b4-b0, platform b3-b0), 34, 36, 43. */
-#define SDD_MASK      0x1FU
-#define PLATFORM_MASK 0x0FU
+/* Bits the host sets. NCI 2.0 Tables 33 (SDD b4-b0, platform b3-b0), 34, 36, 37, 43. */
+#define SDD_MASK        0x1FU
+#define PLATFORM_MASK   0x0FU
 /* LA_SEL_INFO: b6 NFC-DEP, b5 ISO-DEP (Table 34), as SEL_RES b7 and b6 (Digital 2.3 Table 20). */
-#define SEL_INFO_MASK 0x60U
-#define SENSB_ISO_DEP 0x01U
-#define TC1_DID       0x02U
+#define SEL_INFO_MASK   0x60U
+#define SENSB_ISO_DEP   0x01U
+#define TC1_DID         0x02U
+/*
+ * LB_FWI_ADC_FO (Table 37): FWI b7-b4, b3 of ADC at b2, DID at b0; b3 and b1 the controller's.
+ * The same bits as in byte 3 of Protocol Info (Digital 2.3 Tables 30, 35, 36).
+ */
+#define FWI_ADC_FO_MASK 0xF5U
+
+/* NFCID0 and Application Data: 4 octets each. NCI 2.0 Table 35; Digital 2.3 Table 28. */
+#define LB_ID_LEN 4U
+
+/* Protocol Info of SENSB_RES: its bytes and lengths. Digital 2.3 Tables 28, 30. */
+#define PI_BIT_RATES     0U
+#define PI_FWI_ADC_FO    2U
+#define PI_SFGI          3U
+#define PI_LEN           3U
+#define PI_LEN_EXT       4U
+/* SFGI, b8-b5 of byte 4. Digital 2.3 section 7.6.2. */
+#define PI_SFGI_SHIFT    4U
+/* Bit_Rate_Capability: a divisor offered either way, b7 or b3, b6 or b2, b5 or b1. Table 31. */
+#define PI_RATE_D8       0x44U
+#define PI_RATE_D4       0x22U
+#define PI_RATE_D2       0x11U
+/* Bit Rates. NCI 2.0 Table 132. */
+#define NFC_BIT_RATE_106 0x00U
+#define NFC_BIT_RATE_212 0x01U
+#define NFC_BIT_RATE_424 0x02U
+#define NFC_BIT_RATE_848 0x03U
 
 /* Status and Number of Parameters of CORE_GET_CONFIG_RSP. NCI 2.0 Table 12. */
 #define CFG_RSP_HDR   2U
-/* The listen parameters: 6, one of them an NFCID1 of up to 10 octets. */
-#define LISTEN_PARAMS 6U
+/*
+ * The listen parameters, at most: those of an NFC-A card, four of Listen A, six of Listen B and
+ * LI_A_RATS_TC1; an NFC-B card has the six of Listen B only.
+ */
+#define LISTEN_PARAMS 11U
+/* Their values together, at most: LA 1 + 1 + 1 + 10, LB 1 + 4 + 4 + 1 + 1 + 1, TC1 1 octets. */
+#define LISTEN_VALS   (3U + NFCS_NCI_BACKEND_NFCID1_MAX + 4U + 2U * LB_ID_LEN + 1U)
 
 /* One listen parameter: what the host wants in the bits of @c mask; for an NFCID1, all of it. */
 struct listen_param {
@@ -1569,27 +1607,95 @@ static bool listening(const struct nfcs_nci_backend_data *d)
 	return (d->state == NFCS_NCI_BE_LISTEN) || (d->state == NFCS_NCI_BE_LISTEN_ACTIVE);
 }
 
-static void listen_params_of(const struct nfcs_listen_a *a, struct listen_param *p)
+/* Parameter @p id with @p len octets from @p v, compared and written in the bits of @p mask. */
+static void param_of(struct listen_param *p, uint8_t id, uint8_t mask, const uint8_t *v,
+		     uint8_t len)
 {
+	*p = (struct listen_param){.id = id, .mask = mask, .len = len};
+	memcpy(p->val, v, MIN(len, sizeof(p->val)));
+}
+
+/*
+ * LB_BIT_RATE from Bit_Rate_Capability (Digital 2.3 Table 31): the highest divisor offered,
+ * either way (chosen); the controller builds byte 1 from that maximum and may lower it (NCI 2.0
+ * Table 35). Table 132 coding.
+ */
+static uint8_t lb_bit_rate(uint8_t cap)
+{
+	if ((cap & PI_RATE_D8) != 0U) {
+		return NFC_BIT_RATE_848;
+	}
+	if ((cap & PI_RATE_D4) != 0U) {
+		return NFC_BIT_RATE_424;
+	}
+	return ((cap & PI_RATE_D2) != 0U) ? NFC_BIT_RATE_212 : NFC_BIT_RATE_106;
+}
+
+/*
+ * The parameters a listen start compares and writes for @p prof (nci_backend.h, Listen), into
+ * @p p; returns how many. An NFC-A card: its Listen A identity, the Listen B parameters back to
+ * their defaults (NCI 2.0 Table 35, or @p def, the chip's), LI_A_RATS_TC1. An NFC-B card: the
+ * Listen B parameters only, from its identity, and where its Protocol Info does not state a field
+ * from the defaults. A parameter with no value to go back to (@p def NULL) is left out.
+ */
+static uint8_t listen_params_of(const struct nfcs_ce_profile *prof,
+				const struct nfcs_nci_listen_b_defaults *def,
+				struct listen_param *p)
+{
+	static const uint8_t app_default[LB_ID_LEN] = {0x00U, 0x00U, 0x00U, 0x00U};
+	const struct nfcs_listen_b *b =
+		(prof->tech == (uint8_t)NFCS_TECH_B) ? prof->listen_b : NULL;
+	const uint8_t pi_len = (b != NULL) ? b->protocol_info_len : 0U;
+	const uint8_t iso_dep = SENSB_ISO_DEP;
+	uint8_t v;
+	uint8_t n = 0U;
+
 	memset(p, 0, LISTEN_PARAMS * sizeof(*p));
-	p[0] = (struct listen_param){.id = CFG_LA_BIT_FRAME_SDD,
-				     .mask = SDD_MASK,
-				     .len = 1U,
-				     .val = {a->sens_res[0] & SDD_MASK}};
-	p[1] = (struct listen_param){.id = CFG_LA_PLATFORM_CONFIG,
-				     .mask = PLATFORM_MASK,
-				     .len = 1U,
-				     .val = {a->sens_res[1] & PLATFORM_MASK}};
-	p[2] = (struct listen_param){.id = CFG_LA_SEL_INFO,
-				     .mask = SEL_INFO_MASK,
-				     .len = 1U,
-				     .val = {a->sel_res & SEL_INFO_MASK}};
-	p[3] = (struct listen_param){.id = CFG_LA_NFCID1, .len = a->nfcid1_len};
-	memcpy(p[3].val, a->nfcid1, MIN(a->nfcid1_len, NFCS_NCI_BACKEND_NFCID1_MAX));
-	p[4] = (struct listen_param){
-		.id = CFG_LB_SENSB_INFO, .mask = SENSB_ISO_DEP, .len = 1U, .val = {SENSB_ISO_DEP}};
-	p[5] = (struct listen_param){
-		.id = CFG_LI_A_RATS_TC1, .mask = TC1_DID, .len = 1U, .val = {0x00U}};
+	if (b == NULL) {
+		const struct nfcs_listen_a *a = prof->listen_a;
+
+		v = a->sens_res[0] & SDD_MASK;
+		param_of(&p[n++], CFG_LA_BIT_FRAME_SDD, SDD_MASK, &v, 1U);
+		v = a->sens_res[1] & PLATFORM_MASK;
+		param_of(&p[n++], CFG_LA_PLATFORM_CONFIG, PLATFORM_MASK, &v, 1U);
+		v = a->sel_res & SEL_INFO_MASK;
+		param_of(&p[n++], CFG_LA_SEL_INFO, SEL_INFO_MASK, &v, 1U);
+		param_of(&p[n++], CFG_LA_NFCID1, 0U, a->nfcid1, a->nfcid1_len);
+	}
+	param_of(&p[n++], CFG_LB_SENSB_INFO, SENSB_ISO_DEP, &iso_dep, 1U);
+	if (b != NULL) {
+		param_of(&p[n++], CFG_LB_NFCID0, 0U, b->nfcid0, LB_ID_LEN);
+	} else if (def != NULL) {
+		param_of(&p[n++], CFG_LB_NFCID0, 0U, def->nfcid0, LB_ID_LEN);
+	} else {
+		/* No default to go back to: the controller keeps what it holds (nci.h). */
+	}
+	param_of(&p[n++], CFG_LB_APP_DATA, 0U, (b != NULL) ? b->application_data : app_default,
+		 LB_ID_LEN);
+	if (pi_len == PI_LEN_EXT) {
+		v = (uint8_t)(b->protocol_info[PI_SFGI] >> PI_SFGI_SHIFT);
+		param_of(&p[n++], CFG_LB_SFGI, 0U, &v, 1U);
+	} else if (def != NULL) {
+		param_of(&p[n++], CFG_LB_SFGI, 0U, &def->sfgi, 1U);
+	} else {
+		/* As LB_NFCID0. */
+	}
+	if (pi_len >= PI_LEN) {
+		v = b->protocol_info[PI_FWI_ADC_FO] & FWI_ADC_FO_MASK;
+		param_of(&p[n++], CFG_LB_FWI_ADC_FO, FWI_ADC_FO_MASK, &v, 1U);
+	} else if (def != NULL) {
+		v = def->fwi_adc_fo & FWI_ADC_FO_MASK;
+		param_of(&p[n++], CFG_LB_FWI_ADC_FO, FWI_ADC_FO_MASK, &v, 1U);
+	} else {
+		/* As LB_NFCID0. */
+	}
+	v = (pi_len >= PI_LEN) ? lb_bit_rate(b->protocol_info[PI_BIT_RATES]) : NFC_BIT_RATE_106;
+	param_of(&p[n++], CFG_LB_BIT_RATE, 0U, &v, 1U);
+	if (b == NULL) {
+		v = 0x00U;
+		param_of(&p[n++], CFG_LI_A_RATS_TC1, TC1_DID, &v, 1U);
+	}
+	return n;
 }
 
 /* The value read equals what the host wants, in the host's bits. */
@@ -1656,13 +1762,13 @@ static int listen_cfg_get(const struct nfcs_backend *be, struct listen_param *p,
  * (NCI 2.0 section 4.3.2): then they are read one by one, and one it does not
  * have is marked absent, to be left out.
  */
-static int listen_cfg_read(const struct nfcs_backend *be, struct listen_param *p)
+static int listen_cfg_read(const struct nfcs_backend *be, struct listen_param *p, uint8_t count)
 {
-	int st = listen_cfg_get(be, p, LISTEN_PARAMS);
+	int st = listen_cfg_get(be, p, count);
 
 	if (st == ST_INVALID_PARAM) {
 		LOG_DBG("listen: a parameter is not available: read one by one");
-		for (uint8_t i = 0U; i < LISTEN_PARAMS; i++) {
+		for (uint8_t i = 0U; i < count; i++) {
 			st = listen_cfg_get(be, &p[i], 1U);
 			if (st == ST_INVALID_PARAM) {
 				LOG_DBG("listen: parameter 0x%02x not available: left out",
@@ -1692,24 +1798,31 @@ static int listen_cfg_read(const struct nfcs_backend *be, struct listen_param *p
  * Read, compare, and one CORE_SET_CONFIG_CMD of what differs (NCI 2.0
  * section 4.3; nci_backend.h, Listen). Returns how many it wrote, or an error.
  */
-static int listen_cfg(const struct nfcs_backend *be, const struct nfcs_listen_a *a)
+static int listen_cfg(const struct nfcs_backend *be, const struct nfcs_ce_profile *prof)
 {
 	struct nfcs_nci_backend_data *d = be->data;
 	struct listen_param p[LISTEN_PARAMS];
-	uint8_t cmd[1U + LISTEN_PARAMS * 2U + NFCS_NCI_BACKEND_NFCID1_MAX + LISTEN_PARAMS];
+	/* Count, then each parameter's ID, Len and value. NCI 2.0 Table 11. */
+	uint8_t cmd[1U + LISTEN_PARAMS * 2U + LISTEN_VALS];
 	size_t n = 1U;
 	size_t rlen = 0U;
 	uint8_t count = 0U;
+	uint8_t params;
 	int ret;
 
-	listen_params_of(a, p);
-	ret = listen_cfg_read(be, p);
+	params = listen_params_of(prof, desc_of(dev_of(be))->listen_b_defaults, p);
+	ret = listen_cfg_read(be, p, params);
 	if (ret < 0) {
 		return ret;
 	}
-	for (uint8_t i = 0U; i < LISTEN_PARAMS; i++) {
+	for (uint8_t i = 0U; i < params; i++) {
 		if (p[i].absent || listen_param_ok(&p[i])) {
 			continue;
+		}
+		if ((n + 2U + p[i].len) > sizeof(cmd)) {
+			/* Not reached: the sizes above bound every value (nfcid1_len checked). */
+			LOG_DBG("listen: CORE_SET_CONFIG_CMD too long");
+			return -EIO;
 		}
 		cmd[n++] = p[i].id;
 		cmd[n++] = p[i].len;
@@ -1751,28 +1864,39 @@ static int listen_cfg(const struct nfcs_backend *be, const struct nfcs_listen_a 
 	return count;
 }
 
-/* RF_SET_LISTEN_MODE_ROUTING_CMD, as the controller announces routing. NCI 2.0 section 6.3.2. */
-static int listen_route(const struct nfcs_backend *be, const struct nfcs_nci_info *info)
+/*
+ * RF_SET_LISTEN_MODE_ROUTING_CMD, as the controller announces routing, for a card on NFC-A and
+ * NFC-B or, @p b_only, on NFC-B alone. NCI 2.0 section 6.3.2.
+ */
+static int listen_route(const struct nfcs_backend *be, const struct nfcs_nci_info *info,
+			bool b_only)
 {
 	uint8_t cmd[2U + 2U * (2U + ROUTE_VALUE_LEN)];
 	uint8_t feat = info->features[FEAT_ROUTING];
+	uint8_t entries = 1U;
 	size_t n = 2U;
 
 	if ((feat & FEAT_ROUTE_PROTO) != 0U) {
-		/* ISO-DEP to the DH, on NFC-A and NFC-B both. NCI 2.0 Table 55. */
+		/* ISO-DEP to the DH, on the technologies listened on. NCI 2.0 Table 55. */
 		const uint8_t e[] = {ROUTE_PROTO, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
 				     PROTO_ISO_DEP};
 
 		memcpy(&cmd[n], e, sizeof(e));
 		n += sizeof(e);
 	} else if ((feat & FEAT_ROUTE_TECH) != 0U) {
-		/* NFC-A and NFC-B to the DH. NCI 2.0 Table 54. */
-		const uint8_t e[] = {
-			ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON, TECH_A,
-			ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON, TECH_B};
+		/* NFC-A unless NFC-B alone, and NFC-B, to the DH. NCI 2.0 Table 54. */
+		const uint8_t ea[] = {ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
+				      TECH_A};
+		const uint8_t eb[] = {ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
+				      TECH_B};
 
-		memcpy(&cmd[n], e, sizeof(e));
-		n += sizeof(e);
+		if (!b_only) {
+			memcpy(&cmd[n], ea, sizeof(ea));
+			n += sizeof(ea);
+			entries++;
+		}
+		memcpy(&cmd[n], eb, sizeof(eb));
+		n += sizeof(eb);
 	} else {
 		LOG_DBG("listen: the controller announces no routing; none sent");
 		return 0;
@@ -1785,18 +1909,23 @@ static int listen_route(const struct nfcs_backend *be, const struct nfcs_nci_inf
 	}
 	/* More 0x00: the last; the number of entries. NCI 2.0 Tables 50, 51. */
 	cmd[0] = 0x00U;
-	cmd[1] = (uint8_t)(((feat & FEAT_ROUTE_PROTO) != 0U) ? 1U : 2U);
+	cmd[1] = entries;
 
 	return rf_cmd(be, OID_RF_SET_ROUTING, cmd, n);
 }
 
-/* RF_DISCOVER_CMD, NFC-A and NFC-B passive listen in every period. NCI 2.0 Table 66. */
-static int listen_discover(const struct nfcs_backend *be)
+/*
+ * RF_DISCOVER_CMD, NFC-A and NFC-B passive listen or, @p b_only, NFC-B alone, in every period.
+ * NCI 2.0 Table 66.
+ */
+static int listen_discover(const struct nfcs_backend *be, bool b_only)
 {
-	static const uint8_t cmd[] = {2U, MODE_A_LISTEN, DISCOVER_EVERY_PERIOD, MODE_B_LISTEN,
-				      DISCOVER_EVERY_PERIOD};
+	static const uint8_t both[] = {2U, MODE_A_LISTEN, DISCOVER_EVERY_PERIOD, MODE_B_LISTEN,
+				       DISCOVER_EVERY_PERIOD};
+	static const uint8_t b[] = {1U, MODE_B_LISTEN, DISCOVER_EVERY_PERIOD};
 	struct nfcs_nci_backend_data *d = be->data;
-	int ret = rf_cmd(be, OID_RF_DISCOVER, cmd, sizeof(cmd));
+	int ret = b_only ? rf_cmd(be, OID_RF_DISCOVER, b, sizeof(b))
+			 : rf_cmd(be, OID_RF_DISCOVER, both, sizeof(both));
 
 	if (ret < 0) {
 		return ret;
@@ -1812,7 +1941,9 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	static const uint8_t map[] = {1U, PROTO_ISO_DEP, MAP_MODE_LISTEN, NFCS_NCI_RF_INTF_ISO_DEP};
 	struct nfcs_nci_backend_data *d = be->data;
 	const struct device *dev = dev_of(be);
-	const struct nfcs_listen_a *a = cfg->listen->listen_a;
+	const struct nfcs_ce_profile *prof = cfg->listen;
+	const struct nfcs_listen_a *a = prof->listen_a;
+	const bool b_only = prof->tech == (uint8_t)NFCS_TECH_B;
 	bool isodep = false;
 	int ret;
 
@@ -1820,7 +1951,12 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 		LOG_DBG("listen: poll and listen at once not supported");
 		return -ENOTSUP;
 	}
-	if ((a == NULL) || (a->nfcid1_len > NFCS_NCI_BACKEND_NFCID1_MAX)) {
+	if (b_only ? ((prof->listen_b == NULL) ||
+		      ((prof->listen_b->protocol_info_len != 0U) &&
+		       (prof->listen_b->protocol_info_len != PI_LEN) &&
+		       (prof->listen_b->protocol_info_len != PI_LEN_EXT)))
+		   : ((prof->tech != (uint8_t)NFCS_TECH_A) || (a == NULL) ||
+		      (a->nfcid1_len > NFCS_NCI_BACKEND_NFCID1_MAX))) {
 		return -EINVAL;
 	}
 	if (d->state != NFCS_NCI_BE_IDLE) {
@@ -1848,11 +1984,16 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	if (ret == 0) {
 		/* The first state of the session, before any command of it. */
 		session_report(d, NFCS_NCI_BE_LISTEN);
-		ret = listen_cfg(be, a);
+		ret = listen_cfg(be, prof);
 	}
 	if ((ret > 0) && desc_of(dev)->config_nonvolatile) {
 		/* Stored values take effect at the next reset (nfcs_nci_chip_desc). */
 		ret = nfcs_nci_init(dev, true, &d->info);
+		if (ret == 0) {
+			/* The reset put the chip back as it boots: the state is reported again. */
+			d->reported = 0U;
+			session_report(d, NFCS_NCI_BE_LISTEN);
+		}
 	}
 	if (ret < 0) {
 		LOG_DBG("listen: initialisation or configuration: %d", ret);
@@ -1861,17 +2002,18 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	}
 	ret = rf_cmd(be, OID_RF_DISCOVER_MAP, map, sizeof(map));
 	if (ret == 0) {
-		ret = listen_route(be, &d->info);
+		ret = listen_route(be, &d->info, b_only);
 	}
 	if (ret == 0) {
-		ret = listen_discover(be);
+		ret = listen_discover(be, b_only);
 	}
 	if (ret < 0) {
 		goto fail;
 	}
-	LOG_DBG("listening on NFC-A and NFC-B, ISO-DEP RF Interface");
-	nfcs_nci_tracef("backend: listen: ISO-DEP to ISO-DEP in Listen Mode; NFC-A and NFC-B "
-			"passive listen, every period");
+	LOG_DBG("listening on %s, ISO-DEP RF Interface", b_only ? "NFC-B" : "NFC-A and NFC-B");
+	nfcs_nci_tracef("backend: listen: ISO-DEP to ISO-DEP in Listen Mode; %s passive listen, "
+			"every period",
+			b_only ? "NFC-B" : "NFC-A and NFC-B");
 
 	return 0;
 

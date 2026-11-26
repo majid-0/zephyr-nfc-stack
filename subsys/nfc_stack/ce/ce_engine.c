@@ -119,6 +119,10 @@ static int check_profile(const struct nfcs_ce_profile *p)
 	if (!has_identity(p)) {
 		return -EINVAL;
 	}
+	if ((tech_of(p) == NFCS_TECH_B) &&
+	    (nfcs_ce_listen_b_check(p->listen_b, p->kind == NFCS_CE_APDU) != 0)) {
+		return -EINVAL;
+	}
 	switch (p->kind) {
 	case NFCS_CE_T2T:
 		if (!IS_ENABLED(CONFIG_NFC_STACK_CE_T2T)) {

@@ -1007,8 +1007,14 @@ int pn7160_session_state(const struct device *dev, enum nfcs_nci_session_state s
 	data->session_open = true;
 	switch (state) {
 	case NFCS_NCI_SESSION_LISTENING:
-		/* The RF level detector wakes the chip from Standby. UM11495 section 10.6.2. */
-		return standby_set(dev, true);
+		/*
+		 * Off, reported in RFST_IDLE before the listen discovery: once a reader has
+		 * activated the card the chip refuses the mode command (STATUS_SEMANTIC_ERROR,
+		 * UM11495 section 10.6.1, Table 95; seen on the bench on every activation),
+		 * and in Standby it may NACK the host (section 4.2.3), which ended a card
+		 * session with a failed read on the bench. Costs the listen-time Standby power.
+		 */
+		return standby_set(dev, false);
 	case NFCS_NCI_SESSION_DISCOVERING:
 		/*
 		 * With the low-power option (every node declares the detector on) the

@@ -564,17 +564,35 @@ struct nfcs_listen_a {
 
 /**
  * NFC-B listen identity: the parts of SENSB_RES the caller gives (Digital 2.3
- * section 7.6.2, Table 28). The radio chooses Protocol Info (Table 30: bit
- * rate capability, FSCI, Protocol_Type, FWI, ADC, FO, SFGI) itself, and this
- * interface does not yet let the caller set or read it: the frame size and
- * waiting time a listener announced are not visible here. Every value is
- * presented as given.
+ * section 7.6.2, Table 28). NFCID0 and Application Data are presented as
+ * given. The Protocol Info (Table 30: bit rate capability, FSCI,
+ * Protocol_Type, FWI, ADC, FO, SFGI) may be stated too: a radio presents a
+ * stated one as given, or refuses the start with @c -ENOTSUP when it cannot;
+ * one not stated (@c protocol_info_len 0, as in an identity written before
+ * the member existed) the radio chooses itself. A controller of the NCI
+ * backend takes only some of its fields (include/nfc_stack/ce.h,
+ * "Controller"). The fourth byte, the extended SENSB_RES byte, goes on air
+ * only to a poller that asks for it (Digital 2.3 Req 7.6.2.2). No value is
+ * checked against the profile of Digital 2.3; the Platform Type bit of an
+ * ISO-DEP card is (ce.h, NFCS_CE_APDU_B_DEFINE()).
  */
 struct nfcs_listen_b {
 	/** NFCID0, bytes 2 to 5 of SENSB_RES. */
 	uint8_t nfcid0[4];
 	/** Application Data, bytes 6 to 9 of SENSB_RES. */
 	uint8_t application_data[4];
+	/**
+	 * Protocol Info, bytes 10 to 12 or 13 of SENSB_RES, as on air (Digital
+	 * 2.3 Table 30): Bit_Rate_Capability; FSCI and Protocol_Type; FWI, ADC
+	 * and FO; and, when @c protocol_info_len is 4, SFGI and RFU. Bytes after
+	 * @c protocol_info_len are not read.
+	 */
+	uint8_t protocol_info[4];
+	/**
+	 * Bytes at @c protocol_info: 0, not stated; 3; or 4 with the extended
+	 * SENSB_RES byte (Table 28). Any other value is @c -EINVAL.
+	 */
+	uint8_t protocol_info_len;
 };
 
 /**
@@ -1039,18 +1057,21 @@ int nfcs_rf_listen_start_a(const struct nfcs_rf *rf, const struct nfcs_listen_a 
  * @brief Listen, NFC-B: start presenting an identity.
  *
  * As nfcs_rf_listen_start_a(), for NFC-B: the radio answers ALLB_REQ and
- * SENSB_REQ with a SENSB_RES built from @p id. There are no flags.
+ * SENSB_REQ with a SENSB_RES built from @p id, its Protocol Info as given when
+ * @p id states one (struct nfcs_listen_b). There are no flags.
  *
  * @param rf The radio.
  * @param id The identity; read during the call only.
  *
  * @retval 0           Listening.
- * @retval -EINVAL     @p rf or @p id is NULL.
+ * @retval -EINVAL     @p rf or @p id is NULL, or @c protocol_info_len is not
+ *                     0, 3 or 4.
  * @retval -EBUSY      Not the owner, the mode set is not listen NFC-B, or
  *                     @p rf is a session handle, or a session on the radio
  *                     is open.
  * @retval -EALREADY   Already listening.
- * @retval -ENOTSUP    The radio cannot listen on NFC-B.
+ * @retval -ENOTSUP    The radio cannot listen on NFC-B, or cannot present the
+ *                     Protocol Info @p id states.
  * @retval -ECANCELED  An abort is pending.
  * @retval -EIO        The chip did not behave; nothing listens.
  */

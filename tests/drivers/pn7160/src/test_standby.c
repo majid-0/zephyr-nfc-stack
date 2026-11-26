@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 section 6.1, Table 34, section 10.6.1, Tables 92 to 95, Table 98;
+ * Sources: NXP UM11495 Rev 1.8 sections 4.2.3, 6.1, Table 34, section 10.6.1, Tables 92 to 95,
+ *          Table 98;
  *          NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.3, 11.1.2
  */
 
@@ -69,10 +70,14 @@ ZTEST(pn7160_chip, test_chip_init_sends_no_power_mode)
 }
 
 /*
- * One mode command per change of mode: listening wants Standby on (the case
- * after a reset); discovering, a target and an activated card want it off, since
- * the bench found targets late or missed after Standby in a session; a state
- * that wants the mode the chip is in sends nothing.
+ * One mode command per change of mode: every session state wants Standby off
+ * (a reset leaves it on). Discovering, a target and an activated card, since
+ * the bench found targets late or missed after Standby in a session; listening
+ * too, because the chip refuses the command once a reader has activated the
+ * card (STATUS_SEMANTIC_ERROR, UM11495 Table 95, seen on the bench) and may
+ * NACK the host while in Standby (UM11495 section 4.2.3), so it is switched
+ * off before the listen discovery, in RFST_IDLE. A state that wants the mode
+ * the chip is in sends nothing.
  */
 ZTEST(pn7160_chip, test_chip_session_state_modes)
 {
@@ -81,14 +86,10 @@ ZTEST(pn7160_chip, test_chip_session_state_modes)
 		uint32_t modes;
 		bool standby;
 	} steps[] = {
-		{NFCS_NCI_SESSION_DISCOVERING, 1U, false},
-		{NFCS_NCI_SESSION_TARGET, 1U, false},
-		{NFCS_NCI_SESSION_DISCOVERING, 1U, false},
-		{NFCS_NCI_SESSION_LISTENING, 2U, true},
-		{NFCS_NCI_SESSION_LISTENING, 2U, true},
-		{NFCS_NCI_SESSION_CARD_ACTIVE, 3U, false},
-		{NFCS_NCI_SESSION_CARD_ACTIVE, 3U, false},
-		{NFCS_NCI_SESSION_LISTENING, 4U, true},
+		{NFCS_NCI_SESSION_LISTENING, 1U, false},   {NFCS_NCI_SESSION_LISTENING, 1U, false},
+		{NFCS_NCI_SESSION_CARD_ACTIVE, 1U, false}, {NFCS_NCI_SESSION_LISTENING, 1U, false},
+		{NFCS_NCI_SESSION_DISCOVERING, 1U, false}, {NFCS_NCI_SESSION_TARGET, 1U, false},
+		{NFCS_NCI_SESSION_LISTENING, 1U, false},
 	};
 
 	ARRAY_FOR_EACH(main_chips, _k) {
@@ -103,7 +104,7 @@ ZTEST(pn7160_chip, test_chip_session_state_modes)
 			zassert_equal(pn7160_emul_standby(c->emul), steps[i].standby, "%s step %zu",
 				      c->t.name, i);
 		}
-		zassert_equal(last_mode(c), DOC_STANDBY_ON);
+		zassert_equal(last_mode(c), DOC_STANDBY_OFF);
 		chip_assert_clean(c);
 	}
 }

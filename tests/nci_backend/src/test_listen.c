@@ -2,7 +2,9 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 4.1, 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.2, 6.3.2, 7.1,
- *          8.3.3, Tables 10, 33-36, 43, 48-55, 59, 66, 78-81, 98, 130, 131, 133, 134, 138;
+ *          8.3.3, Tables 10, 33-37, 43, 48-55, 59, 66, 78-81, 98, 130-134, 138;
+ *          NFC Forum Digital Protocol 2.3 (2021-08-03) section 7.6.2, Tables 30, 31 (Protocol
+ *          Info); NXP UM11495 Rev 1.8 section 5.3.5, Table 14 (the Listen B defaults);
  *          NXP UM11495 Rev 1.8 section 6.1, Table 34 (Keep Configuration) and chapter 11
  *          (every CORE_SET_CONFIG_CMD is an EEPROM write); subsys/nfc_stack/backend/backend.h
  *          and nci_backend.h (the contract under test); NXP UM11495 Rev 1.8 section 10.6.1,
@@ -43,6 +45,11 @@
 #define LA_SEL_INFO        0x32U
 #define LA_NFCID1          0x33U
 #define LB_SENSB_INFO      0x38U
+#define LB_NFCID0          0x39U
+#define LB_APP_DATA        0x3AU
+#define LB_SFGI            0x3BU
+#define LB_FWI_ADC_FO      0x3CU
+#define LB_BIT_RATE        0x3EU
 #define LI_A_RATS_TC1      0x5CU
 
 /* NFC_A/B_PASSIVE_LISTEN_MODE, Table 131; PROTOCOL_ISO_DEP, Table 133; ISO-DEP RF Interface. */
@@ -64,6 +71,40 @@ static uint8_t msg[64];
 static size_t msg_len;
 
 NFCS_CE_T4T_DEFINE(listen_tag, &id, msg, sizeof(msg), &msg_len, false);
+
+/* The backend does not call the handler; the core does. */
+static enum nfcs_ce_action no_apdu(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				   size_t rsp_cap, size_t *rsp_len)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(cmd_len);
+	ARG_UNUSED(rsp);
+	ARG_UNUSED(rsp_cap);
+	*rsp_len = 0U;
+	return NFCS_CE_SILENT;
+}
+
+/*
+ * An NFC-B card with a Protocol Info (Digital 2.3 Table 30): byte 1 offers D=2 and D=4 both ways
+ * (Table 31), so 424 kbit/s at most; byte 2 FSCI 8, Type 4B; byte 3 FWI 9, ADC b3 0, NAD and DID
+ * not; byte 4 SFGI 5. Each host field but the ISO-DEP bit differs from the PN7160's defaults
+ * (UM11495 Table 14).
+ */
+static const struct nfcs_listen_b id_b = {
+	.nfcid0 = {0x08U, 0x51U, 0x52U, 0x53U},
+	.application_data = {0x10U, 0x20U, 0x30U, 0x40U},
+	.protocol_info = {0x33U, 0x81U, 0x90U, 0x50U},
+	.protocol_info_len = 4U,
+};
+/* One without a Protocol Info: the controller's defaults. */
+static const struct nfcs_listen_b id_b_plain = {
+	.nfcid0 = {0x08U, 0x61U, 0x62U, 0x63U},
+	.application_data = {0x01U, 0x02U, 0x03U, 0x04U},
+};
+
+NFCS_CE_APDU_B_DEFINE(listen_card_b, &id_b, no_apdu, NULL);
+NFCS_CE_APDU_B_DEFINE(listen_card_b_plain, &id_b_plain, no_apdu, NULL);
 
 /* Two commands; the backend does not read them. A Select by name of the NDEF Tag Application
  * and a ReadBinary of 15 bytes (T4TOP Tables 10, 17), as a reader sends them.
@@ -655,13 +696,16 @@ ZTEST(nci_listen, test_invalid_param_read_one_by_one)
 
 		zassert_ok(nfcs_nci_emul_script(fx_nci(), &pass));
 	}
-	/* The batch read, then the five readable ones one by one, then LI_A_RATS_TC1 refused. */
+	/*
+	 * The batch read, then the ten readable ones one by one (four of Listen A, six of Listen
+	 * B), then LI_A_RATS_TC1 refused.
+	 */
 	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
 	{
-		const struct nfcs_nci_emul_script five = {
-			.gid = NFCS_NCI_EMUL_GID_CORE, .oid = OID_CORE_GET, .times = 5U};
+		const struct nfcs_nci_emul_script ten = {
+			.gid = NFCS_NCI_EMUL_GID_CORE, .oid = OID_CORE_GET, .times = 10U};
 
-		zassert_ok(nfcs_nci_emul_script(fx_nci(), &five));
+		zassert_ok(nfcs_nci_emul_script(fx_nci(), &ten));
 	}
 	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
 	zassert_ok(api()->discovery_start(fx_be, &cfg));
@@ -680,24 +724,38 @@ ZTEST(nci_listen, test_start_twice)
 }
 
 /*
- * nci_backend.h, Power: a listen session lets the PN7160 enter Standby mode
- * while it only listens (Mode 0x01 is its default, UM11495 Table 93), keeps it
- * out of Standby mode once a reader has activated the card (Mode 0x00), and
- * ends as a poll session does: suspended with runtime PM, Standby mode on
- * without.
+ * nci_backend.h, Power: a listen session keeps the PN7160 out of Standby mode
+ * from before its discovery (Mode 0x00, UM11495 Table 93, sent in RFST_IDLE):
+ * the chip refuses the mode command once a reader has activated the card
+ * (STATUS_SEMANTIC_ERROR, Table 95, seen on the bench) and may NACK the host
+ * while in Standby (section 4.2.3). The activation sends no mode command. The
+ * session ends as a poll session does: suspended with runtime PM, Standby mode
+ * on without.
  */
 ZTEST(nci_listen, test_session_power)
 {
 	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
 	struct nfcs_backend_event evt;
+	struct pn7160_emul_stats st;
+	uint32_t modes;
+	int mode_at;
+	int disc_at;
 
 	listen_start();
 	zassert_true(pn7160_emul_ven(fx_emul));
-	zassert_true(pn7160_emul_standby(fx_emul), "Standby mode off while only listening");
+	zassert_false(pn7160_emul_standby(fx_emul), "Standby mode on while listening");
+	mode_at = nfcs_nci_emul_cmd_find_last(fx_nci(), NFCS_NCI_EMUL_GID_PROP, 0x00U);
+	disc_at = nfcs_nci_emul_cmd_find_last(fx_nci(), NFCS_NCI_EMUL_GID_RF, OID_DISCOVER);
+	zassert_true((mode_at >= 0) && (mode_at < disc_at), "mode %d, discover %d", mode_at,
+		     disc_at);
+	pn7160_emul_stats_get(fx_emul, &st);
+	modes = st.power_modes;
 	reader(0x00U, two, 2U, NFCS_NCI_EMUL_RF_READER_DESELECT);
 	evt = wait_evt(rx, sizeof(rx));
 	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
 	zassert_false(pn7160_emul_standby(fx_emul), "Standby mode on with a reader on the card");
+	pn7160_emul_stats_get(fx_emul, &st);
+	zassert_equal(st.power_modes, modes, "a mode command at the activation");
 	zassert_ok(api()->stop(fx_be));
 	if (pm_device_runtime_is_enabled(fx_dev)) {
 		zassert_false(pn7160_emul_ven(fx_emul));
@@ -705,6 +763,31 @@ ZTEST(nci_listen, test_session_power)
 		zassert_true(pn7160_emul_ven(fx_emul));
 		zassert_true(pn7160_emul_standby(fx_emul), "Standby mode off after the stop");
 	}
+}
+
+/*
+ * The emulated PN7160 as the chip on the bench: CORE_SET_POWER_MODE_CMD in
+ * RFST_LISTEN_ACTIVE is STATUS_SEMANTIC_ERROR (UM11495 section 10.6.1, Table 95)
+ * and the mode does not change.
+ */
+ZTEST(nci_listen, test_power_mode_refused_with_a_reader_on_the_card)
+{
+	static const uint8_t on = 0x01U;
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+	uint8_t rsp[4];
+	size_t len = 0U;
+
+	listen_start();
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	zassert_equal(nfcs_nci_emul_rf_state(fx_nci()), NFCS_NCI_EMUL_RFST_LISTEN_ACTIVE);
+	zassert_ok(nfcs_nci_cmd(fx_dev, NFCS_NCI_GID_PROPRIETARY, 0x00U, &on, 1U, rsp, sizeof(rsp),
+				&len));
+	zassert_equal(len, 1U);
+	zassert_equal(rsp[0], 0x06U, "Status 0x%02x", rsp[0]);
+	zassert_false(pn7160_emul_standby(fx_emul), "the refused mode was applied");
 }
 
 /*
@@ -735,6 +818,207 @@ ZTEST(nci_listen, test_warm_listen_start)
 	reader(0x00U, two, 2U, NFCS_NCI_EMUL_RF_READER_DESELECT);
 	evt = wait_evt(rx, sizeof(rx));
 	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+}
+
+static void start_profile(const struct nfcs_ce_profile *p)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = p};
+
+	zassert_ok(api()->discovery_start(fx_be, &cfg));
+}
+
+static void expect_lb(const uint8_t *nfcid0, const uint8_t *app, uint8_t sfgi, uint8_t fwi_adc_fo,
+		      uint8_t bit_rate)
+{
+	uint8_t v = 0U;
+	size_t n = 0U;
+
+	cfg_expect(LB_NFCID0, nfcid0, 4U);
+	cfg_expect(LB_APP_DATA, app, 4U);
+	cfg_expect(LB_SFGI, &sfgi, 1U);
+	cfg_expect(LB_FWI_ADC_FO, &fwi_adc_fo, 1U);
+	cfg_expect(LB_BIT_RATE, &bit_rate, 1U);
+	/* ISO-DEP on NFC-B (Table 36). */
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LB_SENSB_INFO, &v, 1U, &n));
+	zassert_true((v & BIT(0)) != 0U, "LB_SENSB_INFO 0x%02x", v);
+}
+
+/*
+ * An NFC-B ISO-DEP card (ce.h, Controller): NFCID0, Application Data and the host's fields of its
+ * Protocol Info in the Listen B parameters (NCI 2.0 Tables 35 to 37): LB_BIT_RATE 02h, 424 kbit/s
+ * (Table 132); LB_FWI_ADC_FO FWI 9, ADC b3 0, DID 0, the controller's bits as read (05h has none
+ * set); LB_SFGI 5. Discovery listens on NFC-B alone, ISO-DEP is routed to the host, and a reader on
+ * NFC-B is served.
+ */
+ZTEST(nci_listen, test_nfc_b_card_presents_the_profiles_identity)
+{
+	static const uint8_t rsp0[] = {0x90U, 0x00U};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+	uint8_t p[64];
+	size_t n = 0U;
+
+	start_profile(&listen_card_b);
+	expect_lb(id_b.nfcid0, id_b.application_data, 0x05U, 0x90U, 0x02U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LB_SENSB_INFO), 0U,
+		      "LB_SENSB_INFO already announces ISO-DEP: not written");
+	/* The NFC-A identity is not this card's: neither compared nor written. */
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LA_NFCID1), 0U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LA_SEL_INFO), 0U);
+
+	fx_rf_cmd_last(OID_MAP, p, sizeof(p), &n);
+	zassert_equal(n, 4U);
+	zassert_equal(p[1], PROTO_ISO_DEP);
+	zassert_equal(p[2], MAP_LISTEN);
+	fx_rf_cmd_last(OID_ROUTING, p, sizeof(p), &n);
+	zassert_equal(n, 7U);
+	zassert_equal(p[6], PROTO_ISO_DEP);
+	fx_rf_cmd_last(OID_DISCOVER, p, sizeof(p), &n);
+	zassert_equal(p[0], 1U, "%u configurations", p[0]);
+	zassert_true(has_param(p, n, MODE_B_LISTEN));
+	zassert_false(has_param(p, n, MODE_A_LISTEN), "an NFC-B card listens on NFC-B alone");
+
+	reader(0x01U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_mem_equal(rx, cmd0, sizeof(cmd0));
+	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
+}
+
+/* The NFC-B card's configuration is written once: a second start reads, compares, writes nothing.
+ */
+ZTEST(nci_listen, test_nfc_b_card_config_written_once)
+{
+	struct nfcs_nci_emul_stats st;
+	uint32_t first;
+
+	start_profile(&listen_card_b);
+	zassert_ok(api()->stop(fx_be));
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	first = st.cfg_sets;
+	zassert_true(first >= 1U);
+	start_profile(&listen_card_b);
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	zassert_equal(st.cfg_sets, first, "a second start wrote the configuration again");
+}
+
+/* An NFC-B card is not served to a reader on NFC-A: discovery does not listen there. */
+ZTEST(nci_listen, test_nfc_b_card_not_served_on_nfc_a)
+{
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt = {.rx = rx, .rx_cap = sizeof(rx)};
+
+	start_profile(&listen_card_b);
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
+	zassert_equal(api()->wait_event(fx_be, &evt, K_MSEC(50)), -EAGAIN);
+}
+
+/* Technology-based routing only (NCI 2.0 Table 10): an NFC-B card routes NFC-B alone (Table 54). */
+ZTEST(nci_listen, test_nfc_b_card_technology_routing)
+{
+	struct nfcs_nci_emul_init_info ii;
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+	uint8_t p[32];
+	size_t n = 0U;
+
+	nfcs_nci_emul_init_info_get(fx_nci(), &ii);
+	ii.features[1] = BIT(1);
+	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
+	start_profile(&listen_card_b);
+	fx_rf_cmd_last(OID_ROUTING, p, sizeof(p), &n);
+	/* More 0, one entry: NFC-B to the DH (Tables 52, 54, 130). */
+	zassert_equal(n, 7U);
+	zassert_equal(p[1], 1U);
+	zassert_equal(p[2], 0x00U);
+	zassert_equal(p[6], 0x01U);
+	reader(0x01U, two, 0U, NFCS_NCI_EMUL_RF_READER_STAY);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+}
+
+/*
+ * Nothing left behind (nci_backend.h, Listen): an NFC-A card started after an NFC-B one presents
+ * on NFC-B the chip's defaults, not the NFC-B card's identity: LB_NFCID0, LB_SFGI and
+ * LB_FWI_ADC_FO from the chip's description (UM11495 Table 14: 00000000h, 00h, 05h),
+ * LB_APPLICATION_DATA and LB_BIT_RATE as NCI 2.0 Table 35 gives them (00000000h, 106 kbit/s).
+ */
+ZTEST(nci_listen, test_nfc_a_card_after_nfc_b_presents_none_of_it)
+{
+	static const uint8_t zero4[] = {0x00U, 0x00U, 0x00U, 0x00U};
+
+	start_profile(&listen_card_b);
+	zassert_ok(api()->stop(fx_be));
+	listen_start();
+	expect_lb(zero4, zero4, 0x00U, 0x05U, 0x00U);
+	cfg_expect(LA_NFCID1, id.nfcid1, id.nfcid1_len);
+}
+
+/* An NFC-B card without a Protocol Info after one with it: the chip's defaults, not the last's. */
+ZTEST(nci_listen, test_nfc_b_card_without_protocol_info_inherits_none)
+{
+	start_profile(&listen_card_b);
+	zassert_ok(api()->stop(fx_be));
+	start_profile(&listen_card_b_plain);
+	expect_lb(id_b_plain.nfcid0, id_b_plain.application_data, 0x00U, 0x05U, 0x00U);
+}
+
+/*
+ * nci_backend.h, Listen: a Listen B parameter the controller does not have (STATUS_INVALID_PARAM,
+ * NCI 2.0 section 4.3.2), here LB_BIT_RATE, is neither compared nor written; the others are.
+ */
+ZTEST(nci_listen, test_nfc_b_card_param_absent_left_out)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_card_b};
+	/* Response GID 0 OID 03h: STATUS_INVALID_PARAM, 1 parameter, LB_BIT_RATE with Len 0. */
+	static const uint8_t invalid[] = {0x40U, 0x03U, 0x04U, 0x09U, 0x01U, LB_BIT_RATE, 0x00U};
+	const struct nfcs_nci_emul_pkt pkt = {.data = invalid, .len = sizeof(invalid)};
+	const struct nfcs_nci_emul_script raw = {
+		.gid = NFCS_NCI_EMUL_GID_CORE,
+		.oid = OID_CORE_GET,
+		.mode = NFCS_NCI_EMUL_RAW,
+		.raw = &pkt,
+		.raw_count = 1U,
+	};
+	const struct nfcs_nci_emul_script five = {
+		.gid = NFCS_NCI_EMUL_GID_CORE, .oid = OID_CORE_GET, .times = 5U};
+	uint32_t n;
+
+	/* The chip part's own reads before the listen one, as in config_rsp_fails(). */
+	start_profile(&listen_card_b);
+	n = nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_CORE, OID_CORE_GET);
+	zassert_ok(api()->stop(fx_be));
+	conf->reset();
+	zassert_true((n % 2U) == 1U, "%u commands", n);
+	if (n > 1U) {
+		const struct nfcs_nci_emul_script pass = {.gid = NFCS_NCI_EMUL_GID_CORE,
+							  .oid = OID_CORE_GET,
+							  .times = (uint8_t)((n - 1U) / 2U)};
+
+		zassert_ok(nfcs_nci_emul_script(fx_nci(), &pass));
+	}
+	/* The batch read, the five others one by one, then LB_BIT_RATE refused. */
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &five));
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
+	zassert_ok(api()->discovery_start(fx_be, &cfg));
+	zassert_true(nfcs_nci_emul_cfg_writes(fx_nci(), LB_NFCID0) >= 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LB_BIT_RATE), 0U);
+}
+
+/* The controller's own bits of LB_FWI_ADC_FO (b3, b1) are written back as read (Table 37). */
+ZTEST(nci_listen, test_nfc_b_card_controller_bits_kept)
+{
+	static const uint8_t own[] = {0x0FU};
+	uint8_t v = 0U;
+	size_t n = 0U;
+
+	zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), LB_FWI_ADC_FO, own, 1U));
+	start_profile(&listen_card_b);
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LB_FWI_ADC_FO, &v, 1U, &n));
+	zassert_equal(v, 0x9AU, "LB_FWI_ADC_FO 0x%02x", v);
 }
 
 static void before(void *f)

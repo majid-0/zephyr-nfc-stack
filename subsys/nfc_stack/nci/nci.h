@@ -2,7 +2,7 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 1.11, 3.2-3.6, 4.1-4.3, 4.4.4, 5.2.5, 7.3.1, 12, 12.2,
- *          12.3.1, Tables 2-8, 10-12, 15, 18, 129, 133, 134, 139
+ *          12.3.1, Tables 2-8, 10-12, 15, 18, 35, 37, 129, 133, 134, 139
  */
 
 /**
@@ -365,6 +365,25 @@ struct nfcs_nci_vendor_ops {
 };
 
 /**
+ * @brief The defaults a chip gives three Listen B parameters whose default
+ * NCI 2.0 Table 35 leaves to the controller ("NFCC decides", or an NFCID0 it
+ * generates), as the chip's document states them. The backend writes them
+ * back where a listen start does not state the parameter, so that nothing of
+ * an earlier card is presented (nci_backend.h, Listen). The other Listen B
+ * parameters have a default in NCI 2.0 itself (LB_APPLICATION_DATA 00000000h,
+ * LB_BIT_RATE 106 kbit/s), and only the ISO-DEP bit of LB_SENSB_INFO is the
+ * host's.
+ */
+struct nfcs_nci_listen_b_defaults {
+	/** LB_NFCID0. */
+	uint8_t nfcid0[4];
+	/** LB_SFGI. */
+	uint8_t sfgi;
+	/** LB_FWI_ADC_FO; only the host's bits are written (NCI 2.0 Table 37). */
+	uint8_t fwi_adc_fo;
+};
+
+/**
  * @brief One vendor RF interface of a controller: an RF Protocol and an RF
  * Interface of the ranges NCI 2.0 Tables 133 and 134 leave to proprietary
  * use (0x80 to 0xFE), mapped to each other in Poll Mode, and its payloads.
@@ -457,6 +476,13 @@ struct nfcs_nci_chip_desc {
 	const struct nfcs_nci_vendor_intf *vendor_intfs;
 	/** Backend. Entries at @p vendor_intfs. */
 	uint8_t vendor_intf_count;
+	/**
+	 * Backend. The chip's own defaults of the Listen B parameters whose
+	 * default NCI 2.0 leaves to the controller (struct
+	 * nfcs_nci_listen_b_defaults), NULL for none: then the controller keeps
+	 * what it holds of them when a listen start does not state them.
+	 */
+	const struct nfcs_nci_listen_b_defaults *listen_b_defaults;
 };
 
 /**

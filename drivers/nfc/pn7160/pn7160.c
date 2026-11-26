@@ -97,6 +97,13 @@ LOG_MODULE_REGISTER(nfcs_l0_pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
  */
 #define PN7160_RF_DISCOVER_FLOOR_MS 25U
 
+/* LB_NFCID0 00000000h, LB_SFGI 00h, LB_FWI_ADC_FO 05h. UM11495 section 5.3.5, Table 14. */
+static const struct nfcs_nci_listen_b_defaults pn7160_listen_b = {
+	.nfcid0 = {0x00U, 0x00U, 0x00U, 0x00U},
+	.sfgi = 0x00U,
+	.fwi_adc_fo = 0x05U,
+};
+
 const struct nfcs_nci_chip_desc pn7160_desc = {
 	.boot_time_us = PN7160_BOOT_US,
 	.rsp_timeout_ms = PN7160_RSP_TIMEOUT_MS,
@@ -109,6 +116,7 @@ const struct nfcs_nci_chip_desc pn7160_desc = {
 	.nak_presence_ok = PN7160_NAK_PRESENCE_OK,
 	.discovery_period_ms = PN7160_DISCOVERY_PERIOD_MS,
 	.rf_discover_floor_ms = PN7160_RF_DISCOVER_FLOOR_MS,
+	.listen_b_defaults = &pn7160_listen_b,
 #ifdef CONFIG_NFC_STACK_PN7160_TAGCMD
 	.vendor_intfs = &pn7160_tagcmd_intf,
 	.vendor_intf_count = 1U,

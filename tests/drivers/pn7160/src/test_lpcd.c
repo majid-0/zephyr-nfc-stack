@@ -59,7 +59,7 @@ ZTEST(pn7160_lpcd, test_lpcd_detector_on_after_init)
 	}
 }
 
-/* Standby on while discovering, off while a target or a card is active. */
+/* Standby on while discovering, off while a target or a card is active, and while listening. */
 ZTEST(pn7160_lpcd, test_lpcd_standby_while_discovering)
 {
 	static const struct {
@@ -68,10 +68,14 @@ ZTEST(pn7160_lpcd, test_lpcd_standby_while_discovering)
 		bool standby;
 	} steps[] = {
 		/* The chip starts with Standby on: nothing to send. */
-		{NFCS_NCI_SESSION_DISCOVERING, 0U, true},  {NFCS_NCI_SESSION_TARGET, 1U, false},
-		{NFCS_NCI_SESSION_DISCOVERING, 2U, true},  {NFCS_NCI_SESSION_DISCOVERING, 2U, true},
-		{NFCS_NCI_SESSION_CARD_ACTIVE, 3U, false}, {NFCS_NCI_SESSION_DISCOVERING, 4U, true},
-		{NFCS_NCI_SESSION_LISTENING, 4U, true},
+		{NFCS_NCI_SESSION_DISCOVERING, 0U, true},
+		{NFCS_NCI_SESSION_TARGET, 1U, false},
+		{NFCS_NCI_SESSION_DISCOVERING, 2U, true},
+		{NFCS_NCI_SESSION_DISCOVERING, 2U, true},
+		{NFCS_NCI_SESSION_CARD_ACTIVE, 3U, false},
+		{NFCS_NCI_SESSION_DISCOVERING, 4U, true},
+		/* Listening: off, before the listen discovery (test_standby.c). */
+		{NFCS_NCI_SESSION_LISTENING, 5U, false},
 	};
 
 	ARRAY_FOR_EACH(main_chips, _k) {

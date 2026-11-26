@@ -25,6 +25,18 @@ static const struct nfcs_listen_a id_4a = {
 	.nfcid1 = {0x08, 0x01, 0x02, 0x03},
 };
 static const struct nfcs_listen_b id_b = {.nfcid0 = {1, 2, 3, 4}};
+/* Protocol_Type b1 0b: not configured for Type 4B (Digital 2.3 Table 33). */
+static const struct nfcs_listen_b id_b_no_isodep = {
+	.nfcid0 = {1, 2, 3, 4},
+	.protocol_info = {0x00, 0x80, 0x71},
+	.protocol_info_len = 3U,
+};
+/* A Protocol Info of 2 bytes (Table 28 allows 3 or 4). */
+static const struct nfcs_listen_b id_b_pi_short = {
+	.nfcid0 = {1, 2, 3, 4},
+	.protocol_info = {0x00, 0x81},
+	.protocol_info_len = 2U,
+};
 static const struct nfcs_listen_f id_f = {.system_code = {0xFF, 0xFF}, .nfcid2 = {0x02, 0xFE}};
 static const struct nfcs_listen_v id_v = {.uid = {1, 2, 3, 4, 5, 6, 7, 0xE0}};
 static uint8_t mem[64];
@@ -39,6 +51,8 @@ NFCS_CE_APDU_A_DEFINE(ref_apdu_a, &id_4a, NULL, 0U, ce_silent_apdu, NULL);
 NFCS_CE_APDU_B_DEFINE(ref_apdu_b, &id_b, ce_silent_apdu, NULL);
 NFCS_CE_APDU_B_DEFINE(ref_apdu_b_no_id, NULL, ce_silent_apdu, NULL);
 NFCS_CE_APDU_B_DEFINE(ref_apdu_b_no_fn, &id_b, NULL, NULL);
+NFCS_CE_APDU_B_DEFINE(ref_apdu_b_no_isodep, &id_b_no_isodep, ce_silent_apdu, NULL);
+NFCS_CE_APDU_B_DEFINE(ref_apdu_b_pi_short, &id_b_pi_short, ce_silent_apdu, NULL);
 
 static int start_on(struct nfcs_stack *stack, const struct nfcs_ce_profile *p)
 {
@@ -100,15 +114,51 @@ ZTEST(ce_refusals, test_a_malformed_nfc_b_apdu_profile_is_einval_first)
 	zassert_equal(start_on(&ce_both_stack, &ref_apdu_b_no_fn), -EINVAL);
 }
 
-ZTEST(ce_refusals, test_a_backend_refuses_every_kind_but_iso_dep_on_nfc_a)
+/*
+ * ce.h, NFCS_CE_APDU_B_DEFINE(): a stated Protocol Info must say Type 4B, ISO-DEP (Digital 2.3
+ * Table 33, Req 7.6.2.22), and be 3 or 4 bytes (Table 28): -EINVAL before any -ENOTSUP, on a
+ * radio and on a backend alike.
+ */
+ZTEST(ce_refusals, test_an_nfc_b_apdu_profile_must_state_iso_dep)
+{
+	zassert_equal(start_on(&ce_bfv_stack, &ref_apdu_b_no_isodep), -EINVAL);
+	zassert_equal(start_on(&ce_bfv_stack, &ref_apdu_b_pi_short), -EINVAL);
+	zassert_equal(start_on(&ce_both_stack, &ref_apdu_b_no_isodep), -EINVAL);
+	zassert_equal(start_on(&ce_both_stack, &ref_apdu_b_pi_short), -EINVAL);
+	zassert_equal(ce_both_fake->discovery_starts, 0U);
+}
+
+/*
+ * backend.h listen_techs: a backend serves the NFC-B APDU kind when it listens on NFC-B, and
+ * refuses it with -ENOTSUP, before discovery, when it does not.
+ */
+ZTEST(ce_refusals, test_a_backend_serves_apdu_on_b_as_its_listen_techs_say)
+{
+	ce_both_fake->caps.listen_techs = NFCS_TECH_BIT(NFCS_TECH_A);
+	zassert_equal(start_on(&ce_both_stack, &ref_apdu_b), -ENOTSUP);
+	zassert_equal(ce_both_fake->discovery_starts, 0U);
+	ce_both_fake->caps.listen_techs = NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B);
+	zassert_equal(start_on(&ce_both_stack, &ref_apdu_b), apdu_a_expected());
+	zassert_equal(ce_both_fake->discovery_starts,
+		      IS_ENABLED(CONFIG_NFC_STACK_CE_APDU) ? 1U : 0U);
+}
+
+/*
+ * A backend serves the ISO-DEP kinds only, on NFC-A and NFC-B (core/listen_be.c): the frame and raw
+ * kinds are refused whatever it listens on.
+ */
+ZTEST(ce_refusals, test_a_backend_refuses_every_kind_but_iso_dep)
 {
 	zassert_equal(start_on(&ce_both_stack, &ref_frame_a), -ENOTSUP);
 	zassert_equal(start_on(&ce_both_stack, &ref_frame_b), -ENOTSUP);
 	zassert_equal(start_on(&ce_both_stack, &ref_frame_f), -ENOTSUP);
 	zassert_equal(start_on(&ce_both_stack, &ref_frame_v), -ENOTSUP);
 	zassert_equal(start_on(&ce_both_stack, &ref_raw_a), -ENOTSUP);
+	/*
+	 * The fake backend states no listen technology: both APDU kinds are refused from its
+	 * capabilities (listen_techs), which an NCI controller fills in.
+	 */
 	zassert_equal(start_on(&ce_both_stack, &ref_apdu_b), -ENOTSUP);
-	/* The fake backend states no listen technology: refused from its capabilities. */
 	zassert_equal(start_on(&ce_both_stack, &ref_apdu_a), -ENOTSUP);
 	zassert_equal(ce_both_fake->discovery_starts, 0U);
 }

@@ -75,7 +75,7 @@ Path column.
 | PN7160 | NFCT | VEN pulsed low for 20 ms in a session, then stop and start (`test_pn7160_reset_through_ven_in_a_session`) | pass: the read after the reset gives -EIO after the 5 s credit timeout (layer 3, `no credit back within 5000 ms`), stop returns 0, the restart finds and reads |
 | each | n/a | current per state | not possible: no current measurement hands-free |
 | PN7160 | ST25R3916 listening NFC-F | the find (`test_pn7160_finds_st25r_listening_nfcf`) | fail (finding 4): the PN7160 reports ten times that a target answered and its activation failed; no find in 15 s |
-| ST25R3916 | PN7160 presenting a Type 4 tag over NFC-B | (`test_st25r_reads_pn7160_type4_over_nfcb`) | not possible: the PN7160's side fails, `nfcs_start()` returns -ENOTSUP (finding 5); the ST25R3916's NFC-B poll was not run, nothing is presented |
+| ST25R3916 | PN7160 presenting a Type 4 tag over NFC-B | (`test_st25r_reads_pn7160_type4_over_nfcb`) | fails on the reader's side: the PN7160 presents the NFC-B card and a phone reads it (`124312-nfcb-hand2`), the ST25R3916's NFC-B poll finds nothing in 15 s (`115902-nfcb`, `130344-nfcb-final`, 2026-11-26; finding 5) |
 | each reader | NFCT | 20 rounds per tree, failed rounds counted | NCS v3.4.1: 0 of 20 for the ST25R3916 (find 30 to 1128 ms), 0 of 20 for the PN7160 (16 to 17 ms); upstream Zephyr: not run (flash fails, above) |
 | NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail on 2026-11-25: `nfcs_start()` returns -EIO (finding 1); pass on 2026-11-26 at 6afe06f, 2 of 2 runs (`051808-nfct-stop`, `051935-nfct-stop-repeat`) |
 | NFCT | none | a Type 2 card started and stopped with no reader polling, 20 rounds, every other one stopped after 2 s; no fault recorded (`test_zzzzz_nfct_stops_without_a_field`) | 2026-11-26 at 6afe06f: pass, 20 of 20 in each of the 2 runs above, no `fault: layer 1` line in either console |
@@ -114,9 +114,19 @@ reads none of them (the row above).
    baseline's, and the Type 2 tag is now found but cannot be written.
 4. NFC-F: the ST25R3916's listen answers the PN7160's polling (the NCI backend logs `a target
    answered and its activation failed`, once per discovery round) but no target is activated.
-5. The NCI backend listens ISO-DEP on NFC-A only (`core/listen_be.c`): an NFC-B card profile
-   returns -ENOTSUP, so the PN7160 cannot present the Type 4 tag over NFC-B. Whether the
-   ST25R3916 can poll NFC-B is still not known.
+5. The NCI backend serves an NFC-B ISO-DEP card (`NFCS_CE_APDU_B_DEFINE()`): the PN7160 starts
+   it with the profile's NFCID0, Application Data and Protocol Info fields (`nfcs_start` 0, runs
+   `112500-nfcb` and `115902-nfcb`, 2026-11-26), and a phone reads it: Android NFC Tools shows an
+   NFC-B tag, 7 activations in 5 minutes, no fault (`124312-nfcb-hand2`, the bench aid
+   `test_a_pn7160_nfcb_card_for_a_hand_held_reader`). Before that run the PN7160 kept Standby on
+   while listening and refused to leave it once a reader activated the card (STATUS_SEMANTIC_ERROR);
+   a NACKed read then ended the session (`122222-nfcb-hand`); a listen session now keeps Standby
+   off. The ST25R3916 polled NFC-B for 15 s and found nothing (`115902-nfcb`, `121705-nfcb-ncitrace`:
+   the PN7160 configured and discovering, no activation, no notification at all), re-starting its
+   chip each poll round, and again with Standby kept off (`130344-nfcb-final`): that points to the
+   ST25R3916's NFC-B poll, which has never found a card, while a phone reads the PN7160's. In
+   `112500-nfcb`
+   the ST25R3916 answered IC type 0x00 at boot and did not start at all.
 6. Seen once, not repeated in the five runs after it: the ST25R3916 returned -77 (EBADMSG) 14 ms
    into a run of T2T READs to the NFCT's frame card (`082510-paths-digital3`, the first form of
    the stop case).
@@ -224,7 +234,8 @@ APDU card on NFC-A, read by the ST25R3916; a start without a reset after a stop,
 NFC-F polling, which sees the ST25R3916's answer and does not activate it.
 
 Not run on hardware: the SPI transport (it ran on the emulated chip only); NFC-B and NFC-V
-polling; NFC-B card emulation (the NCI backend does not offer it); firmware download.
+polling; NFC-B card emulation read by a reader of the bench (a phone reads it, 2026-11-26,
+finding 5); firmware download.
 
 ### Discovery after sleep (accepted limit)
 

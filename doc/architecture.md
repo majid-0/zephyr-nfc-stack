@@ -284,7 +284,7 @@ state alone decides.
 | `DISCOVERING`, between polls | no | Power-down, or Wake-up mode with low-power card detection | Standby, or the controller's low-power card detection | not applicable |
 | `DISCOVERING`, during a poll | yes | Ready, field on | discovery running | not applicable |
 | `CANDIDATES`, `ACTIVE` | yes | Ready, field on | Standby off | not applicable |
-| `LISTENING` | yes | listen with the external field detector | listen, Standby allowed | sense; crystal on field only |
+| `LISTENING` | yes | listen with the external field detector | listen, Standby off (the chip refuses the mode command once a reader activates the card) | sense; crystal on field only |
 | `CE_ACTIVE` | yes | Ready | active | active, crystal on |
 
 - The reference is Zephyr device runtime PM (`pm_device_runtime_get()` and `_put()`), taken and

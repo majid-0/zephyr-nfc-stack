@@ -11,8 +11,9 @@
  * nci_backend.h, Power: the controller's power across a session, from
  * discovery_start() to stop(). The PN7160's Standby mode follows the state of
  * the session through CORE_SET_POWER_MODE_CMD (Mode 0x00 Standby off, 0x01 on):
- * on while listening only; off while discovering, while a target is a candidate
- * or active and while a reader has the emulated card. The chip's default is
+ * off while discovering, while a target is a candidate or active, while
+ * listening and while a reader has the emulated card (test_listen.c,
+ * test_session_power). The chip's default is
  * Standby on, so a poll start sends one command, Mode 0x00. When the session ends, the device is
  * given back through runtime PM: with runtime PM on the node it is suspended (VEN low) and no
  * command is sent; without it VEN stays high and the controller stays initialised, in RF idle, so

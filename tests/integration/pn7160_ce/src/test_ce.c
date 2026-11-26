@@ -430,7 +430,10 @@ ZTEST(pn7160_ce, test_apdu_card_over_nfc_b)
 	expect_answer(0U, sel_ins, sizeof(sel_ins));
 }
 
-static const struct nfcs_listen_b id_b = {.nfcid0 = {0x01U, 0x02U, 0x03U, 0x04U}};
+static const struct nfcs_listen_b id_b = {
+	.nfcid0 = {0x01U, 0x02U, 0x03U, 0x04U},
+	.application_data = {0xA0U, 0xA1U, 0xA2U, 0xA3U},
+};
 static const struct nfcs_listen_f id_f = {.system_code = {0x12U, 0xFCU}, .nfcid2 = {0x02U, 0xFEU}};
 static const struct nfcs_listen_v id_v = {.uid = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 0xE0U}};
 NFCS_CE_FRAME_A_DEFINE(frame_a, &id2, frame_fn, NULL);
@@ -440,11 +443,45 @@ NFCS_CE_FRAME_V_DEFINE(frame_v, &id_v, frame_fn, NULL);
 NFCS_CE_RAW_A_DEFINE(raw_a, &id2, raw_fn, NULL);
 NFCS_CE_APDU_B_DEFINE(apdu_b, &id_b, echo_ins, NULL);
 
-/* ce.h, Controller: frame, raw and NFC-B APDU profiles are -ENOTSUP, before the chip. */
+/*
+ * ce.h, Controller: an ISO-DEP card on NFC-B, its own identity on air (the Listen B parameters
+ * of NCI 2.0 Table 35), activated by a reader on NFC-B, each command to the handler.
+ */
+ZTEST(pn7160_ce, test_apdu_card_b_over_nfc_b)
+{
+	static const struct nfcs_nci_emul_rf_apdu cmds[] = {
+		{sel_app, sizeof(sel_app)},
+		{read_cc, sizeof(read_cc)},
+	};
+	const struct nfcs_discovery_cfg cfg = {.listen = &apdu_b};
+	static const uint8_t sel_ins[] = {INS_SELECT};
+	static const uint8_t read_ins[] = {INS_READ};
+	uint8_t v[8];
+	size_t len = 0U;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_CE_APDU);
+	apdu_calls = 0U;
+	reader(0x01U, cmds, ARRAY_SIZE(cmds), NFCS_NCI_EMUL_RF_READER_DESELECT);
+	zassert_ok(nfcs_start(&card, &cfg));
+	expect_ce_evt(NFCS_EVT_CE_ACTIVATED);
+	expect_ce_evt(NFCS_EVT_CE_DEACTIVATED);
+	zassert_equal(apdu_calls, 2U);
+	expect_answer(0U, sel_ins, sizeof(sel_ins));
+	expect_answer(1U, read_ins, sizeof(read_ins));
+	/* LB_NFCID0 and LB_APPLICATION_DATA (NCI 2.0 Table 138: 39h, 3Ah) are the profile's. */
+	zassert_ok(nfcs_nci_emul_cfg_get(nci(), 0x39U, v, sizeof(v), &len));
+	zassert_equal(len, 4U);
+	zassert_mem_equal(v, id_b.nfcid0, 4U);
+	zassert_ok(nfcs_nci_emul_cfg_get(nci(), 0x3AU, v, sizeof(v), &len));
+	zassert_equal(len, 4U);
+	zassert_mem_equal(v, id_b.application_data, 4U);
+}
+
+/* ce.h, Controller: frame and raw profiles are -ENOTSUP, before the chip. */
 ZTEST(pn7160_ce, test_refusals_of_the_handler_kinds)
 {
-	const struct nfcs_ce_profile *const refused[] = {&frame_a, &frame_b, &frame_f,
-							 &frame_v, &raw_a,   &apdu_b};
+	const struct nfcs_ce_profile *const refused[] = {&frame_a, &frame_b, &frame_f, &frame_v,
+							 &raw_a};
 
 	for (size_t i = 0; i < ARRAY_SIZE(refused); i++) {
 		const struct nfcs_discovery_cfg cfg = {.listen = refused[i]};

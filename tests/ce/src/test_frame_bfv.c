@@ -54,7 +54,31 @@ static const struct nfcs_listen_v id_v = {
 	.uid = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0xE0},
 };
 
+/*
+ * With a Protocol Info (Table 30): 106 kbit/s only; FSCI 8, Type 4B; FWI 7, ADC 01b, DID; SFGI 3.
+ * And Protocol Info of lengths Table 28 does not allow (2 and 5 bytes).
+ */
+static const struct nfcs_listen_b id_b_pi = {
+	.nfcid0 = {0x11, 0x22, 0x33, 0x44},
+	.application_data = {0xA1, 0xA2, 0xA3, 0xA4},
+	.protocol_info = {0x00, 0x81, 0x75, 0x30},
+	.protocol_info_len = 4U,
+};
+static const struct nfcs_listen_b id_b_pi_short = {
+	.nfcid0 = {0x11, 0x22, 0x33, 0x44},
+	.protocol_info = {0x00, 0x81},
+	.protocol_info_len = 2U,
+};
+static const struct nfcs_listen_b id_b_pi_long = {
+	.nfcid0 = {0x11, 0x22, 0x33, 0x44},
+	.protocol_info = {0x00, 0x81, 0x75, 0x30},
+	.protocol_info_len = 5U,
+};
+
 NFCS_CE_FRAME_B_DEFINE(bfv_card_b, &id_b, handler, NULL);
+NFCS_CE_FRAME_B_DEFINE(bfv_card_b_pi, &id_b_pi, handler, NULL);
+NFCS_CE_FRAME_B_DEFINE(bfv_card_b_pi_short, &id_b_pi_short, handler, NULL);
+NFCS_CE_FRAME_B_DEFINE(bfv_card_b_pi_long, &id_b_pi_long, handler, NULL);
 NFCS_CE_FRAME_F_DEFINE(bfv_card_f, &id_f, handler, NULL);
 NFCS_CE_FRAME_V_DEFINE(bfv_card_v, &id_v, handler, NULL);
 NFCS_CE_FRAME_B_DEFINE(bfv_card_b_no_id, NULL, handler, NULL);
@@ -105,6 +129,29 @@ ZTEST(ce_frame_bfv, test_nfc_b_listens_with_its_identity)
 {
 	expect_listener(&bfv_card_b, NFCS_TECH_B, FAKE_RF_OP_LISTEN_START_B, NFCS_BITRATE_106);
 	zassert_mem_equal(ce_fake.id_b.nfcid0, id_b.nfcid0, 4);
+	/* No Protocol Info stated: the radio chooses it (rf.h, struct nfcs_listen_b). */
+	zassert_equal(ce_fake.id_b.protocol_info_len, 0U);
+}
+
+/* rf.h, struct nfcs_listen_b: a stated Protocol Info reaches the radio with the identity. */
+ZTEST(ce_frame_bfv, test_nfc_b_protocol_info_reaches_the_radio)
+{
+	expect_listener(&bfv_card_b_pi, NFCS_TECH_B, FAKE_RF_OP_LISTEN_START_B, NFCS_BITRATE_106);
+	zassert_mem_equal(ce_fake.id_b.nfcid0, id_b_pi.nfcid0, 4);
+	zassert_mem_equal(ce_fake.id_b.application_data, id_b_pi.application_data, 4);
+	zassert_equal(ce_fake.id_b.protocol_info_len, 4U);
+	zassert_mem_equal(ce_fake.id_b.protocol_info, id_b_pi.protocol_info, 4);
+}
+
+/* Table 28: Protocol Info is 3 or 4 bytes; any other stated length is -EINVAL, radio untouched. */
+ZTEST(ce_frame_bfv, test_a_protocol_info_of_another_length_is_einval)
+{
+	const struct nfcs_discovery_cfg c1 = {.listen = &bfv_card_b_pi_short};
+	const struct nfcs_discovery_cfg c2 = {.listen = &bfv_card_b_pi_long};
+
+	zassert_equal(nfcs_start(&ce_bfv_stack, &c1), -EINVAL);
+	zassert_equal(nfcs_start(&ce_bfv_stack, &c2), -EINVAL);
+	zassert_equal(ce_fake.calls_total, 0U, "the radio was touched");
 }
 
 ZTEST(ce_frame_bfv, test_nfc_f_listens_at_212_with_its_identity)

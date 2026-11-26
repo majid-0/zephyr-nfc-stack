@@ -50,9 +50,28 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   `NFC_STACK_TEST_CARD_MODEL_CARDS` (default 4) bounds the cards of one antenna.
   An NFC-A card now answers split SDD_REQ frames (NVB 20h to 67h), for a reader to
   resolve a collision.
+- `struct nfcs_listen_b` members `protocol_info` and `protocol_info_len`: the
+  Protocol Info of SENSB_RES as on air, 3 or 4 bytes, or 0 for not stated (as in
+  an identity written for 1.0.0, which builds and behaves as before). A radio
+  presents a stated one or refuses the start with -ENOTSUP; another length is
+  -EINVAL. On an NCI controller the host's fields of it are written (ce.h,
+  "Controller").
 
 ### Changed
 
+- `NFCS_CE_APDU_B_DEFINE()` starts on a stack whose backend is an NCI controller
+  (the PN7160): the controller listens on NFC-B alone with the profile's NFCID0,
+  Application Data and Protocol Info fields, runs ISO-DEP, and each command APDU
+  goes to the handler. It was -ENOTSUP on every provider; it stays so on a radio of
+  rf.h. A stated Protocol Info that does not say Type 4B is -EINVAL.
+- On an NCI controller a Type 4 tag or NFC-A APDU card puts the Listen B parameters
+  back to their defaults (NCI 2.0's, or the chip's), and an NFC-B card without a
+  Protocol Info its Protocol Info fields, so nothing of an NFC-B card started before
+  is presented; the first such start writes them once.
+- PN7160: a listen session keeps Standby mode off, from before its discovery: the chip
+  refuses the mode command once a reader has activated the card, and in Standby it may
+  NACK the host, which ended a card session on the bench. It costs the Standby current
+  while a card is armed.
 - NFCT: `nfct_listen_start()` puts the peripheral in its sense mode and activates it
   at the first field, instead of activating it at once. A reader whose field is
   already on when the listen starts is seen once it switches the field off and on

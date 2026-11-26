@@ -20,7 +20,9 @@
  *          Listen Mode);
  *          NFC Forum Digital Protocol 2.3 section 14.6.2 (at most 15 historical bytes in the
  *          ATS), sections 7.6.2, 8.6.2 and 9.6.2 (the NFC-B, NFC-F and NFC-V identities a
- *          radio answers from)
+ *          radio answers from; Tables 30 to 36, Req 7.6.2.22, the Protocol Info);
+ *          NFC Forum NCI 2.0 section 6.1.9, Tables 35 to 37 and 132 (the Listen B
+ *          parameters); NXP UM11495 Rev 1.8 section 5.3.5, Table 14 (the PN7160's defaults)
  */
 
 /**
@@ -59,11 +61,11 @@
  *   application's handler (nfcs_ce_apdu_fn); the response is sent chained as
  *   the reader's FSD needs. See "APDU handler" below. Needs
  *   CONFIG_NFC_STACK_CE_APDU. Also on a controller (below).
- * - NFCS_CE_APDU_B_DEFINE(): the same kind on NFC-B (Type 4B). Defined so a
- *   caller's card is written once; nfcs_start() returns @c -ENOTSUP for it
- *   on every provider today: a radio of rf.h would need the stack to answer
- *   ATTRIB, which it does not, and a controller an NFC-B identity of the
- *   profile's, which the NCI backend does not configure yet.
+ * - NFCS_CE_APDU_B_DEFINE(): the same kind on NFC-B (Type 4B), served by a
+ *   controller only (below): the controller answers ALLB_REQ, SENSB_REQ and
+ *   ATTRIB and runs ISO-DEP, and each whole command APDU goes to the handler.
+ *   On a radio of rf.h nfcs_start() returns @c -ENOTSUP for it: the stack
+ *   would have to answer ATTRIB, which it does not.
  * - NFCS_CE_FRAME_B_DEFINE(), NFCS_CE_FRAME_F_DEFINE(),
  *   NFCS_CE_FRAME_V_DEFINE(): the frame kind on NFC-B, NFC-F and NFC-V. The
  *   radio answers the technology's detection from the profile's identity
@@ -78,7 +80,9 @@
  * technology is empty. The stack listens at the lowest bit rate of that mask
  * (chosen; on NFC-F that is 212 kbit/s where it is offered). Of
  * the radios of this repository only NFC-A is listened on (rf_st25r3916,
- * rf_nfct); the scripted fake radio of the tests listens on all four.
+ * rf_nfct); the scripted fake radio of the tests listens on all four. On a
+ * backend the profile's technology must be one it listens on (an NCI
+ * controller: NFC-A and NFC-B; "Controller" below).
  *
  * Radio. A stack emulates on a radio of rf.h that answers NFC-A collision
  * resolution itself (@ref NFCS_RF_FEAT_LISTEN_AUTO_SDD), listens at
@@ -95,9 +99,9 @@
  *
  * Controller. A stack that runs on a backend whose controller answers the
  * reader itself, an NCI controller (NFC Forum NCI 2.0 section 8.3.3, the
- * ISO-DEP RF Interface in Listen Mode), emulates a Type 4 tag and an
- * NFCS_CE_APDU_A_DEFINE() card only; a Type 2, frame, raw or NFC-B APDU
- * profile is @c -ENOTSUP there. For the APDU card the controller's ISO-DEP
+ * ISO-DEP RF Interface in Listen Mode), emulates a Type 4 tag, an
+ * NFCS_CE_APDU_A_DEFINE() card and an NFCS_CE_APDU_B_DEFINE() card only; a
+ * Type 2, frame or raw profile is @c -ENOTSUP there. For the APDU card the controller's ISO-DEP
  * hands the stack each whole command, which goes to the handler as above;
  * the profile's historical bytes are not presented (the controller builds
  * the ATS), and @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
@@ -106,10 +110,30 @@
  * controller answers collision
  * resolution, RATS (on NFC-A) or ATTRIB (on NFC-B) and every ISO-DEP block
  * with values of its own, and the stack the commands of the NDEF Tag
- * Application below, unchanged. It answers on NFC-A with the profile's
- * identity, and on NFC-B too, as a Type 4B tag (or an NFC-B ISO-DEP card for
- * an NFCS_CE_APDU_A_DEFINE() profile) with an NFCID0 the controller chooses
- * (chosen: the profile has no NFC-B identity). What "Type 4 tag,
+ * Application below, unchanged. A Type 4 tag or an NFCS_CE_APDU_A_DEFINE()
+ * card answers on NFC-A with the profile's identity, and on NFC-B too, as a
+ * Type 4B tag or an NFC-B ISO-DEP card, with an NFC-B identity that is not
+ * the profile's (chosen: the profile has none): the backend puts the Listen B
+ * parameters back to their defaults, those NCI 2.0 Table 35 gives
+ * (Application Data 00000000h, 106 kbit/s) and, for the NFCID0, SFGI and
+ * FWI, ADC and FO, the chip's own (UM11495 Table 14 for the PN7160), so that
+ * nothing of an NFC-B card started before is presented. For the PN7160 that
+ * NFCID0 is 00000000h as written; NCI 2.0 Table 35 gives a generated NFCID0 as
+ * the default, and UM11495 does not say which the chip presents with that
+ * value. A controller whose
+ * chip states no such default keeps what it holds of those three. An
+ * NFCS_CE_APDU_B_DEFINE() card answers on NFC-B alone. Of its SENSB_RES the
+ * NFCID0 and the Application Data are the profile's; of a Protocol Info it
+ * states (rf.h, struct nfcs_listen_b) the controller takes these fields,
+ * NCI 2.0 section 6.1.9, Tables 35 to 37: the highest bit rate byte 1 offers
+ * either way (chosen; LB_BIT_RATE, which the controller may lower, and it
+ * builds byte 1 itself), Protocol_Type b1 (Type 4B), FWI, b3 of ADC and the
+ * DID bit of FO, and with 4 bytes the SFGI (written as the integer, chosen:
+ * Table 35 names the field, where it names a byte of Protocol Info for the
+ * other two). FSCI, the minimum TR2B, the NAD
+ * bit, b4 of ADC and the rest of byte 1 are the controller's, and so is
+ * every field a Protocol Info not stated leaves (the defaults above). The
+ * ATTRIB Response carries no Higher Layer Response. What "Type 4 tag,
  * activation and ISO-DEP" below says of RATS, ATS, FSCI, FWI, DID, PPS and
  * the blocks is then the controller's, not the stack's; an S(DESELECT) or
  * a field that goes reports @ref NFCS_EVT_CE_DEACTIVATED, as does a reader
@@ -868,14 +892,17 @@ struct nfcs_ce_profile {
 /**
  * @brief Define an ISO-DEP card on NFC-B whose command APDUs go to a handler.
  *
- * As NFCS_CE_APDU_A_DEFINE(), on NFC-B. No provider serves it yet:
- * nfcs_start() checks the profile (@c -EINVAL as below) and returns
- * @c -ENOTSUP (ce.h, kinds).
+ * As NFCS_CE_APDU_A_DEFINE(), on NFC-B. A controller serves it ("Controller"
+ * above); on a radio of rf.h nfcs_start() checks the profile (@c -EINVAL as
+ * below) and returns @c -ENOTSUP (ce.h, kinds).
  *
  * @param _name     Name of the profile.
  * @param _listen_b Pointer to the NFC-B identity, a `const struct
  *                  nfcs_listen_b` (rf.h) that outlives the profile; not
- *                  NULL, or nfcs_start() returns @c -EINVAL.
+ *                  NULL, a Protocol Info of 3 or 4 bytes or none, and one
+ *                  stated has Protocol_Type b1 set, Type 4B (Digital 2.3
+ *                  Table 33, Req 7.6.2.22); nfcs_start() returns
+ *                  @c -EINVAL otherwise.
  * @param _fn       The APDU handler; not NULL, or nfcs_start() returns
  *                  @c -EINVAL.
  * @param _user     Passed to @p _fn as is.

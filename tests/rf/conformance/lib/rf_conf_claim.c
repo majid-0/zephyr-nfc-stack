@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: none
+ * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) section 7.6.2, Table 28 (the length of
+ *          Protocol Info in SENSB_RES)
  */
 
 /* Claim and release, the owner thread, the state rules and the order of the checks. */
@@ -170,6 +171,21 @@ ZTEST(rf_conf, test_null_handle_and_pointers_are_einval)
 	zassert_equal(nfcs_rf_listen_start_v(rf, NULL), -EINVAL);
 	zassert_equal(nfcs_rf_listen_wait(rf, NULL, K_NO_WAIT), -EINVAL);
 	zassert_equal(nfcs_rf_listen_send(rf, NULL), -EINVAL);
+	zassert_equal(rf_conf_calls(), 0U);
+}
+
+/* rf.h nfcs_rf_listen_start_b(): a Protocol Info of 1, 2 or 5 bytes (Digital 2.3 Table 28). */
+ZTEST(rf_conf, test_listen_start_b_protocol_info_length_is_einval)
+{
+	const struct nfcs_listen_b *def = rf_conf_default_id(NFCS_TECH_B);
+	struct nfcs_listen_b id = *def;
+	static const uint8_t bad[] = {1U, 2U, 5U};
+
+	for (size_t i = 0; i < ARRAY_SIZE(bad); i++) {
+		id.protocol_info_len = bad[i];
+		zassert_equal(nfcs_rf_listen_start_b(rf_conf_rf(), &id), -EINVAL, "%u bytes",
+			      bad[i]);
+	}
 	zassert_equal(rf_conf_calls(), 0U);
 }
 
