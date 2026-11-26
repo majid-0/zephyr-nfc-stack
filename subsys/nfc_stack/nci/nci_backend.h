@@ -196,7 +196,15 @@
  * FWI, b3 of ADC, DID; Table 37) and, with 4 bytes, LB_SFGI (b8-b5 of byte 4, as
  * the integer, chosen: Table 35 names the SFGI, not a byte of Protocol Info);
  * a field it does not state goes back to its default as above. Its Listen A
- * parameters and LI_A_RATS_TC1 are neither read nor written.
+ * parameters and those of Listen ISO-DEP on NFC-A are neither read nor
+ * written. A profile on NFC-A gives the ATS bytes of Listen ISO-DEP (NCI 2.0
+ * section 6.1.12, Table 42; ce.h, Controller): LI_A_HIST_BY its historical
+ * bytes, empty for a profile without any (a Type 4 tag included), and
+ * LI_A_BIT_RATE the highest divisor its TA(1) offers either way (chosen;
+ * Digital 2.3 Table 61, NCI 2.0 Table 132), 106 kbit/s for a profile without
+ * a TA(1) of its own; the controller forms TA(1) from it and may lower it.
+ * For a profile without either these are the defaults of Table 42 (empty,
+ * 106 kbit/s), so that nothing of a card started before is presented.
  * Configuration writes are kept to what differs: a controller may store
  * every CORE_SET_CONFIG_CMD in non-volatile memory (config_nonvolatile of
  * its description), so the backend reads the parameters it needs with
@@ -644,8 +652,9 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   is still initialised in RFST_IDLE; CORE_GET_CONFIG_CMD, for a profile on
  *   NFC-A, of LA_BIT_FRAME_SDD (SENS_RES byte 1, b5-b1), LA_PLATFORM_CONFIG
  *   (byte 2, b4-b1), LA_SEL_INFO (b7 and b6 of SEL_RES), LA_NFCID1, the Listen
- *   B parameters below and LI_A_RATS_TC1 (b1 clear: no DID, chosen; the
- *   controller runs ISO-DEP); for one on NFC-B of the Listen B parameters only:
+ *   B parameters below, LI_A_RATS_TC1 (b1 clear: no DID, chosen; the
+ *   controller runs ISO-DEP), LI_A_HIST_BY and LI_A_BIT_RATE (Listen above);
+ *   for one on NFC-B of the Listen B parameters only:
  *   LB_SENSB_INFO (b0, ISO-DEP), LB_NFCID0, LB_APPLICATION_DATA, LB_SFGI,
  *   LB_FWI_ADC_FO (b7-b4, b2, b0) and LB_BIT_RATE, each with the value Listen
  *   above gives it, LB_NFCID0, LB_SFGI and LB_FWI_ADC_FO left out where it gives

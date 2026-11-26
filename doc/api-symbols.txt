@@ -302,6 +302,7 @@ kconfig NFC_STACK_TEST_CARD_MODEL_ANTENNAS subsys/nfc_stack/test/Kconfig
 kconfig NFC_STACK_TEST_CARD_MODEL_APDU_MAX subsys/nfc_stack/test/Kconfig
 kconfig NFC_STACK_TEST_CARD_MODEL_CARDS subsys/nfc_stack/test/Kconfig
 kconfig NFC_STACK_TEST_CARD_MODEL_FRAME_MAX subsys/nfc_stack/test/Kconfig
+macro NFCS_CE_APDU_A_ATS_DEFINE include/nfc_stack/ce.h
 macro NFCS_CE_APDU_A_DEFINE include/nfc_stack/ce.h
 macro NFCS_CE_APDU_B_DEFINE include/nfc_stack/ce.h
 macro NFCS_CE_FRAME_A_DEFINE include/nfc_stack/ce.h
@@ -426,6 +427,7 @@ type nfcs_bitrate include/nfc_stack/rf.h
 type nfcs_candidate include/nfc_stack/stack.h
 type nfcs_ce_action include/nfc_stack/ce.h
 type nfcs_ce_apdu_fn include/nfc_stack/ce.h
+type nfcs_ce_ats include/nfc_stack/ce.h
 type nfcs_ce_frame_fn include/nfc_stack/ce.h
 type nfcs_ce_kind include/nfc_stack/ce.h
 type nfcs_ce_latency include/nfc_stack/ce.h

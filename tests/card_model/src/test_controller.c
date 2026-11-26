@@ -110,4 +110,86 @@ ZTEST(card_model_controller, test_apdus)
 	zassert_equal(st.frames, 0U);
 }
 
+static enum nfcs_card_model_action echo(void *user, const uint8_t *cmd, size_t n, uint8_t *rsp,
+					size_t cap, size_t *bits)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(cap);
+	rsp[0] = (uint8_t)~cmd[0];
+	rsp[1] = cmd[n - 1U];
+	*bits = 16U;
+	return NFCS_CARD_MODEL_SEND;
+}
+
+static const struct nfcs_card_model_b b_id = {
+	.nfcid0 = {0x08U, 0x41U, 0x42U, 0x43U},
+	.app = {0xA0U, 0xA1U, 0xA2U, 0xA3U},
+	.slot = 1U,
+	.fsci = 8U,
+	.fwi = 8U,
+};
+static const struct nfcs_card_model_f f_id = {
+	.system_code = {0x12U, 0xFCU},
+	.nfcid2 = {0x02U, 0xFEU, 0x31U, 0x32U, 0x33U, 0x34U, 0x35U, 0x36U},
+	.pad = {0x00U, 0xF0U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x01U},
+};
+static const struct nfcs_card_model_v v_id = {
+	.uid = {0x13U, 0x21U, 0x22U, 0x23U, 0x24U, 0x25U, 0x04U, 0xE0U},
+	.dsfid = 0x07U,
+};
+
+/*
+ * What a controller's discovery reports of a card (NCI 2.0 Tables 70, 72, 74): the SENSB_RES from
+ * byte 2 (Digital 2.3 Table 28: NFCID0, Application Data, Protocol Info of Tables 29 to 35), the
+ * SENSF_RES bytes 2 to 17 (Table 45: NFCID2, PAD0 to PAD2), the INVENTORY_RES (Table 52). An NFC-A
+ * card has none.
+ */
+ZTEST(card_model_controller, test_poll_res)
+{
+	uint8_t res[16];
+
+	zassert_ok(nfcs_card_model_init_b_apdu(&card, &b_id, sw, NULL));
+	zassert_equal(nfcs_card_model_poll_res(&card, res, sizeof(res)), 11U);
+	zassert_mem_equal(res, b_id.nfcid0, 4U);
+	zassert_mem_equal(&res[4], b_id.app, 4U);
+	zassert_equal(res[8], 0x00U, "106 kbit/s only");
+	/* FSCI is fitted to the frame buffer: only Protocol_Type is the card's own here. */
+	zassert_equal(res[9] & 0x0FU, 0x01U, "Type 4B");
+	zassert_equal(res[10], 0x80U, "FWI 8");
+	zassert_ok(nfcs_card_model_init_b_frame(&card, &b_id, echo, NULL));
+	zassert_equal(nfcs_card_model_poll_res(&card, res, sizeof(res)), 11U);
+	zassert_equal(res[9] & 0x0FU, 0x00U, "no ISO-DEP");
+
+	zassert_ok(nfcs_card_model_init_f_frame(&card, &f_id, echo, NULL));
+	zassert_equal(nfcs_card_model_poll_res(&card, res, sizeof(res)), 16U);
+	zassert_mem_equal(res, f_id.nfcid2, 8U);
+	zassert_mem_equal(&res[8], f_id.pad, 8U);
+
+	zassert_ok(nfcs_card_model_init_v_frame(&card, &v_id, echo, NULL));
+	zassert_equal(nfcs_card_model_poll_res(&card, res, sizeof(res)), 10U);
+	zassert_equal(res[0], 0x00U, "RES_FLAG");
+	zassert_equal(res[1], v_id.dsfid);
+	zassert_mem_equal(&res[2], v_id.uid, 8U);
+	zassert_equal(nfcs_card_model_poll_res(&card, res, 9U), 0U, "no room");
+
+	zassert_ok(nfcs_card_model_init_apdu(&card, &iso_id, sw, NULL));
+	zassert_equal(nfcs_card_model_poll_res(&card, res, sizeof(res)), 0U);
+}
+
+/* An NFC-B ISO-DEP card the controller activated (it sent ATTRIB): APDUs to the function. */
+ZTEST(card_model_controller, test_nfc_b_apdus)
+{
+	uint8_t rsp[CONFIG_NFC_STACK_TEST_CARD_MODEL_APDU_MAX];
+	size_t n = 0U;
+
+	zassert_ok(nfcs_card_model_init_b_apdu(&card, &b_id, sw, NULL));
+	nfcs_card_model_field(&card, true);
+	nfcs_card_model_activated(&card);
+	zassert_equal(
+		nfcs_card_model_apdu(&card, (const uint8_t[]){1U, 2U}, 2U, rsp, sizeof(rsp), &n),
+		NFCS_CARD_MODEL_REPLY_SEND);
+	zassert_equal(n, 2U);
+	zassert_equal(rsp[1], 2U);
+}
+
 ZTEST_SUITE(card_model_controller, NULL, NULL, NULL, NULL, NULL);

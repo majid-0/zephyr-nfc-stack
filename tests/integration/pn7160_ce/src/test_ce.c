@@ -477,6 +477,41 @@ ZTEST(pn7160_ce, test_apdu_card_b_over_nfc_b)
 	zassert_mem_equal(v, id_b.application_data, 4U);
 }
 
+/*
+ * ce.h, Controller: an NFC-A ISO-DEP card with its ATS (NFCS_CE_APDU_A_ATS_DEFINE()), served to a
+ * reader, its historical bytes in LI_A_HIST_BY and the bit rate its TA(1) offers in
+ * LI_A_BIT_RATE (NCI 2.0 Tables 42, 138: 59h, 5Bh). TA(1) A2h offers D=4 from the card (Digital
+ * 2.3 Table 61): 424 kbit/s, 02h (Table 132).
+ */
+static const uint8_t hist_ats[] = {0x80U, 0x31U, 0x80U, 0x66U};
+static const struct nfcs_ce_ats ats_a2 = {
+	.ta1 = 0xA2U, .hist = hist_ats, .hist_len = sizeof(hist_ats)};
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_ats, &id, &ats_a2, echo_ins, NULL);
+
+ZTEST(pn7160_ce, test_apdu_card_ats_on_the_controller)
+{
+	static const struct nfcs_nci_emul_rf_apdu cmds[] = {{sel_app, sizeof(sel_app)}};
+	const struct nfcs_discovery_cfg cfg = {.listen = &apdu_ats};
+	static const uint8_t sel_ins[] = {INS_SELECT};
+	uint8_t v[NFCS_CE_HIST_MAX];
+	size_t len = 0U;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_CE_APDU);
+	apdu_calls = 0U;
+	reader(0x00U, cmds, ARRAY_SIZE(cmds), NFCS_NCI_EMUL_RF_READER_DESELECT);
+	zassert_ok(nfcs_start(&card, &cfg));
+	expect_ce_evt(NFCS_EVT_CE_ACTIVATED);
+	expect_ce_evt(NFCS_EVT_CE_DEACTIVATED);
+	zassert_equal(apdu_calls, 1U);
+	expect_answer(0U, sel_ins, sizeof(sel_ins));
+	zassert_ok(nfcs_nci_emul_cfg_get(nci(), 0x59U, v, sizeof(v), &len));
+	zassert_equal(len, sizeof(hist_ats));
+	zassert_mem_equal(v, hist_ats, sizeof(hist_ats));
+	zassert_ok(nfcs_nci_emul_cfg_get(nci(), 0x5BU, v, sizeof(v), &len));
+	zassert_equal(len, 1U);
+	zassert_equal(v[0], 0x02U, "LI_A_BIT_RATE %02x", v[0]);
+}
+
 /* ce.h, Controller: frame and raw profiles are -ENOTSUP, before the chip. */
 ZTEST(pn7160_ce, test_refusals_of_the_handler_kinds)
 {

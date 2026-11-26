@@ -22,7 +22,9 @@
  *          ATS), sections 7.6.2, 8.6.2 and 9.6.2 (the NFC-B, NFC-F and NFC-V identities a
  *          radio answers from; Tables 30 to 36, Req 7.6.2.22, the Protocol Info);
  *          NFC Forum NCI 2.0 section 6.1.9, Tables 35 to 37 and 132 (the Listen B
- *          parameters); NXP UM11495 Rev 1.8 section 5.3.5, Table 14 (the PN7160's defaults)
+ *          parameters); NXP UM11495 Rev 1.8 section 5.3.5, Table 14 (the PN7160's defaults);
+ *          NFC Forum Digital Protocol 2.3 section 14.6.2, Tables 58 and 61 (the ATS and TA(1));
+ *          NFC Forum NCI 2.0 section 6.1.12, Table 42 (the Listen ISO-DEP parameters)
  */
 
 /**
@@ -61,6 +63,8 @@
  *   application's handler (nfcs_ce_apdu_fn); the response is sent chained as
  *   the reader's FSD needs. See "APDU handler" below. Needs
  *   CONFIG_NFC_STACK_CE_APDU. Also on a controller (below).
+ *   NFCS_CE_APDU_A_ATS_DEFINE() defines the same card with the caller's bytes
+ *   of the ATS (struct nfcs_ce_ats): TA(1) and the historical bytes.
  * - NFCS_CE_APDU_B_DEFINE(): the same kind on NFC-B (Type 4B), served by a
  *   controller only (below): the controller answers ALLB_REQ, SENSB_REQ and
  *   ATTRIB and runs ISO-DEP, and each whole command APDU goes to the handler.
@@ -102,9 +106,14 @@
  * ISO-DEP RF Interface in Listen Mode), emulates a Type 4 tag, an
  * NFCS_CE_APDU_A_DEFINE() card and an NFCS_CE_APDU_B_DEFINE() card only; a
  * Type 2, frame or raw profile is @c -ENOTSUP there. For the APDU card the controller's ISO-DEP
- * hands the stack each whole command, which goes to the handler as above;
- * the profile's historical bytes are not presented (the controller builds
- * the ATS), and @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
+ * hands the stack each whole command, which goes to the handler as above.
+ * The controller builds the ATS (NCI 2.0 section 6.1.12, Table 42): of it the
+ * historical bytes are the profile's, none for a profile without any (a Type
+ * 4 tag included), and TA(1) the controller forms from the highest bit rate
+ * the profile's TA(1) offers either way (chosen; Digital 2.3 Table 61), 106
+ * kbit/s for a profile without a TA(1) of its own, which the controller may
+ * lower and then serves itself; T0 with FSCI, TB(1) and the rest of TC(1)
+ * are the controller's. @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
  * @ref NFCS_CE_GO_SLEEP all send nothing and leave the link to the
  * controller (chosen: the backend has no listen-side deactivation). The
  * controller answers collision
@@ -241,7 +250,9 @@
  *   radio still sends starts within it; 8 when the radio states no reply
  *   time, or one longer than FWI 8 allows (chosen). An answer the stack
  *   cannot start within the frame waiting time is not sent.
- * - TA(1) is 00h: 106 kbit/s both ways only. SFGI is 0: the radio holds a
+ * - TA(1) is 00h: 106 kbit/s both ways only; for an APDU card of
+ *   NFCS_CE_APDU_A_ATS_DEFINE() it is the caller's, sent as given, and the
+ *   stack still runs at 106 kbit/s both ways. SFGI is 0: the radio holds a
  *   frame that arrives before the pump asks for it. TC(1) is 02h: DID
  *   supported, NAD not (Table 63).
  * - S(WTX) is never sent: every answer is built inside nfcs_process() from
@@ -265,9 +276,12 @@
  *   16.1.2.14; ISO/IEC 14443-4 section 7.2.2.2).
  * - PPS (ISO/IEC 14443-4 sections 5.4, 5.5, 5.7.2): only as the first frame
  *   after the ATS. One with the card's CID, PPS0 01h or 11h and, when
- *   present, PPS1 00h (divisor 1 both ways, the only one TA(1) offers) is
+ *   present, PPS1 00h (divisor 1 both ways, the stack's only bit rate) is
  *   answered with its PPSS; any other is ignored (section 5.7.2.2 b, chosen
- *   for a divisor the ATS does not offer). Either way PPS is then over.
+ *   for a divisor the ATS does not offer). Either way PPS is then over. A
+ *   caller's TA(1) that offers more invites a PPS for a divisor the stack
+ *   does not serve: that PPS is ignored too, and a reader that then sends at
+ *   the higher rate is not understood; that cost is the caller's.
  * - S(DESELECT) is answered and the card goes to the sleep state
  *   (@ref NFCS_RF_THEN_SLEEP; Activity Req 6.10.1.2);
  *   @ref NFCS_EVT_CE_DEACTIVATED follows. A field that goes away ends the
@@ -326,7 +340,8 @@
  * DID, block numbering, chaining both ways, R-blocks and S(DESELECT) are
  * those of "Type 4 tag, activation and ISO-DEP" above, with these
  * differences:
- * - The ATS carries the profile's historical bytes after TC(1), at most 15
+ * - The ATS carries the profile's TA(1) (00h, or the caller's) and its
+ *   historical bytes after TC(1), at most 15
  *   (Digital 2.3 section 14.6.2); when the ATS would be longer than the
  *   reader's FSD less CRC_A, the historical bytes are cut to fit (chosen).
  * - Each whole command, its chain assembled, goes to the handler in the
@@ -426,6 +441,7 @@
 #ifndef NFC_STACK_CE_H_
 #define NFC_STACK_CE_H_
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -600,6 +616,30 @@ struct nfcs_ce_latency {
 	size_t samples_cap;
 };
 
+/**
+ * @brief The bytes of the ATS a caller gives an ISO-DEP card on NFC-A
+ *        (NFCS_CE_APDU_A_ATS_DEFINE(); Digital 2.3 section 14.6.2, Table 58).
+ *
+ * Set by designated initialisers: a member a later version adds is then left
+ * out, and keeps the value the stack chooses for that byte today. The other
+ * bytes of the ATS are the stack's (ce.h, "Type 4 tag, activation and
+ * ISO-DEP"), or on a controller the controller's (ce.h, "Controller").
+ */
+struct nfcs_ce_ats {
+	/**
+	 * Interface byte TA(1), the bit rates offered (Digital 2.3 Table 61): sent
+	 * as given. b4 is RFU and must be 0; nfcs_start() returns @c -EINVAL
+	 * otherwise. The stack stays at 106 kbit/s both ways whatever it offers
+	 * (ce.h, PPS).
+	 */
+	uint8_t ta1;
+	/** The historical bytes T1 to Tk; NULL with @c hist_len 0. */
+	const uint8_t *hist;
+	/** Their number, 0 to 15 (Digital 2.3 section 14.6.2); more is @c -EINVAL at nfcs_start().
+	 */
+	size_t hist_len;
+};
+
 /** @cond INTERNAL_HIDDEN */
 
 /* Smallest and largest Type 2 image: 16 blocks (T2TOP 2.1), one sector (T2TOP 2). */
@@ -716,8 +756,52 @@ struct nfcs_ce_profile {
 	struct nfcs_ce_apdu_data *apdu;
 	/* Type 2 kind: the lock layout nfcs_start() read from the image. */
 	struct nfcs_ce_t2t_data *t2t;
+	/* APDU kind on NFC-A: the caller's ATS (NFCS_CE_APDU_A_ATS_DEFINE()); NULL for the others.
+	 */
+	const struct nfcs_ce_ats *ats;
+	bool ats_given;
 	/** @endcond */
 };
+
+/** @cond INTERNAL_HIDDEN */
+
+/* TA(1) b4: RFU, coded 0 by a listener. Digital 2.3 Table 61. */
+#define NFCS_CE_TA1_RFU 0x08U
+
+/*
+ * The TA(1) and historical bytes of the ATS of an ISO-DEP profile, for every provider (the
+ * stack's ISO-DEP on a radio, the core and a controller's backend): the caller's ATS of
+ * NFCS_CE_APDU_A_ATS_DEFINE(), or TA(1) 00h with the profile's own historical bytes (none for a
+ * Type 4 tag, or a kind without an ATS). 0, or -EINVAL for an ATS ce.h refuses.
+ */
+static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
+				 const uint8_t **hist, size_t *hist_len)
+{
+	*ta1 = 0x00U;
+	*hist = NULL;
+	*hist_len = 0U;
+	if (p->kind != NFCS_CE_APDU) {
+		return 0;
+	}
+	if (p->ats_given) {
+		if (p->ats == NULL) {
+			return -EINVAL;
+		}
+		*ta1 = p->ats->ta1;
+		*hist = p->ats->hist;
+		*hist_len = p->ats->hist_len;
+	} else {
+		*hist = p->hist;
+		*hist_len = p->hist_len;
+	}
+	if (((*ta1 & NFCS_CE_TA1_RFU) != 0U) || (*hist_len > NFCS_CE_HIST_MAX) ||
+	    ((*hist_len != 0U) && (*hist == NULL))) {
+		return -EINVAL;
+	}
+	return 0;
+}
+
+/** @endcond */
 
 /**
  * @brief Define a Type 2 tag profile.
@@ -884,6 +968,39 @@ struct nfcs_ce_profile {
 		.listen_a = (_listen_a),                                                           \
 		.hist = (_hist),                                                                   \
 		.hist_len = (_hist_len),                                                           \
+		.apdu_fn = (_fn),                                                                  \
+		.user = (_user),                                                                   \
+		.apdu = NFCS_CE_APDU_DATA(_name),                                                  \
+	}
+
+/**
+ * @brief Define an ISO-DEP card on NFC-A with the caller's ATS bytes.
+ *
+ * As NFCS_CE_APDU_A_DEFINE(), with TA(1) and the historical bytes of the ATS
+ * from @p _ats (struct nfcs_ce_ats) instead of TA(1) 00h. On a radio of rf.h
+ * TA(1) is sent as given and the stack stays at 106 kbit/s both ways: a PPS
+ * for another divisor is not answered (ce.h, PPS), so a TA(1) that offers
+ * more invites a PPS the card ignores; that cost is the caller's. On a
+ * controller, ce.h "Controller" says which bytes are the profile's.
+ *
+ * @param _name     Name of the profile.
+ * @param _listen_a Pointer to the NFC-A identity, as for NFCS_CE_APDU_A_DEFINE().
+ * @param _ats      Pointer to the ATS bytes, a `const struct nfcs_ce_ats`
+ *                  that outlives the profile; not NULL, a TA(1) with b4
+ *                  clear, at most 15 historical bytes and not at NULL when
+ *                  there are some, or nfcs_start() returns @c -EINVAL.
+ * @param _fn       The APDU handler; not NULL, or nfcs_start() returns
+ *                  @c -EINVAL.
+ * @param _user     Passed to @p _fn as is.
+ */
+#define NFCS_CE_APDU_A_ATS_DEFINE(_name, _listen_a, _ats, _fn, _user)                              \
+	NFCS_CE_APDU_DATA_DEFINE(_name);                                                           \
+	const struct nfcs_ce_profile _name = {                                                     \
+		.kind = NFCS_CE_APDU,                                                              \
+		.tech = (uint8_t)NFCS_TECH_A,                                                      \
+		.listen_a = (_listen_a),                                                           \
+		.ats = (_ats),                                                                     \
+		.ats_given = true,                                                                 \
 		.apdu_fn = (_fn),                                                                  \
 		.user = (_user),                                                                   \
 		.apdu = NFCS_CE_APDU_DATA(_name),                                                  \

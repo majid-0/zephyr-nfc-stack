@@ -56,8 +56,34 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   presents a stated one or refuses the start with -ENOTSUP; another length is
   -EINVAL. On an NCI controller the host's fields of it are written (ce.h,
   "Controller").
+- `NFCS_CE_APDU_A_ATS_DEFINE()` and `struct nfcs_ce_ats` (members `ta1`, `hist`,
+  `hist_len`): an ISO-DEP card on NFC-A with the caller's TA(1) and historical
+  bytes in its ATS. On a radio of rf.h TA(1) is sent as given and the stack stays
+  at 106 kbit/s both ways; a TA(1) with the RFU bit b4 set is -EINVAL. On an NCI
+  controller the historical bytes and the highest bit rate TA(1) offers are
+  written to the controller, which forms TA(1). `NFCS_CE_APDU_A_DEFINE()` keeps
+  TA(1) 00h.
+- An NFC-F card in the test support `<nfc_stack/test/card_model.h>`:
+  `struct nfcs_card_model_f` (members `system_code`, `nfcid2`, `pad`, as
+  `struct nfcs_listen_f` has them, and `slot`), `nfcs_card_model_init_f_frame()`
+  and, for emulated chips, `nfcs_card_model_rf_f()`. The card answers SENSF_REQ
+  itself and hands every other frame, LEN first, to the application's frame
+  function. The emulated ST25R3916 presents it.
+- NFC-B, NFC-F and NFC-V cards of the card model on the emulated NCI controller
+  (the emulated PN7160): each becomes the controller's target of its kind, so
+  `nfcs_card_model_place()` and `nfcs_card_model_add()` take all four
+  technologies on both emulated chips. `nfcs_card_model_poll_res()`, for
+  emulated chips: what a controller's discovery reports of a card (its SENSB_RES,
+  SENSF_RES or INVENTORY_RES).
 
 ### Changed
+
+- On an NCI controller (the PN7160) the ATS of an NFC-A APDU card now carries the
+  profile's historical bytes (LI_A_HIST_BY), where ce.h said they were not
+  presented, and every NFC-A listen start, a Type 4 tag's included, writes
+  LI_A_HIST_BY and LI_A_BIT_RATE where they differ, so a card never inherits the
+  last card's. For a profile without historical bytes or TA(1) these are the
+  PN7160's defaults (empty, 106 kbit/s).
 
 - `NFCS_CE_APDU_B_DEFINE()` starts on a stack whose backend is an NCI controller
   (the PN7160): the controller listens on NFC-B alone with the profile's NFCID0,

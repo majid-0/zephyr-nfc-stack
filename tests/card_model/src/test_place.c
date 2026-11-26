@@ -56,16 +56,9 @@ ZTEST(card_model_place, test_place_and_remove_on_both)
 
 ZTEST(card_model_place, test_refusals)
 {
-	struct nfcs_card_model f;
-
 	zassert_ok(nfcs_card_model_init_t2t(&one, &a, mem, sizeof(mem), false));
 	zassert_equal(nfcs_card_model_place(not_a_reader, &one), -ENODEV);
 	zassert_equal(nfcs_card_model_on(not_a_reader), NULL);
-	/* NFC-F is not modelled on either reader. */
-	f = one;
-	f.tech = NFCS_CARD_MODEL_TECH_F;
-	zassert_equal(nfcs_card_model_place(st, &f), -ENOTSUP);
-	zassert_equal(nfcs_card_model_place(nci, &f), -ENOTSUP);
 }
 
 static enum nfcs_card_model_action no_answer(void *user, const uint8_t *cmd, size_t n, uint8_t *rsp,
@@ -80,8 +73,8 @@ static enum nfcs_card_model_action no_answer(void *user, const uint8_t *cmd, siz
 	return NFCS_CARD_MODEL_SILENT;
 }
 
-/* NFC-B and NFC-V cards go on the emulated ST25R3916; the emulated controller refuses them. */
-ZTEST(card_model_place, test_nfc_b_and_v_cards_go_on_the_st25r3916_only)
+/* NFC-B and NFC-V cards go on the emulated ST25R3916 and on the emulated controller. */
+ZTEST(card_model_place, test_nfc_b_and_v_cards_go_on_both)
 {
 	static const struct nfcs_card_model_b b_id = {
 		.nfcid0 = {0x08U, 0x01U, 0x02U, 0x03U},
@@ -99,10 +92,29 @@ ZTEST(card_model_place, test_nfc_b_and_v_cards_go_on_the_st25r3916_only)
 	zassert_equal(nfcs_card_model_on(st), &one);
 	zassert_ok(nfcs_card_model_place(st, &two), "V in place of B");
 	zassert_equal(nfcs_card_model_on(st), &two);
-	zassert_equal(nfcs_card_model_place(nci, &one), -ENOTSUP);
-	zassert_equal(nfcs_card_model_place(nci, &two), -ENOTSUP);
+	zassert_ok(nfcs_card_model_place(nci, &one));
+	zassert_equal(nfcs_card_model_on(nci), &one);
+	zassert_equal(nfcs_card_model_place(nci, &two), -EBUSY, "one antenna at a time");
 	zassert_ok(nfcs_card_model_remove(st));
 	zassert_is_null(nfcs_card_model_on(st));
+	zassert_ok(nfcs_card_model_place(nci, &two), "V in place of B");
+	zassert_equal(nfcs_card_model_on(nci), &two);
+}
+
+/* An NFC-F card goes on the emulated ST25R3916 and on the emulated controller. */
+ZTEST(card_model_place, test_nfc_f_card_goes_on_both)
+{
+	static const struct nfcs_card_model_f f_id = {
+		.system_code = {0x12U, 0xFCU},
+		.nfcid2 = {0x02U, 0xFEU, 0x01U, 0x02U, 0x03U, 0x04U, 0x05U, 0x06U},
+	};
+
+	zassert_ok(nfcs_card_model_init_f_frame(&one, &f_id, no_answer, NULL));
+	zassert_ok(nfcs_card_model_place(st, &one));
+	zassert_equal(nfcs_card_model_on(st), &one);
+	zassert_ok(nfcs_card_model_remove(st));
+	zassert_ok(nfcs_card_model_place(nci, &one));
+	zassert_equal(nfcs_card_model_on(nci), &one);
 }
 
 ZTEST_SUITE(card_model_place, NULL, NULL, NULL, after, NULL);

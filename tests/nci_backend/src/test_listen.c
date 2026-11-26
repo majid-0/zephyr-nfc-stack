@@ -51,6 +51,8 @@
 #define LB_FWI_ADC_FO      0x3CU
 #define LB_BIT_RATE        0x3EU
 #define LI_A_RATS_TC1      0x5CU
+#define LI_A_HIST_BY       0x59U
+#define LI_A_BIT_RATE      0x5BU
 
 /* NFC_A/B_PASSIVE_LISTEN_MODE, Table 131; PROTOCOL_ISO_DEP, Table 133; ISO-DEP RF Interface. */
 #define MODE_A_LISTEN 0x80U
@@ -105,6 +107,16 @@ static const struct nfcs_listen_b id_b_plain = {
 
 NFCS_CE_APDU_B_DEFINE(listen_card_b, &id_b, no_apdu, NULL);
 NFCS_CE_APDU_B_DEFINE(listen_card_b_plain, &id_b_plain, no_apdu, NULL);
+
+/*
+ * An NFC-A card with its ATS (ce.h, NFCS_CE_APDU_A_ATS_DEFINE()): TA(1) 91h offers D=2 both ways
+ * (Digital 2.3 Table 61), so LI_A_BIT_RATE 01h, 212 kbit/s (NCI 2.0 Table 132); three historical
+ * bytes. Both differ from the PN7160's defaults (UM11495 Table 14: empty, 00h).
+ */
+static const uint8_t hist3[] = {0x31U, 0xC0U, 0x64U};
+static const struct nfcs_ce_ats ats_212 = {.ta1 = 0x91U, .hist = hist3, .hist_len = sizeof(hist3)};
+
+NFCS_CE_APDU_A_ATS_DEFINE(listen_card_ats, &id, &ats_212, no_apdu, NULL);
 
 /* Two commands; the backend does not read them. A Select by name of the NDEF Tag Application
  * and a ReadBinary of 15 bytes (T4TOP Tables 10, 17), as a reader sends them.
@@ -1019,6 +1031,130 @@ ZTEST(nci_listen, test_nfc_b_card_controller_bits_kept)
 	start_profile(&listen_card_b);
 	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LB_FWI_ADC_FO, &v, 1U, &n));
 	zassert_equal(v, 0x9AU, "LB_FWI_ADC_FO 0x%02x", v);
+}
+
+/*
+ * ce.h, Controller; nci_backend.h, Listen: an NFC-A card's listen start writes its historical
+ * bytes (LI_A_HIST_BY) and the highest bit rate its TA(1) offers (LI_A_BIT_RATE), only where the
+ * value read differs; a profile without them (a Type 4 tag) started next writes them away, to
+ * the PN7160's defaults (UM11495 Table 14), also when the controller held a value longer than
+ * any the host writes.
+ */
+ZTEST(nci_listen, test_listen_writes_the_profiles_ats)
+{
+	static const uint8_t rate_212 = 0x01U;
+	const uint8_t rate_106 = 0x00U;
+	static uint8_t long_hist[20];
+	struct nfcs_nci_emul_stats st;
+	uint32_t first;
+
+	start_profile(&listen_card_ats);
+	cfg_expect(LI_A_HIST_BY, hist3, sizeof(hist3));
+	cfg_expect(LI_A_BIT_RATE, &rate_212, 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_HIST_BY), 1U);
+	zassert_ok(api()->stop(fx_be));
+
+	/* The same card again: read, compared, nothing written. */
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	first = st.cfg_sets;
+	start_profile(&listen_card_ats);
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	zassert_equal(st.cfg_sets, first, "a second start wrote the configuration again");
+	zassert_ok(api()->stop(fx_be));
+
+	/* A Type 4 tag next: no historical bytes, 106 kbit/s. */
+	listen_start();
+	cfg_expect(LI_A_HIST_BY, long_hist, 0U);
+	cfg_expect(LI_A_BIT_RATE, &rate_106, 1U);
+	zassert_ok(api()->stop(fx_be));
+
+	/* A value longer than the backend keeps is not taken for empty: written away. */
+	memset(long_hist, 0x5A, sizeof(long_hist));
+	zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), LI_A_HIST_BY, long_hist, sizeof(long_hist)));
+	listen_start();
+	cfg_expect(LI_A_HIST_BY, long_hist, 0U);
+}
+
+/*
+ * nci_backend.h, Listen: LI_A_HIST_BY on a controller that does not have it (STATUS_INVALID_PARAM,
+ * NCI 2.0 section 4.3.2) is neither compared nor written; LI_A_BIT_RATE after it is.
+ */
+ZTEST(nci_listen, test_listen_hist_absent_left_out)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_card_ats};
+	/* Response GID 0 OID 03h: STATUS_INVALID_PARAM, 1 parameter, LI_A_HIST_BY with Len 0. */
+	static const uint8_t invalid[] = {0x40U, 0x03U, 0x04U, 0x09U, 0x01U, LI_A_HIST_BY, 0x00U};
+	const struct nfcs_nci_emul_pkt pkt = {.data = invalid, .len = sizeof(invalid)};
+	const struct nfcs_nci_emul_script raw = {
+		.gid = NFCS_NCI_EMUL_GID_CORE,
+		.oid = OID_CORE_GET,
+		.mode = NFCS_NCI_EMUL_RAW,
+		.raw = &pkt,
+		.raw_count = 1U,
+	};
+	/* Four of Listen A, six of Listen B and LI_A_RATS_TC1 before it. */
+	const struct nfcs_nci_emul_script eleven = {
+		.gid = NFCS_NCI_EMUL_GID_CORE, .oid = OID_CORE_GET, .times = 11U};
+	static const uint8_t rate_212 = 0x01U;
+	uint32_t n;
+
+	/* The chip part's own reads before the listen one, as in config_rsp_fails(). */
+	start_profile(&listen_card_ats);
+	n = nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_CORE, OID_CORE_GET);
+	zassert_ok(api()->stop(fx_be));
+	conf->reset();
+	zassert_true((n % 2U) == 1U, "%u commands", n);
+	if (n > 1U) {
+		const struct nfcs_nci_emul_script pass = {.gid = NFCS_NCI_EMUL_GID_CORE,
+							  .oid = OID_CORE_GET,
+							  .times = (uint8_t)((n - 1U) / 2U)};
+
+		zassert_ok(nfcs_nci_emul_script(fx_nci(), &pass));
+	}
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &eleven));
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
+	zassert_ok(api()->discovery_start(fx_be, &cfg));
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_HIST_BY), 0U);
+	cfg_expect(LI_A_BIT_RATE, &rate_212, 1U);
+}
+
+/*
+ * A CORE_GET_CONFIG_RSP with STATUS_OK that leaves a parameter out (against NCI 2.0 section
+ * 4.3.2): what it did not report is not taken for what the host wants, so even an empty
+ * LI_A_HIST_BY of a Type 4 tag is written.
+ */
+ZTEST(nci_listen, test_listen_param_not_reported_is_written)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_tag};
+	/* Response GID 0 OID 03h: STATUS_OK, 0 parameters. */
+	static const uint8_t none[] = {0x40U, 0x03U, 0x02U, 0x00U, 0x00U};
+	const struct nfcs_nci_emul_pkt pkt = {.data = none, .len = sizeof(none)};
+	const struct nfcs_nci_emul_script raw = {
+		.gid = NFCS_NCI_EMUL_GID_CORE,
+		.oid = OID_CORE_GET,
+		.mode = NFCS_NCI_EMUL_RAW,
+		.raw = &pkt,
+		.raw_count = 1U,
+	};
+	uint32_t n;
+
+	/* The chip part's own reads before the listen one, as in config_rsp_fails(). */
+	listen_start();
+	n = nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_CORE, OID_CORE_GET);
+	zassert_ok(api()->stop(fx_be));
+	conf->reset();
+	zassert_true((n % 2U) == 1U, "%u commands", n);
+	if (n > 1U) {
+		const struct nfcs_nci_emul_script pass = {.gid = NFCS_NCI_EMUL_GID_CORE,
+							  .oid = OID_CORE_GET,
+							  .times = (uint8_t)((n - 1U) / 2U)};
+
+		zassert_ok(nfcs_nci_emul_script(fx_nci(), &pass));
+	}
+	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
+	zassert_ok(api()->discovery_start(fx_be, &cfg));
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_HIST_BY), 1U);
 }
 
 static void before(void *f)

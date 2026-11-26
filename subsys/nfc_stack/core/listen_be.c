@@ -68,7 +68,11 @@ int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_c
 			       : -EINVAL;
 	}
 	if (p->kind == NFCS_CE_APDU) {
-		if ((p->apdu_fn == NULL) ||
+		uint8_t ta1;
+		const uint8_t *hist;
+		size_t hist_len;
+
+		if ((p->apdu_fn == NULL) || (nfcs_ce_ats_of(p, &ta1, &hist, &hist_len) != 0) ||
 		    ((p->tech == (uint8_t)NFCS_TECH_B) &&
 		     ((p->listen_b == NULL) || (nfcs_ce_listen_b_check(p->listen_b, true) != 0)))) {
 			LOG_DBG("start: malformed APDU profile");

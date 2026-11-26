@@ -10,13 +10,15 @@
  *          (2011-05-31) sections 5.1 to 5.4; NFC Forum Digital Protocol 2.3 sections 7.6 to 7.8
  *          (Tables 25 to 28, 37 to 40), 9.5 and 9.6 (Tables 50 to 52) and 15.6 (Tables 65 to
  *          73); NFC Forum Activity 2.3 sections 6.11 to 6.14 (NFC-B listen states);
- *          ISO/IEC 15693-3:2019 clause 8 (anticollision, slots)
+ *          ISO/IEC 15693-3:2019 clause 8 (anticollision, slots); NFC Forum Digital Protocol
+ *          2.3 sections 8.4 and 8.6 (Tables 42 to 45); NFC Forum Activity 2.3 sections 6.2,
+ *          6.15 and 6.18 (NFC-F listen states)
  */
 
 /*
  * The card model of <nfc_stack/test/card_model.h>: an NFC-A listener with a
  * Type 2 memory, a frame function or ISO-DEP above it; an NFC-B listener, with
- * ISO-DEP or a frame function; an NFC-V listener with a frame function; and
+ * ISO-DEP or a frame function; NFC-F and NFC-V listeners with a frame function; and
  * the registry of antennas the emulated chips put cards on.
  */
 
@@ -119,6 +121,22 @@ enum {
 #define V_MASK_MAX       64U
 #define V_MASK_MAX_16    60U
 #define V_HDR_ADDRESSED  10U
+
+/*
+ * NFC-F: SENSF_REQ, LEN first (00h SC RC TSN), its SC for all, RC 01h; SENSF_RES 01h NFCID2 PAD
+ * [RD]; TSN masked to the slot count. Digital 2.3 sections 8.4, 8.6, Tables 42 to 45.
+ */
+#define F_REQ_LEN   6U
+#define F_SENSF_REQ 0x00U
+#define F_SC_ALL    0xFFU
+#define F_RC_SC     0x01U
+#define F_TSN_MASK  0x0FU
+#define F_SENSF_RES 0x01U
+#define F_ID_LEN    8U
+#define F_PAD_LEN   8U
+#define F_RES_LEN   (2U + F_ID_LEN + F_PAD_LEN)
+#define F_RD_LEN    2U
+#define F_SLOT_MAX  15U
 
 #define FRAME_MAX ((size_t)CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX)
 #define APDU_MAX  ((size_t)CONFIG_NFC_STACK_TEST_CARD_MODEL_APDU_MAX)
@@ -1012,6 +1030,94 @@ bool nfcs_card_model_rf_v(struct nfcs_card_model *card, const uint8_t *rx, size_
 	return ret;
 }
 
+/* ---- NFC-F ---- */
+
+/* A SENSF_REQ: its SENSF_RES, LEN first, and the slot. Digital 2.3 section 8.6. */
+static bool f_sensf(struct nfcs_card_model *card, const uint8_t *rx, uint8_t *tx, size_t cap,
+		    size_t *n, uint8_t *slot)
+{
+	const bool all = (rx[2] == F_SC_ALL) && (rx[3] == F_SC_ALL);
+	const bool own = (rx[2] == card->f.system_code[0]) && (rx[3] == card->f.system_code[1]);
+	/* An RFU TSN masked with 0Fh (Req 8.6.1.14); 00h, 01h, 03h, 07h, 0Fh unchanged. Table 44.
+	 */
+	const uint8_t slots = (uint8_t)((rx[5] & F_TSN_MASK) + 1U);
+	/* RD only for RC 01h (Req 8.6.2.17); none for 02h (Req 8.6.2.19, chosen) or RFU. */
+	const size_t len = F_RES_LEN + ((rx[4] == F_RC_SC) ? F_RD_LEN : 0U);
+
+	if ((!all && !own) || (len > cap)) {
+		/* Req 8.6.1.6: no SENSF_RES for another SC. */
+		return false;
+	}
+	tx[0] = (uint8_t)len;
+	tx[1] = F_SENSF_RES;
+	(void)memcpy(&tx[2], card->f.nfcid2, F_ID_LEN);
+	(void)memcpy(&tx[2U + F_ID_LEN], card->f.pad, F_PAD_LEN);
+	if (len > F_RES_LEN) {
+		(void)memcpy(&tx[F_RES_LEN], card->f.system_code, F_RD_LEN);
+	}
+	*n = len;
+	/* The slot, fixed by the identity instead of drawn (Req 8.6.1.13). */
+	*slot = (uint8_t)(card->f.slot % slots);
+	/* READY_F, or CARD_EMULATOR_3 kept (Activity 2.3 Reqs 6.2.1.13, 6.18.1.2). */
+	if (card->state != ST_ACTIVE) {
+		card->state = ST_READY;
+	}
+	return true;
+}
+
+static bool rf_f_locked(struct nfcs_card_model *card, const uint8_t *rx, size_t len, uint8_t *tx,
+			size_t cap, size_t *n, uint8_t *slot, bool *bad)
+{
+	enum nfcs_card_model_reply r;
+	size_t bits = 0U;
+
+	if (card->state == ST_OFF) {
+		return false;
+	}
+	card->stats.frames++;
+	if ((len < 2U) || (rx[0] != len)) {
+		/* LEN is n + 1 for n payload bytes; another is a Transmission Error (Req 8.4.1.2).
+		 */
+		return false;
+	}
+	if ((len == F_REQ_LEN) && (rx[1] == F_SENSF_REQ)) {
+		return f_sensf(card, rx, tx, cap, n, slot);
+	}
+	/* A command for the card, in IDLE, READY_F or CARD_EMULATOR_3 (Activity 2.3 6.2, 6.15). */
+	if (card->state != ST_ACTIVE) {
+		selected(card);
+	}
+	r = app_cmd(card, rx, len, tx, cap, &bits);
+	if (card->state == ST_SLEEP) {
+		/* No SLEEP_AF in the model: GO_SLEEP is GO_IDLE (card_model.h). */
+		card->state = ST_IDLE;
+	}
+	*n = ((bits % 8U) == 0U) ? (bits / 8U) : 0U;
+	*bad = r == NFCS_CARD_MODEL_REPLY_CORRUPT;
+	return (r != NFCS_CARD_MODEL_REPLY_NONE) && (*n > 0U);
+}
+
+bool nfcs_card_model_rf_f(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_len,
+			  uint8_t *tx, size_t tx_cap, size_t *tx_len, uint8_t *tx_slot,
+			  bool *bad_eod)
+{
+	k_spinlock_key_t key;
+	bool ret;
+
+	if ((card == NULL) || (rx == NULL) || (tx == NULL) || (tx_len == NULL) ||
+	    (tx_slot == NULL) || (bad_eod == NULL) || (rx_len == 0U) || (tx_cap < FRAME_MAX) ||
+	    (card->tech != NFCS_CARD_MODEL_TECH_F)) {
+		return false;
+	}
+	*tx_len = 0U;
+	*tx_slot = 0U;
+	*bad_eod = false;
+	key = k_spin_lock(&card->lock);
+	ret = rf_f_locked(card, rx, rx_len, tx, MIN(tx_cap, FRAME_MAX), tx_len, tx_slot, bad_eod);
+	k_spin_unlock(&card->lock, key);
+	return ret;
+}
+
 void nfcs_card_model_field(struct nfcs_card_model *card, bool on)
 {
 	k_spinlock_key_t key = k_spin_lock(&card->lock);
@@ -1124,6 +1230,41 @@ size_t nfcs_card_model_ats(const struct nfcs_card_model *card, uint8_t *ats, siz
 		return 0U;
 	}
 	(void)memcpy(ats, &full[1], n);
+	return n;
+}
+
+size_t nfcs_card_model_poll_res(const struct nfcs_card_model *card, uint8_t *res, size_t cap)
+{
+	uint8_t full[F_RES_LEN];
+	size_t n = 0U;
+
+	if ((card == NULL) || (res == NULL)) {
+		return 0U;
+	}
+	switch (card->tech) {
+	case NFCS_CARD_MODEL_TECH_B:
+		/* SENSB_RES without its byte 1 (50h), no extended byte. Digital 2.3 Table 28. */
+		n = b_sensb_res(card, false, full) - 1U;
+		break;
+	case NFCS_CARD_MODEL_TECH_F:
+		/* SENSF_RES bytes 2 to 17: NFCID2, PAD0, PAD1, MRTI, PAD2. Table 45. */
+		(void)memcpy(&full[1], card->f.nfcid2, F_ID_LEN);
+		(void)memcpy(&full[1U + F_ID_LEN], card->f.pad, F_PAD_LEN);
+		n = F_ID_LEN + F_PAD_LEN;
+		break;
+	case NFCS_CARD_MODEL_TECH_V:
+		/* INVENTORY_RES: RES_FLAG, DSFID, UID. Table 52. */
+		n = 0U;
+		(void)v_inventory_res(card, &full[1], &n);
+		break;
+	default:
+		/* NFC-A: the controller takes the identity itself (nfcs_card_model_a). */
+		break;
+	}
+	if ((n == 0U) || (n > cap)) {
+		return 0U;
+	}
+	(void)memcpy(res, &full[1], n);
 	return n;
 }
 
@@ -1241,6 +1382,22 @@ int nfcs_card_model_init_v_frame(struct nfcs_card_model *card, const struct nfcs
 	card->tech = NFCS_CARD_MODEL_TECH_V;
 	card->kind = NFCS_CARD_MODEL_FRAME;
 	card->v = *v;
+	card->frame_fn = fn;
+	card->user = user;
+	card->state = ST_OFF;
+	return 0;
+}
+
+int nfcs_card_model_init_f_frame(struct nfcs_card_model *card, const struct nfcs_card_model_f *f,
+				 nfcs_card_model_frame_fn fn, void *user)
+{
+	if ((card == NULL) || (f == NULL) || (fn == NULL) || (f->slot > F_SLOT_MAX)) {
+		return -EINVAL;
+	}
+	(void)memset(card, 0, sizeof(*card));
+	card->tech = NFCS_CARD_MODEL_TECH_F;
+	card->kind = NFCS_CARD_MODEL_FRAME;
+	card->f = *f;
 	card->frame_fn = fn;
 	card->user = user;
 	card->state = ST_OFF;

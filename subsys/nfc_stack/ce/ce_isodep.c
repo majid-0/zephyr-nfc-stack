@@ -48,8 +48,6 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= NFCS_CE_ISODEP_FRAME_MIN,
 /* ATS: TL T0 TA(1) TB(1) TC(1), then the historical bytes. Digital 2.3 Tables 58, 59. */
 #define ATS_LEN     5U
 #define T0_TA_TB_TC 0x70U
-/* TA(1) 00h: 106 kbit/s only, both ways. Digital 2.3 Table 61, Req 14.6.2.19. */
-#define TA1_106     0x00U
 /* SFGI 0: no guard time after the ATS. Digital 2.3 Table 62, section 14.8.2. */
 #define SFGI        0x0U
 /* TC(1): DID supported (b2), NAD not (b1). Digital 2.3 Table 63. */
@@ -155,13 +153,15 @@ static int buffers_set(const struct nfcs_ce_profile *p, struct nfcs_ce_isodep_da
 #endif
 #if defined(CONFIG_NFC_STACK_CE_APDU)
 	if (p->kind == NFCS_CE_APDU) {
+		uint8_t ta1;
+		const uint8_t *hist;
+		size_t hist_len;
+
 		d->cmd = p->apdu->cmd;
 		d->cmd_cap = sizeof(p->apdu->cmd);
 		d->rsp = p->apdu->rsp;
-		ret = ((p->hist_len > NFCS_CE_HIST_MAX) ||
-		       ((p->hist_len != 0U) && (p->hist == NULL)))
-			      ? -EINVAL
-			      : 0;
+		/* TA(1) b4 RFU, too many historical bytes, or none where some are counted. */
+		ret = nfcs_ce_ats_of(p, &ta1, &hist, &hist_len);
 	}
 #endif
 	return ret;
@@ -218,8 +218,12 @@ static enum nfcs_ce_isodep_result rats(const struct nfcs_ce_profile *p, uint8_t 
 				       struct nfcs_ce_isodep_out *out)
 {
 	struct nfcs_ce_isodep_data *d = iso_of(p);
-	size_t hist = p->hist_len;
+	uint8_t ta1;
+	const uint8_t *hist_at;
+	size_t hist;
 
+	/* Checked at nfcs_start(): the profile's TA(1) and historical bytes (ce.h). */
+	(void)nfcs_ce_ats_of(p, &ta1, &hist_at, &hist);
 	if ((param & DID_MASK) == DID_RFU) {
 		LOG_DBG("isodep: RATS with DID 15: OTHER");
 		return NFCS_CE_ISODEP_OTHER;
@@ -238,11 +242,12 @@ static enum nfcs_ce_isodep_result rats(const struct nfcs_ce_profile *p, uint8_t 
 	hist = MIN(hist, (size_t)d->fsd - NFCS_CE_ISODEP_CRC_LEN - ATS_LEN);
 	tx[0] = (uint8_t)(ATS_LEN + hist);
 	tx[1] = T0_TA_TB_TC | d->fsci;
-	tx[2] = TA1_106;
+	/* TA(1) as the profile gives it, 00h by default; the stack stays at 106 kbit/s (ce.h). */
+	tx[2] = ta1;
 	tx[3] = (uint8_t)((d->fwi << 4) | SFGI);
 	tx[4] = TC1_DID;
 	if (hist != 0U) {
-		memcpy(&tx[ATS_LEN], p->hist, hist);
+		memcpy(&tx[ATS_LEN], hist_at, hist);
 	}
 	out->len = ATS_LEN + hist;
 	out->fdt_us = FWT_ACT_FC * US_PER_MS / FC_KHZ;

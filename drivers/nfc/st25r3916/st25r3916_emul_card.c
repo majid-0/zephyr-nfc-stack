@@ -2,7 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) section 6.10 (FDT_A,LISTEN), Tables 22
- *          and 23; ISO/IEC 14443-3:2018 section 6.2.3.1 (odd parity)
+ *          and 23; ISO/IEC 14443-3:2018 section 6.2.3.1 (odd parity); NFC Forum Digital
+ *          Protocol 2.3 section 8.7.1 and Appendix B.4 (SENSF_RES time slots), Table 42
  */
 
 /* Card models in the field of the emulated ST25R3916 (st25r3916_emul_card.h). */
@@ -24,6 +25,16 @@
 #define BIT_FC    128U
 #define FDT_ADD_1 84U
 #define FDT_ADD_0 20U
+
+/*
+ * NFC-F: a SENSF_RES in time slot n starts TDELAY + n x TTIMESLOT after the SENSF_REQ, TDELAY
+ * 512 x 64/fc and TTIMESLOT 256 x 64/fc (Digital 2.3 section 8.7.1, Appendix B.4); a SENSF_REQ
+ * is 6 bytes from LEN with command code 00h (Table 42).
+ */
+#define F_TDELAY_FC (512U * 64U)
+#define F_TSLOT_FC  (256U * 64U)
+#define F_REQ_LEN   6U
+#define F_SENSF_REQ 0x00U
 
 BUILD_ASSERT((CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX + 2U) * 9U <=
 		     ST25R3916_EMUL_LISTEN_SLOTS_MAX,
@@ -133,7 +144,7 @@ static void swap_run(void *arg)
 	}
 }
 
-/* The NFC-B or NFC-V card of the emulator's card path (st25r3916_emul_bfv.h). */
+/* The NFC-B, NFC-F or NFC-V card of the emulator's card path (st25r3916_emul_bfv.h). */
 static void bv_field(void *ctx, bool on)
 {
 	nfcs_card_model_field(ctx, on);
@@ -148,13 +159,21 @@ static bool bv_frame(void *ctx, const struct st25r3916_emul_card_rx *rx,
 {
 	struct nfcs_card_model *card = ctx;
 	size_t len = 0U;
+	uint8_t slot = 0U;
 	bool bad = false;
 	bool ok;
 
 	if (!rx->eof_only && (!rx->eod_ok || rx->coding_error || (rx->data == NULL))) {
 		return false;
 	}
-	if (card->tech == NFCS_CARD_MODEL_TECH_V) {
+	if (card->tech == NFCS_CARD_MODEL_TECH_F) {
+		ok = !rx->eof_only && nfcs_card_model_rf_f(card, rx->data, rx->len, tx->data,
+							   sizeof(tx->data), &len, &slot, &bad);
+		if (ok && (rx->len == F_REQ_LEN) && (rx->data[1] == F_SENSF_REQ)) {
+			/* The SENSF_RES in its time slot; other answers at the default delay. */
+			tx->delay_fc = F_TDELAY_FC + ((uint32_t)slot * F_TSLOT_FC);
+		}
+	} else if (card->tech == NFCS_CARD_MODEL_TECH_V) {
 		ok = nfcs_card_model_rf_v(card, rx->data, rx->len, rx->eof_only, false, tx->data,
 					  sizeof(tx->data), &len, &bad);
 	} else {
@@ -217,8 +236,9 @@ static int add_a(struct st25r3916_emul_antenna *c, struct nfcs_card_model *card)
 static int add_bv(struct st25r3916_emul_antenna *c, struct nfcs_card_model *card)
 {
 	const struct st25r3916_emul_card ec = {
-		.tech = (card->tech == NFCS_CARD_MODEL_TECH_V) ? ST25R3916_EMUL_CARD_V
-							       : ST25R3916_EMUL_CARD_B,
+		.tech = (card->tech == NFCS_CARD_MODEL_TECH_V)   ? ST25R3916_EMUL_CARD_V
+			: (card->tech == NFCS_CARD_MODEL_TECH_F) ? ST25R3916_EMUL_CARD_F
+								 : ST25R3916_EMUL_CARD_B,
 		.field = bv_field,
 		.frame = bv_frame,
 		.ctx = card,
@@ -306,7 +326,7 @@ static int place(void *ctx, struct nfcs_card_model *card)
 
 static const struct nfcs_card_model_antenna_api api = {
 	.techs = BIT(NFCS_CARD_MODEL_TECH_A) | BIT(NFCS_CARD_MODEL_TECH_B) |
-		 BIT(NFCS_CARD_MODEL_TECH_V),
+		 BIT(NFCS_CARD_MODEL_TECH_F) | BIT(NFCS_CARD_MODEL_TECH_V),
 	.place = place,
 	.add = add,
 	.remove = remove_one,

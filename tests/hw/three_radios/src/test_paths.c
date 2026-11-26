@@ -389,9 +389,24 @@ static enum nfcs_ce_action raw_handler(void *user, const uint8_t *cmd, const uin
 	return NFCS_CE_SEND;
 }
 
-NFCS_CE_APDU_A_DEFINE(hw_apdu_nfct, &apdu_id, NULL, 0U, apdu_handler, NULL);
-NFCS_CE_APDU_A_DEFINE(hw_apdu_pn, &pn_apdu_id, NULL, 0U, apdu_handler, NULL);
-NFCS_CE_APDU_A_DEFINE(hw_apdu_st, &st_apdu_id, NULL, 0U, apdu_handler, NULL);
+/*
+ * The caller's ATS (ce.h, NFCS_CE_APDU_A_ATS_DEFINE()): TA(1) 80h, the same divisor both ways
+ * and none above 1, so 106 kbit/s only (Digital 2.3 Table 61), and historical bytes of the
+ * test's own choice, one set per card so a reader's report tells them apart.
+ */
+static const uint8_t hist_nfct[] = {0x4E, 0x46, 0x43, 0x54};
+static const uint8_t hist_pn[] = {0x50, 0x4E, 0x37, 0x31};
+static const uint8_t hist_st[] = {0x53, 0x54, 0x32, 0x35};
+static const struct nfcs_ce_ats ats_nfct = {
+	.ta1 = 0x80, .hist = hist_nfct, .hist_len = sizeof(hist_nfct)};
+static const struct nfcs_ce_ats ats_pn = {
+	.ta1 = 0x80, .hist = hist_pn, .hist_len = sizeof(hist_pn)};
+static const struct nfcs_ce_ats ats_st = {
+	.ta1 = 0x80, .hist = hist_st, .hist_len = sizeof(hist_st)};
+
+NFCS_CE_APDU_A_ATS_DEFINE(hw_apdu_nfct, &apdu_id, &ats_nfct, apdu_handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(hw_apdu_pn, &pn_apdu_id, &ats_pn, apdu_handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(hw_apdu_st, &st_apdu_id, &ats_st, apdu_handler, NULL);
 NFCS_CE_FRAME_A_DEFINE(hw_frame_nfct, &frame_id, frame_handler, NULL);
 NFCS_CE_FRAME_A_DEFINE(hw_frame_st, &st_frame_id, frame_handler, NULL);
 NFCS_CE_RAW_A_DEFINE(hw_raw_nfct, &raw_id, raw_handler, NULL);
@@ -482,10 +497,54 @@ ZTEST(three_radios_paths, test_a_pn7160_nfcb_card_for_a_hand_held_reader)
 #endif
 }
 
-/* An ISO-DEP card by APDU: the reader finds it as ISO-DEP and exchanges one APDU. */
+/* T0 b7, b6, b5: TC(1), TB(1), TA(1) present. Digital 2.3 Table 59. */
+#define ATS_T0_TA1 BIT(4)
+#define ATS_T0_IFB GENMASK(6, 4)
+
+/*
+ * The ATS the reader reports (stack.h, nfcs_target_iso_dep(), from T0 on), printed, and checked
+ * against the card's: the historical bytes after the interface bytes T0 announces and, with
+ * @p ta1_is_cards, TA(1) (ce.h: on a radio of rf.h the stack sends it as given; on a controller
+ * the controller forms it, so it is only printed).
+ */
+static void ats_check(const struct nfcs_target *tgt, const struct nfcs_ce_ats *ats,
+		      const char *card_radio, bool ta1_is_cards)
+{
+	const struct nfcs_iso_dep_params *iso = nfcs_target_iso_dep(tgt);
+	size_t at;
+
+	zassert_not_null(iso, "no ATS reported");
+	zassert_true(iso->ats_len >= 1U, "ATS of %u bytes", iso->ats_len);
+	printk("ATS card %s gave TA(1) %02x hist", card_radio, ats->ta1);
+	for (size_t i = 0U; i < ats->hist_len; i++) {
+		printk(" %02x", ats->hist[i]);
+	}
+	printk("; reader reported (from T0)");
+	for (size_t i = 0U; i < iso->ats_len; i++) {
+		printk(" %02x", iso->ats[i]);
+	}
+	printk("\n");
+	at = 1U + (size_t)POPCOUNT(iso->ats[0] & ATS_T0_IFB);
+	if ((iso->ats[0] & ATS_T0_TA1) != 0U) {
+		printk("ATS card %s TA(1) read %02x\n", card_radio, iso->ats[1]);
+		if (ta1_is_cards) {
+			zassert_equal(iso->ats[1], ats->ta1, "TA(1) %02x", iso->ats[1]);
+		}
+	} else {
+		zassert_false(ta1_is_cards, "no TA(1) in the ATS");
+	}
+	zassert_equal(iso->ats_len, at + ats->hist_len,
+		      "ATS of %u bytes, historical bytes from %zu", iso->ats_len, at);
+	zassert_mem_equal(&iso->ats[at], ats->hist, ats->hist_len, "historical bytes");
+}
+
+/*
+ * An ISO-DEP card by APDU: the reader finds it as ISO-DEP and exchanges one APDU; with @p ats,
+ * the ATS it reports carries the card's (ats_check()).
+ */
 static void apdu_case(struct nfcs_stack *reader, const char *radio, unsigned int slot,
 		      struct nfcs_stack *card, const struct nfcs_ce_profile *profile,
-		      const char *card_radio)
+		      const char *card_radio, const struct nfcs_ce_ats *ats, bool ta1_is_cards)
 {
 	uint8_t rx[16];
 	size_t rx_len = 0U;
@@ -495,6 +554,9 @@ static void apdu_case(struct nfcs_stack *reader, const char *radio, unsigned int
 	zassert_ok(hw_emu_start(slot, card, profile));
 	tgt = hw_find(reader, &hw_poll_a, radio, "A", &evt);
 	zassert_equal(tgt->protocol, NFCS_PROTO_ISO_DEP, "protocol %d", tgt->protocol);
+	if (ats != NULL) {
+		ats_check(tgt, ats, card_radio, ta1_is_cards);
+	}
 	zassert_ok(hw_exchange(reader, select_apdu, sizeof(select_apdu), rx, sizeof(rx), &rx_len,
 			       1000));
 	zassert_equal(rx_len, sizeof(apdu_answer), "answer %zu bytes", rx_len);
@@ -509,25 +571,29 @@ static void apdu_case(struct nfcs_stack *reader, const char *radio, unsigned int
 ZTEST(three_radios_paths, test_apdu_card_of_nfct_read_by_st25r)
 {
 	hw_skip_without_digital();
-	apdu_case(&hw_st_stack, "st25r3916", 0U, &hw_nfct_stack, &hw_apdu_nfct, "nfct");
+	apdu_case(&hw_st_stack, "st25r3916", 0U, &hw_nfct_stack, &hw_apdu_nfct, "nfct", &ats_nfct,
+		  true);
 }
 
 ZTEST(three_radios_paths, test_apdu_card_of_nfct_read_by_pn7160)
 {
 	hw_skip_without_digital();
-	apdu_case(&hw_nci_stack, "pn7160", 0U, &hw_nfct_stack, &hw_apdu_nfct, "nfct");
+	apdu_case(&hw_nci_stack, "pn7160", 0U, &hw_nfct_stack, &hw_apdu_nfct, "nfct", &ats_nfct,
+		  true);
 }
 
 ZTEST(three_radios_paths, test_apdu_card_of_pn7160_read_by_st25r)
 {
 	hw_skip_without_digital();
-	apdu_case(&hw_st_stack, "st25r3916", 0U, &hw_nci_stack, &hw_apdu_pn, "pn7160");
+	apdu_case(&hw_st_stack, "st25r3916", 0U, &hw_nci_stack, &hw_apdu_pn, "pn7160", &ats_pn,
+		  false);
 }
 
+/* Not read on the bench (doc/status.md, finding 3): the ATS is not checked. */
 ZTEST(three_radios_paths, test_apdu_card_of_st25r_read_by_pn7160)
 {
 	hw_skip_with_digital();
-	apdu_case(&hw_nci_stack, "pn7160", 0U, &hw_st_stack, &hw_apdu_st, "st25r3916");
+	apdu_case(&hw_nci_stack, "pn7160", 0U, &hw_st_stack, &hw_apdu_st, "st25r3916", NULL, false);
 }
 
 /* A Type 2 style frame card: one raw READ, 16 bytes back. */

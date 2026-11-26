@@ -65,6 +65,21 @@ NFCS_CE_APDU_A_DEFINE(apdu_card_null_hist, &t4p_id, NULL, 3U, handler, NULL);
 /* SEL_RES 00h: a Type 2 tag, not ISO-DEP (Digital 2.3 Table 20). */
 NFCS_CE_APDU_A_DEFINE(apdu_card_t2_sel, &ce_id_t2t, NULL, 0U, handler, NULL);
 
+/*
+ * The caller's ATS (ce.h, NFCS_CE_APDU_A_ATS_DEFINE()). TA(1) 80h: b8 set, the same divisor both
+ * ways, and no divisor above 1 offered, so 106 kbit/s only (Digital 2.3 Table 61). TA(1) 08h sets
+ * b4, which Table 61 codes 0 (RFU).
+ */
+static const uint8_t hist3[3] = {0x31, 0xC0, 0x64};
+static const struct nfcs_ce_ats ats_80 = {.ta1 = 0x80, .hist = hist3, .hist_len = sizeof(hist3)};
+static const struct nfcs_ce_ats ats_rfu = {.ta1 = 0x08};
+static const struct nfcs_ce_ats ats_null_hist = {.ta1 = 0x80, .hist_len = 2U};
+
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_card_ats, &t4p_id, &ats_80, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_card_ats_rfu, &t4p_id, &ats_rfu, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_card_ats_null_hist, &t4p_id, &ats_null_hist, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_card_ats_none, &t4p_id, NULL, handler, NULL);
+
 /* SELECT by name, any AID (the test's own choice), and a status word. */
 static const uint8_t select_cmd[] = {0x00, 0xA4, 0x04, 0x00, 0x05, 0xA0, 0x00, 0x00, 0x00, 0x01};
 
@@ -129,6 +144,54 @@ ZTEST(ce_apdu, test_the_ats_carries_the_historical_bytes)
 	zassert_equal(s->tx[0], 5U + sizeof(hist), "TL");
 	zassert_equal(s->tx[1] & 0xF0U, 0x70U, "T0 %02x", s->tx[1]);
 	zassert_mem_equal(&s->tx[5], hist, sizeof(hist));
+}
+
+/* A profile made with NFCS_CE_APDU_A_DEFINE() keeps TA(1) 00h (ce.h). */
+ZTEST(ce_apdu, test_the_ats_of_the_plain_profile_has_ta1_00h)
+{
+	const struct fake_rf_sent *s;
+	struct t4p r;
+
+	t4p_start(&r, &ce_stack, &apdu_card);
+	s = rats(&r, T4P_PARAM);
+	zassert_equal(s->tx[2], 0x00U, "TA(1) %02x", s->tx[2]);
+}
+
+/* The caller's TA(1) and historical bytes are sent as given; the rest is the stack's (ce.h). */
+ZTEST(ce_apdu, test_ats_carries_the_profiles_ta1)
+{
+	const struct fake_rf_sent *s;
+	uint8_t rsp[8];
+	size_t len;
+	struct t4p r;
+
+	t4p_start(&r, &ce_stack, &apdu_card_ats);
+	s = rats(&r, T4P_PARAM);
+	zassert_equal(s->tx_bits, (5U + sizeof(hist3)) * 8U, "ATS of %zu bits", s->tx_bits);
+	zassert_equal(s->tx[0], 5U + sizeof(hist3), "TL");
+	zassert_equal(s->tx[1] & 0xF0U, 0x70U, "T0 %02x", s->tx[1]);
+	zassert_equal(s->tx[2], 0x80U, "TA(1) %02x", s->tx[2]);
+	zassert_equal(s->tx[3] & 0x0FU, 0x00U, "SFGI");
+	zassert_equal(s->tx[4], 0x02U, "TC(1) %02x", s->tx[4]);
+	zassert_mem_equal(&s->tx[5], hist3, sizeof(hist3));
+	/* And the card still exchanges at 106 kbit/s. */
+	zassert_equal(t4p_apdu(&r, select_cmd, sizeof(select_cmd), rsp, sizeof(rsp), &len), 0);
+	zassert_equal(h.calls, 1U);
+	zassert_equal(len, 2U);
+}
+
+/* A TA(1) Table 61 forbids (b4 set), historical bytes at NULL, or no ATS: -EINVAL, radio untouched.
+ */
+ZTEST(ce_apdu, test_a_bad_caller_ats_is_refused)
+{
+	const struct nfcs_discovery_cfg c1 = {.listen = &apdu_card_ats_rfu};
+	const struct nfcs_discovery_cfg c2 = {.listen = &apdu_card_ats_null_hist};
+	const struct nfcs_discovery_cfg c3 = {.listen = &apdu_card_ats_none};
+
+	zassert_equal(nfcs_start(&ce_stack, &c1), -EINVAL, "TA(1) b4 is RFU");
+	zassert_equal(nfcs_start(&ce_stack, &c2), -EINVAL, "historical bytes at NULL");
+	zassert_equal(nfcs_start(&ce_stack, &c3), -EINVAL, "no ATS");
+	zassert_equal(ce_fake.calls_total, 0U, "the radio was touched");
 }
 
 ZTEST(ce_apdu, test_without_historical_bytes_the_ats_is_five_bytes)

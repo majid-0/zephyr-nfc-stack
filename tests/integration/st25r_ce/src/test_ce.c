@@ -343,6 +343,41 @@ ZTEST(st25r_ce, test_apdu_card_read_by_a_reader)
 		      st25r3916_emul_violation_reason(emul));
 }
 
+/*
+ * ce.h, NFCS_CE_APDU_A_ATS_DEFINE(): the reader gets the caller's TA(1), 80h (106 kbit/s only,
+ * Digital 2.3 Table 61), and historical bytes in the ATS, and the card exchanges.
+ */
+static const struct nfcs_ce_ats ats_80 = {.ta1 = 0x80, .hist = hist, .hist_len = sizeof(hist)};
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_card_ats, &id_t4t, &ats_80, echo_ins, NULL);
+
+ZTEST(st25r_ce, test_apdu_card_with_its_ats_read_by_a_reader)
+{
+	const struct nfcs_discovery_cfg cfg = {.listen = &apdu_card_ats};
+	struct st25r3916_emul_reader_frame f;
+	uint8_t rsp[32];
+	size_t n;
+
+	apdu_calls = 0U;
+	zassert_ok(nfcs_start(&card, &cfg));
+	st25r3916_emul_reader_field(emul, true);
+	reader_activates(&id_t4t, false);
+
+	exchange(rats, sizeof(rats), &f);
+	zassert_true(f.crc);
+	zassert_equal(f.data[0], 5U + sizeof(hist), "TL %u", f.data[0]);
+	zassert_equal(f.data[2], 0x80U, "TA(1) %02x", f.data[2]);
+	zassert_mem_equal(&f.data[5], hist, sizeof(hist));
+
+	n = select_cmd(SELECT_BY_NAME, ndef_app, sizeof(ndef_app));
+	zassert_equal(apdu(0U, c_apdu, n, rsp), 1U);
+	zassert_equal(rsp[0], INS_SELECT);
+	zassert_equal(apdu_calls, 1U);
+
+	zassert_ok(nfcs_stop(&card));
+	zassert_equal(st25r3916_emul_violations(emul), 0U, "%s",
+		      st25r3916_emul_violation_reason(emul));
+}
+
 static enum nfcs_ce_action frame_fn(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
 				    size_t rsp_cap, size_t *rsp_bits)
 {

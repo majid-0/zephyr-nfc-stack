@@ -55,15 +55,16 @@ Path column.
 |---|---|---|---|
 | ST25R3916 | NFCT | Type 2 and Type 4: find, read, write, read back, release (`test_st25r_reads_nfct_type2`, `_type4`) | pass, both |
 | PN7160 | NFCT | the same (`test_pn7160_reads_nfct_type2`, `_type4`) | pass, both |
-| ST25R3916 | NFCT | ISO-DEP card by APDU, raw exchange (`test_apdu_card_of_nfct_read_by_st25r`) | pass |
-| PN7160 | NFCT | the same (`test_apdu_card_of_nfct_read_by_pn7160`) | pass |
+| ST25R3916 | NFCT | ISO-DEP card by APDU, raw exchange (`test_apdu_card_of_nfct_read_by_st25r`) | pass; 2026-11-26 at 5129540 with the caller's ATS (TA(1) 80h, 4 historical bytes): the reader reports `75 80 80 02` and the 4 bytes from T0 on, TA(1) and the historical bytes as given (`142329-ats`) |
+| PN7160 | NFCT | the same (`test_apdu_card_of_nfct_read_by_pn7160`) | pass; 2026-11-26 at 5129540, the same ATS reported (`142329-ats`) |
+| both | NFCT, TA(1) 91h (212 kbit/s both ways offered) | the APDU case of the two rows above, with a local edit of the profile's TA(1) | pass, both: each reader reports TA(1) 91h, activates the card and exchanges at 106 kbit/s (`142450-ats212`); whether a reader sent a PPS is not in the console |
 | ST25R3916 | NFCT | frame card, ten READs in a row (`test_frame_card_of_nfct_read_by_st25r`) | pass |
 | PN7160 | NFCT | the same (`test_frame_card_of_nfct_read_by_pn7160`) | pass |
 | PN7160 | NFCT | raw NFC-A card, nine rounds of find and READ (`test_zzz_raw_a_card_of_nfct_read_by_pn7160`) | pass, 9 of 9 (as on 2026-11-24) |
 | both | NFCT | presence check, Type 2 (`test_presence_type2_*`) and Type 4 on the ST25R3916 (`test_presence_type4_st25r`) | pass: -EAGAIN while the card is there and after it went (rw.h: the backend cannot tell) |
 | PN7160 | NFCT | presence check, Type 4 (`test_presence_type4_pn7160`) | fail: -ENOTCONN while the card is there (finding 2) |
 | both | NFCT | stop from another thread during a run of exchanges (`test_stop_during_exchange_*`) | pass: -ECANCELED after 300 ms and 303 ms |
-| ST25R3916 | PN7160 | Type 4 emulation through the controller, the reader's write reaches the emulated message (`test_pn7160_presents_type4_to_st25r`) and an APDU card (`test_apdu_card_of_pn7160_read_by_st25r`) | pass, both |
+| ST25R3916 | PN7160 | Type 4 emulation through the controller, the reader's write reaches the emulated message (`test_pn7160_presents_type4_to_st25r`) and an APDU card (`test_apdu_card_of_pn7160_read_by_st25r`) | pass, both; 2026-11-26 at 5129540 the APDU card with TA(1) 80h and 4 historical bytes: the reader reports `78 80 40 00` and the 4 bytes, the historical bytes the profile's (LI_A_HIST_BY) and TA(1) 80h formed by the controller (`142329-ats`, `142450-ats212`) |
 | PN7160 | ST25R3916, listening NFC-A | Type 2, Type 4, APDU and frame cards, automatic discovery (`test_st25r_listens_type2_while_pn7160_polls`, `_type4_`, `test_apdu_card_of_st25r_read_by_pn7160`, `test_frame_card_of_st25r_read_by_pn7160`) | fail, 4 of 4 (finding 3): the Type 2 tag is found and its write fails; the other three are not found in 15 s |
 | PN7160 | ST25R3916 alone, manual discovery | list and choose its Type 4 tag, read, write, read back (`test_pn7160_lists_a_lone_st25r_card`) | pass |
 | ST25R3916 | NFCT and PN7160 together | list both (the first list held 2), choose each in turn, read and write each, release to sleep (`test_st25r_lists_nfct_and_pn7160_and_chooses_each`) | pass |
@@ -77,10 +78,15 @@ Path column.
 | PN7160 | ST25R3916 listening NFC-F | the find (`test_pn7160_finds_st25r_listening_nfcf`) | fail (finding 4): the PN7160 reports ten times that a target answered and its activation failed; no find in 15 s |
 | ST25R3916 | PN7160 presenting a Type 4 tag over NFC-B | (`test_st25r_reads_pn7160_type4_over_nfcb`) | fails on the reader's side: the PN7160 presents the NFC-B card and a phone reads it (`124312-nfcb-hand2`), the ST25R3916's NFC-B poll finds nothing in 15 s (`115902-nfcb`, `130344-nfcb-final`, 2026-11-26; finding 5) |
 | each reader | NFCT | 20 rounds per tree, failed rounds counted | NCS v3.4.1: 0 of 20 for the ST25R3916 (find 30 to 1128 ms), 0 of 20 for the PN7160 (16 to 17 ms); upstream Zephyr: not run (flash fails, above) |
-| NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail on 2026-11-25: `nfcs_start()` returns -EIO (finding 1); pass on 2026-11-26 at 6afe06f, 2 of 2 runs (`051808-nfct-stop`, `051935-nfct-stop-repeat`) |
+| NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail on 2026-11-25: `nfcs_start()` returns -EIO (finding 1); pass on 2026-11-26 at 6afe06f, 2 of 2 runs (`051808-nfct-stop`, `051935-nfct-stop-repeat`); fail again on 2026-11-26 at 5129540, 2 of 2 runs (`142329-ats`, `142450-ats212`): the raw case's card stop gives `fault: layer 1, cause -5` and every start after it -EIO, as finding 1 |
 | NFCT | none | a Type 2 card started and stopped with no reader polling, 20 rounds, every other one stopped after 2 s; no fault recorded (`test_zzzzz_nfct_stops_without_a_field`) | 2026-11-26 at 6afe06f: pass, 20 of 20 in each of the 2 runs above, no `fault: layer 1` line in either console |
 | ST25R3916 | the owner's ISO 15693 tag | NFC-V inventory and read | not possible hands-free: no radio on the kit presents NFC-V; left to mimc's final-switch ticket |
 | each | NFCT | soak, 60 minutes | not run here: the final verification's |
+
+The caller's TA(1) (ce.h, `NFCS_CE_APDU_A_ATS_DEFINE()`): with a TA(1) that offers 212 kbit/s
+both ways (91h) neither reader of the kit, the ST25R3916 with this stack nor the PN7160, lost
+the card, so on this bench a TA(1) above 106 kbit/s cost nothing; a reader that sends a PPS for
+divisor 2 would get no answer and, if it then sends at 212 kbit/s, no card (ce.h, PPS).
 
 Cold-start cost of the PN7160's seven RF blocks (UM11495 Table 101, read at each full
 initialisation; `NFC_STACK_PN7160_POLL_CFG_LOG` lines of the console): from the line of

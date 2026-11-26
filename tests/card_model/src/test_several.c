@@ -333,8 +333,10 @@ ZTEST(card_model_several, test_add_refusals)
 	make_cards();
 	zassert_equal(nfcs_card_model_add(NULL, &t2), -ENODEV);
 	zassert_equal(nfcs_card_model_add(st, NULL), -EINVAL);
+	/* A technology no emulated chip models: outside the enum. */
 	f = t2;
-	f.tech = NFCS_CARD_MODEL_TECH_F;
+	f.tech = (enum nfcs_card_model_tech)(NFCS_CARD_MODEL_TECH_V + 1);
+	zassert_equal(nfcs_card_model_add(nci, &f), -ENOTSUP);
 	zassert_equal(nfcs_card_model_add(st, &f), -ENOTSUP);
 	zassert_ok(nfcs_card_model_add(st, &t2));
 	zassert_equal(nfcs_card_model_add(nci, &t2), -EBUSY, "one antenna at a time");
@@ -384,7 +386,7 @@ ZTEST(card_model_several, test_other_technologies_beside_each_other)
 	zassert_ok(nfcs_card_model_add(st, &v));
 	zassert_ok(nfcs_card_model_add(st, &t2));
 	zassert_equal(nfcs_card_model_cards(st, on, ARRAY_SIZE(on)), 3U);
-	zassert_equal(nfcs_card_model_add(nci, &b), -ENOTSUP, "the controller refuses NFC-B");
+	zassert_equal(nfcs_card_model_add(nci, &b), -EBUSY, "one antenna at a time");
 	list(&st_stack, cands, 1U);
 	zassert_mem_equal(cands[0].id, t2_id.nfcid1, t2_id.nfcid1_len);
 	zassert_ok(nfcs_stop(&st_stack));
@@ -396,6 +398,49 @@ ZTEST(card_model_several, test_other_technologies_beside_each_other)
 	zassert_ok(nfcs_card_model_remove_card(&t2));
 	zassert_ok(nfcs_card_model_remove_card(&v));
 	zassert_is_null(nfcs_card_model_on(st));
+}
+
+/*
+ * Cards of different technologies on the emulated controller's antenna: an NFC-A Type 2 tag and an
+ * NFC-B card, a poll for both technologies lists both (NCI 2.0 section 7.1, one RF_DISCOVER_NTF
+ * each), and a poll for NFC-A lists the NFC-A card alone.
+ */
+ZTEST(card_model_several, test_pn7160_two_technologies_both_listed)
+{
+	static const struct nfcs_card_model_b b_id = {
+		.nfcid0 = {0x08U, 0x01U, 0x02U, 0x03U},
+		.slot = 1U,
+		.fsci = 5U,
+		.fwi = 4U,
+	};
+	static struct nfcs_card_model b;
+	const struct nfcs_discovery_cfg ab = {
+		.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A) | NFCS_TECH_BIT(NFCS_TECH_B),
+		.flags = NFCS_DISCOVERY_SELECT_MANUAL,
+	};
+	struct nfcs_candidate cands[2] = {0};
+	struct nfcs_event evt = {0};
+	size_t count = 0U;
+	size_t ib;
+
+	make_cards();
+	zassert_ok(nfcs_card_model_init_b_frame(&b, &b_id, no_answer, NULL));
+	zassert_ok(nfcs_card_model_add(nci, &t2));
+	zassert_ok(nfcs_card_model_add(nci, &b));
+	zassert_ok(nfcs_start(&nci_stack, &ab));
+	zassert_ok(nfcs_process(&nci_stack, &evt, FIND_TIMEOUT));
+	zassert_equal(evt.type, NFCS_EVT_TARGETS_FOUND, "event %d", evt.type);
+	zassert_equal(evt.count, 2U);
+	zassert_ok(nfcs_targets(&nci_stack, cands, 2U, &count));
+	zassert_equal(count, 2U);
+	(void)index_of(cands, 2U, t2_id.nfcid1, t2_id.nfcid1_len);
+	ib = index_of(cands, 2U, b_id.nfcid0, sizeof(b_id.nfcid0));
+	zassert_equal(cands[ib].tech, NFCS_TECH_B);
+	zassert_ok(nfcs_stop(&nci_stack));
+
+	list(&nci_stack, cands, 1U);
+	zassert_mem_equal(cands[0].id, t2_id.nfcid1, t2_id.nfcid1_len);
+	zassert_ok(nfcs_stop(&nci_stack));
 }
 
 static void after(void *f)

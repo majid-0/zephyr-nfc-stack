@@ -1545,6 +1545,8 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 #define CFG_LB_FWI_ADC_FO      0x3CU
 #define CFG_LB_BIT_RATE        0x3EU
 #define CFG_LI_A_RATS_TC1      0x5CU
+#define CFG_LI_A_HIST_BY       0x59U
+#define CFG_LI_A_BIT_RATE      0x5BU
 
 /* Bits the host sets. NCI 2.0 Tables 33 (SDD b4-b0, platform b3-b0), 34, 36, 37, 43. */
 #define SDD_MASK        0x1FU
@@ -1581,26 +1583,51 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 #define NFC_BIT_RATE_848 0x03U
 
 /* Status and Number of Parameters of CORE_GET_CONFIG_RSP. NCI 2.0 Table 12. */
-#define CFG_RSP_HDR   2U
+#define CFG_RSP_HDR    2U
 /*
  * The listen parameters, at most: those of an NFC-A card, four of Listen A, six of Listen B and
- * LI_A_RATS_TC1; an NFC-B card has the six of Listen B only.
+ * three of Listen ISO-DEP (LI_A_RATS_TC1, LI_A_HIST_BY, LI_A_BIT_RATE); an NFC-B card has the six
+ * of Listen B only.
  */
-#define LISTEN_PARAMS 11U
-/* Their values together, at most: LA 1 + 1 + 1 + 10, LB 1 + 4 + 4 + 1 + 1 + 1, TC1 1 octets. */
-#define LISTEN_VALS   (3U + NFCS_NCI_BACKEND_NFCID1_MAX + 4U + 2U * LB_ID_LEN + 1U)
+#define LISTEN_PARAMS  13U
+/* The longest value: the historical bytes (15, Digital 2.3 section 14.6.2), then an NFCID1 (10). */
+#define LISTEN_VAL_MAX MAX(NFCS_CE_HIST_MAX, NFCS_NCI_BACKEND_NFCID1_MAX)
+/*
+ * Their values together, at most: LA 1 + 1 + 1 + 10, LB 1 + 4 + 4 + 1 + 1 + 1, TC1 1, the
+ * historical bytes 15 and LI_A_BIT_RATE 1 octets.
+ */
+#define LISTEN_VALS                                                                                \
+	(3U + NFCS_NCI_BACKEND_NFCID1_MAX + 4U + 2U * LB_ID_LEN + 1U + NFCS_CE_HIST_MAX + 1U)
 
-/* One listen parameter: what the host wants in the bits of @c mask; for an NFCID1, all of it. */
+/*
+ * One listen parameter: what the host wants in the bits of @c mask; for an NFCID1 or the
+ * historical bytes, all of it.
+ */
 struct listen_param {
 	uint8_t id;
 	uint8_t mask;
 	uint8_t len;
-	uint8_t val[NFCS_NCI_BACKEND_NFCID1_MAX];
-	/* As read. */
+	uint8_t val[LISTEN_VAL_MAX];
+	/*
+	 * As read; @c seen: the response carried it; @c cur_long: longer than @c cur holds. A
+	 * value not seen or too long is not what the host wants.
+	 */
 	bool absent;
+	bool seen;
+	bool cur_long;
 	uint8_t cur_len;
-	uint8_t cur[NFCS_NCI_BACKEND_NFCID1_MAX];
+	uint8_t cur[LISTEN_VAL_MAX];
 };
+
+/* The profile's ATS bytes are ones ce.h takes (nfcs_ce_ats_of()). */
+static bool ats_ok(const struct nfcs_ce_profile *prof)
+{
+	uint8_t ta1;
+	const uint8_t *hist;
+	size_t hist_len;
+
+	return nfcs_ce_ats_of(prof, &ta1, &hist, &hist_len) == 0;
+}
 
 static bool listening(const struct nfcs_nci_backend_data *d)
 {
@@ -1612,13 +1639,16 @@ static void param_of(struct listen_param *p, uint8_t id, uint8_t mask, const uin
 		     uint8_t len)
 {
 	*p = (struct listen_param){.id = id, .mask = mask, .len = len};
-	memcpy(p->val, v, MIN(len, sizeof(p->val)));
+	if (len != 0U) {
+		memcpy(p->val, v, MIN(len, sizeof(p->val)));
+	}
 }
 
 /*
- * LB_BIT_RATE from Bit_Rate_Capability (Digital 2.3 Table 31): the highest divisor offered,
- * either way (chosen); the controller builds byte 1 from that maximum and may lower it (NCI 2.0
- * Table 35). Table 132 coding.
+ * LB_BIT_RATE from Bit_Rate_Capability (Digital 2.3 Table 31), and LI_A_BIT_RATE from TA(1)
+ * (Table 61), whose divisor bits sit at the same places: the highest divisor offered, either way
+ * (chosen); the controller builds byte 1, or TA(1), from that maximum and may lower it (NCI 2.0
+ * Tables 35, 42). Table 132 coding.
  */
 static uint8_t lb_bit_rate(uint8_t cap)
 {
@@ -1692,8 +1722,22 @@ static uint8_t listen_params_of(const struct nfcs_ce_profile *prof,
 	v = (pi_len >= PI_LEN) ? lb_bit_rate(b->protocol_info[PI_BIT_RATES]) : NFC_BIT_RATE_106;
 	param_of(&p[n++], CFG_LB_BIT_RATE, 0U, &v, 1U);
 	if (b == NULL) {
+		uint8_t ta1 = 0x00U;
+		const uint8_t *hist = NULL;
+		size_t hist_len = 0U;
+
 		v = 0x00U;
 		param_of(&p[n++], CFG_LI_A_RATS_TC1, TC1_DID, &v, 1U);
+		/*
+		 * The profile's ATS (ce.h, Controller): its historical bytes, none for one without
+		 * (the Type 4 tag included), and the highest bit rate its TA(1) offers, 106 kbit/s
+		 * without one; the controller forms TA(1) itself and may lower the rate (NCI 2.0
+		 * section 6.1.12, Table 42). Checked by listen_start().
+		 */
+		(void)nfcs_ce_ats_of(prof, &ta1, &hist, &hist_len);
+		param_of(&p[n++], CFG_LI_A_HIST_BY, 0U, hist, (uint8_t)hist_len);
+		v = lb_bit_rate(ta1);
+		param_of(&p[n++], CFG_LI_A_BIT_RATE, 0U, &v, 1U);
 	}
 	return n;
 }
@@ -1701,6 +1745,9 @@ static uint8_t listen_params_of(const struct nfcs_ce_profile *prof,
 /* The value read equals what the host wants, in the host's bits. */
 static bool listen_param_ok(const struct listen_param *p)
 {
+	if (!p->seen || p->cur_long) {
+		return false;
+	}
 	if (p->mask == 0U) {
 		return (p->cur_len == p->len) && (memcmp(p->cur, p->val, p->len) == 0);
 	}
@@ -1745,10 +1792,14 @@ static int listen_cfg_get(const struct nfcs_backend *be, struct listen_param *p,
 			return -EIO;
 		}
 		for (uint8_t i = 0U; i < count; i++) {
-			if ((p[i].id == id) && (n <= sizeof(p[i].cur))) {
-				p[i].cur_len = n;
-				memcpy(p[i].cur, &d->rsp[at + 2U], n);
+			if (p[i].id != id) {
+				continue;
 			}
+			/* A value longer than any the host writes differs from it: written. */
+			p[i].seen = true;
+			p[i].cur_long = n > sizeof(p[i].cur);
+			p[i].cur_len = p[i].cur_long ? 0U : n;
+			memcpy(p[i].cur, &d->rsp[at + 2U], p[i].cur_len);
 		}
 		at += 2U + n;
 	}
@@ -1956,7 +2007,7 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 		       (prof->listen_b->protocol_info_len != PI_LEN) &&
 		       (prof->listen_b->protocol_info_len != PI_LEN_EXT)))
 		   : ((prof->tech != (uint8_t)NFCS_TECH_A) || (a == NULL) ||
-		      (a->nfcid1_len > NFCS_NCI_BACKEND_NFCID1_MAX))) {
+		      (a->nfcid1_len > NFCS_NCI_BACKEND_NFCID1_MAX) || !ats_ok(prof))) {
 		return -EINVAL;
 	}
 	if (d->state != NFCS_NCI_BE_IDLE) {

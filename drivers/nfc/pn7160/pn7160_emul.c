@@ -595,6 +595,9 @@ static void load_listen_state(struct pn7160_emul_data *data)
 	cfg_define(data, 0x3CU, fwi_adc_fo, sizeof(fwi_adc_fo), false);
 	cfg_define(data, 0x3EU, zero, sizeof(zero), false);
 	cfg_define(data, 0x5CU, tc1, sizeof(tc1), false);
+	/* LI_A_HIST_BY "empty", LI_A_BIT_RATE 00h (106 kbit/s): UM11495 Table 14. */
+	cfg_define(data, 0x59U, zero, 0U, false);
+	cfg_define(data, 0x5BU, zero, sizeof(zero), false);
 
 	nfcs_nci_emul_init_info_get(&data->nci, &ii);
 	ii.features[1] |= BIT(1) | BIT(2) | BIT(3);

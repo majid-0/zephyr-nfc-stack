@@ -413,7 +413,8 @@ The transmitter gets 4.7 V and the TXLDO check is on.
   Both backends do so; a chip part under either gets it unchanged.
 - **Card models for applications' tests.** `<nfc_stack/test/card_model.h>`
   (`CONFIG_NFC_STACK_TEST_CARD_MODEL`, `subsys/nfc_stack/test/README.md`)
-  puts NFC-A cards, one or several, on the antenna of an emulated reader, so
+  puts NFC-A, NFC-B, NFC-F and NFC-V cards, one or several, on the antenna of
+  an emulated reader, so
   that an application tests its tag-handling code through the stack on each
   chip. A new chip's emulator presents them too: it registers one
   `struct nfcs_card_model_antenna` per instance at boot, with the
@@ -421,10 +422,13 @@ The transmitter gets 4.7 V and the TXLDO check is on.
   place of the cards there, one card beside them, one card out), and calls the
   model from its frame path with its own lock held. A front-end emulator, which carries frames
   as they go on air, calls `nfcs_card_model_field()` and
-  `nfcs_card_model_rf_a()` and adds parity and the answer time itself
+  `nfcs_card_model_rf_a()` (and `_rf_b()`, `_rf_f()`, `_rf_v()` for the other
+  technologies) and adds parity and the answer time itself
   (`drivers/nfc/st25r3916/st25r3916_emul_card.c`). A controller emulator on
   the NCI core gets it from `subsys/nfc_stack/nci/nci_emul_card.c`, which
-  makes the card a target of the generic emulated controller: the chip part
+  makes the card a target of the generic emulated controller, of the kind of
+  its technology, from `nfcs_card_model_poll_res()` for NFC-B, NFC-F and
+  NFC-V: the chip part
   only calls `nfcs_nci_emul_card_register()` at boot
   (`drivers/nfc/pn7160/pn7160_emul_card.c`). Run `tests/integration/card_model`
   with a node of the new chip added.

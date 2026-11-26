@@ -2,7 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum Digital Protocol 2.3 (2021-08-03) section 6.10 (FDT_A,LISTEN), Tables 22
- *          and 23; ISO/IEC 14443-3:2018 section 6.2.3.1 (odd parity)
+ *          and 23; ISO/IEC 14443-3:2018 section 6.2.3.1 (odd parity); section 8.7.1 (SENSF_RES
+ *          time slots)
  */
 
 /*
@@ -18,10 +19,13 @@
  * anew by the next placement after st25r3916_emul_reset() or
  * st25r3916_emul_listeners_clear(), which remove every listener.
  *
- * A card model of NFC-B or NFC-V goes in through the emulator's card path
- * instead (st25r3916_emul_bfv.h): the antenna adds one card there for each,
- * whose frames, which the emulator hands over without their EoD, it passes to
- * nfcs_card_model_rf_b() or nfcs_card_model_rf_v(). Adding one leaves the
+ * A card model of NFC-B, NFC-F or NFC-V goes in through the emulator's card
+ * path instead (st25r3916_emul_bfv.h): the antenna adds one card there for
+ * each, whose frames, which the emulator hands over without their EoD, it
+ * passes to nfcs_card_model_rf_b(), nfcs_card_model_rf_f() or
+ * nfcs_card_model_rf_v(). A SENSF_RES goes out in the time slot the model
+ * names (Digital 2.3 section 8.7.1); every other answer at the emulator's
+ * default delay. Adding one leaves the
  * others as they are; taking one away clears the card path
  * (st25r3916_emul_cards_clear()) and adds the others again, which power up.
  * A placement takes every card off the antenna first.
@@ -54,7 +58,7 @@ struct st25r3916_emul_antenna {
 	struct nfcs_card_model_antenna ant;
 	const struct emul *emul;
 	struct st25r3916_emul_slot a[NFCS_CARD_MODEL_CARDS_];
-	/* The NFC-B and NFC-V cards in the emulator's card path, the oldest first. */
+	/* The NFC-B, NFC-F and NFC-V cards in the emulator's card path, the oldest first. */
 	struct nfcs_card_model *bv[NFCS_CARD_MODEL_CARDS_];
 	size_t bv_count;
 	/* Under the emulator's lock. */

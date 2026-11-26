@@ -11,21 +11,26 @@
  *          sections 7.6 to 7.8 (ALLB_REQ, SENSB_REQ, SLOT_MARKER, SLPB_REQ: Tables 25 to 28,
  *          37 to 40), 9.5 and 9.6 (NFC-V identifiers, INVENTORY_REQ: Tables 50 to 52) and 15.6
  *          (ATTRIB: Tables 65 to 73); NFC Forum Activity 2.3 sections 6.11 to 6.14 (NFC-B
- *          listen states); ISO/IEC 15693-3:2019 clause 8 (anticollision, slots)
+ *          listen states); ISO/IEC 15693-3:2019 clause 8 (anticollision, slots); NFC Forum
+ *          Digital Protocol 2.3 sections 8.4, 8.6 and 8.7.1 and Appendix B.4 (NFC-F: LEN,
+ *          SENSF_REQ and SENSF_RES, Tables 42 to 46, time slots); NFC Forum Activity 2.3
+ *          sections 6.2, 6.15 and 6.18 (NFC-F listen states); NFC Forum NCI 2.0 section
+ *          8.2.2.2, Tables 70, 72 and 74 (what a controller reports of NFC-B, NFC-F, NFC-V)
  */
 
 /**
  * @file
  * @brief Test support: a card on the antenna of an emulated reader chip.
  *
- * For an application's tests. A card model is one NFC-A card that the
- * emulated chips present to their reader: the emulated ST25R3916 (its SPI
+ * For an application's tests. A card model is one card, of NFC-A, NFC-B,
+ * NFC-F or NFC-V (Technologies below), that the emulated chips present to
+ * their reader: the emulated ST25R3916 (its SPI
  * emulator) and the emulated PN7160 (its generic NCI controller). One model
  * serves every chip: the application writes its card once and runs the same
  * test on each reader the image has.
  *
- * What a card is. Its NFC-A identity (struct nfcs_card_model_a) and one of
- * three kinds:
+ * What a card is. An NFC-A card: its NFC-A identity (struct
+ * nfcs_card_model_a) and one of three kinds (the other technologies below):
  * - NFCS_CARD_MODEL_T2T: a Type 2 tag memory image the model answers from
  *   itself (READ, WRITE; SECTOR SELECT is refused).
  * - NFCS_CARD_MODEL_FRAME: every frame after selection goes to the
@@ -67,7 +72,7 @@
  * gives it; the model sees Type 2 frames or whole APDUs. The application's
  * functions see the same commands on both.
  *
- * Technologies. NFC-A, NFC-B and NFC-V. An NFC-B card
+ * Technologies. NFC-A, NFC-B, NFC-F and NFC-V. An NFC-B card
  * (struct nfcs_card_model_b) answers ALLB_REQ, SENSB_REQ and SLOT_MARKER with
  * its SENSB_RES, SLPB_REQ with SLPB_RES, and is of one of two kinds: an
  * ISO-DEP card (NFCS_CARD_MODEL_APDU), a Type 4B Tag Platform device that
@@ -77,11 +82,21 @@
  * go to the application's frame function as they are. An NFC-V card
  * (struct nfcs_card_model_v) answers INVENTORY_REQ in 1 slot and 16 slot mode
  * itself, and every other command addressed to it, or not addressed, goes to
- * the application's frame function (NFCS_CARD_MODEL_FRAME). For both, the
- * frames are without their CRC, which the chip adds and checks, and an answer
- * is whole bytes. NFC-F is not modelled, and nfcs_card_model_place() refuses
- * it. Only the emulated ST25R3916 presents NFC-B and NFC-V cards; the
- * emulated NCI controller refuses them (-ENOTSUP).
+ * the application's frame function (NFCS_CARD_MODEL_FRAME). An NFC-F card
+ * (struct nfcs_card_model_f, the fields of struct nfcs_listen_f of rf.h and a
+ * time slot) answers SENSF_REQ itself in any state of the field, from its
+ * identity, and every other frame goes to the application's frame function
+ * (NFCS_CARD_MODEL_FRAME), LEN first, its answer LEN first too (Digital 2.3
+ * section 8.4). For all three, the frames are without their CRC, which the
+ * chip adds and checks, and an answer is whole bytes. Both emulated chips
+ * present cards of all four technologies: the emulated ST25R3916 NFC-A,
+ * NFC-B, NFC-F and NFC-V cards, and the emulated NCI controller of the
+ * PN7160 NFC-A, NFC-B, NFC-F and NFC-V cards. On the controller it is the
+ * controller that answers SENSB_REQ and ATTRIB, SENSF_REQ and INVENTORY_REQ,
+ * from what nfcs_card_model_poll_res() gives of the card (NCI 2.0 Tables 70,
+ * 72 and 74), and runs ISO-DEP on NFC-B; the model sees each later frame, or
+ * each APDU of an NFC-B ISO-DEP card, and an RF_T3T_POLLING_CMD of the host
+ * reaches the card as a SENSF_REQ (section 8.2.2.2).
  *
  * Interpretations, where the documents leave a choice (chosen):
  * - The card answers SENS_REQ in any state but SLEEP_A and ALL_REQ in any
@@ -110,6 +125,16 @@
  *   kbit/s only), TB(1) FWI and SFGI 0, TC(1) 00h (no DID, no NAD). A block
  *   that carries a DID anyway is answered with the same DID. PPS is
  *   answered with its PPSS. S(WTX) is never sent.
+ * - NFC-F: a SENSF_REQ is answered when its SC is FFFFh or the card's own
+ *   (Digital 2.3 Req 8.6.1.6; a byte FFh of another SC is not a wildcard);
+ *   with RC 01h the RD is the system code (Req 8.6.2.17), with RC 02h or an
+ *   RFU value there is none (Req 8.6.2.19 leaves it to the card; an RFU RC
+ *   is 00h, Req 8.6.1.9). An RFU TSN is masked with 0Fh (Req 8.6.1.14). A
+ *   frame whose LEN is not its length is ignored (Req 8.4.1.2). Every other
+ *   frame goes to the function in IDLE, READY_F and CARD_EMULATOR_3 alike
+ *   (Activity 2.3 Reqs 6.2.1.11, 6.15.1.2, 6.18.1.1), and the first one
+ *   after a field-on or a fall back to IDLE counts as the selection.
+ *   NFCS_CARD_MODEL_GO_SLEEP is taken as GO_IDLE: the model has no SLEEP_AF.
  *
  * Context. The model's functions, and the application's functions it
  * calls, run inside the emulator, with its spin lock held, in the thread
@@ -160,7 +185,7 @@ struct device;
 /** Longest ATS: TL, T0, TA(1), TB(1), TC(1) and the historical bytes. */
 #define NFCS_CARD_MODEL_ATS_MAX    (5U + NFCS_CARD_MODEL_HIST_MAX)
 
-/** Technologies; NFC-F is not modelled (file comment). */
+/** Technologies; which reader presents which, the file comment. */
 enum nfcs_card_model_tech {
 	NFCS_CARD_MODEL_TECH_A,
 	NFCS_CARD_MODEL_TECH_B,
@@ -229,6 +254,24 @@ struct nfcs_card_model_v {
 	uint8_t dsfid;
 };
 
+/**
+ * @brief An NFC-F identity, as struct nfcs_listen_f (rf.h) has it. NFC Forum
+ *        Digital Protocol 2.3 section 8.6.2, Tables 45 and 46.
+ */
+struct nfcs_card_model_f {
+	/** System Code, most significant byte first; also the RD of a SENSF_RES to RC 01h. */
+	uint8_t system_code[2];
+	/** NFCID2, bytes 2 to 9 of SENSF_RES. */
+	uint8_t nfcid2[8];
+	/** Bytes 10 to 17 of SENSF_RES: PAD0, PAD1, MRTI_check, MRTI_update, PAD2. */
+	uint8_t pad[8];
+	/**
+	 * The time slot the card takes, 0 to 15, instead of a random one: of N
+	 * slots it answers in slot (slot mod N). Digital 2.3 Table 44.
+	 */
+	uint8_t slot;
+};
+
 /** What happened to a card, for its event function. */
 enum nfcs_card_model_event {
 	/** The field came on, or the card was placed in a field that is on: it powers up. */
@@ -259,8 +302,9 @@ enum nfcs_card_model_fault_kind {
  * @brief The application's frame function (NFCS_CARD_MODEL_FRAME).
  *
  * Called once per frame of whole bytes after selection, SLP_REQ excepted. For
- * an NFC-B or NFC-V card the frame is without its CRC_B or CRC_V and the answer
- * is whole bytes (the chip adds the CRC; a short answer is dropped).
+ * an NFC-B, NFC-F or NFC-V card the frame is without its CRC_B, CRC_F or CRC_V
+ * and the answer is whole bytes (the chip adds the CRC; a short answer is
+ * dropped); on NFC-F both are LEN first.
  *
  * @param user     The pointer given to nfcs_card_model_init_frame().
  * @param cmd      The frame, CRC_A checked and removed; at least 1 byte.
@@ -359,6 +403,7 @@ struct nfcs_card_model {
 	struct nfcs_card_model_a a;
 	struct nfcs_card_model_b b;
 	struct nfcs_card_model_v v;
+	struct nfcs_card_model_f f;
 	/* NFC-V: inside a round of 16 slots, the slot the card answers in, and the one now. */
 	bool v_round;
 	uint8_t v_slot;
@@ -463,6 +508,17 @@ int nfcs_card_model_init_b_apdu(struct nfcs_card_model *card, const struct nfcs_
  * @retval -EINVAL for a NULL argument, a UID whose byte 8 is not E0h, or a NULL @p fn.
  */
 int nfcs_card_model_init_v_frame(struct nfcs_card_model *card, const struct nfcs_card_model_v *v,
+				 nfcs_card_model_frame_fn fn, void *user);
+
+/**
+ * @brief Set @p card up as an NFC-F card: the model answers SENSF_REQ, @p fn
+ *        answers every other frame (LEN first, CRC_F removed; the answer LEN
+ *        first, @p rsp_bits a multiple of 8).
+ *
+ * @retval 0       on success.
+ * @retval -EINVAL for a NULL argument, a @c slot above 15, or a NULL @p fn.
+ */
+int nfcs_card_model_init_f_frame(struct nfcs_card_model *card, const struct nfcs_card_model_f *f,
 				 nfcs_card_model_frame_fn fn, void *user);
 
 /**
@@ -749,6 +805,26 @@ bool nfcs_card_model_rf_v(struct nfcs_card_model *card, const uint8_t *rx, size_
 			  bool eof_only, bool coding_error, uint8_t *tx, size_t tx_cap,
 			  size_t *tx_len, bool *bad_eod);
 
+/**
+ * @brief One NFC-F frame as it went on air, LEN first and CRC_F removed, and the answer.
+ *
+ * @param card    The card.
+ * @param rx      The frame, its LEN byte first (Digital 2.3 section 8.4).
+ * @param rx_len  Bytes at @p rx.
+ * @param tx      Out: the answer, LEN first, CRC_F not included.
+ * @param tx_cap  Bytes at @p tx: at least CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX.
+ * @param tx_len  Out: bytes of the answer, with true.
+ * @param tx_slot Out, with true: the time slot of a SENSF_RES, 0 to 15, which the
+ *                emulator sends TDELAY + slot x TTIMESLOT after the request
+ *                (Digital 2.3 section 8.7.1, Appendix B.4); 0 for every other answer.
+ * @param bad_eod Out, with true: the answer is damaged on air (a wrong CRC_F).
+ *
+ * @return true to answer.
+ */
+bool nfcs_card_model_rf_f(struct nfcs_card_model *card, const uint8_t *rx, size_t rx_len,
+			  uint8_t *tx, size_t tx_cap, size_t *tx_len, uint8_t *tx_slot,
+			  bool *bad_eod);
+
 /** @brief A controller selected the card (it ran collision resolution, and RATS for APDU). */
 void nfcs_card_model_activated(struct nfcs_card_model *card);
 
@@ -770,6 +846,23 @@ enum nfcs_card_model_reply nfcs_card_model_apdu(struct nfcs_card_model *card, co
 
 /** @brief The ATS of an APDU card from its byte 2 (T0), for a controller's RATS response. */
 size_t nfcs_card_model_ats(const struct nfcs_card_model *card, uint8_t *ats, size_t cap);
+
+/**
+ * @brief What a controller's discovery reports of an NFC-B, NFC-F or NFC-V card
+ *        (NCI 2.0 Tables 70, 72 and 74), for its emulator.
+ *
+ * NFC-B: the SENSB_RES from its byte 2, 11 bytes (NFCID0, Application Data,
+ * Protocol Info; Digital 2.3 Table 28). NFC-F: bytes 2 to 17 of the SENSF_RES,
+ * 16 bytes (NFCID2 and the 8 pad bytes; Table 45). NFC-V: the INVENTORY_RES,
+ * 10 bytes (RES_FLAG 00h, DSFID, UID; Table 52).
+ *
+ * @param card The card.
+ * @param res  Where to write it.
+ * @param cap  Bytes at @p res.
+ *
+ * @return The bytes written; 0 for an NFC-A card or when @p cap is too small.
+ */
+size_t nfcs_card_model_poll_res(const struct nfcs_card_model *card, uint8_t *res, size_t cap);
 
 /** @} */
 
