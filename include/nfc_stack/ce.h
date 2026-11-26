@@ -83,16 +83,22 @@
  * @ref NFCS_TIER_FRAME, or its @ref NFCS_RF_LIMIT_LISTEN_BITRATES for the
  * technology is empty. The stack listens at the lowest bit rate of that mask
  * (chosen; on NFC-F that is 212 kbit/s where it is offered). Of
- * the radios of this repository only NFC-A is listened on (rf_st25r3916,
- * rf_nfct); the scripted fake radio of the tests listens on all four. On a
+ * the radios of this repository rf_nfct listens on NFC-A, and rf_st25r3916 on
+ * NFC-A and, with CONFIG_NFC_STACK_ST25R3916_LISTEN_F (off by default; run on
+ * the emulated chip only), on NFC-F at 212 and 424 kbit/s, for the frame kind
+ * of NFCS_CE_FRAME_F_DEFINE(); the scripted fake radio of the tests listens
+ * on all four. On a
  * backend the profile's technology must be one it listens on (an NCI
  * controller: NFC-A and NFC-B; "Controller" below).
  *
  * Radio. A stack emulates on a radio of rf.h that answers NFC-A collision
  * resolution itself (@ref NFCS_RF_FEAT_LISTEN_AUTO_SDD), listens at
  * @ref NFCS_BITRATE_106 and can be claimed (@ref NFCS_RF_FEAT_DIRECT_CLAIM):
- * a stack defined with NFCS_STACK_DT_DEFINE() on a node whose only provider
- * is such a radio. A Type 2 tag also needs @ref NFCS_TIER_RF in listen NFC-A,
+ * a stack defined with NFCS_STACK_DT_DEFINE() on a node that has such a
+ * radio, and either no backend or a backend that listens on no technology
+ * (backend.h listen_techs: the digital backend). On such a node the same
+ * stack polls on the backend and emulates on the radio, one or the other in
+ * one run (stack.h, nfcs_start()). A Type 2 tag also needs @ref NFCS_TIER_RF in listen NFC-A,
  * since its ACK and NACK are 4-bit frames. A Type 4 tag needs frames of at
  * least 30 bytes, CRC_A not counted, from both the radio
  * (@ref NFCS_RF_LIMIT_MAX_FRAME) and CONFIG_NFC_STACK_CE_FRAME_MAX: the
@@ -101,9 +107,10 @@
  * @ref NFCS_RF_FEAT_LISTEN_CALLER_PARITY and @ref NFCS_TIER_RF in listen
  * NFC-A. nfcs_start() returns @c -ENOTSUP otherwise.
  *
- * Controller. A stack that runs on a backend whose controller answers the
- * reader itself, an NCI controller (NFC Forum NCI 2.0 section 8.3.3, the
- * ISO-DEP RF Interface in Listen Mode), emulates a Type 4 tag, an
+ * Controller. A stack whose backend listens on any technology emulates
+ * through it, every profile, whatever radio the node has. Such a backend's
+ * controller answers the reader itself: an NCI controller (NFC Forum NCI 2.0
+ * section 8.3.3, the ISO-DEP RF Interface in Listen Mode) emulates a Type 4 tag, an
  * NFCS_CE_APDU_A_DEFINE() card and an NFCS_CE_APDU_B_DEFINE() card only; a
  * Type 2, frame or raw profile is @c -ENOTSUP there. For the APDU card the controller's ISO-DEP
  * hands the stack each whole command, which goes to the handler as above.
@@ -112,8 +119,9 @@
  * 4 tag included), and TA(1) the controller forms from the highest bit rate
  * the profile's TA(1) offers either way (chosen; Digital 2.3 Table 61), 106
  * kbit/s for a profile without a TA(1) of its own, which the controller may
- * lower and then serves itself; T0 with FSCI, TB(1) and the rest of TC(1)
- * are the controller's. @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
+ * lower and then serves itself; T0 with FSCI (also where struct nfcs_ce_ats
+ * states one: NCI 2.0 Table 42 has no parameter for it), TB(1) and the rest
+ * of TC(1) are the controller's. @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
  * @ref NFCS_CE_GO_SLEEP all send nothing and leave the link to the
  * controller (chosen: the backend has no listen-side deactivation). The
  * controller answers collision
@@ -243,7 +251,9 @@
  *   15 is OTHER (Req 14.6.1.13). FSDI Dh to Fh is taken as Ch (Req 14.6.1.9).
  * - FSCI: the largest frame size of Table 60 whose bytes without CRC_A fit
  *   both the radio's @ref NFCS_RF_LIMIT_MAX_FRAME and
- *   CONFIG_NFC_STACK_CE_FRAME_MAX (32 bytes with the smallest buffer).
+ *   CONFIG_NFC_STACK_CE_FRAME_MAX (32 bytes with the smallest buffer). For an
+ *   APDU card of NFCS_CE_APDU_A_ATS_DEFINE() whose struct nfcs_ce_ats states
+ *   an FSCI, that one when it is not above this, and this otherwise.
  * - FWI: the smallest of 0 to 8 (FWI_T4AT,MAX of a listener, Table 114) whose
  *   frame waiting time, (4096 / fc) x 2^FWI (section 14.8.1), is not shorter
  *   than the radio's @ref NFCS_RF_LIMIT_REPLY_US, so that every answer the
@@ -638,6 +648,17 @@ struct nfcs_ce_ats {
 	/** Their number, 0 to 15 (Digital 2.3 section 14.6.2); more is @c -EINVAL at nfcs_start().
 	 */
 	size_t hist_len;
+	/**
+	 * FSCI of T0, the largest frame the card takes (Digital 2.3 Table 60); 0
+	 * for not stated. The stack announces it when it is not above the FSCI the
+	 * stack would choose (ce.h, "Type 4 tag, activation and ISO-DEP"), and
+	 * its own otherwise, so it never announces a frame it cannot take. A
+	 * listener announces 2h to Ch (FSC_T4AT,MIN 32 bytes, Table 114; Dh to Fh
+	 * RFU): 1h and Dh to Fh are @c -EINVAL at nfcs_start(). On a controller
+	 * the FSCI stays the controller's (NCI 2.0 Table 42 has no parameter for
+	 * it); a value outside that range is @c -EINVAL there too.
+	 */
+	uint8_t fsci;
 };
 
 /** @cond INTERNAL_HIDDEN */
@@ -769,10 +790,18 @@ struct nfcs_ce_profile {
 #define NFCS_CE_TA1_RFU 0x08U
 
 /*
+ * FSCI a listener may announce: 2h (FSC 32, FSC_T4AT,MIN of a listener, Digital 2.3 Table 114,
+ * Req 14.6.2.13) to Ch (FSC 4096; Dh to Fh RFU, Table 60).
+ */
+#define NFCS_CE_FSCI_MIN 0x2U
+#define NFCS_CE_FSCI_MAX 0xCU
+
+/*
  * The TA(1) and historical bytes of the ATS of an ISO-DEP profile, for every provider (the
  * stack's ISO-DEP on a radio, the core and a controller's backend): the caller's ATS of
  * NFCS_CE_APDU_A_ATS_DEFINE(), or TA(1) 00h with the profile's own historical bytes (none for a
- * Type 4 tag, or a kind without an ATS). 0, or -EINVAL for an ATS ce.h refuses.
+ * Type 4 tag, or a kind without an ATS). 0, or -EINVAL for an ATS ce.h refuses (its FSCI
+ * included, which only the stack's ISO-DEP reads: ce_isodep.c).
  */
 static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
 				 const uint8_t **hist, size_t *hist_len)
@@ -790,6 +819,10 @@ static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
 		*ta1 = p->ats->ta1;
 		*hist = p->ats->hist;
 		*hist_len = p->ats->hist_len;
+		if ((p->ats->fsci != 0U) &&
+		    ((p->ats->fsci < NFCS_CE_FSCI_MIN) || (p->ats->fsci > NFCS_CE_FSCI_MAX))) {
+			return -EINVAL;
+		}
 	} else {
 		*hist = p->hist;
 		*hist_len = p->hist_len;
@@ -977,7 +1010,8 @@ static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
  * @brief Define an ISO-DEP card on NFC-A with the caller's ATS bytes.
  *
  * As NFCS_CE_APDU_A_DEFINE(), with TA(1) and the historical bytes of the ATS
- * from @p _ats (struct nfcs_ce_ats) instead of TA(1) 00h. On a radio of rf.h
+ * from @p _ats (struct nfcs_ce_ats) instead of TA(1) 00h, and its FSCI when it
+ * states one that the stack can take. On a radio of rf.h
  * TA(1) is sent as given and the stack stays at 106 kbit/s both ways: a PPS
  * for another divisor is not answered (ce.h, PPS), so a TA(1) that offers
  * more invites a PPS the card ignores; that cost is the caller's. On a
@@ -988,7 +1022,8 @@ static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
  * @param _ats      Pointer to the ATS bytes, a `const struct nfcs_ce_ats`
  *                  that outlives the profile; not NULL, a TA(1) with b4
  *                  clear, at most 15 historical bytes and not at NULL when
- *                  there are some, or nfcs_start() returns @c -EINVAL.
+ *                  there are some, an FSCI of 0 or 2h to Ch, or nfcs_start()
+ *                  returns @c -EINVAL.
  * @param _fn       The APDU handler; not NULL, or nfcs_start() returns
  *                  @c -EINVAL.
  * @param _user     Passed to @p _fn as is.

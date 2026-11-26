@@ -21,3 +21,7 @@ tests:
       - CONFIG_PM_DEVICE_RUNTIME=y
     extra_args:
       - EXTRA_DTC_OVERLAY_FILE="pm_runtime.overlay"
+  # The chip also listens on NFC-F: an NFC-F frame profile answers the emulator's reader.
+  nfc_stack.integration.st25r_ce.listen_f:
+    extra_configs:
+      - CONFIG_NFC_STACK_ST25R3916_LISTEN_F=y

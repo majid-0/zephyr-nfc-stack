@@ -89,8 +89,6 @@ ZTEST(ce_listen, test_emulation_needs_a_radio_that_can)
 {
 	const struct nfcs_discovery_cfg c = {.listen = &listen_tag};
 
-	/* A backend stack does not emulate. */
-	zassert_equal(nfcs_start(&ce_both_stack, &c), -ENOTSUP);
 	/* A Type 2 tag needs the RF tier for its 4-bit ACK. */
 	zassert_equal(nfcs_start(&ce_frame_stack, &c), -ENOTSUP);
 	/* The radio must answer collision resolution itself. */

@@ -14,6 +14,7 @@
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #include <nfc_stack/stack.h>
 
@@ -82,7 +83,24 @@ enum nfcs_flag {
 	NFCS_FLAG_RF_CLAIMED,
 	/** The run polls in manual mode (NFCS_DISCOVERY_SELECT_MANUAL); set by nfcs_start(). */
 	NFCS_FLAG_MANUAL,
+	/**
+	 * The run emulates on the stack's radio, not on its backend. Set or
+	 * cleared by nfcs_start() together with STARTED, so that a thread that
+	 * sees the stack started also sees what the run is on.
+	 */
+	NFCS_FLAG_ON_RADIO,
 };
+
+/**
+ * @brief The backend the stack's run is on, or NULL.
+ *
+ * NULL for a stack with no backend, and for a run on the stack's radio (a
+ * profile on a stack whose backend listens on no technology).
+ */
+static inline const struct nfcs_backend *nfcs_run_backend(const struct nfcs_stack *stack)
+{
+	return atomic_test_bit(&stack->flags, NFCS_FLAG_ON_RADIO) ? NULL : stack->backend;
+}
 
 /**
  * @brief Mark the calling thread as inside the backend.

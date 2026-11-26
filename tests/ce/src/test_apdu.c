@@ -194,6 +194,60 @@ ZTEST(ce_apdu, test_a_bad_caller_ats_is_refused)
 	zassert_equal(ce_fake.calls_total, 0U, "the radio was touched");
 }
 
+/*
+ * The caller's FSCI (ce.h, struct nfcs_ce_ats): announced in T0 when not above the stack's own,
+ * the stack's own otherwise and when not stated (0). A listener announces FSCI 2h to Ch: Table 60
+ * codes Dh to Fh RFU, and FSC_T4AT,MIN of a listener is 32 bytes (Table 114, Req 14.6.2.13).
+ */
+static const struct nfcs_ce_ats ats_fsci_2 = {.fsci = 0x2};
+static const struct nfcs_ce_ats ats_fsci_c = {.fsci = 0xC};
+static const struct nfcs_ce_ats ats_fsci_none = {.ta1 = 0x80};
+static const struct nfcs_ce_ats ats_fsci_1 = {.fsci = 0x1};
+static const struct nfcs_ce_ats ats_fsci_d = {.fsci = 0xD};
+static const struct nfcs_ce_ats ats_fsci_f = {.fsci = 0xF};
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_fsci_2, &t4p_id, &ats_fsci_2, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_fsci_c, &t4p_id, &ats_fsci_c, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_fsci_none, &t4p_id, &ats_fsci_none, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_fsci_1, &t4p_id, &ats_fsci_1, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_fsci_d, &t4p_id, &ats_fsci_d, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_fsci_f, &t4p_id, &ats_fsci_f, handler, NULL);
+
+ZTEST(ce_apdu, test_ats_carries_the_callers_fsci)
+{
+	const struct {
+		const struct nfcs_ce_profile *p;
+		uint8_t stated;
+	} given[] = {{&apdu_fsci_2, 0x2}, {&apdu_fsci_c, 0xC}, {&apdu_fsci_none, 0x0}};
+	const struct nfcs_ce_profile *const refused[] = {&apdu_fsci_1, &apdu_fsci_d, &apdu_fsci_f};
+	const struct fake_rf_sent *s;
+	struct t4p r;
+	uint8_t own;
+
+	/* The stack's own: the FSCI of a profile that states none, as today. */
+	t4p_start(&r, &ce_stack, &apdu_card);
+	own = rats(&r, T4P_PARAM)->tx[1] & 0x0FU;
+	zassert_true((own >= 0x2U) && (own <= 0x8U), "own FSCI %x", own);
+	zassert_equal(nfcs_stop(&ce_stack), 0);
+
+	ARRAY_FOR_EACH(given, i) {
+		const uint8_t expect = (given[i].stated == 0U) ? own : MIN(given[i].stated, own);
+
+		t4p_start(&r, &ce_stack, given[i].p);
+		s = rats(&r, T4P_PARAM);
+		zassert_equal(s->tx[1] & 0x0FU, expect, "stated %x: FSCI %x, own %x",
+			      given[i].stated, s->tx[1] & 0x0FU, own);
+		zassert_equal(nfcs_stop(&ce_stack), 0);
+	}
+
+	fake_rf_reset_all(&ce_fake);
+	ARRAY_FOR_EACH(refused, i) {
+		const struct nfcs_discovery_cfg c = {.listen = refused[i]};
+
+		zassert_equal(nfcs_start(&ce_stack, &c), -EINVAL, "profile %zu", i);
+	}
+	zassert_equal(ce_fake.calls_total, 0U, "the radio was touched");
+}
+
 ZTEST(ce_apdu, test_without_historical_bytes_the_ats_is_five_bytes)
 {
 	struct t4p r;

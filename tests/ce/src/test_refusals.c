@@ -144,22 +144,41 @@ ZTEST(ce_refusals, test_a_backend_serves_apdu_on_b_as_its_listen_techs_say)
 }
 
 /*
- * A backend serves the ISO-DEP kinds only, on NFC-A and NFC-B (core/listen_be.c): the frame and raw
- * kinds are refused whatever it listens on.
+ * A backend that listens on any technology gets every profile (stack.h, nfcs_start()), and serves
+ * the ISO-DEP kinds only, on the technologies it listens on (core/listen_be.c): the frame and raw
+ * kinds are refused whatever it listens on, and the radio of the node is not asked.
  */
 ZTEST(ce_refusals, test_a_backend_refuses_every_kind_but_iso_dep)
 {
+	ce_both_fake->caps.listen_techs = NFCS_TECH_BIT(NFCS_TECH_A);
 	zassert_equal(start_on(&ce_both_stack, &ref_frame_a), -ENOTSUP);
 	zassert_equal(start_on(&ce_both_stack, &ref_frame_b), -ENOTSUP);
 	zassert_equal(start_on(&ce_both_stack, &ref_frame_f), -ENOTSUP);
 	zassert_equal(start_on(&ce_both_stack, &ref_frame_v), -ENOTSUP);
 	zassert_equal(start_on(&ce_both_stack, &ref_raw_a), -ENOTSUP);
-	/*
-	 * The fake backend states no listen technology: both APDU kinds are refused from its
-	 * capabilities (listen_techs), which an NCI controller fills in.
-	 */
+	/* NFC-A only: the NFC-B APDU kind is refused from listen_techs; NFC-A is served. */
 	zassert_equal(start_on(&ce_both_stack, &ref_apdu_b), -ENOTSUP);
-	zassert_equal(start_on(&ce_both_stack, &ref_apdu_a), -ENOTSUP);
+	zassert_equal(start_on(&ce_both_stack, &ref_apdu_a), apdu_a_expected());
+	zassert_equal(ce_both_fake->discovery_starts,
+		      IS_ENABLED(CONFIG_NFC_STACK_CE_APDU) ? 1U : 0U);
+	zassert_equal(ce_fake.calls_total, 0U, "the radio was touched");
+}
+
+/*
+ * A backend that listens on no technology (the fake's default): the profile goes to the node's
+ * radio, a fake that listens on NFC-A (caps_full of common.c), which answers as ce_stack does.
+ */
+ZTEST(ce_refusals, test_a_backend_that_does_not_listen_leaves_the_profile_to_the_radio)
+{
+	zassert_equal(start_on(&ce_both_stack, &ref_t2t), 0);
+	zassert_equal(start_on(&ce_both_stack, &ref_frame_a), 0);
+	zassert_equal(start_on(&ce_both_stack, &ref_apdu_a), apdu_a_expected());
+	zassert_equal(start_on(&ce_both_stack, &ref_frame_b), -ENOTSUP);
+	zassert_equal(start_on(&ce_both_stack, &ref_frame_f), -ENOTSUP);
+	zassert_equal(start_on(&ce_both_stack, &ref_frame_v), -ENOTSUP);
+	zassert_equal(start_on(&ce_both_stack, &ref_raw_a), -ENOTSUP);
+	/* ATTRIB is not answered by the stack on a radio (ce.h). */
+	zassert_equal(start_on(&ce_both_stack, &ref_apdu_b), -ENOTSUP);
 	zassert_equal(ce_both_fake->discovery_starts, 0U);
 }
 

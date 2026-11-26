@@ -35,6 +35,7 @@ if(CONFIG_NFC_STACK_CE)
     src/test_frame.c
     src/test_raw.c
     src/test_stop.c
+    src/test_both.c
     src/test_frame_bfv.c
     src/test_refusals.c
     src/test_latency.c

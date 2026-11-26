@@ -75,6 +75,15 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   technologies on both emulated chips. `nfcs_card_model_poll_res()`, for
   emulated chips: what a controller's discovery reports of a card (its SENSB_RES,
   SENSF_RES or INVENTORY_RES).
+- `struct nfcs_ce_ats` has a member `fsci`: the FSCI of T0 a caller states for an APDU
+  card of `NFCS_CE_APDU_A_ATS_DEFINE()`. On a radio the stack announces it when it is
+  not above the FSCI it would choose, and its own otherwise; 0, as left out, is not
+  stated. 1h and Dh to Fh are -EINVAL at `nfcs_start()`. On a controller the FSCI stays
+  the controller's.
+- ce.h names the NFC-F listen of the ST25R3916: with `NFC_STACK_ST25R3916_LISTEN_F`
+  (still off by default) `NFCS_CE_FRAME_F_DEFINE()` starts through a stack, and
+  `tests/integration/st25r_ce` has a scenario in which such a profile answers the
+  emulated reader. It has not run on hardware.
 
 ### Changed
 
@@ -109,6 +118,11 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   runs from listen start to listen stop, which costs its current while a listen is
   armed. Set it to y to request the crystal per field; its help says what that
   risks (doc/status.md, "NFCT without a field").
+- A stack that polls can also emulate a card. On a node with a backend that listens on
+  no technology (the digital backend) and a radio of rf.h, such as the ST25R3916 with
+  the digital backend, `nfcs_start()` with a profile runs on the node's radio, where it
+  was -ENOTSUP; a start that polls runs on the backend as before, and one run is one or
+  the other. A backend that listens (an NCI controller) keeps every profile.
 
 ### Fixed
 

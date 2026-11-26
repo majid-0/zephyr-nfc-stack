@@ -6,6 +6,7 @@
  *          to 76); NFC Forum Type 2 Tag Operation 1.1 (2011-05-31) section 5.1 (READ); NFC Forum
  *          Type 4 Tag Operation 2.0 sections 5.4 (SELECT, READ BINARY), 6.4 (NDEF Tag Application
  *          name), 5.1 (CC file E103h); Digital 2.3 section 14.6.2 (historical bytes of the ATS)
+ *          and sections 8.6.1 and 8.6.2 (SENSF_REQ, SENSF_RES)
  */
 
 /*
@@ -13,8 +14,9 @@
  * on the chip's node (with the digital backend off, the node has its radio
  * only) emulates a Type 2 tag, then a Type 4 tag, and the emulator's reader
  * model reads each as a reader on air would. An ISO-DEP card whose APDUs go
- * to a handler of the test is read the same way, and the kinds the chip
- * cannot listen for are refused.
+ * to a handler of the test is read the same way, an NFC-F frame profile
+ * answers the reader where CONFIG_NFC_STACK_ST25R3916_LISTEN_F is set, and
+ * the kinds the chip cannot listen for are refused.
  */
 
 #include <errno.h>
@@ -398,16 +400,114 @@ NFCS_CE_FRAME_F_DEFINE(frame_f, &id_f, frame_fn, NULL);
 NFCS_CE_FRAME_V_DEFINE(frame_v, &id_v, frame_fn, NULL);
 NFCS_CE_APDU_B_DEFINE(apdu_b, &id_b, echo_ins, NULL);
 
-/* The chip listens on NFC-A only (its capability table): the other technologies are refused. */
+/*
+ * The chip listens on NFC-A, and on NFC-F with CONFIG_NFC_STACK_ST25R3916_LISTEN_F (its
+ * capability table): the other technologies are refused, NFC-F without the option.
+ */
 ZTEST(st25r_ce, test_kinds_on_other_technologies_are_refused)
 {
-	const struct nfcs_ce_profile *const refused[] = {&frame_b, &frame_f, &frame_v, &apdu_b};
+	const struct nfcs_ce_profile *const refused[] = {&frame_b, &frame_v, &apdu_b};
+	const struct nfcs_discovery_cfg cfg_f = {.listen = &frame_f};
 
 	for (size_t i = 0; i < ARRAY_SIZE(refused); i++) {
 		const struct nfcs_discovery_cfg cfg = {.listen = refused[i]};
 
 		zassert_equal(nfcs_start(&card, &cfg), -ENOTSUP, "profile %zu", i);
 	}
+	if (IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_LISTEN_F)) {
+		zassert_ok(nfcs_start(&card, &cfg_f));
+		zassert_ok(nfcs_stop(&card));
+	} else {
+		zassert_equal(nfcs_start(&card, &cfg_f), -ENOTSUP);
+	}
+}
+
+/* NFC-F identity: System Code 12FCh, NFCID2 and PAD the test's own (rf.h struct nfcs_listen_f). */
+static const struct nfcs_listen_f id_f_card = {
+	.system_code = {0x12, 0xFC},
+	.nfcid2 = {0x02, 0xFE, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60},
+	.pad = {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
+};
+
+static unsigned int f_calls;
+
+/* The NFC-F handler: the frame back, LEN first, with its command code plus one. */
+static enum nfcs_ce_action f_echo(void *user, const uint8_t *cmd, size_t cmd_len, uint8_t *rsp,
+				  size_t rsp_cap, size_t *rsp_bits)
+{
+	ARG_UNUSED(user);
+	f_calls++;
+	if ((cmd_len < 2U) || (cmd_len > rsp_cap)) {
+		*rsp_bits = 0U;
+		return NFCS_CE_SILENT;
+	}
+	memcpy(rsp, cmd, cmd_len);
+	rsp[1] = cmd[1] + 1U;
+	*rsp_bits = 8U * cmd_len;
+	return NFCS_CE_SEND;
+}
+
+NFCS_CE_FRAME_F_DEFINE(frame_f_card, &id_f_card, f_echo, NULL);
+
+/*
+ * ce.h NFCS_CE_FRAME_F_DEFINE(): the chip answers SENSF_REQ with the profile's identity, a frame
+ * then reaches the handler, LEN first, and its answer goes back to the reader. SENSF_REQ: LEN 06h,
+ * 00h, System Code FFFFh, RC 00h, TSN 00h; SENSF_RES: LEN 12h, 01h, NFCID2, PAD (Digital 2.3
+ * sections 8.6.1 and 8.6.2).
+ */
+ZTEST(st25r_ce, test_nfcf_card_answers_a_reader)
+{
+	static const uint8_t sensf_req[6] = {0x06, 0x00, 0xFF, 0xFF, 0x00, 0x00};
+	static const uint8_t cmd[4] = {0x04, 0x06, 0xAA, 0xBB};
+	const struct nfcs_discovery_cfg cfg = {.listen = &frame_f_card};
+	struct st25r3916_emul_reader_frame f;
+	uint8_t res[24];
+	size_t res_len = 0U;
+	uint32_t n;
+
+	if (!IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_LISTEN_F)) {
+		ztest_test_skip();
+	}
+	f_calls = 0U;
+	zassert_ok(nfcs_start(&card, &cfg));
+	st25r3916_emul_reader_field(emul, true);
+	pump_once();
+	zassert_equal(events[NFCS_EVT_FIELD], 1U);
+
+	zassert_ok(st25r3916_emul_reader_send_f(emul, sensf_req, sizeof(sensf_req),
+						ST25R3916_EMUL_READER_CRC, res, sizeof(res),
+						&res_len));
+	zassert_equal(res_len, 18U, "SENSF_RES of %zu bytes", res_len);
+	zassert_equal(res[0], 18U, "LEN %u", res[0]);
+	zassert_equal(res[1], 0x01U, "response code %02x", res[1]);
+	zassert_mem_equal(&res[2], id_f_card.nfcid2, sizeof(id_f_card.nfcid2));
+	zassert_mem_equal(&res[10], id_f_card.pad, sizeof(id_f_card.pad));
+	for (int i = 0; (i < 20) && (events[NFCS_EVT_CE_ACTIVATED] == 0U); i++) {
+		pump_once();
+	}
+	zassert_equal(events[NFCS_EVT_CE_ACTIVATED], 1U, "no activation");
+
+	n = st25r3916_emul_reader_frame_count(emul);
+	for (int i = 0; (i < 20) && !st25r3916_emul_reader_rx_ready(emul); i++) {
+		pump_once();
+	}
+	zassert_ok(st25r3916_emul_reader_send_f(emul, cmd, sizeof(cmd), ST25R3916_EMUL_READER_CRC,
+						NULL, 0U, NULL));
+	for (int i = 0; (i < 20) && (st25r3916_emul_reader_frame_count(emul) == n); i++) {
+		pump_once();
+	}
+	zassert_equal(f_calls, 1U, "the handler ran %u times", f_calls);
+	zassert_equal(st25r3916_emul_reader_frame_count(emul), n + 1U, "no answer");
+	zassert_ok(st25r3916_emul_reader_frame_get(emul, n, &f));
+	/* CRC_F is added by the host, not the chip (st25r3916_listen.c): the frame ends with it. */
+	zassert_equal(f.bits, 8U * (sizeof(cmd) + 2U), "%zu bits", f.bits);
+	zassert_equal(f.data[0], sizeof(cmd));
+	zassert_equal(f.data[1], 0x07U, "code %02x", f.data[1]);
+	zassert_mem_equal(&f.data[2], &cmd[2], 2U);
+
+	zassert_ok(nfcs_stop(&card));
+	zassert_equal(st25r3916_emul_violations(emul), 0U, "%s",
+		      st25r3916_emul_violation_reason(emul));
 }
 
 ZTEST_SUITE(st25r_ce, NULL, NULL, before, NULL, NULL);

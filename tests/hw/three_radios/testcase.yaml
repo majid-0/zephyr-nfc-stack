@@ -26,8 +26,9 @@ tests:
   nfc_stack.hw.three_radios.nfcv:
     extra_configs:
       - CONFIG_THREE_RADIOS_NFCV_TAG=y
-  # The ST25R3916 listens (a node with the digital backend never emulates, core/stack.c):
-  # it presents cards to the PN7160.
+  # The ST25R3916 listens and presents cards to the PN7160. Without the digital backend: the
+  # image of the bench's listen runs, kept as it is although a stack on the backend can now
+  # emulate on the node's radio too (stack.h, nfcs_start()).
   nfc_stack.hw.three_radios.st25r_listen:
     extra_configs:
       - CONFIG_NFC_STACK_DIGITAL=n

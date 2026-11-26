@@ -46,8 +46,8 @@
  * @endcode
  *
  * Here @c nfc is the label of an enabled node for which the build has a
- * backend (it polls) or a radio of rf.h (it emulates a card, ce.h). The
- * README lists which nodes have which.
+ * backend (it polls) or a radio of rf.h (it emulates a card, ce.h), or both
+ * (it does either, one per run). The README lists which nodes have which.
  *
  * Error codes. errors.h holds the table: one meaning for each code across
  * the stack, and what the caller does. The notes on a code that go beyond the
@@ -559,8 +559,11 @@ struct nfcs_stack {
  * that names it. What the stack runs on is chosen at link time, by name,
  * without the macro knowing any chip: a backend defined for the node (the
  * one a backend registers as `nfcs_backend_dt_<N>`) when the build has one,
- * so the stack polls; otherwise the node's radio of rf.h (`nfcs_rf_dt_<N>`,
- * NFCS_RF_DT_GET()), so the stack emulates a card (ce.h) and cannot poll.
+ * so the stack polls, and the node's radio of rf.h (`nfcs_rf_dt_<N>`,
+ * NFCS_RF_DT_GET()) when the build has one, so the stack emulates a card
+ * (ce.h). A stack with both emulates on the backend when it listens on any
+ * technology, else on the radio (nfcs_start()); one with the radio only
+ * cannot poll.
  * N is the node's dependency ordinal (DT_DEP_ORD()) in the build's
  * devicetree_generated.h. A node for which the build defines neither is not
  * a build error: nfcs_start() returns @c -ENODEV. Use it once per node, at
@@ -594,8 +597,12 @@ struct nfcs_stack {
 /**
  * @brief Start discovery, or card emulation.
  *
- * Thread only; blocks for the chip. With @c listen of @p cfg set the stack
- * emulates that card (ce.h): on a radio it claims the radio for the calling
+ * Thread only; blocks for the chip. A run polls or emulates, not both. A
+ * start that polls runs on the stack's backend. With @c listen of @p cfg set
+ * the stack emulates that card (ce.h) on its backend when the backend listens
+ * on any technology, otherwise on its radio, on a stack that has both as on
+ * one with a radio only; nfcs_stop(), nfcs_process() and the reader calls
+ * then follow the run. On a radio it claims the radio for the calling
  * thread, which becomes the pump, sets listen NFC-A at 106 kbit/s and
  * presents the profile's identity; on a backend whose controller answers
  * the reader itself it has the controller listen (ce.h, Controller), and the
@@ -617,8 +624,9 @@ struct nfcs_stack {
  * @retval -ENOTSUP   The backend cannot poll for a technology @p cfg names;
  *                    @p cfg asks to poll and to emulate; it asks to emulate in
  *                    a build without CONFIG_NFC_STACK_CE, on a backend that
- *                    does not listen or a profile other than a Type 4 tag
- *                    there, or on a radio that cannot emulate the profile
+ *                    does not listen and has no radio beside it, a profile
+ *                    other than an ISO-DEP card on a backend that listens, or
+ *                    on a radio that cannot emulate the profile
  *                    (ce.h); or it asks to poll on a stack that runs on a
  *                    radio; or it asks for @ref NFCS_DISCOVERY_SELECT_MANUAL
  *                    on a backend that does not offer manual selection.

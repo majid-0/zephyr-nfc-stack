@@ -188,6 +188,14 @@ int nfcs_ce_isodep_start(const struct nfcs_ce_profile *p, size_t frame_max, uint
 			d->fsci = i;
 		}
 	}
+	/*
+	 * The caller's FSCI when it states one not above that (ce.h, struct nfcs_ce_ats); its
+	 * range was checked by nfcs_ce_ats_of() in buffers_set().
+	 */
+	if ((p->kind == NFCS_CE_APDU) && p->ats_given && (p->ats->fsci != 0U) &&
+	    (p->ats->fsci < d->fsci)) {
+		d->fsci = p->ats->fsci;
+	}
 	/* The smallest FWI whose FWT is not shorter than the radio's reply time (ce.h). */
 	d->fwi = FWI_MAX;
 	if (reply_us != 0U) {

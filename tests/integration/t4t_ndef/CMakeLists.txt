@@ -27,6 +27,7 @@ target_sources(app PRIVATE
   src/test_stop.c
   src/test_write.c
   src/test_wtx_budget.c
+  src/test_ce.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card.c
   ${NFC_STACK_ROOT}/tests/support/nfca_card_emul.c
   ${NFC_STACK_ROOT}/tests/support/isodep_card.c

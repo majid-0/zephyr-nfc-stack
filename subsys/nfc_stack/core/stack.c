@@ -20,8 +20,12 @@
  * of the two therefore always sees the other, so the backend's stop op never
  * runs while another thread is inside the backend.
  *
- * Two kinds of stack. One on a backend polls (the backend's ops). One on a
- * radio of rf.h emulates a card (ce/ce_engine.c): there the pump holds the
+ * Two kinds of run. A run on a backend polls, or emulates through a backend
+ * that listens (the backend's ops). A run on a radio of rf.h emulates a card
+ * (ce/ce_engine.c): on a stack with no backend, or with a backend that listens
+ * on no technology beside its radio. nfcs_start() decides which, and sets
+ * ON_RADIO with STARTED; the stop, the abort, the pump and the fault record
+ * follow the run (nfcs_run_backend()). On a radio the pump holds the
  * radio's claim. A pump blocked in the stack stops the listener and
  * releases the radio itself once the abort ends its wait; once no thread is
  * inside the stack, the stopping thread does it, taking the claim from the
@@ -82,7 +86,8 @@ void nfcs_fault_clear(struct nfcs_stack *stack)
 
 void nfcs_fault_from_backend(struct nfcs_stack *stack, int ret)
 {
-	const struct nfcs_backend *be = stack->backend;
+	/* A run on the radio leaves the backend alone: its fault op would make it owe a reset. */
+	const struct nfcs_backend *be = nfcs_run_backend(stack);
 	struct nfcs_fault rec = {.layer = NFCS_FAULT_CORE, .cause = ret, .detail = 0U};
 
 	if (be != NULL) {
@@ -104,8 +109,9 @@ int nfcs_fault_on_eio(struct nfcs_stack *stack, int ret)
 	if (ret == -EIO) {
 		/* Kept only when nfcs_backend_leave() took no record of the backend's. */
 		nfcs_fault_set(stack,
-			       (stack->backend != NULL) ? NFCS_FAULT_BACKEND : NFCS_FAULT_CORE, ret,
-			       0U);
+			       (nfcs_run_backend(stack) != NULL) ? NFCS_FAULT_BACKEND
+								 : NFCS_FAULT_CORE,
+			       ret, 0U);
 		(void)nfcs_state_set(stack, NFCS_STATE_FAULT);
 	}
 	return ret;
@@ -217,6 +223,60 @@ static inline int release_owed(struct nfcs_stack *stack)
 }
 #endif
 
+/*
+ * Whether a start with @p cfg runs on the stack's radio: a profile, on a stack
+ * that has a radio, with the radio side built, and whose backend, if any,
+ * listens on no technology. Any thread: get_caps() does not touch the chip
+ * (backend.h). A backend whose capabilities cannot be read keeps the profile,
+ * and its start reports the failure.
+ */
+static bool runs_on_radio(const struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
+{
+#if defined(NFCS_CE_RADIO)
+	struct nfcs_backend_caps caps = {0};
+
+	if ((cfg->listen == NULL) || (stack->rf == NULL)) {
+		return false;
+	}
+	if (stack->backend == NULL) {
+		return true;
+	}
+	return (stack->backend->api->get_caps(stack->backend, &caps) == 0) &&
+	       (caps.listen_techs == 0U);
+#else
+	ARG_UNUSED(stack);
+	ARG_UNUSED(cfg);
+
+	return false;
+#endif
+}
+
+/*
+ * Set STARTED, and ON_RADIO to @p on_radio, in one step: a stop that sees the
+ * stack started aborts and stops what the run is on. False when the stack was
+ * started already, or a stop is under way: a start that failed clears STARTED
+ * before that stop ends, and ON_RADIO must not change between the stop's
+ * abort and its clean-up (stack.h: -EALREADY with a stop under way).
+ */
+static bool set_started(struct nfcs_stack *stack, bool on_radio)
+{
+	const atomic_val_t started = (atomic_val_t)BIT(NFCS_FLAG_STARTED);
+	const atomic_val_t stopping = (atomic_val_t)BIT(NFCS_FLAG_STOPPING);
+	const atomic_val_t radio = (atomic_val_t)BIT(NFCS_FLAG_ON_RADIO);
+	atomic_val_t old;
+	atomic_val_t next;
+
+	do {
+		old = atomic_get(&stack->flags);
+		if ((old & (started | stopping)) != 0) {
+			return false;
+		}
+		next = on_radio ? (old | started | radio) : ((old | started) & ~radio);
+	} while (!atomic_cas(&stack->flags, old, next));
+
+	return true;
+}
+
 static int start_poll(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 {
 	const struct nfcs_backend *be = stack->backend;
@@ -248,8 +308,8 @@ static int start_listen(struct nfcs_stack *stack, const struct nfcs_discovery_cf
 #if defined(CONFIG_NFC_STACK_CE)
 	int ret;
 
-	if (stack->backend != NULL) {
-		/* The controller runs the protocol: the backend's listen side. */
+	if (nfcs_run_backend(stack) != NULL) {
+		/* A backend that listens, or that has no radio beside it: its listen side. */
 		ret = nfcs_listen_be_start(stack, cfg);
 	} else {
 #if defined(NFCS_CE_RADIO)
@@ -316,7 +376,7 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 		return -EALREADY;
 	}
 
-	if (atomic_test_and_set_bit(&stack->flags, NFCS_FLAG_STARTED)) {
+	if (!set_started(stack, runs_on_radio(stack, cfg))) {
 		LOG_DBG("start: already started");
 		return -EALREADY;
 	}
@@ -362,14 +422,19 @@ fail:
 	return ret;
 }
 
+/* Abort what the run is on: its backend, or its radio. */
 static void abort_all(struct nfcs_stack *stack)
 {
-	if (stack->backend != NULL) {
-		stack->backend->api->abort(stack->backend);
+	const struct nfcs_backend *be = nfcs_run_backend(stack);
+
+	if (be != NULL) {
+		be->api->abort(be);
 	} else {
 #if defined(NFCS_CE_RADIO)
-		/* A stack on a radio runs only with card emulation built. */
-		nfcs_rf_abort(stack->rf);
+		/* A run on a radio starts only with card emulation built. */
+		if (stack->rf != NULL) {
+			nfcs_rf_abort(stack->rf);
+		}
 #endif
 	}
 }
@@ -382,8 +447,10 @@ static void abort_all(struct nfcs_stack *stack)
  */
 static int stop_idle(struct nfcs_stack *stack)
 {
-	if (stack->backend != NULL) {
-		return stack->backend->api->stop(stack->backend);
+	const struct nfcs_backend *be = nfcs_run_backend(stack);
+
+	if (be != NULL) {
+		return be->api->stop(be);
 	}
 #if defined(NFCS_CE_RADIO)
 	if (atomic_test_bit(&stack->flags, NFCS_FLAG_RF_CLAIMED)) {
@@ -473,7 +540,7 @@ static int process_listen(struct nfcs_stack *stack, struct nfcs_event *event, k_
 	if (ret != 0) {
 		return ret;
 	}
-	if (stack->backend != NULL) {
+	if (nfcs_run_backend(stack) != NULL) {
 		ret = nfcs_listen_be_process(stack, event, timeout);
 		nfcs_backend_leave(stack, ret);
 		return ret;
