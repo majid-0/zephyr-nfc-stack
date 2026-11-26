@@ -218,9 +218,6 @@ static void update_irq(void)
 
 static void raise(uint32_t event)
 {
-	if ((event == NFCT_EVENTS_FIELDDETECTED) && take_fault(NFCT_MODEL_FAULT_NO_FIELD_EVENT)) {
-		return;
-	}
 	*reg(event) = 1U;
 	update_irq();
 }
@@ -292,20 +289,29 @@ static void task_activate(void)
 		m.act_ignored++;
 		return;
 	}
-	m.state = NFCT_MODEL_IDLE;
 	m.level = 0U;
 	m.rx_armed = false;
 	m.fdt_running = false;
 	/* The setting is taken here; it must be made before activation (8.13.14.71). */
 	m.autocol = (*reg(NFCT_AUTOCOLRESCONFIG) & NFCT_AUTOCOLRESCONFIG_DISABLED) == 0U;
-	raise(NFCT_EVENTS_READY);
 	if (m.field) {
+		m.state = NFCT_MODEL_IDLE;
+		raise(NFCT_EVENTS_READY);
 		/* Section 8.13.2: FIELDDETECTED shows up after ACTIVATE with a field present. */
 		raise(NFCT_EVENTS_FIELDDETECTED);
 	} else {
-		/* Model choice: activated without a field, the peripheral reports it lost. */
-		field_lost();
+		/*
+		 * No field: IDLERU, no READY, until one comes (doc/status.md, "NFCT without a
+		 * field": RampUp and EVENTS_READY 0 for as long as the bench read it).
+		 */
+		m.state = NFCT_MODEL_RAMPUP;
 	}
+}
+
+/* IDLERU: the tasks the bench gave there change nothing (doc/status.md, "NFCT without a field"). */
+static bool ramping_up(void)
+{
+	return m.state == NFCT_MODEL_RAMPUP;
 }
 
 static uint32_t tx_air_us(const struct nfct_model_frame *f)
@@ -457,16 +463,24 @@ static void trigger(uint32_t off)
 {
 	switch (off) {
 	case NFCT_TASKS_ACTIVATE:
-		task_activate();
+		if (!ramping_up()) {
+			task_activate();
+		}
 		break;
 	case NFCT_TASKS_DISABLE:
 		m.stuck = take_fault(NFCT_MODEL_FAULT_STUCK_DISABLE);
+		if (ramping_up()) {
+			break;
+		}
 		stop_tx();
 		m.state = NFCT_MODEL_DISABLED;
 		m.rx_armed = false;
 		m.fdt_running = false;
 		break;
 	case NFCT_TASKS_SENSE:
+		if (ramping_up()) {
+			break;
+		}
 		/* No FIELDDETECTED for a field already present (8.13.2). */
 		stop_tx();
 		m.state = NFCT_MODEL_SENSE;
@@ -502,7 +516,7 @@ static uint32_t read_locked(uint32_t off)
 {
 	switch (off) {
 	case NFCT_NFCTAGSTATE:
-		if (m.stuck) {
+		if (m.stuck || ramping_up()) {
 			return NFCT_NFCTAGSTATE_RAMPUP;
 		}
 		if (!activated()) {
@@ -1112,6 +1126,11 @@ void nfct_model_field(bool on)
 			if ((*reg(NFCT_SHORTS) & NFCT_SHORTS_FIELDDETECTED_ACTIVATE) != 0U) {
 				task_activate();
 			}
+		} else if (ramping_up()) {
+			/* IDLERU to IDLE with READY once a field comes (Figure 69; the bench). */
+			raise(NFCT_EVENTS_FIELDDETECTED);
+			m.state = NFCT_MODEL_IDLE;
+			raise(NFCT_EVENTS_READY);
 		} else if (activated()) {
 			raise(NFCT_EVENTS_FIELDDETECTED);
 		} else {

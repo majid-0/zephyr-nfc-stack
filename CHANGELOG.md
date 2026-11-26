@@ -51,6 +51,28 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   An NFC-A card now answers split SDD_REQ frames (NVB 20h to 67h), for a reader to
   resolve a collision.
 
+### Changed
+
+- NFCT: `nfct_listen_start()` puts the peripheral in its sense mode and activates it
+  at the first field, instead of activating it at once. A reader whose field is
+  already on when the listen starts is seen once it switches the field off and on
+  again. With collision resolution off (caller parity, or
+  `NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n`) the way back to idle or sleep activates
+  again only while a field is present, and otherwise ends in the sense mode,
+  reported as a field loss.
+- `NFC_STACK_NFCT_CLOCK_PER_FIELD` now defaults to n: the crystal oscillator (HFXO)
+  runs from listen start to listen stop, which costs its current while a listen is
+  armed. Set it to y to request the crystal per field; its help says what that
+  risks (doc/status.md, "NFCT without a field").
+
+### Fixed
+
+- NFCT: a listen that never saw a reader's field no longer fails its stop with
+  -EIO and leaves every later `nfct_open()` and card start at -EIO until a reset;
+  the same after the raw NFC-A card's sessions. The peripheral is no longer
+  activated without a field, which it could not leave (doc/status.md, "NFCT without
+  a field").
+
 ## [1.0.0] - 2026-11-25
 
 The first release with a recorded API. The entries below say what changed for

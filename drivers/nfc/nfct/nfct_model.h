@@ -59,6 +59,12 @@ enum nfct_model_state {
 	NFCT_MODEL_DISABLED,
 	/** Sense mode: waits for a field. */
 	NFCT_MODEL_SENSE,
+	/**
+	 * IDLERU (Figure 69), NFCTAGSTATE RampUp: activated with no field. Left only when a
+	 * field comes, to IDLE; TASKS_DISABLE, TASKS_SENSE and TASKS_GOIDLE do nothing here
+	 * (doc/status.md, "NFCT without a field": the bench). Not activated for the reader.
+	 */
+	NFCT_MODEL_RAMPUP,
 	/** Activated, IDLE. */
 	NFCT_MODEL_IDLE,
 	/** Activated, READY_A: collision resolution under way. */
@@ -92,8 +98,6 @@ enum nfct_model_fault {
 	NFCT_MODEL_FAULT_NO_STARTED,
 	/** The next transmission starts (STARTED) but never ends. */
 	NFCT_MODEL_FAULT_NO_TXEND,
-	/** The next FIELDDETECTED is not raised (an open point of datasheet section 8.13.2). */
-	NFCT_MODEL_FAULT_NO_FIELD_EVENT,
 	NFCT_MODEL_FAULT_COUNT,
 };
 

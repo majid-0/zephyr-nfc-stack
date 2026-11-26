@@ -122,8 +122,10 @@ ZTEST(nfct, test_raw_options_and_calls_of_the_other_mode)
 	zassert_equal(nfct_send_par(t_dev, v3, &v3_par_ok, 24U, 0U), -EBUSY, "no frame waits");
 	zassert_equal(nfct_listen_stop(t_dev), 0);
 
-	/* Without caller parity, nfct_send_par() is not the call. */
+	/* Without caller parity, nfct_send_par() is not the call; a new field for the new listen.
+	 */
 	zassert_equal(nfct_close(t_dev), 0);
+	nfct_model_field(false);
 	t_selected(&t_id4);
 	t_frame(cmd, sizeof(cmd));
 	zassert_equal(nfct_send_par(t_dev, v3, &v3_par_ok, 24U, 0U), -EINVAL);
@@ -374,4 +376,33 @@ ZTEST(nfct, test_raw_sleep_and_collision_resolution_again)
 	zassert_equal(nfct_listen_start(t_dev, &t_id4), 0);
 	zassert_equal(nfct_model_reg(NFCT_RXD_FRAMECONFIG), NFCT_RXD_FRAMECONFIG_RESET);
 	zassert_equal(nfct_model_reg(NFCT_TXD_FRAMECONFIG), NFCT_TXD_FRAMECONFIG_RESET);
+}
+
+/*
+ * The field goes before the way back to sleep: the way back is not activated without it (an
+ * activation without a field cannot be stopped, doc/status.md, "NFCT without a field"). It
+ * ends in the sense mode and is reported as a field loss; the listen stops with 0, and the next
+ * field is reported and selected.
+ */
+ZTEST(nfct, test_raw_way_back_without_a_field)
+{
+	uint8_t sel_res;
+
+	raw_selected(&t_id4);
+	reader_air(v3_air_ok, V3_AIR_BITS);
+	raw_expect_frame(24U);
+	nfct_model_field(false);
+	zassert_equal(nfct_skip(t_dev, NFCT_NEXT_SLEEP), 0);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE);
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_OFF);
+	zassert_equal(raw_wait(K_NO_WAIT), -EAGAIN);
+	nfct_model_field(true);
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_ON);
+	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_SELECTED);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_DISABLED);
 }

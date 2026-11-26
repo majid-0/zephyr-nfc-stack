@@ -38,7 +38,8 @@ ZTEST(nfct, test_crystal_held_over_field_loss)
 	uint8_t sel_res = 0xFF;
 
 	t_listen(&t_id4);
-	zassert_true(nfct_model_clock_on());
+	/* From listen start, unless requested per field (8.13.1: off is allowed in sense). */
+	zassert_equal(nfct_model_clock_on(), !IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD));
 	for (int i = 0; i < 3; i++) {
 		nfct_model_field(true);
 		t_expect(NFCT_EVT_FIELD_ON);

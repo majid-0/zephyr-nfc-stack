@@ -67,6 +67,8 @@ struct hw_emu {
 	uint32_t samples[LAT_SAMPLES];
 	struct k_sem started;
 	int start_ret;
+	/* The pump's last nfcs_process() result, the one that ended it. */
+	int end_ret;
 	atomic_t activated;
 	atomic_t written;
 	size_t stack_unused;
@@ -97,6 +99,7 @@ static void emu_entry(void *p1, void *p2, void *p3)
 				(void)atomic_inc(&e->written);
 			}
 		} else if (ret != -EAGAIN) {
+			e->end_ret = ret;
 			break;
 		}
 	}
@@ -114,6 +117,7 @@ int hw_emu_start(unsigned int slot, struct nfcs_stack *stack, const struct nfcs_
 	e->stack = stack;
 	e->profile = profile;
 	e->start_ret = -EINVAL;
+	e->end_ret = 0;
 	atomic_set(&e->activated, 0);
 	atomic_set(&e->written, 0);
 	e->stack_unused = 0U;
@@ -133,9 +137,17 @@ int hw_emu_start(unsigned int slot, struct nfcs_stack *stack, const struct nfcs_
 	return e->start_ret;
 }
 
+/*
+ * Stops the card of slot and joins its pump. Returns nfcs_stop()'s result; when that is 0 and
+ * the stack recorded a fault since its start (stack.h: the record of a run stays after the
+ * stop), or the pump ended on anything but what a stop gives it (-ECANCELED inside the stack,
+ * -EBUSY at its next call, stack.h nfcs_stop()), -EIO and a NOTE line: no case passes over a
+ * fault of the stop.
+ */
 int hw_emu_stop(unsigned int slot)
 {
 	struct hw_emu *e = &emu[slot];
+	struct nfcs_fault fault = {0};
 	int ret = 0;
 
 	if (!e->running) {
@@ -147,6 +159,18 @@ int hw_emu_stop(unsigned int slot)
 	zassert_ok(k_thread_join(&e->thread, EMU_END), "the pump of slot %u did not end", slot);
 	e->running = false;
 	(void)k_thread_stack_space_get(&e->thread, &e->stack_unused);
+	if (e->start_ret != 0) {
+		return ret;
+	}
+	(void)nfcs_last_fault(e->stack, &fault);
+	if ((fault.layer != NFCS_FAULT_NONE) ||
+	    ((e->end_ret != -ECANCELED) && (e->end_ret != -EBUSY))) {
+		printk("NOTE card stop %d, pump end %d: fault layer %d cause %d detail 0x%x\n", ret,
+		       e->end_ret, (int)fault.layer, fault.cause, (unsigned int)fault.detail);
+		if (ret == 0) {
+			ret = -EIO;
+		}
+	}
 	return ret;
 }
 
@@ -563,6 +587,38 @@ ZTEST(three_radios_paths, test_zzzz_nfct_starts_again_after_raw_a)
 	printk("NOTE nfct start after the raw NFC-A case: %d\n", ret);
 	zassert_ok(ret, "nfcs_start: %d", ret);
 	zassert_ok(hw_emu_stop(0U));
+}
+
+/* Rounds of the case below; an even round waits this long before its stop. */
+#define NOFIELD_ROUNDS  20
+#define NOFIELD_WAIT_MS 2000
+
+/*
+ * A Type 2 card on the NFCT with no reader polling, started and stopped twenty times: odd rounds
+ * stop at once, even rounds after 2 s. Each start and stop is 0 with no fault recorded
+ * (hw_emu_stop()), so each round is also the proof that the one before left the NFCT able to
+ * start. The names put it after every other case: until the stop works, a failed one takes the
+ * NFCT away from the cases after it.
+ */
+ZTEST(three_radios_paths, test_zzzzz_nfct_stops_without_a_field)
+{
+	int ok = 0;
+
+	hw_skip_without_digital();
+	for (int round = 1; round <= NOFIELD_ROUNDS; round++) {
+		int start = hw_emu_start(0U, &hw_nfct_stack, &hw_t2t_nfct);
+		int stop;
+
+		if ((start == 0) && ((round % 2) == 0)) {
+			k_msleep(NOFIELD_WAIT_MS);
+		}
+		stop = hw_emu_stop(0U);
+		printk("NOTE no-field round %d: start %d stop %d\n", round, start, stop);
+		zassert_ok(start, "round %d: start %d", round, start);
+		zassert_ok(stop, "round %d: stop %d", round, stop);
+		ok++;
+	}
+	printk("NOTE no-field rounds %d of %d\n", ok, NOFIELD_ROUNDS);
 }
 
 /* The presence check on a card that is there, and after it has gone. */

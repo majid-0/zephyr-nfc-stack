@@ -281,10 +281,12 @@ int nfct_check_id(const struct nfct_id *id);
  * oscillator (@ref NFCT_TRANSPORT_MS). Programs the identity, the frame
  * timing (window on the bit grid between FRAMEDELAYMIN and
  * @ref NFCT_FRAME_DELAY_COLRES_FC until selected, @ref NFCT_FRAME_DELAY_MAX_FC
- * while selected) and activates the peripheral, so that a
- * field already present is seen (section 8.13.2: the sense mode reports no
- * field that is present when it starts); without a field the peripheral goes
- * on to its sense mode.
+ * while selected) and puts the peripheral in its sense mode; it is activated at
+ * the first field, never without one (activated without a field it could not
+ * be stopped: doc/status.md, "NFCT without a field"). The cost: the sense mode
+ * reports no field that is already present when it starts (section 8.13.2), so
+ * a reader whose field is on before the call is seen only once it switches the
+ * field off and on again, as readers do between polling rounds.
  *
  * @param dev The NFCT device.
  * @param id  The identity; read during the call only.
@@ -295,7 +297,9 @@ int nfct_check_id(const struct nfct_id *id);
  * @retval -EINVAL   As nfct_check_id().
  * @retval -ENOTSUP  As nfct_check_id().
  * @retval -EIO      The peripheral did not reach its disabled state first,
- *                   or the oscillator did not start; not listening.
+ *                   or the oscillator, held from listen start without
+ *                   CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD, did not start; not
+ *                   listening.
  */
 int nfct_listen_start(const struct device *dev, const struct nfct_id *id);
 

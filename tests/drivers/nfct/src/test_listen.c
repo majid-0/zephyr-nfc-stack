@@ -36,6 +36,46 @@ ZTEST(nfct, test_field_on_and_off_in_sense)
 	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
 }
 
+/*
+ * A listen that never saw a field stops with 0 and leaves the peripheral disabled and the
+ * crystal released, and the next open and listen start are 0 (doc/status.md, "NFCT without a
+ * field": activated with no field, the bench read RampUp after TASKS_DISABLE for good). The
+ * same with caller parity, and after a session with it.
+ */
+static void stop_without_a_field(uint32_t opts)
+{
+	t_open();
+	zassert_equal(nfct_listen_start_opts(t_dev, &t_id4, opts), 0);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_DISABLED);
+	zassert_equal(nfct_model_reg(NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK, 0U);
+	zassert_false(nfct_model_clock_on());
+	zassert_equal(nfct_close(t_dev), 0);
+	t_open();
+	zassert_equal(nfct_listen_start_opts(t_dev, &t_id4, opts), 0);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+	zassert_equal(nfct_close(t_dev), 0);
+}
+
+ZTEST(nfct, test_listen_stops_without_a_field)
+{
+	static uint8_t par[DIV_ROUND_UP(sizeof(t_rx), 8U)];
+
+	stop_without_a_field(0U);
+	stop_without_a_field(NFCT_LISTEN_CALLER_PARITY);
+	/* After a session with caller parity: selected, then the field gone. */
+	t_open();
+	zassert_equal(nfct_listen_start_opts(t_dev, &t_id4, NFCT_LISTEN_CALLER_PARITY), 0);
+	nfct_model_field(true);
+	zassert_equal(nfct_wait_par(t_dev, &t_evt, t_rx, par, sizeof(t_rx), T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_ON);
+	zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), 0);
+	nfct_model_field(false);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+	zassert_equal(nfct_close(t_dev), 0);
+	stop_without_a_field(NFCT_LISTEN_CALLER_PARITY);
+}
+
 ZTEST(nfct, test_field_on_clock_failure_is_eio)
 {
 	if (!IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)) {
@@ -310,22 +350,6 @@ ZTEST(nfct, test_wake_before_open_does_no_harm)
 	zassert_equal(nfct_model_accesses(), 0U);
 	t_listen(&t_id4);
 	zassert_equal(t_wait(K_MSEC(5)), -EAGAIN);
-}
-
-ZTEST(nfct, test_selected_without_a_field_event)
-{
-	uint8_t sel_res;
-
-	/* A field present at listen start whose FIELDDETECTED never comes (8.13.2). */
-	nfct_model_field(true);
-	nfct_model_fault(NFCT_MODEL_FAULT_NO_FIELD_EVENT);
-	t_listen(&t_id4);
-	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
-	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
-	/* The selection proves the field: FIELD_ON, then SELECTED. */
-	t_expect(NFCT_EVT_FIELD_ON);
-	t_expect(NFCT_EVT_SELECTED);
-	t_frame((const uint8_t[]){0x30, 0x04}, 2U);
 }
 
 static int check_in_isr;

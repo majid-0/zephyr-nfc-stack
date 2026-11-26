@@ -18,7 +18,7 @@ means it was run and the record does not say.
 | Tree | Suites on QEMU | Samples build | Hardware: ST25R3916B | Hardware: PN7160 | Hardware: NFCT | Date | Commit |
 |---|---|---|---|---|---|---|---|
 | Upstream Zephyr 4.5.0-rc2 (the VERSION file of the tree `nfcs` builds with) | every suite, through `nfcs` | built and run in QEMU with the suites, in one Twister call (`scripts/verify.sh`) | not run | not run | not run: the image builds, the flash fails (below) | 2026-11-25 | 85c3475 |
-| NCS v3.4.1 (Zephyr 4.4.2) | not run | not run | the baseline rows below (2026-11-17) and the matrix of 2026-11-25 | the 2026-11-24 rows and the matrix of 2026-11-25 | 20 rounds per reader, 0 failed (matrix); a start fails after a raw NFC-A case (finding 1) | 2026-11-25 | 85c3475 |
+| NCS v3.4.1 (Zephyr 4.4.2) | not run | not run | the baseline rows below (2026-11-17) and the matrix of 2026-11-25 | the 2026-11-24 rows and the matrix of 2026-11-25 | 20 rounds per reader, 0 failed (matrix); a start failed after a raw NFC-A case (finding 1, fixed 2026-11-26) | 2026-11-25 | 85c3475 |
 
 Every footprint number (`doc/footprint.md`) comes from the upstream tree. The
 rows of the baseline on hardware come from NCS v3.4.1.
@@ -32,8 +32,9 @@ repository's. So the two trees are not compared, and no hardware cell above says
 the NFCT is reliable on upstream Zephyr. The earlier failures "now and then" (2026-11-23)
 did not recur in these 40 rounds; they are not explained either.
 
-Open limit: the NFCT cannot start a card again after the raw NFC-A case of the
-suite (finding 1 below, 5 of 5 runs).
+The NFCT after the raw NFC-A case (finding 1 below): fixed on 2026-11-26. The cause was a
+listen activated without a field, which no task stops ("NFCT without a field" below); the
+runs `051808-nfct-stop` and `051935-nfct-stop-repeat` show it gone.
 
 ## Hardware matrix (three radios)
 
@@ -76,7 +77,8 @@ Path column.
 | PN7160 | ST25R3916 listening NFC-F | the find (`test_pn7160_finds_st25r_listening_nfcf`) | fail (finding 4): the PN7160 reports ten times that a target answered and its activation failed; no find in 15 s |
 | ST25R3916 | PN7160 presenting a Type 4 tag over NFC-B | (`test_st25r_reads_pn7160_type4_over_nfcb`) | not possible: the PN7160's side fails, `nfcs_start()` returns -ENOTSUP (finding 5); the ST25R3916's NFC-B poll was not run, nothing is presented |
 | each reader | NFCT | 20 rounds per tree, failed rounds counted | NCS v3.4.1: 0 of 20 for the ST25R3916 (find 30 to 1128 ms), 0 of 20 for the PN7160 (16 to 17 ms); upstream Zephyr: not run (flash fails, above) |
-| NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail: `nfcs_start()` returns -EIO (finding 1) |
+| NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail on 2026-11-25: `nfcs_start()` returns -EIO (finding 1); pass on 2026-11-26 at 6afe06f, 2 of 2 runs (`051808-nfct-stop`, `051935-nfct-stop-repeat`) |
+| NFCT | none | a Type 2 card started and stopped with no reader polling, 20 rounds, every other one stopped after 2 s; no fault recorded (`test_zzzzz_nfct_stops_without_a_field`) | 2026-11-26 at 6afe06f: pass, 20 of 20 in each of the 2 runs above, no `fault: layer 1` line in either console |
 | ST25R3916 | the owner's ISO 15693 tag | NFC-V inventory and read | not possible hands-free: no radio on the kit presents NFC-V; left to mimc's final-switch ticket |
 | each | NFCT | soak, 60 minutes | not run here: the final verification's |
 
@@ -95,8 +97,13 @@ reads none of them (the row above).
    then on every `nfcs_start()` of a card on it returns -EIO with the same record, until the
    board is flashed again. Seen in 5 of 5 runs, whatever ran before; every other kind of card ran
    on the NFCT many times in the same runs. Logs: `082112-paths-digital2` line 255 on;
-   `084039-paths-digital-final`, case `test_zzzz_nfct_starts_again_after_raw_a`. Not fixed here
-   (the stack and the drivers are out of this ticket).
+   `084039-paths-digital-final`, case `test_zzzz_nfct_starts_again_after_raw_a`.
+   Cause, found 2026-11-26: an activation of the NFCT without a field stays in RampUp and no
+   task takes it out ("NFCT without a field" below). With caller parity every way back to
+   idle or sleep re-activates the peripheral, and the PN7160 drops its field between rounds;
+   a field that went before an activation left the listener there, and its stop and every
+   later open returned -EIO. Fixed in the NFCT driver: no activation without a field. Gone in
+   the runs `051808-nfct-stop` and `051935-nfct-stop-repeat` (6afe06f).
 2. The PN7160's presence check of an NFCT Type 4 card that is there returns -ENOTCONN
    (`NOTE presence pn7160 of a card that is there: -128`); the ST25R3916's returns -EAGAIN for the
    same card, which rw.h allows.
@@ -280,7 +287,51 @@ Not run on hardware: the activation delay (`CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY
 against 0 on a part that `nrf54l_errata_60()` marks as affected; device PM and runtime PM on
 the NFCT; a reader other than the ST25R3916 and the PN7160 as the far end; the reliability of
 the listener on upstream Zephyr (20 rounds per reader ran on NCS v3.4.1 only, "Supported Zephyr
-versions"); the NFCT after a raw NFC-A case (finding 1 of the matrix).
+versions").
+
+### NFCT without a field
+
+nRF54LM20 DK, NCS v3.4.1, 2026-11-26, commit 5943f0b with bench trace lines
+(`CONFIG_NFC_STACK_NFCT_TRACE=y`) and readings in `quiet()` that were not kept; one boot per
+reading, since a failed stop holds until a reset. A listen was started (TASKS_ACTIVATE at
+listen start, as the driver did then) with the PN7160 as the reader: never polling, polling
+and stopped before the card's stop, or still polling at it; each with a plain card and a raw
+NFC-A card. NFCTAGSTATE values of datasheet section 8.13.14.53.
+
+| Field at the stop | Card | Run | Readings | Stop |
+|---|---|---|---|---|
+| never seen | plain | `041247-t36-cell1` | 2 (RampUp) right after TASKS_ACTIVATE and before TASKS_DISABLE, EVENTS_READY 0, crystal held; still 2 at 1, 10 and 100 ms after TASKS_DISABLE; every later open 2 again | -EIO |
+| never seen | raw | `041459-t36-cell4`, `041808-t36-cell6` (each boot's second listen) | the same | -EIO |
+| seen and gone | plain | `041601-t36-cell3` | 0 (sense mode, FIELDLOST shortcut), EVENTS_READY 1; 0 at the first poll | 0 |
+| seen and gone | raw | `041459-t36-cell4` | the same | 0 |
+| present | plain | `041659-t36-cell5` | 3 (Idle), EVENTS_READY 1; 0 at the first poll | 0 |
+| present | raw | `041808-t36-cell6` | the same | 0 |
+
+Also measured, plain card, never seen: TASKS_SENSE then TASKS_DISABLE (`041342-t36-cell1-sense`),
+TASKS_SENSE in place of TASKS_DISABLE (`041856-t36-cell1-senseonly`), and TASKS_GOIDLE then
+TASKS_DISABLE (`042205-t36-cell1-goidle`): NFCTAGSTATE stayed 2 in each. A field that came took
+the peripheral to Idle with EVENTS_READY (`041459-t36-cell4`: 2 at FIELDDETECTED, then 3).
+So: activated without a field, the NFCT waits in RampUp for one, and nothing else takes it out;
+from Idle and from the sense mode TASKS_DISABLE takes effect at once.
+
+What the driver does since (6afe06f): it never triggers TASKS_ACTIVATE without a field. A listen
+starts in the sense mode and is activated at the first FIELDDETECTED; the way back to idle or
+sleep with collision resolution off (caller parity, or
+`CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n`) activates again only when FIELDPRESENT, read just
+before TASKS_SENSE, showed a field, and otherwise ends in the sense mode. Accepted limits:
+
+- A reader whose field is already on when a listen starts is not seen until it switches the field
+  off and on again (the sense mode reports no field present at its start, datasheet section
+  8.13.2). The readers of the matrix switch it between polling rounds.
+- A field that goes between that FIELDPRESENT read and TASKS_ACTIVATE, a few microseconds of
+  register writes, still leaves the peripheral in RampUp until the next field.
+- With `CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD=y` the crystal start-up (4010 us in the trace of
+  `041247-t36-cell1`) comes between FIELDDETECTED and TASKS_ACTIVATE, and a field that goes within
+  it has the same effect (the likely cause of the runs below; no failing run could be traced:
+  every change to the image made it pass). With it (the default until 6afe06f) the raw NFC-A
+  case failed in 3 of 3 runs (`045410-nfct-stop`, `050010-nfct-stop2`, `051038-nfct-stop3`);
+  with the crystal held it failed in 0 of 2 (`050901-t36-heldclock`, `051152-t36-heldclock2`)
+  and in 0 of 2 at 6afe06f. Held is the default since; the HFXO runs while a listen is armed.
 
 ## Unverified
 

@@ -61,27 +61,6 @@ ZTEST(nfct, test_answers_all_req_after_every_way_back)
 	zassert_true(nfct_model_clock_on());
 }
 
-ZTEST(nfct, test_receiver_armed_at_selected_with_a_field_at_start)
-{
-	uint8_t sel_res;
-
-	/* The field is there before listening starts; nobody calls nfct_wait() yet. */
-	nfct_model_field(true);
-	t_listen(&t_id4);
-	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
-	zassert_true(nfct_model_rx_ready(), "receiver not armed at SELECTED (8.13.6)");
-	/* The reader's first command right after SEL_RES. */
-	t_send(read4, 16U, NFCT_MODEL_CRC);
-	zassert_equal(nfct_model_frames_lost(), 0U);
-	/* Reported in order, one per wait. */
-	t_expect(NFCT_EVT_FIELD_ON);
-	t_expect(NFCT_EVT_SELECTED);
-	t_expect(NFCT_EVT_FRAME);
-	zassert_mem_equal(t_rx, read4, sizeof(read4));
-	zassert_equal(t_evt.rx_bits, 16U);
-	zassert_equal(nfct_send(t_dev, read4, 8U, 0U), 0);
-}
-
 ZTEST(nfct, test_receiver_armed_at_selected_before_the_wait)
 {
 	uint8_t sel_res;

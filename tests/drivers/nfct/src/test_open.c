@@ -173,7 +173,7 @@ ZTEST(nfct, test_listen_start_without_field_goes_to_sense)
 {
 	t_listen(&t_id4);
 	zassert_equal(nfct_listen_start(t_dev, &t_id4), -EALREADY);
-	/* Activated so that a present field shows (8.13.2); none: FIELDLOST, sense mode. */
+	/* The sense mode, never activated without a field (doc/status.md, NFCT without a field). */
 	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE);
 	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
 	zassert_equal(nfct_model_clock_on(), !IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD),
@@ -187,6 +187,13 @@ ZTEST(nfct, test_listen_start_with_field_present)
 {
 	nfct_model_field(true);
 	t_listen(&t_id4);
+	/* The cost of the sense mode: a field already there is not reported (8.13.2). */
+	zassert_equal(t_wait(K_NO_WAIT), -EAGAIN);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE);
+	zassert_equal(nfct_model_reader_activate(&(uint8_t){0}), -EIO);
+	/* Once the reader switches it off and on, it is. */
+	nfct_model_field(false);
+	nfct_model_field(true);
 	t_expect(NFCT_EVT_FIELD_ON);
 	zassert_true(nfct_model_clock_on());
 	zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE);
@@ -204,9 +211,12 @@ ZTEST(nfct, test_listen_start_failures)
 	bad = t_id4;
 	bad.nfcid1_len = 5U;
 	zassert_equal(nfct_listen_start(t_dev, &bad), -EINVAL);
-	nfct_model_fault(NFCT_MODEL_FAULT_CLOCK_FAIL);
-	zassert_equal(nfct_listen_start(t_dev, &t_id4), -EIO);
-	zassert_equal(nfct_listen_stop(t_dev), -EALREADY);
+	if (!IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)) {
+		/* Requested at listen start only when held per listening (8.13.1). */
+		nfct_model_fault(NFCT_MODEL_FAULT_CLOCK_FAIL);
+		zassert_equal(nfct_listen_start(t_dev, &t_id4), -EIO);
+		zassert_equal(nfct_listen_stop(t_dev), -EALREADY);
+	}
 	nfct_model_fault(NFCT_MODEL_FAULT_STUCK_DISABLE);
 	zassert_equal(nfct_listen_start(t_dev, &t_id4), -EIO);
 	zassert_equal(nfct_listen_stop(t_dev), -EALREADY);
@@ -215,8 +225,8 @@ ZTEST(nfct, test_listen_start_failures)
 
 ZTEST(nfct, test_listen_stop)
 {
-	nfct_model_field(true);
 	t_listen(&t_id4);
+	nfct_model_field(true);
 	t_expect(NFCT_EVT_FIELD_ON);
 	zassert_equal(nfct_listen_stop(t_dev), 0);
 	zassert_equal(nfct_model_state(), NFCT_MODEL_DISABLED);
