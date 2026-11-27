@@ -267,9 +267,11 @@ ZTEST(nci_listen, test_start_configures)
 	zassert_equal(p[5], 0x01U);
 	zassert_equal(p[6], PROTO_ISO_DEP);
 
+	/* An NFC-A card listens on NFC-A alone: no answer to an NFC-B poll (Tables 66, 131). */
 	fx_rf_cmd_last(OID_DISCOVER, p, sizeof(p), &n);
+	zassert_equal(p[0], 1U, "%u configurations", p[0]);
 	zassert_true(has_param(p, n, MODE_A_LISTEN));
-	zassert_true(has_param(p, n, MODE_B_LISTEN));
+	zassert_false(has_param(p, n, MODE_B_LISTEN), "an NFC-A card listens on NFC-A alone");
 	zassert_false(has_param(p, n, 0x00U), "no poll while listening");
 }
 
@@ -396,21 +398,15 @@ ZTEST(nci_listen, test_reader_a_session)
 	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
 }
 
-/* A reader on NFC-B is served the same way. */
-ZTEST(nci_listen, test_reader_b)
+/* An NFC-A card is not served to a reader on NFC-B: discovery does not listen there. */
+ZTEST(nci_listen, test_nfc_a_card_not_served_on_nfc_b)
 {
-	static const uint8_t rsp0[] = {0x90U, 0x00U};
 	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
-	struct nfcs_backend_event evt;
+	struct nfcs_backend_event evt = {.rx = rx, .rx_cap = sizeof(rx)};
 
 	listen_start();
 	reader(0x01U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
-	evt = wait_evt(rx, sizeof(rx));
-	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
-	evt = wait_evt(rx, sizeof(rx));
-	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
-	zassert_mem_equal(rx, cmd0, sizeof(cmd0));
-	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
+	zassert_equal(api()->wait_event(fx_be, &evt, K_MSEC(50)), -EAGAIN);
 }
 
 /* The reader's field goes: RF_DEACTIVATE_NTF (Discovery, RF_Link_Loss); listening goes on. */
@@ -430,7 +426,7 @@ ZTEST(nci_listen, test_field_off_then_next_reader)
 	evt = wait_evt(rx, sizeof(rx));
 	expect_type(&evt, NFCS_BE_EVT_DEACTIVATED);
 
-	reader(0x01U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_STAY);
 	evt = wait_evt(rx, sizeof(rx));
 	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
 }
@@ -452,7 +448,7 @@ ZTEST(nci_listen, test_reader_leaves_before_answer)
 	k_sleep(K_MSEC(5));
 	zassert_equal(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT), -ENOTCONN);
 	/* Its notification does not report a second deactivation; the next reader is served. */
-	reader(0x01U, two, 0U, NFCS_NCI_EMUL_RF_READER_STAY);
+	reader(0x00U, two, 0U, NFCS_NCI_EMUL_RF_READER_STAY);
 	evt = wait_evt(rx, sizeof(rx));
 	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
 }
@@ -544,14 +540,12 @@ ZTEST(nci_listen, test_technology_routing)
 	nfcs_nci_emul_init_info_set(fx_nci(), &ii);
 	listen_start();
 	fx_rf_cmd_last(OID_ROUTING, p, sizeof(p), &n);
-	/* More 0, two entries: NFC-A, NFC-B to the DH (Tables 52, 54, 130). */
-	zassert_equal(n, 12U);
-	zassert_equal(p[1], 2U);
+	/* More 0, one entry: NFC-A to the DH (Tables 52, 54, 130). */
+	zassert_equal(n, 7U);
+	zassert_equal(p[1], 1U);
 	zassert_equal(p[2], 0x00U);
 	zassert_equal(p[6], 0x00U);
-	zassert_equal(p[7], 0x00U);
-	zassert_equal(p[11], 0x01U);
-	reader(0x01U, two, 0U, NFCS_NCI_EMUL_RF_READER_STAY);
+	reader(0x00U, two, 0U, NFCS_NCI_EMUL_RF_READER_STAY);
 	evt = wait_evt(rx, sizeof(rx));
 	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
 }

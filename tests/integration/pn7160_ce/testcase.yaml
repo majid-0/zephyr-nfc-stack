@@ -4,7 +4,7 @@
 
 # Card emulation from the public API down to the emulated PN7160: a Type 4
 # tag (NFCS_CE_T4T_DEFINE()) that a remote reader of the controller's RF side
-# reads and writes over NFC-A and NFC-B.
+# reads and writes over NFC-A (an NFC-A profile does not answer on NFC-B).
 common:
   tags: nfc_stack
   timeout: 600

@@ -178,14 +178,16 @@
  * remembered. NFCS_RELEASE_DROP remembers nothing; stop() forgets all.
  *
  * Listen. discovery_start() with a profile (cfg->listen; include/nfc_stack/ce.h)
- * makes the controller answer a reader as an ISO-DEP card, on NFC-A and NFC-B
- * for a profile on NFC-A, on NFC-B alone for one on NFC-B; the controller runs
+ * makes the controller answer a reader as an ISO-DEP card, on NFC-A alone for
+ * a profile on NFC-A, on NFC-B alone for one on NFC-B (chosen: listening on
+ * both, the PN7160 answered a reader's NFC-B poll for an NFC-A card and the
+ * reader's NFC-A session then failed; doc/status.md); the controller runs
  * collision resolution, RATS or ATTRIB and the ISO-DEP blocks, and the host
  * sees one command APDU per data message and sends one response APDU per data
  * message (NCI 2.0 section 8.3.3). A profile on NFC-A gives the NFC-A identity
- * (its struct nfcs_listen_a); on NFC-B the controller then presents an
- * identity of its own (chosen: the profile has none): the Listen B
- * parameters go back to their defaults, LB_APPLICATION_DATA 00000000h and
+ * (its struct nfcs_listen_a); the Listen B parameters, not listened on, still
+ * go back to their defaults so that nothing of an NFC-B card started before
+ * stays in the controller: LB_APPLICATION_DATA 00000000h and
  * LB_BIT_RATE 106 kbit/s as NCI 2.0 Table 35 gives them, LB_NFCID0, LB_SFGI and
  * the host's bits of LB_FWI_ADC_FO as the chip's description gives them
  * (listen_b_defaults, nci.h), left as they are when it gives none; only the
@@ -666,11 +668,11 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   ISO-DEP RF Interface in Listen Mode (Tables 48, 49);
  *   RF_SET_LISTEN_MODE_ROUTING_CMD with ISO-DEP to the DH-NFCEE in the Switched
  *   On state when CORE_INIT_RSP announces protocol-based routing,
- *   else NFC-A and NFC-B (NFC-B alone for a profile on NFC-B) to it when it
+ *   else NFC-A alone (NFC-B alone for a profile on NFC-B) to it when it
  *   announces technology-based routing, else none (NCI 2.0 section 6.3.2,
  *   Tables 10, 50-55, 59, 116); RF_DISCOVER_CMD with NFC_A_PASSIVE_LISTEN_MODE
- *   and NFC_B_PASSIVE_LISTEN_MODE, or NFC_B_PASSIVE_LISTEN_MODE alone for a
- *   profile on NFC-B, every period (Tables 66, 131). -> LISTEN.
+ *   alone, or NFC_B_PASSIVE_LISTEN_MODE alone for a profile on NFC-B, every
+ *   period (Tables 66, 131). -> LISTEN.
  *   Bound: twice that of nfcs_nci_init() and five waits of rsp (one of them
  *   config_rsp_timeout_ms of a non-volatile controller).
  *   On STATUS_INVALID_PARAM to CORE_GET_CONFIG_CMD the parameters are read

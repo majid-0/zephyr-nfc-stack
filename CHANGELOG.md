@@ -126,6 +126,11 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Fixed
 
+- PN7160 (NCI backend): an NFC-A card profile (Type 4 tag, `NFCS_CE_APDU_A_DEFINE()`)
+  now listens on NFC-A alone, its technology-based route NFC-A alone, so it no
+  longer answers a reader's NFC-B poll. Read by the ST25R3916B right after a DK
+  reset, such a card failed 5 of 6 times (-5): the PN7160 first activated on NFC-B,
+  then every NFC-A activation ended in link loss (doc/status.md, PN7160).
 - PN7160: `nfcs_rw_presence()` on an ISO-DEP card returned -ENOTCONN while the
   card was there. The chip (firmware 12.50.11) answers the R(NAK) presence check
   with the Status of NCI 2.0 section 8.3.2.5, 00h when the card answered, not with

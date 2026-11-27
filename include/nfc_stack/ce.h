@@ -128,13 +128,13 @@
  * resolution, RATS (on NFC-A) or ATTRIB (on NFC-B) and every ISO-DEP block
  * with values of its own, and the stack the commands of the NDEF Tag
  * Application below, unchanged. A Type 4 tag or an NFCS_CE_APDU_A_DEFINE()
- * card answers on NFC-A with the profile's identity, and on NFC-B too, as a
- * Type 4B tag or an NFC-B ISO-DEP card, with an NFC-B identity that is not
- * the profile's (chosen: the profile has none): the backend puts the Listen B
- * parameters back to their defaults, those NCI 2.0 Table 35 gives
+ * card answers on NFC-A alone, with the profile's identity, and no NFC-B poll
+ * (chosen: a PN7160 that also listened on NFC-B answered a reader's NFC-B
+ * poll for it, and the reader's NFC-A session then failed). The backend still
+ * puts the Listen B parameters back to their defaults, those NCI 2.0 Table 35 gives
  * (Application Data 00000000h, 106 kbit/s) and, for the NFCID0, SFGI and
  * FWI, ADC and FO, the chip's own (UM11495 Table 14 for the PN7160), so that
- * nothing of an NFC-B card started before is presented. For the PN7160 that
+ * nothing of an NFC-B card started before stays in the controller. For the PN7160 that
  * NFCID0 is 00000000h as written; NCI 2.0 Table 35 gives a generated NFCID0 as
  * the default, and UM11495 does not say which the chip presents with that
  * value. A controller whose

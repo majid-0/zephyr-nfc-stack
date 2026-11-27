@@ -191,24 +191,26 @@ ZTEST(pn7160_ce, test_read_over_nfc_a)
 	expect_answer(5U, ndef, sizeof(ndef));
 }
 
-/* The same tag over NFC-B (ce.h, Controller); the field goes after the CC. */
-ZTEST(pn7160_ce, test_read_over_nfc_b)
+/* A reader on NFC-B finds no card on NFC-A: no event, the reader not served (ce.h, Controller). */
+static void expect_not_served(void)
 {
-	static const struct nfcs_nci_emul_rf_apdu cmds[] = {
-		{sel_app, sizeof(sel_app)},
-		{sel_cc, sizeof(sel_cc)},
-		{read_cc, sizeof(read_cc)},
-	};
-	uint8_t a[32];
-	size_t len = 0U;
+	struct nfcs_nci_emul_rf_reader_state st;
+	struct nfcs_event evt;
+
+	zassert_equal(nfcs_process(&card, &evt, K_MSEC(100)), -EAGAIN);
+	nfcs_nci_emul_rf_reader_state(nci(), &st);
+	zassert_not_null(st.refused);
+}
+
+/* The same tag does not answer an NFC-B poll: the controller listens on NFC-A alone. */
+ZTEST(pn7160_ce, test_tag_not_served_over_nfc_b)
+{
+	static const struct nfcs_nci_emul_rf_apdu cmds[] = {{sel_app, sizeof(sel_app)}};
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_CE_T4T);
 	reader(0x01U, cmds, ARRAY_SIZE(cmds), NFCS_NCI_EMUL_RF_READER_FIELD_OFF);
 	start();
-	expect_ce_evt(NFCS_EVT_CE_ACTIVATED);
-	expect_ce_evt(NFCS_EVT_CE_DEACTIVATED);
-	zassert_ok(nfcs_nci_emul_rf_reader_answer(nci(), 2U, a, sizeof(a), &len));
-	zassert_equal(len, 15U + 2U);
+	expect_not_served();
 }
 
 /* The NDEF update procedure (T4TOP section 5.5.7): NLEN 0, the message, NLEN. */
@@ -413,21 +415,18 @@ ZTEST(pn7160_ce, test_apdu_card_over_nfc_a)
 	zassert_ok(nfcs_ce_latency_attach(&card, NULL));
 }
 
-/* ce.h, Controller: the controller listens on NFC-B too, with an NFCID0 of its own. */
-ZTEST(pn7160_ce, test_apdu_card_over_nfc_b)
+/* ce.h, Controller: an ISO-DEP card on NFC-A does not answer an NFC-B poll. */
+ZTEST(pn7160_ce, test_apdu_card_not_served_over_nfc_b)
 {
 	static const struct nfcs_nci_emul_rf_apdu cmds[] = {{sel_app, sizeof(sel_app)}};
 	const struct nfcs_discovery_cfg cfg = {.listen = &apdu_card};
-	static const uint8_t sel_ins[] = {INS_SELECT};
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_CE_APDU);
 	apdu_calls = 0U;
 	reader(0x01U, cmds, ARRAY_SIZE(cmds), NFCS_NCI_EMUL_RF_READER_FIELD_OFF);
 	zassert_ok(nfcs_start(&card, &cfg));
-	expect_ce_evt(NFCS_EVT_CE_ACTIVATED);
-	expect_ce_evt(NFCS_EVT_CE_DEACTIVATED);
-	zassert_equal(apdu_calls, 1U);
-	expect_answer(0U, sel_ins, sizeof(sel_ins));
+	expect_not_served();
+	zassert_equal(apdu_calls, 0U);
 }
 
 static const struct nfcs_listen_b id_b = {

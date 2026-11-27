@@ -1135,7 +1135,8 @@ static void nfcid0_reading(const char *when, const struct nfcs_ce_profile *profi
  * Notes only, for the owner: what the PN7160 presents on NFC-B for an NFC-A APDU profile, with
  * LB_NFCID0 written back to 00000000h (NCI 2.0 Table 35: the NFCC generates it; UM11495 Table 14
  * does not say what 00000000h presents). Two readings in one boot, then one with pn_b_id's
- * NFC-B card presented, then one more with the NFC-A profile. "No NFC-B card found" is a reading.
+ * NFC-B card presented, then one more with the NFC-A profile. "No NFC-B card found" is a reading,
+ * and the one expected for the NFC-A profile since it listens on NFC-A alone (nci_backend.h).
  */
 ZTEST(three_radios_paths, test_st25r_reads_nfcb_nfcid0_of_an_nfca_card)
 {

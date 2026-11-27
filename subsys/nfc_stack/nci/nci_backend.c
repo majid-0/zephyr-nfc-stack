@@ -1916,15 +1916,14 @@ static int listen_cfg(const struct nfcs_backend *be, const struct nfcs_ce_profil
 }
 
 /*
- * RF_SET_LISTEN_MODE_ROUTING_CMD, as the controller announces routing, for a card on NFC-A and
- * NFC-B or, @p b_only, on NFC-B alone. NCI 2.0 section 6.3.2.
+ * RF_SET_LISTEN_MODE_ROUTING_CMD, as the controller announces routing, for a card on NFC-A alone
+ * or, @p b_only, on NFC-B alone. NCI 2.0 section 6.3.2.
  */
 static int listen_route(const struct nfcs_backend *be, const struct nfcs_nci_info *info,
 			bool b_only)
 {
-	uint8_t cmd[2U + 2U * (2U + ROUTE_VALUE_LEN)];
+	uint8_t cmd[2U + 2U + ROUTE_VALUE_LEN];
 	uint8_t feat = info->features[FEAT_ROUTING];
-	uint8_t entries = 1U;
 	size_t n = 2U;
 
 	if ((feat & FEAT_ROUTE_PROTO) != 0U) {
@@ -1935,19 +1934,12 @@ static int listen_route(const struct nfcs_backend *be, const struct nfcs_nci_inf
 		memcpy(&cmd[n], e, sizeof(e));
 		n += sizeof(e);
 	} else if ((feat & FEAT_ROUTE_TECH) != 0U) {
-		/* NFC-A unless NFC-B alone, and NFC-B, to the DH. NCI 2.0 Table 54. */
-		const uint8_t ea[] = {ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
-				      TECH_A};
-		const uint8_t eb[] = {ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
-				      TECH_B};
+		/* The card's technology alone to the DH. NCI 2.0 Table 54. */
+		const uint8_t e[] = {ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
+				     b_only ? TECH_B : TECH_A};
 
-		if (!b_only) {
-			memcpy(&cmd[n], ea, sizeof(ea));
-			n += sizeof(ea);
-			entries++;
-		}
-		memcpy(&cmd[n], eb, sizeof(eb));
-		n += sizeof(eb);
+		memcpy(&cmd[n], e, sizeof(e));
+		n += sizeof(e);
 	} else {
 		LOG_DBG("listen: the controller announces no routing; none sent");
 		return 0;
@@ -1958,25 +1950,24 @@ static int listen_route(const struct nfcs_backend *be, const struct nfcs_nci_inf
 			info->max_routing_table);
 		return -ENOTSUP;
 	}
-	/* More 0x00: the last; the number of entries. NCI 2.0 Tables 50, 51. */
+	/* More 0x00: the last; one entry. NCI 2.0 Tables 50, 51. */
 	cmd[0] = 0x00U;
-	cmd[1] = entries;
+	cmd[1] = 1U;
 
 	return rf_cmd(be, OID_RF_SET_ROUTING, cmd, n);
 }
 
 /*
- * RF_DISCOVER_CMD, NFC-A and NFC-B passive listen or, @p b_only, NFC-B alone, in every period.
- * NCI 2.0 Table 66.
+ * RF_DISCOVER_CMD, NFC-A passive listen alone or, @p b_only, NFC-B alone, in every period: a card
+ * on one technology answers no poll of the other. NCI 2.0 Table 66.
  */
 static int listen_discover(const struct nfcs_backend *be, bool b_only)
 {
-	static const uint8_t both[] = {2U, MODE_A_LISTEN, DISCOVER_EVERY_PERIOD, MODE_B_LISTEN,
-				       DISCOVER_EVERY_PERIOD};
+	static const uint8_t a[] = {1U, MODE_A_LISTEN, DISCOVER_EVERY_PERIOD};
 	static const uint8_t b[] = {1U, MODE_B_LISTEN, DISCOVER_EVERY_PERIOD};
 	struct nfcs_nci_backend_data *d = be->data;
 	int ret = b_only ? rf_cmd(be, OID_RF_DISCOVER, b, sizeof(b))
-			 : rf_cmd(be, OID_RF_DISCOVER, both, sizeof(both));
+			 : rf_cmd(be, OID_RF_DISCOVER, a, sizeof(a));
 
 	if (ret < 0) {
 		return ret;
@@ -2061,10 +2052,10 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 	if (ret < 0) {
 		goto fail;
 	}
-	LOG_DBG("listening on %s, ISO-DEP RF Interface", b_only ? "NFC-B" : "NFC-A and NFC-B");
+	LOG_DBG("listening on %s, ISO-DEP RF Interface", b_only ? "NFC-B" : "NFC-A");
 	nfcs_nci_tracef("backend: listen: ISO-DEP to ISO-DEP in Listen Mode; %s passive listen, "
 			"every period",
-			b_only ? "NFC-B" : "NFC-A and NFC-B");
+			b_only ? "NFC-B" : "NFC-A");
 
 	return 0;
 

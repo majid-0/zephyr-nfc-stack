@@ -329,6 +329,14 @@ Run on hardware since (matrix above, 2026-11-25): card emulation of a Type 4 tag
 APDU card on NFC-A, read by the ST25R3916; a start without a reset after a stop, ten of ten;
 NFC-F polling, which sees the ST25R3916's answer and does not activate it.
 
+NFC-A card on NFC-B (2026-11-28, mimc DESFire 2app emulated, read by the ST25R3916B): right
+after a DK reset the read failed (-5) in 5 of 6 runs, warm runs passed. Cold runs showed one
+RF_INTF_ACTIVATED_NTF in mode 81h (NFC-B listen) and then about 86 NFC-A activations, each
+ended by RF_DEACTIVATE_NTF with RF link loss and no data. An NFC-A profile now listens and
+routes on NFC-A alone (nci_backend.h, Listen); not yet run on hardware since. The
+`test_st25r_reads_nfcb_nfcid0_of_an_nfca_card` row above predates this: the NFC-A profile is
+no longer found on NFC-B.
+
 Not run on hardware: the SPI transport (it ran on the emulated chip only); NFC-B and NFC-V
 polling; firmware download. (NFC-B card emulation: read by a phone and, on 2026-11-26, by the
 ST25R3916, matrix and finding 5.)
