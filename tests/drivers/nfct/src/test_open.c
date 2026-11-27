@@ -161,8 +161,16 @@ ZTEST(nfct, test_listen_start_programs_timing_and_frames)
 								    NFCT_RXD_FRAMECONFIG_SOF |
 								    NFCT_RXD_FRAMECONFIG_CRC16RX);
 	zassert_equal(nfct_model_reg(NFCT_AUTOCOLRESCONFIG), NFCT_AUTOCOLRESCONFIG_BIT1);
-	/* No receive shortcut during collision resolution (8.13.8). */
-	zassert_equal(nfct_model_reg(NFCT_SHORTS), NFCT_SHORTS_FIELDLOST_SENSE);
+	/*
+	 * No receive shortcut during collision resolution (8.13.8); in the sense mode the
+	 * activation at the field, when the crystal runs there and no delay applies (8.13.1).
+	 */
+	zassert_equal(nfct_model_reg(NFCT_SHORTS),
+		      NFCT_SHORTS_FIELDLOST_SENSE |
+			      ((!IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD) &&
+				(CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US == 0))
+				       ? NFCT_SHORTS_FIELDDETECTED_ACTIVATE
+				       : 0U));
 	zassert_equal(nfct_model_reg(NFCT_MAXLEN), NFCT_MAXLEN_MAX);
 	/* The reply limit is the FRAMEDELAYMAX of the selected state at 13.56 MHz. */
 	zassert_equal(NFCT_FRAME_DELAY_MAX_FC, NFCT_FRAMEDELAYMAX_MAX);

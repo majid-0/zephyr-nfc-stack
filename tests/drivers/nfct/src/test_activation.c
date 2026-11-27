@@ -58,6 +58,115 @@ ZTEST(nfct, test_crystal_held_over_field_loss)
 	zassert_false(nfct_model_clock_on());
 }
 
+static uint8_t act_par[DIV_ROUND_UP(sizeof(t_rx), 8U)];
+
+static int act_wait(k_timeout_t timeout)
+{
+	return nfct_wait_par(t_dev, &t_evt, t_rx, act_par, sizeof(t_rx), timeout);
+}
+
+/*
+ * A field that comes and goes before the owner thread has handled its detection, as a polling
+ * reader's field can: with the crystal held the FIELDDETECTED_ACTIVATE shortcut activates the
+ * peripheral at the field (8.13.1), and the field loss takes it back to the sense mode. Nothing is
+ * reported, the peripheral is in the sense mode, the next field is detected and selected, and the
+ * listen stops with 0 and the next open and start are 0. Activated by the owner thread after the
+ * field went, it stayed in RampUp and every stop and open returned -EIO (doc/status.md, "NFCT
+ * without a field").
+ */
+static void field_gone_before_the_owner(uint32_t opts)
+{
+	uint8_t sel_res = 0xFF;
+
+	t_open();
+	zassert_equal(nfct_listen_start_opts(t_dev, &t_id4, opts), 0);
+	nfct_model_field(true);
+	nfct_model_field(false);
+	zassert_equal(act_wait(K_NO_WAIT), -EAGAIN, "event %d", t_evt.type);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE, "state %d", nfct_model_state());
+	nfct_model_field(true);
+	zassert_equal(act_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_ON);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE);
+	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
+	zassert_equal(act_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_SELECTED);
+	nfct_model_field(false);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+	zassert_equal(nfct_close(t_dev), 0);
+	t_open();
+	zassert_equal(nfct_listen_start_opts(t_dev, &t_id4, opts), 0);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+	zassert_equal(nfct_close(t_dev), 0);
+}
+
+ZTEST(nfct, test_field_gone_before_the_owner_thread)
+{
+	if (IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)) {
+		/* No shortcut without the crystal running in the sense mode (8.13.1). */
+		ztest_test_skip();
+	}
+	field_gone_before_the_owner(0U);
+	field_gone_before_the_owner(NFCT_LISTEN_CALLER_PARITY);
+}
+
+/* READ of block 0 of a Type 2 tag: a frame for the caller. */
+static const uint8_t act_cmd[2] = {0x30, 0x00};
+
+/*
+ * The field goes while a frame waits for the caller, who then goes back to idle (nfct_skip()):
+ * the way back runs with the peripheral in the sense mode already, after the handler armed the
+ * shortcut. It stays armed (8.13.1), so the next field is activated, reported and selected.
+ */
+ZTEST(nfct, test_shortcut_armed_after_a_way_back_without_the_field)
+{
+	uint8_t sel_res = 0xFF;
+
+	if (IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)) {
+		/* No shortcut without the crystal running in the sense mode (8.13.1). */
+		ztest_test_skip();
+	}
+	t_selected(&t_id4);
+	t_frame(act_cmd, sizeof(act_cmd));
+	nfct_model_field(false);
+	zassert_equal(nfct_skip(t_dev, NFCT_NEXT_IDLE), 0);
+	zassert_equal(nfct_model_reg(NFCT_SHORTS) & NFCT_SHORTS_FIELDDETECTED_ACTIVATE,
+		      NFCT_SHORTS_FIELDDETECTED_ACTIVATE);
+	t_expect(NFCT_EVT_FIELD_OFF);
+	nfct_model_field(true);
+	t_expect(NFCT_EVT_FIELD_ON);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE, "state %d", nfct_model_state());
+	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
+	t_expect(NFCT_EVT_SELECTED);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+}
+
+/*
+ * The field goes, comes back and the listener is selected again, all before the owner thread
+ * waits: the shortcut activated the peripheral without it. The new selection is not dropped
+ * with the field loss: the loss, the field and the selection are reported in that order, and
+ * the next frame reaches the caller.
+ */
+ZTEST(nfct, test_selection_kept_after_a_field_loss_seen_late)
+{
+	uint8_t sel_res = 0xFF;
+
+	if (IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)) {
+		/* Without the shortcut the owner thread activates: no selection can wait. */
+		ztest_test_skip();
+	}
+	t_selected(&t_id4);
+	nfct_model_field(false);
+	nfct_model_field(true);
+	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
+	t_expect(NFCT_EVT_DESELECTED);
+	t_expect(NFCT_EVT_FIELD_OFF);
+	t_expect(NFCT_EVT_FIELD_ON);
+	t_expect(NFCT_EVT_SELECTED);
+	t_frame(act_cmd, sizeof(act_cmd));
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+}
+
 #else /* CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US != 0 */
 
 /* Wait in the driver long enough for the delay and the re-check. */

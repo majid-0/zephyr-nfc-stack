@@ -60,7 +60,8 @@ Path column.
 | both | NFCT, TA(1) 91h (212 kbit/s both ways offered) | the APDU case of the two rows above, with a local edit of the profile's TA(1) | pass, both: each reader reports TA(1) 91h, activates the card and exchanges at 106 kbit/s (`142450-ats212`); whether a reader sent a PPS is not in the console |
 | ST25R3916 | NFCT | frame card, ten READs in a row (`test_frame_card_of_nfct_read_by_st25r`) | pass |
 | PN7160 | NFCT | the same (`test_frame_card_of_nfct_read_by_pn7160`) | pass |
-| PN7160 | NFCT | raw NFC-A card, nine rounds of find and READ (`test_zzz_raw_a_card_of_nfct_read_by_pn7160`) | pass, 9 of 9 (as on 2026-11-24) |
+| PN7160 | NFCT | raw NFC-A card, nine rounds of find and READ (`test_zzz_raw_a_card_of_nfct_read_by_pn7160`) | pass, 9 of 9 (as on 2026-11-24); 2026-11-27: failed its stop in 4 of 4 runs at 49d5786 and 3c31ae6 and in 6 of 6 at cdfa7fe; passed 9 of 9 in 5 of 5 at fea64ee, the ST25R3916 up ("NFCT without a field") |
+| ST25R3916 and PN7160 in turn | NFCT | raw NFC-A card stopped under a polling reader, 200 rounds of 1 s, each stop 0 with no fault and each next start 0 (`test_zzzzzz_nfct_stop_provoked`) | 2026-11-27: void in the 4 failing runs (the case above had left the NFCT stuck); pass, 200 of 200, in the 3 runs with a changed image (`064325-nfct-red`, `064831-nfct-red`, `065816-nfct-red`); pass, 200 of 200, in 5 of 5 runs at fea64ee (`100107-nfct-red` to `101953-nfct-red`) |
 | both | NFCT | presence check, Type 2 (`test_presence_type2_*`) and Type 4 on the ST25R3916 (`test_presence_type4_st25r`) | pass: -EAGAIN while the card is there and after it went (rw.h: the backend cannot tell) |
 | PN7160 | NFCT | presence check, Type 4 (`test_presence_type4_pn7160`) | fail: -ENOTCONN while the card is there (finding 2) |
 | both | NFCT | stop from another thread during a run of exchanges (`test_stop_during_exchange_*`) | pass: -ECANCELED after 300 ms and 303 ms |
@@ -111,6 +112,14 @@ reads none of them (the row above).
    a field that went before an activation left the listener there, and its stop and every
    later open returned -EIO. Fixed in the NFCT driver: no activation without a field. Gone in
    the runs `051808-nfct-stop` and `051935-nfct-stop-repeat` (6afe06f).
+   Back on 2026-11-27 with the crystal held, in the images as built and not in the instrumented
+   ones. Read through the debug probe without a change to the image: the stop's -EIO is the
+   peripheral staying in RampUp for good after an activation in the session. Which activation is
+   not read; the suspected one is the way back to idle or sleep with caller parity, which triggered
+   TASKS_ACTIVATE right after TASKS_SENSE, and an activation by the FIELDDETECTED_ACTIVATE shortcut
+   is not ruled out. Changed in the NFCT driver: the activation at the field is made by that
+   shortcut, and that way back triggers no TASKS_ACTIVATE; the case passed in 5 of 5 runs at
+   fea64ee ("NFCT without a field" below, where the runs and the remaining limits are).
 2. The PN7160's presence check of an NFCT Type 4 card that is there returns -ENOTCONN
    (`NOTE presence pn7160 of a card that is there: -128`); the ST25R3916's returns -EAGAIN for the
    same card, which rw.h allows.
@@ -373,6 +382,78 @@ before TASKS_SENSE, showed a field, and otherwise ends in the sense mode. Accept
   case failed in 3 of 3 runs (`045410-nfct-stop`, `050010-nfct-stop2`, `051038-nfct-stop3`);
   with the crystal held it failed in 0 of 2 (`050901-t36-heldclock`, `051152-t36-heldclock2`)
   and in 0 of 2 at 6afe06f. Held is the default since; the HFXO runs while a listen is armed.
+
+Seen again with the crystal held, 2026-11-27 (nRF54LM20 DK, NCS v3.4.1, the bench of the matrix
+with the PN7160 as the reader): at 49d5786 and 3c31ae6 `test_zzz_raw_a_card_of_nfct_read_by_pn7160`
+read 9 of 9 and then failed its stop with -5 (`fault: layer 1, cause -5`), and every later NFCT
+start returned -5, in 4 of 4 runs (`063902-nfct-red`, `064020-nfct-red`, `064127-nfct-red`,
+`070420-nfct-red`). Which window it was is not known: each change to the image made it pass, in
+1 of 1 run each, the driver's debug lines (`064325-nfct-red`), the bench trace (`064831-nfct-red`)
+and a record in RAM printed only at a failed stop (`065816-nfct-red`), so no failing run printed
+the state or the path. In those passing images the new case `test_zzzzzz_nfct_stop_provoked`, 200
+rounds of a raw NFC-A listen of 1 s under the ST25R3916 and the PN7160 in turn, passed 200 of 200.
+
+First change (1803683, run on the bench as 2367936 and a13fa1c before a rebase): with the crystal
+held and no activation delay, the FIELDDETECTED_ACTIVATE shortcut activates the peripheral at the
+field (datasheet section 8.13.1). The shortcut is on only in the sense mode: the interrupt handler
+clears it at the activation and arms it again at the field loss. The raw NFC-A case passed in 5 of
+5 runs of that image (`080449-nfct-red` to `081008-nfct-red`), all with the ST25R3916 answering IC
+type 0x00 at boot, so its cases did not run. That proof does not stand: after two more changes
+(cdfa7fe: the shortcut decided last in the handler and again at the end of each way back, and a new
+selection kept after a field loss seen late) the image failed again in 6 of 6 runs, with the
+ST25R3916 up and down and after its wiring was repaired (`084443-nfct-red`, `085142-nfct-red`,
+`085714-nfct-red`, `092853-nfct-red`, `093410-nfct-red`, `094606-nfct-red`), and passed in 2 of 2
+with the record in RAM (`085321-nfct-red`, `094125-nfct-red`): it failed and passed by the image.
+
+The reading, without a change to the image: the NFCT registers read through the debug probe about
+once a second during the run `094606-nfct-red` (`nrfutil device read --direct`, no halt). From one
+second into the raw NFC-A case to its stop, while the PN7160 polled and found nothing for 15 s,
+NFCTAGSTATE read 2 (RampUp), FIELDPRESENT 1, SHORTS 0x02 (FIELDLOST_SENSE alone) and INTEN the
+driver's; after the stop the same state with SHORTS and INTEN 0, for good. FIELDPRESENT also read 1
+with every reader stopped, so it does not show that a field was there. What the reading shows: the
+stop's -EIO is `quiet()`'s, with the peripheral in RampUp after an activation in the session; it does
+not show which activation. SHORTS 0x02 does not tell them apart: both the way back to idle or sleep
+and the handler, after every activation by the shortcut, leave it. Sampled once a second, nothing
+shows which activation came last. The suspected way in: on the way back to idle or sleep with
+collision resolution off (caller parity), the TASKS_ACTIVATE the driver triggered right after
+TASKS_SENSE. Section 8.13.2 gives no time between those two tasks, and NFCTAGSTATE reads Disabled
+for "disabled or sense" (section 8.13.14.53), so the driver cannot see when the sense mode is
+reached. An activation by the shortcut that stuck in RampUp is not ruled out; if that was it, the
+change below leaves that path in place. 7da7723 has the same TASKS_SENSE and TASKS_ACTIVATE in its
+way back and passed plain in 6 of 6, so why images pass or fail is not explained. Whether the
+failures of the unfixed image above came the same way was not read.
+
+What the driver does since (fea64ee): with caller parity and the shortcut, the way back to idle or
+sleep triggers no TASKS_ACTIVATE. It ends in the sense mode with collision resolution on and the
+shortcut armed, is reported as a field loss, and the reader's next field activates the peripheral.
+With it, in 5 of 5 runs at fea64ee with the ST25R3916 up (`100107-nfct-red`, `100604-nfct-red`,
+`101039-nfct-red`, `101516-nfct-red`, `101953-nfct-red`): the raw NFC-A case 9 of 9 each, the NFCT
+started again after it, the no-field case 20 of 20, `test_zzzzzz_nfct_stop_provoked` 200 of 200
+each (1000 stops under a polling reader, half of them while it polled), and no NFCT fault. That
+is one more plain image that passes, and earlier ones passed and failed by the image, so these runs
+do not prove that the change is what stopped the failure. If it still happens, a caller gets -EIO
+from the stop and from every later open and start, until a reset: the driver has no way out of
+RampUp (no task leaves it, measured in T-36; in the samples a polling reader did not free it in 15 s
+before the stop, and a stopped NFCT was not read under a reader). Limits that remain:
+
+- A reader that keeps its field on across the way back (after SLP_REQ, or an answer with
+  NFCT_SEND_THEN_*) does not see the card until it switches the field off and on: the sense mode
+  reports no field that is present (section 8.13.2). The PN7160 and the ST25R3916 switch it between
+  rounds.
+- With `CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n` and no caller parity, the way back still
+  triggers TASKS_ACTIVATE after TASKS_SENSE when FIELDPRESENT showed a field, as above; that setting
+  is off by default and found no card on the bench (the matrix).
+- A field that comes back before the shortcut is armed again, within the interrupt handler's
+  microseconds after a FIELDLOST or between TASKS_SENSE and the arming on the way back without a
+  field, is not seen until it goes and comes again. The peripheral stays in the sense mode, so the
+  stop still works. The handler takes the sense mode from NFCTAGSTATE read at the FIELDLOST, after
+  the FIELDLOST_SENSE shortcut (a direct link, datasheet section 8.1.9); no bench run read it there.
+- With `CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD=y` or an activation delay there is no shortcut: the
+  owner thread activates at FIELDDETECTED, and the way back with caller parity still triggers
+  TASKS_ACTIVATE after TASKS_SENSE when FIELDPRESENT showed a field, the suspected way in.
+- A late field loss that keeps a new selection drops a frame of that selection received before the
+  owner thread woke, and nothing arms the receiver again: the listener is selected and does not
+  hear the reader until the next field.
 
 ## Unverified
 

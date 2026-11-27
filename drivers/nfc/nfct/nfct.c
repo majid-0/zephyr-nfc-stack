@@ -68,18 +68,42 @@
  * FIELDPRESENT, read before TASKS_SENSE while still activated (section
  * 8.13.14.55), showed a field; otherwise the way back ends in the sense mode,
  * is reported as a field loss, and activation waits for the next
- * FIELDDETECTED. A field that goes between that read and TASKS_ACTIVATE, a few
- * microseconds, still leaves the peripheral in RampUp (doc/status.md). On an nRF54LM20 DK no reader
- * found the tag with the alternative; the cause is not yet known.
+ * FIELDDETECTED. A field that goes between that read and TASKS_ACTIVATE (register
+ * writes and the poll for Disabled, up to 1 ms) still leaves the peripheral in
+ * RampUp (doc/status.md). With caller parity and the FIELDDETECTED_ACTIVATE
+ * shortcut (see Field below) the way back triggers no TASKS_ACTIVATE at all: it
+ * is the suspected way into a RampUp that lasted on the bench (doc/status.md,
+ * "NFCT without a field"; which activation it was is not read). It ends in the sense mode, reported
+ * as a field loss, and the reader's next field activates it; a reader that keeps its field on
+ * across the way back does not see the card until it switches the field off and on. On an nRF54LM20
+ * DK no reader found the tag with the alternative; the cause is not yet known.
  *
  * Field. Listening starts in the sense mode (TASKS_SENSE), and a FIELDDETECTED
- * there makes the owner thread trigger TASKS_ACTIVATE: the peripheral is never
- * activated without a field. Activated with none, it stays in RampUp and no
- * task, TASKS_DISABLE included, takes it out until a field comes (doc/status.md,
- * "NFCT without a field"), so it could not be stopped. The cost: the sense mode
- * does not report a field that is present when it starts (section 8.13.2), so
- * a reader whose field is already on is seen once it switches the field off and
- * on again. The FIELDLOST_SENSE shortcut puts the peripheral in its sense mode
+ * there activates the peripheral: the peripheral is never activated without a
+ * field. With the crystal oscillator held and no activation delay (the default)
+ * the FIELDDETECTED_ACTIVATE shortcut does it, which section 8.13.1 allows when
+ * the oscillator runs in the sense mode: no thread stands between the field and
+ * the activation, so a field that goes before the owner thread wakes cannot
+ * leave an activation without a field behind. The shortcut is on only in the
+ * sense mode (no unwanted shortcut during collision resolution, 8.13.8): the
+ * interrupt handler clears it at the FIELDDETECTED of an activation and arms it
+ * again at the FIELDLOST that ends in the sense mode, with the settings activation
+ * takes; the owner thread reads NFCTAGSTATE to tell whether the shortcut
+ * activated and triggers TASKS_ACTIVATE itself only on the way back of the
+ * alternative CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n without caller parity
+ * (see Collision resolution above). go() makes
+ * the handler's decision on the shortcut again after its own SHORTS write, and a
+ * field loss that the owner thread sees after a new selection keeps that
+ * selection (selected_again()). A field that comes back
+ * before the shortcut is armed again (within the handler's microseconds after a
+ * FIELDLOST, or between TASKS_SENSE and the arming on a way back without a
+ * field) is not seen until it goes and comes again. Otherwise
+ * (CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD, or an activation delay) the owner thread triggers
+ * TASKS_ACTIVATE at FIELDDETECTED. Activated with none, it stays in RampUp and no task,
+ * TASKS_DISABLE included, takes it out until a field comes (doc/status.md, "NFCT without a field"),
+ * so it could not be stopped. The cost: the sense mode does not report a field that is present when
+ * it starts (section 8.13.2), so a reader whose field is already on is seen once it switches the
+ * field off and on again. The FIELDLOST_SENSE shortcut puts the peripheral in its sense mode
  * whenever the field goes. The crystal oscillator must run before activation
  * (section 8.13.1): with CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD it is requested
  * at each FIELDDETECTED and released at each FIELDLOST; without it, it is
@@ -227,6 +251,29 @@ BUILD_ASSERT((GROUP_BITS * NFCT_RAW_MAX_FRAME) <= (8U * NFCT_MAXLEN_MAX),
 /* Entries of the handler's bitmap ring (a power of two, chosen). */
 #define TRACE_RING 16U
 
+/*
+ * The record of the bench trace: every state task with the path that triggered it, and every
+ * field event the owner thread handled, with the cycle count, NFCTAGSTATE and FIELDPRESENT.
+ * Kept in RAM by the owner thread and printed only when TASKS_DISABLE does not reach Disabled
+ * (quiet()), so that it prints nothing on the way to a failure. Entries: a power of two, chosen.
+ */
+#define REC_LEN 16U
+
+enum rec_path {
+	REC_LISTEN_SENSE,
+	REC_FIELD_DETECTED,
+	REC_FIELD_ACTIVATE,
+	REC_SHORT_ACTIVATE,
+	REC_FIELD_LOST,
+	REC_DELAY_ACTIVATE,
+	REC_RECHECK_SENSE,
+	REC_BACK_SENSE,
+	REC_BACK_ACTIVATE,
+	REC_BACK_GOIDLE,
+	REC_BACK_GOSLEEP,
+	REC_DISABLE,
+};
+
 /* With the bench trace only, to show them in its bitmaps: not acted on (8.13.8). */
 #define NFCT_INT_TRACED                                                                            \
 	(IS_ENABLED(CONFIG_NFC_STACK_NFCT_TRACE) ? (NFCT_INT_COLLISION | NFCT_INT_RXERROR) : 0U)
@@ -266,6 +313,11 @@ struct nfct_data {
 	 * start, before the interrupts are enabled; read by the handler.
 	 */
 	bool raw;
+	/*
+	 * Activated by the FIELDDETECTED_ACTIVATE shortcut: the crystal held and no activation
+	 * delay. Written like raw; read by the handler.
+	 */
+	bool act_short;
 	/* Owner thread only from here on. */
 	uint32_t todo;
 	bool open;
@@ -295,6 +347,16 @@ struct nfct_data {
 	atomic_t tr_head;
 	uint32_t tr_tail;
 	uint32_t tr_seen[TRACE_RING];
+	/* k_cycle_get_32() when the handler saw each of those bitmaps. */
+	uint32_t tr_cyc[TRACE_RING];
+	/* The record (REC_LEN): owner thread only; rec_n counts every entry written. */
+	uint32_t rec_n;
+	struct {
+		uint32_t cyc;
+		uint8_t path;
+		uint8_t state;
+		uint8_t present;
+	} rec[REC_LEN];
 #endif
 	/* nfct_wait_par(): where the parity bits of a frame go. */
 	uint8_t *rx_par;
@@ -394,6 +456,28 @@ static void selected_regs(const struct device *dev)
 	arm_rx_regs(dev);
 }
 
+/*
+ * With data->act_short, at every field event: the shortcut where the state needs it. In the
+ * sense mode (the field went; NFCTAGSTATE reads Disabled there) the shortcut is armed for the
+ * next field, after the settings that activation takes (collision resolution on, 8.13.14.71;
+ * standard frames; the window of collision resolution). Activated, only its bit is cleared, the
+ * other shortcuts kept: no unwanted shortcut during collision resolution (8.13.8). The handler
+ * calls it within microseconds of the event, not after the owner thread wakes; go() calls it with
+ * interrupts locked after its own SHORTS write.
+ */
+static void act_short_regs(const struct device *dev)
+{
+	if ((rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK) == NFCT_NFCTAGSTATE_DISABLED) {
+		autocolres(dev, true);
+		colres_window(dev);
+		frames_for_colres(dev);
+		wr(dev, NFCT_SHORTS,
+		   NFCT_SHORTS_FIELDLOST_SENSE | NFCT_SHORTS_FIELDDETECTED_ACTIVATE);
+	} else {
+		wr(dev, NFCT_SHORTS, rd(dev, NFCT_SHORTS) & ~NFCT_SHORTS_FIELDDETECTED_ACTIVATE);
+	}
+}
+
 static void nfct_isr(const struct device *dev)
 {
 	struct nfct_data *data = dev->data;
@@ -449,9 +533,18 @@ static void nfct_isr(const struct device *dev)
 		selected_regs(dev);
 		atomic_set_bit(&data->isr, ISR_SEL_HW);
 	}
+	if (data->act_short && ((seen & (NFCT_INT_FIELDDETECTED | NFCT_INT_FIELDLOST)) != 0U)) {
+		/* Last: the branches above write SHORTS, and may share this entry. */
+		act_short_regs(dev);
+	}
 	(void)atomic_or(&data->fired, (atomic_val_t)seen);
 #if defined(CONFIG_NFC_STACK_NFCT_TRACE)
-	data->tr_seen[(uint32_t)atomic_inc(&data->tr_head) & (TRACE_RING - 1U)] = seen;
+	{
+		uint32_t i = (uint32_t)atomic_inc(&data->tr_head) & (TRACE_RING - 1U);
+
+		data->tr_seen[i] = seen;
+		data->tr_cyc[i] = k_cycle_get_32();
+	}
 #endif
 	k_sem_give(&data->wake);
 }
@@ -472,6 +565,70 @@ static void trace_ring(struct nfct_data *data)
 			(unsigned int)data->tr_seen[data->tr_tail & (TRACE_RING - 1U)]);
 		data->tr_tail++;
 	}
+}
+
+static const char *const rec_names[] = {
+	[REC_LISTEN_SENSE] = "TASKS_SENSE at listen start",
+	[REC_FIELD_DETECTED] = "FIELDDETECTED handled",
+	[REC_FIELD_ACTIVATE] = "TASKS_ACTIVATE at field",
+	[REC_SHORT_ACTIVATE] = "activated by the shortcut",
+	[REC_FIELD_LOST] = "FIELDLOST handled",
+	[REC_DELAY_ACTIVATE] = "TASKS_ACTIVATE after the delay",
+	[REC_RECHECK_SENSE] = "TASKS_SENSE at the re-check",
+	[REC_BACK_SENSE] = "TASKS_SENSE (way back)",
+	[REC_BACK_ACTIVATE] = "TASKS_ACTIVATE (way back)",
+	[REC_BACK_GOIDLE] = "TASKS_GOIDLE (way back)",
+	[REC_BACK_GOSLEEP] = "TASKS_GOSLEEP (way back)",
+	[REC_DISABLE] = "TASKS_DISABLE",
+};
+
+/* An entry of the record, after the task or at the event of @p path. Owner thread only. */
+static void note(const struct device *dev, enum rec_path path)
+{
+	struct nfct_data *data = dev->data;
+	uint32_t i = data->rec_n & (REC_LEN - 1U);
+
+	data->rec[i].cyc = k_cycle_get_32();
+	data->rec[i].path = (uint8_t)path;
+	data->rec[i].state = (uint8_t)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK);
+	data->rec[i].present = (uint8_t)rd(dev, NFCT_FIELDPRESENT);
+	data->rec_n++;
+}
+
+/*
+ * Print the record and the handler's last bitmaps, oldest first, with the time of each before
+ * now. At warning level: a build with the module's level at WRN prints this and no trace line.
+ */
+static void rec_dump(const struct device *dev, uint32_t state)
+{
+	struct nfct_data *data = dev->data;
+	uint32_t now = k_cycle_get_32();
+	uint32_t n = MIN(data->rec_n, REC_LEN);
+	uint32_t head = (uint32_t)atomic_get(&data->tr_head);
+	uint32_t m = MIN(head, TRACE_RING);
+
+	LOG_WRN("rec: TASKS_DISABLE left NFCTAGSTATE %u; %u entries, oldest first",
+		(unsigned int)state, (unsigned int)n);
+	for (uint32_t k = data->rec_n - n; k != data->rec_n; k++) {
+		uint32_t i = k & (REC_LEN - 1U);
+
+		LOG_WRN("rec: %s, %u us before: NFCTAGSTATE %u FIELDPRESENT 0x%x",
+			rec_names[data->rec[i].path],
+			(unsigned int)k_cyc_to_us_floor32(now - data->rec[i].cyc),
+			(unsigned int)data->rec[i].state, (unsigned int)data->rec[i].present);
+	}
+	for (uint32_t k = head - m; k != head; k++) {
+		uint32_t i = k & (TRACE_RING - 1U);
+
+		LOG_WRN("rec: irq events 0x%05x, %u us before", (unsigned int)data->tr_seen[i],
+			(unsigned int)k_cyc_to_us_floor32(now - data->tr_cyc[i]));
+	}
+}
+#else
+static inline void note(const struct device *dev, enum rec_path path)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(path);
 }
 #endif
 
@@ -582,6 +739,7 @@ static int quiet(const struct device *dev)
 	      rdu(dev, NFCT_EVENTS_FIELDLOST), rdu(dev, NFCT_FIELDPRESENT), (int)data->activated,
 	      (int)data->field, (int)data->raw, (int)data->clock);
 	wr(dev, NFCT_TASKS_DISABLE, NFCT_TRIGGER);
+	note(dev, REC_DISABLE);
 	wr(dev, NFCT_FRAMEDELAYMAX, NFCT_FRAME_DELAY_COLRES_FC);
 	for (unsigned int i = 0U; i < DISABLE_POLLS; i++) {
 		state = rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK;
@@ -613,8 +771,12 @@ static int quiet(const struct device *dev)
 	data->check_due = false;
 	data->lost_in_window = false;
 	data->delay_us = 0U;
+	data->act_short = false;
 	if (ret != 0) {
 		LOG_DBG("NFCTAGSTATE %u after TASKS_DISABLE", state);
+#if defined(CONFIG_NFC_STACK_NFCT_TRACE)
+		rec_dump(dev, state);
+#endif
 	}
 	return ret;
 }
@@ -672,17 +834,23 @@ static void go(const struct device *dev, uint32_t task)
 	frames_for_colres(dev);
 	if (!keep_autocolres(data)) {
 		/*
-		 * The field, read while still activated (FIELDPRESENT is valid only
-		 * then, 8.13.14.55): an activation without a field stays in RampUp
-		 * and no task leaves it (doc/status.md, "NFCT without a field").
+		 * With caller parity and the shortcut, no TASKS_ACTIVATE here: right
+		 * after TASKS_SENSE it is the suspected way into a RampUp that lasted
+		 * on the bench (doc/status.md, "NFCT without a field"; not read which
+		 * activation it was). The way back ends in the sense mode and the next
+		 * field activates it. Otherwise the field, read while still activated
+		 * (FIELDPRESENT is valid only then, 8.13.14.55): an activation without
+		 * a field stays in RampUp too.
 		 */
-		present = (rd(dev, NFCT_FIELDPRESENT) & NFCT_FIELDPRESENT_FIELDPRESENT) != 0U;
+		present = !(data->raw && data->act_short) &&
+			  ((rd(dev, NFCT_FIELDPRESENT) & NFCT_FIELDPRESENT_FIELDPRESENT) != 0U);
 		/*
 		 * The sense mode, not disabled: section 8.13.2 says what the field
 		 * events do there (no FIELDLOST, no FIELDDETECTED for a field
 		 * present). NFCTAGSTATE reads Disabled for "disabled or sense".
 		 */
 		wr(dev, NFCT_TASKS_SENSE, NFCT_TRIGGER);
+		note(dev, REC_BACK_SENSE);
 		TRACE("trace: TASKS_SENSE (way back), field %d", (int)present);
 		if (!tag_state_is(dev, NFCT_NFCTAGSTATE_DISABLED)) {
 			LOG_DBG("NFCTAGSTATE not Disabled after TASKS_SENSE");
@@ -692,6 +860,7 @@ static void go(const struct device *dev, uint32_t task)
 			/* The oscillator still runs (8.13.1); FIELDDETECTED comes again (8.13.2).
 			 */
 			wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
+			note(dev, REC_BACK_ACTIVATE);
 			if (!tag_state_is(dev, NFCT_NFCTAGSTATE_IDLE)) {
 				LOG_DBG("NFCTAGSTATE not Idle after TASKS_ACTIVATE");
 			}
@@ -709,7 +878,9 @@ static void go(const struct device *dev, uint32_t task)
 				/* Allowed off in the sense mode (8.13.1). */
 				clock_off(dev);
 			}
-			LOG_DBG("way back: no field, to the sense mode");
+			LOG_DBG("way back: to the sense mode, %s",
+				(data->raw && data->act_short) ? "activated at the next field"
+							       : "no field");
 		}
 	}
 	/* A SELECTED from before the task is not this listener's: it is dropped. */
@@ -720,6 +891,7 @@ static void go(const struct device *dev, uint32_t task)
 	if (present) {
 		/* GOIDLE and GOSLEEP act only in the activated state (Figure 69). */
 		wr(dev, task, NFCT_TRIGGER);
+		note(dev, (task == NFCT_TASKS_GOSLEEP) ? REC_BACK_GOSLEEP : REC_BACK_GOIDLE);
 	}
 	/* Nor is a frame received before the task: the receiver is closed now. */
 	(void)atomic_and(&data->fired, ~(atomic_val_t)NFCT_INT_RXFRAMEEND);
@@ -727,6 +899,18 @@ static void go(const struct device *dev, uint32_t task)
 	data->selected = false;
 	data->rx_armed = false;
 	data->frame_pending = false;
+	if (data->act_short) {
+		/*
+		 * The SHORTS write above clears the shortcut, which the handler armed if the field
+		 * went before this way back, and the way back without a field ends in the sense
+		 * mode: the handler's decision again, with its interrupt held off so that no field
+		 * event comes between the read and the write.
+		 */
+		unsigned int key = irq_lock();
+
+		act_short_regs(dev);
+		irq_unlock(key);
+	}
 	LOG_DBG("listener to %s", (task == NFCT_TASKS_GOSLEEP) ? "sleep" : "idle");
 	TRACE("trace: way back to %s, NFCTAGSTATE %u SLEEPSTATE %u",
 	      (task == NFCT_TASKS_GOSLEEP) ? "sleep" : "idle",
@@ -749,6 +933,29 @@ static void handle_error(const struct device *dev)
 	}
 }
 
+/*
+ * With the shortcut, a field can go, come back and select the listener again before the owner
+ * thread sees the loss: then the handler's SELECTED is still to be handled (ISR_SEL_HW) and
+ * NFCTAGSTATE reads a state of ACTIVE_A (Receive, FrameDelay or Transmit, section 8.13.14.53).
+ * That selection is the new field's and is kept; a SELECTED of the field that went cannot read
+ * so, since the field loss took the peripheral to the sense mode. A frame received in it before
+ * the owner thread woke is not kept: its end cannot be told from one of the field before. Nothing
+ * arms the receiver again then, so the listener stays selected without hearing the reader until
+ * the next field (doc/status.md, "NFCT without a field", the limits).
+ */
+static bool selected_again(const struct device *dev)
+{
+	const struct nfct_data *data = dev->data;
+	uint32_t state;
+
+	if (!data->act_short || !atomic_test_bit(&data->isr, ISR_SEL_HW)) {
+		return false;
+	}
+	state = rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK;
+	return (state == NFCT_NFCTAGSTATE_RECEIVE) || (state == NFCT_NFCTAGSTATE_FRAMEDELAY) ||
+	       (state == NFCT_NFCTAGSTATE_TRANSMIT);
+}
+
 /* Returns 1 when the field loss is nothing to report. */
 static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
 {
@@ -756,6 +963,7 @@ static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
 	bool was_field = data->field;
 	bool was_selected = data->selected;
 
+	note(dev, REC_FIELD_LOST);
 	TRACE("trace: FIELDLOST, FIELDPRESENT 0x%x NFCTAGSTATE %u, selected %d; sense by shortcut",
 	      rdu(dev, NFCT_FIELDPRESENT),
 	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK), (int)was_selected);
@@ -769,20 +977,29 @@ static int on_field_lost(const struct device *dev, struct nfct_evt *evt)
 	data->act_due = false;
 	data->check_due = false;
 	data->lost_in_window = false;
-	data->todo &= ~(NFCT_INT_SELECTED | NFCT_INT_RXFRAMEEND | NFCT_INT_ERROR |
-			NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
-	(void)atomic_clear_bit(&data->isr, ISR_SEL_HW);
+	data->todo &=
+		~(NFCT_INT_RXFRAMEEND | NFCT_INT_ERROR | NFCT_INT_STARTED | NFCT_INT_TXFRAMEEND);
+	if (!selected_again(dev)) {
+		data->todo &= ~NFCT_INT_SELECTED;
+		(void)atomic_clear_bit(&data->isr, ISR_SEL_HW);
+	}
 	if (data->delay_us != 0U) {
 		/* The next FIELDDETECTED comes in the sense mode: the handler times it. */
 		k_timer_stop(&data->delay_timer);
 		(void)atomic_clear_bit(&data->isr, ISR_FIELD_CYC);
 		atomic_set_bit(&data->isr, ISR_FIELD_ARM);
 	}
-	/* In the sense mode now: not activated, so the setting may be made (8.13.14.71). */
-	autocolres(dev, true);
-	colres_window(dev);
-	frames_for_colres(dev);
-	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	if (!data->act_short) {
+		/* In the sense mode now: not activated, so the setting may be made (8.13.14.71). */
+		autocolres(dev, true);
+		colres_window(dev);
+		frames_for_colres(dev);
+		wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	}
+	/*
+	 * Otherwise the handler made them at the event (act_short_regs()): a field that came back
+	 * since may have activated the peripheral through the shortcut, and then none is allowed.
+	 */
 	if (CLOCK_PER_FIELD) {
 		/* Allowed off in the sense mode (8.13.1). */
 		clock_off(dev);
@@ -807,6 +1024,7 @@ static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
 	struct nfct_data *data = dev->data;
 	int ret;
 
+	note(dev, REC_FIELD_DETECTED);
 	TRACE("trace: FIELDDETECTED, FIELDPRESENT 0x%x NFCTAGSTATE %u, activated %d field %d",
 	      rdu(dev, NFCT_FIELDPRESENT),
 	      (unsigned int)(rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK),
@@ -815,7 +1033,22 @@ static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
 		/* Shows up again after TASKS_ACTIVATE (section 8.13.2). */
 		return 1;
 	}
-	if (!data->activated && !data->clock) {
+	if (data->act_short) {
+		/*
+		 * The shortcut activated the peripheral at the field (8.13.1), unless it reads
+		 * Disabled (the sense mode): the field went again, or came within the handler's
+		 * microseconds before the shortcut was armed. Never activated from here, where the
+		 * field may have gone since: activated without one, no task stops it.
+		 */
+		if ((rd(dev, NFCT_NFCTAGSTATE) & NFCT_NFCTAGSTATE_MASK) ==
+		    NFCT_NFCTAGSTATE_DISABLED) {
+			LOG_DBG("field detected, not activated: gone again, or before the "
+				"shortcut");
+			return 1;
+		}
+		note(dev, REC_SHORT_ACTIVATE);
+		data->activated = true;
+	} else if (!data->activated && !data->clock) {
 		ret = clock_on(dev);
 		if (ret != 0) {
 			/*
@@ -843,6 +1076,7 @@ static int on_field_detected(const struct device *dev, struct nfct_evt *evt)
 	} else if (!data->activated) {
 		autocolres(dev, true);
 		wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
+		note(dev, REC_FIELD_ACTIVATE);
 		data->activated = true;
 		TRACE("trace: TASKS_ACTIVATE at field, crystal %d, NFCTAGSTATE %u",
 		      (int)data->clock,
@@ -1104,6 +1338,7 @@ static int act_step(const struct device *dev, struct nfct_evt *evt)
 		data->act_due = false;
 		autocolres(dev, true);
 		wr(dev, NFCT_TASKS_ACTIVATE, NFCT_TRIGGER);
+		note(dev, REC_DELAY_ACTIVATE);
 		data->t_act = k_cycle_get_32();
 		data->activated = true;
 		data->check_due = true;
@@ -1131,6 +1366,7 @@ static int act_step(const struct device *dev, struct nfct_evt *evt)
 	}
 	/* Gone: to the sense mode (no FIELDLOST comes there, 8.13.2), then a field loss. */
 	wr(dev, NFCT_TASKS_SENSE, NFCT_TRIGGER);
+	note(dev, REC_RECHECK_SENSE);
 	return on_field_lost(dev, evt);
 }
 
@@ -1400,10 +1636,17 @@ int nfct_listen_start_opts(const struct device *dev, const struct nfct_id *id, u
 		/* The first FIELDDETECTED comes in the sense mode: the handler times it. */
 		atomic_set_bit(&data->isr, ISR_FIELD_ARM);
 	}
+	/* The crystal runs from here to the stop: the shortcut may activate (8.13.1). */
+	data->act_short = !CLOCK_PER_FIELD && (data->delay_us == 0U);
+	if (data->act_short) {
+		wr(dev, NFCT_SHORTS,
+		   NFCT_SHORTS_FIELDLOST_SENSE | NFCT_SHORTS_FIELDDETECTED_ACTIVATE);
+	}
 	atomic_set_bit(&data->isr, ISR_SELECT);
 	ints(dev, NFCT_INT_USED);
 	/* The sense mode: activated at the first FIELDDETECTED, never without a field. */
 	wr(dev, NFCT_TASKS_SENSE, NFCT_TRIGGER);
+	note(dev, REC_LISTEN_SENSE);
 	data->activated = false;
 	data->listening = true;
 	TRACE("trace: listen start, SENSRES 0x%04x SELRES 0x%02x, NFCID1 of %u bytes, "

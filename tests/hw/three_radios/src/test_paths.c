@@ -727,6 +727,118 @@ ZTEST(three_radios_paths, test_zzzzz_nfct_stops_without_a_field)
 	printk("NOTE no-field rounds %d of %d\n", ok, NOFIELD_ROUNDS);
 }
 
+/* Rounds of the case below, the listen of each under a polling reader, and the steps of a poll. */
+#define PROVOKE_ROUNDS    200
+#define PROVOKE_LISTEN_MS 1000
+#define PROVOKE_AFTER_MS  5000
+#define PROVOKE_STEP_MS   50
+
+/*
+ * Pumps a started reader for @p ms: every target it finds is released at once, so that it goes on
+ * polling and its field goes off and on. Counts the targets in @p found. 0, or the first result
+ * of the reader that is neither 0 nor -EAGAIN.
+ */
+static int provoke_poll(struct nfcs_stack *reader, int ms, int *found)
+{
+	int64_t end = k_uptime_get() + ms;
+	struct nfcs_event evt;
+	int ret;
+
+	while (k_uptime_get() < end) {
+		ret = nfcs_process(reader, &evt, K_MSEC(PROVOKE_STEP_MS));
+		if ((ret == 0) && (evt.type == NFCS_EVT_TARGET_FOUND)) {
+			(*found)++;
+			ret = nfcs_rw_release(reader, NFCS_RELEASE_DROP);
+		}
+		if ((ret != 0) && (ret != -EAGAIN)) {
+			return ret;
+		}
+	}
+	return 0;
+}
+
+/*
+ * The two readings after the first failed round, on the same boot: the reader polls the stopped
+ * NFCT for 5 s (does a stopped NFCT answer it), then one more card start (does a field give the
+ * NFCT back).
+ */
+static void provoke_readings(struct nfcs_stack *reader, const char *radio)
+{
+	int found = 0;
+	int poll;
+	int start;
+	int stop;
+
+	zassert_ok(nfcs_start(reader, &hw_poll_a));
+	poll = provoke_poll(reader, PROVOKE_AFTER_MS, &found);
+	(void)nfcs_stop(reader);
+	printk("NOTE stop_provoked reading: %s polled the stopped NFCT %d ms: %d, targets found "
+	       "%d\n",
+	       radio, PROVOKE_AFTER_MS, poll, found);
+	start = hw_emu_start(0U, &hw_nfct_stack, &hw_raw_nfct);
+	stop = hw_emu_stop(0U);
+	printk("NOTE stop_provoked reading: card start after that field %d, its stop %d\n", start,
+	       stop);
+}
+
+/*
+ * A raw NFC-A card on the NFCT (caller parity) under a reader that polls NFC-A, so that the field
+ * goes on and off round after round: 200 rounds of a listen of 1 s, odd rounds under the
+ * ST25R3916, even rounds under the PN7160; in two of every four the card stops while the reader
+ * still polls, in the other two after the reader stopped. Each round's stop is 0 with no fault
+ * recorded (hw_emu_stop()) and the next round's start is 0. A first start that fails means an
+ * earlier case left the NFCT stuck: VOID, skipped. At the first round that fails, the two
+ * readings of provoke_readings() on that boot, then the case fails. The names put it last.
+ */
+ZTEST(three_radios_paths, test_zzzzzz_nfct_stop_provoked)
+{
+	int ok = 0;
+
+	hw_skip_without_digital();
+	for (int round = 1; round <= PROVOKE_ROUNDS; round++) {
+		bool pn = (round % 2) == 0;
+		struct nfcs_stack *reader = pn ? &hw_nci_stack : &hw_st_stack;
+		const char *radio = pn ? "pn7160" : "st25r3916";
+		bool stop_polling = ((round / 2) % 2) == 0;
+		int found = 0;
+		int reader_stop = 0;
+		int start = hw_emu_start(0U, &hw_nfct_stack, &hw_raw_nfct);
+		int poll;
+		int stop;
+
+		if (start != 0) {
+			(void)hw_emu_stop(0U);
+			if (round == 1) {
+				printk("NOTE stop_provoked VOID: first start %d\n", start);
+				ztest_test_skip();
+			}
+			printk("NOTE stop_provoked FAIL round %d: start %d\n", round, start);
+			provoke_readings(reader, radio);
+			zassert_ok(start, "round %d: start %d", round, start);
+		}
+		zassert_ok(nfcs_start(reader, &hw_poll_a));
+		poll = provoke_poll(reader, PROVOKE_LISTEN_MS, &found);
+		if (!stop_polling) {
+			reader_stop = nfcs_stop(reader);
+		}
+		stop = hw_emu_stop(0U);
+		if (stop_polling) {
+			reader_stop = nfcs_stop(reader);
+		}
+		printk("NOTE stop_provoked round %d %s %s: stop %d, poll %d, found %d\n", round,
+		       radio, stop_polling ? "polling" : "after", stop, poll, found);
+		if (stop != 0) {
+			printk("NOTE stop_provoked FAIL round %d: stop %d\n", round, stop);
+			provoke_readings(reader, radio);
+			zassert_ok(stop, "round %d: stop %d", round, stop);
+		}
+		zassert_ok(poll, "round %d: %s poll %d", round, radio, poll);
+		zassert_ok(reader_stop, "round %d: %s stop %d", round, radio, reader_stop);
+		ok++;
+	}
+	printk("NOTE stop_provoked rounds %d of %d\n", ok, PROVOKE_ROUNDS);
+}
+
 /* The presence check on a card that is there, and after it has gone. */
 static void presence_case(struct nfcs_stack *reader, const char *radio,
 			  const struct nfcs_ce_profile *profile, enum nfcs_protocol protocol)

@@ -307,6 +307,31 @@ ZTEST(nfct, test_raw_largest_frame)
 	zassert_equal(nfct_wait_par(t_dev, &t_evt, t_rx, rx_par, 2U, T_WAIT), -EMSGSIZE);
 }
 
+/* The FIELDDETECTED_ACTIVATE shortcut is used: the crystal held, no activation delay (8.13.1). */
+#define RAW_ACT_SHORT                                                                              \
+	(!IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD) &&                                     \
+	 (CONFIG_NFC_STACK_NFCT_ACTIVATE_DELAY_US == 0))
+
+/*
+ * After a way back to @p st with the field on. With the shortcut it ends in the sense mode and is
+ * reported as a field loss, and the reader switches the field off and on (test below); without it
+ * the peripheral is in @p st and answers collision resolution at once.
+ */
+static void raw_back(enum nfct_model_state st)
+{
+	if (!RAW_ACT_SHORT) {
+		zassert_equal(nfct_model_state(), st, "state %d", nfct_model_state());
+		return;
+	}
+	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE, "state %d", nfct_model_state());
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_OFF);
+	nfct_model_field(false);
+	nfct_model_field(true);
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_ON);
+}
+
 ZTEST(nfct, test_raw_sleep_and_collision_resolution_again)
 {
 	/* SLP_REQ 50 00, CRC_A 57 CD, odd parity 1, 1, 0, 0 (Table 21; section 6.4). */
@@ -335,10 +360,10 @@ ZTEST(nfct, test_raw_sleep_and_collision_resolution_again)
 	reader_air(air, n);
 	zassert_equal(raw_wait(T_WAIT), 0);
 	zassert_equal(t_evt.type, NFCT_EVT_SLEEP);
-	zassert_equal(nfct_model_state(), NFCT_MODEL_SLEEP);
 	/* Both configurations back to the reset values for collision resolution. */
 	zassert_equal(nfct_model_reg(NFCT_RXD_FRAMECONFIG), NFCT_RXD_FRAMECONFIG_RESET);
 	zassert_equal(nfct_model_reg(NFCT_TXD_FRAMECONFIG), NFCT_TXD_FRAMECONFIG_RESET);
+	raw_back(NFCT_MODEL_SLEEP);
 	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
 	zassert_equal(raw_wait(T_WAIT), 0);
 	zassert_equal(t_evt.type, NFCT_EVT_SELECTED);
@@ -348,8 +373,8 @@ ZTEST(nfct, test_raw_sleep_and_collision_resolution_again)
 	reader_air(v3_air_ok, V3_AIR_BITS);
 	raw_expect_frame(24U);
 	zassert_equal(nfct_send_par(t_dev, v3, &v3_par_ok, 24U, NFCT_SEND_THEN_IDLE), 0);
-	zassert_equal(nfct_model_state(), NFCT_MODEL_IDLE);
 	zassert_equal(nfct_model_reg(NFCT_RXD_FRAMECONFIG), NFCT_RXD_FRAMECONFIG_RESET);
+	raw_back(NFCT_MODEL_IDLE);
 	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
 	zassert_equal(raw_wait(T_WAIT), 0);
 	zassert_equal(t_evt.type, NFCT_EVT_SELECTED);
@@ -376,6 +401,48 @@ ZTEST(nfct, test_raw_sleep_and_collision_resolution_again)
 	zassert_equal(nfct_listen_start(t_dev, &t_id4), 0);
 	zassert_equal(nfct_model_reg(NFCT_RXD_FRAMECONFIG), NFCT_RXD_FRAMECONFIG_RESET);
 	zassert_equal(nfct_model_reg(NFCT_TXD_FRAMECONFIG), NFCT_TXD_FRAMECONFIG_RESET);
+}
+
+/*
+ * With the shortcut, the way back to sleep or idle with collision resolution off triggers no
+ * TASKS_ACTIVATE: TASKS_ACTIVATE right after TASKS_SENSE with a field present left the NFCT in
+ * RampUp for good on the bench (doc/status.md, "NFCT without a field"). It ends in the sense mode
+ * with collision resolution on and the shortcut armed, and is reported as a field loss; the
+ * reader's next field activates the peripheral, which is selected again. The same after an answer
+ * sent with NFCT_SEND_THEN_IDLE.
+ */
+ZTEST(nfct, test_raw_way_back_ends_in_the_sense_mode)
+{
+	uint8_t sel_res;
+
+	if (!RAW_ACT_SHORT) {
+		ztest_test_skip();
+	}
+	raw_selected(&t_id4);
+	reader_air(v3_air_ok, V3_AIR_BITS);
+	raw_expect_frame(24U);
+	zassert_equal(nfct_skip(t_dev, NFCT_NEXT_SLEEP), 0);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE, "state %d", nfct_model_state());
+	zassert_equal(nfct_model_reg(NFCT_SHORTS) & NFCT_SHORTS_FIELDDETECTED_ACTIVATE,
+		      NFCT_SHORTS_FIELDDETECTED_ACTIVATE);
+	zassert_equal(nfct_model_reg(NFCT_AUTOCOLRESCONFIG), NFCT_AUTOCOLRESCONFIG_BIT1);
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_OFF);
+	nfct_model_field(false);
+	nfct_model_field(true);
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_ON);
+	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_SELECTED);
+	reader_air(v3_air_ok, V3_AIR_BITS);
+	raw_expect_frame(24U);
+	zassert_equal(nfct_send_par(t_dev, v3, &v3_par_ok, 24U, NFCT_SEND_THEN_IDLE), 0);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_SENSE, "state %d", nfct_model_state());
+	zassert_equal(raw_wait(T_WAIT), 0);
+	zassert_equal(t_evt.type, NFCT_EVT_FIELD_OFF);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+	zassert_equal(nfct_model_state(), NFCT_MODEL_DISABLED);
 }
 
 /*

@@ -131,6 +131,17 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   the same after the raw NFC-A card's sessions. The peripheral is no longer
   activated without a field, which it could not leave (doc/status.md, "NFCT without
   a field").
+- NFCT: after a raw NFC-A listen (`NFCS_CE_RAW_A`) under a polling reader, the
+  stop could still fail with -EIO and leave every later card start at -EIO until a
+  reset: the peripheral stayed in RampUp after an activation in the session. The
+  suspected activation is the way back to idle or sleep with caller parity, which
+  triggered TASKS_ACTIVATE right after TASKS_SENSE; which one it was is not read.
+  With the crystal oscillator held (the default) the
+  peripheral is now activated at the field by the FIELDDETECTED_ACTIVATE shortcut
+  (nRF54LM20 datasheet section 8.13.1), and that way back triggers no activation:
+  it ends in the sense mode, reported as a field loss, and the reader's next field
+  activates the card. A reader that keeps its field on across the way back sees the
+  card once it switches the field off and on (doc/status.md, "NFCT without a field").
 - ST25R3916 and ST25R3916B: the NFC-B poll found no card on hardware. The wait
   for an answer ended before the chip counted the card's SENSB_RES as started,
   which it does only after the answer's SoS; an NFC-B frame now waits that SoS

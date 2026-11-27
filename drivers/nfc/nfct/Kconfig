@@ -84,7 +84,10 @@ config NFC_STACK_NFCT_CLOCK_PER_FIELD
 	  Off (the default): the crystal oscillator is requested once when
 	  listening starts and held until listening stops, so that the
 	  activation after a field detection never waits for its start-up
-	  time; the HFXO runs while a listen is armed. On: it is requested
+	  time; the HFXO runs while a listen is armed. With no activation
+	  delay the FIELDDETECTED_ACTIVATE shortcut then activates the
+	  peripheral at the field (section 8.13.1 allows it while the HFXO
+	  runs in the sense mode). On: it is requested
 	  at each field detection and released at each field loss (nRF54LM20
 	  datasheet section 8.13.1 allows it off in the sense mode), which
 	  saves current between fields but puts the start-up time before
@@ -124,7 +127,12 @@ config NFC_STACK_NFCT_TRACE
 	  handler saw (recorded by the handler, printed by the owner thread,
 	  so the handler's timing does not change). The COLLISION and
 	  RXERROR interrupts are enabled with it, only so that they show in
-	  those bitmaps (section 8.13.8). nfct_dump() prints the
+	  those bitmaps (section 8.13.8). It also keeps a record in RAM of
+	  the last state tasks, with the path that triggered each, and of
+	  the field events, each with its time, NFCTAGSTATE and
+	  FIELDPRESENT; it is printed at warning level only when
+	  TASKS_DISABLE does not reach the Disabled state, so with the
+	  module's log level at WRN that record is all it prints. nfct_dump() prints the
 	  state registers and the pad configuration whether this is on or
 	  not. No identity or payload bytes are printed.
 
