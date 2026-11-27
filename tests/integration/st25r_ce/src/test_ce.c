@@ -52,6 +52,8 @@ static const struct nfcs_listen_a id_t4t = {
 
 static uint8_t t2t_mem[64];
 NFCS_CE_T2T_DEFINE(t2t, &id_t2t, t2t_mem, sizeof(t2t_mem), true);
+static uint8_t t2t_rw_mem[64];
+NFCS_CE_T2T_DEFINE(t2t_rw, &id_t2t, t2t_rw_mem, sizeof(t2t_rw_mem), false);
 
 /* One Text record "en", "st": a short NDEF record (NDEF 1.0). */
 static uint8_t t4t_msg[32] = {0xD1, 0x01, 0x05, 0x54, 0x02, 'e', 'n', 's', 't'};
@@ -59,6 +61,7 @@ static size_t t4t_len = 9U;
 NFCS_CE_T4T_DEFINE(t4t, &id_t4t, t4t_msg, sizeof(t4t_msg), &t4t_len, true);
 
 static const struct nfcs_discovery_cfg listen_t2t = {.listen = &t2t};
+static const struct nfcs_discovery_cfg listen_t2t_rw = {.listen = &t2t_rw};
 static const struct nfcs_discovery_cfg listen_t4t = {.listen = &t4t};
 
 /* READ. T2TOP section 5.1, Table 6. */
@@ -168,6 +171,48 @@ ZTEST(st25r_ce, test_type_2_tag_read_by_a_reader)
 	reader_activates(&id_t2t, true);
 	exchange(read_0, sizeof(read_0), &f);
 	zassert_mem_equal(f.data, t2t_mem, 16U);
+
+	zassert_ok(nfcs_stop(&card));
+	zassert_equal(st25r3916_emul_violations(emul), 0U, "%s",
+		      st25r3916_emul_violation_reason(emul));
+}
+
+/*
+ * T-42: the ST25R3916 sends no 4-bit frame in passive target mode (DS13541
+ * Table 71, Table 28 note 1), so a WRITE gets no ACK: nothing goes out, the
+ * block stays as it was, and the card answers the next READ.
+ */
+ZTEST(st25r_ce, test_type_2_write_gets_no_answer_and_does_not_land)
+{
+	static const uint8_t write_5[6] = {0xA2, 0x05, 0x11, 0x22, 0x33, 0x44};
+	static const uint8_t read_4[2] = {T2T_READ, 0x04};
+	struct st25r3916_emul_reader_frame f;
+	uint8_t img[sizeof(t2t_rw_mem)];
+	uint32_t n;
+
+	for (size_t i = 0; i < sizeof(t2t_rw_mem); i++) {
+		t2t_rw_mem[i] = (uint8_t)(0xB0U + i);
+	}
+	t2t_rw_mem[10] = 0U;
+	t2t_rw_mem[11] = 0U;
+	memcpy(img, t2t_rw_mem, sizeof(img));
+	zassert_ok(nfcs_start(&card, &listen_t2t_rw));
+	st25r3916_emul_reader_field(emul, true);
+	pump_once();
+	reader_activates(&id_t2t, false);
+
+	n = st25r3916_emul_reader_frame_count(emul);
+	zassert_ok(st25r3916_emul_reader_send(emul, write_5, 8U * sizeof(write_5),
+					      ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
+	for (int i = 0; i < 20; i++) {
+		pump_once();
+	}
+	zassert_equal(st25r3916_emul_reader_frame_count(emul), n, "the WRITE got an answer");
+	zassert_mem_equal(t2t_rw_mem, img, sizeof(img), "the WRITE landed without its ACK");
+
+	exchange(read_4, sizeof(read_4), &f);
+	zassert_true(f.crc);
+	zassert_mem_equal(f.data, &img[16], 16U);
 
 	zassert_ok(nfcs_stop(&card));
 	zassert_equal(st25r3916_emul_violations(emul), 0U, "%s",

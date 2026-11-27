@@ -1183,7 +1183,9 @@ int nfcs_rf_listen_wait(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt
  *                     the radio is open.
  * @retval -ENOTSUP    The answer needs @ref NFCS_TIER_RF (anything but whole
  *                     bytes with @ref NFCS_RF_TX_CRC) and the radio has only
- *                     @ref NFCS_TIER_FRAME for the mode set.
+ *                     @ref NFCS_TIER_FRAME for the mode set; or it is a short
+ *                     frame the radio cannot send in listen (judged at the
+ *                     call): nothing was sent and the frame still waits.
  * @retval -EMSGSIZE   The answer is longer than @ref NFCS_RF_LIMIT_MAX_FRAME,
  *                     with @ref NFCS_RF_CALLER_PARITY than
  *                     @ref NFCS_RF_LIMIT_MAX_FRAME_CALLER_PARITY.

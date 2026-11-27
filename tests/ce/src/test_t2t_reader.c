@@ -180,4 +180,51 @@ ZTEST(ce_t2t_reader, test_a_locked_tag_refuses_the_write)
 	zassert_equal(mem64[17], 0x00, "the image changed");
 }
 
+/*
+ * A WRITE lands only once its ACK is out (T-42, decided): a radio that cannot
+ * send the 4-bit ACK (the ST25R3916B in passive target mode, DS13541 Table 71
+ * with Table 28 note 1) leaves the reader told nothing, so the block must
+ * stay as it was.
+ */
+ZTEST(ce_t2t_reader, test_a_write_whose_ack_is_not_sent_does_not_land)
+{
+	const uint8_t w[6] = {0xA2, 0x05, 0xA1, 0xA2, 0xA3, 0xA4};
+	uint8_t img[sizeof(mem64)];
+	struct nfcs_event evt;
+
+	start(&rd_tag64);
+	memcpy(img, mem64, sizeof(img));
+	fake_rf_fail_next(&ce_fake, FAKE_RF_OP_LISTEN_SEND, -EIO);
+	ce_step(FAKE_RF_STEP_FRAME, w, sizeof(w) * 8U);
+	(void)nfcs_process(&ce_stack, &evt, K_NO_WAIT);
+	zassert_mem_equal(mem64, img, sizeof(img), "a WRITE whose ACK was not sent landed");
+}
+
+/*
+ * A radio that refuses the 4-bit ACK (-ENOTSUP, rf.h): nothing is sent, the
+ * card stays activated and goes on, and the WRITE does not land. The reader
+ * then reads the block as it was.
+ */
+ZTEST(ce_t2t_reader, test_a_refused_ack_leaves_the_card_listening_and_the_block_as_it_was)
+{
+	const uint8_t w[6] = {0xA2, 0x05, 0xA1, 0xA2, 0xA3, 0xA4};
+	const uint8_t r[2] = {0x30, 0x05};
+	const struct fake_rf_sent *s;
+	uint8_t img[sizeof(mem64)];
+	struct nfcs_event evt;
+	bool left;
+
+	start(&rd_tag64);
+	memcpy(img, mem64, sizeof(img));
+	fake_rf_fail_next(&ce_fake, FAKE_RF_OP_LISTEN_SEND, -ENOTSUP);
+	ce_step(FAKE_RF_STEP_FRAME, w, sizeof(w) * 8U);
+	zassert_equal(nfcs_process(&ce_stack, &evt, K_NO_WAIT), -EAGAIN, "the card did not go on");
+	zassert_mem_equal(mem64, img, sizeof(img), "a WRITE whose ACK was refused landed");
+	s = ce_frame(&ce_stack, r, sizeof(r) * 8U, &left);
+	zassert_false(left);
+	zassert_not_null(s, "the READ after it was not answered");
+	zassert_equal(s->tx_bits, 128U);
+	zassert_mem_equal(s->tx, &img[20], 16);
+}
+
 ZTEST_SUITE(ce_t2t_reader, NULL, NULL, before, ce_after, NULL);

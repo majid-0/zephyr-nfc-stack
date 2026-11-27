@@ -37,7 +37,7 @@ static enum nfcs_ce_t2t_result cmd(const struct nfcs_ce_profile *p, const uint8_
 
 static void expect_ack(enum nfcs_ce_t2t_result r)
 {
-	zassert_equal(r, NFCS_CE_T2T_ANSWER);
+	zassert_equal(r, NFCS_CE_T2T_ANSWER_WRITE);
 	zassert_equal(rsp_bits, 4U);
 	zassert_equal(rsp[0] & 0x0FU, ACK);
 }
@@ -58,6 +58,8 @@ static void write_blk(const struct nfcs_ce_profile *p, uint8_t bno, const uint8_
 
 	if (ok) {
 		expect_ack(r);
+		/* As the engine does once the ACK is sent. */
+		nfcs_ce_t2t_write(p, c);
 	} else {
 		expect_nack(r);
 	}
@@ -127,6 +129,18 @@ ZTEST(ce_t2t_rules, test_write_stores_the_block_and_acks)
 
 	write_blk(&tag64, 5U, d, true);
 	zassert_mem_equal(&mem64[20], d, 4);
+}
+
+ZTEST(ce_t2t_rules, test_a_write_changes_nothing_before_its_ack_is_sent)
+{
+	const uint8_t c[6] = {0xA2, 0x05, 0xA1, 0xA2, 0xA3, 0xA4};
+	uint8_t img[sizeof(mem64)];
+
+	memcpy(img, mem64, sizeof(img));
+	expect_ack(cmd(&tag64, c, sizeof(c)));
+	zassert_mem_equal(mem64, img, sizeof(img), "written before the ACK was sent");
+	nfcs_ce_t2t_write(&tag64, c);
+	zassert_mem_equal(&mem64[20], &c[2], 4);
 }
 
 ZTEST(ce_t2t_rules, test_write_of_blocks_0_and_1_and_past_the_end_is_nack)

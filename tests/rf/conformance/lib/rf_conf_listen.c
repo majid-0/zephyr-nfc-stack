@@ -632,6 +632,7 @@ ZTEST(rf_conf, test_listen_send_options)
 	int t = with_frame();
 	uint32_t max = nfcs_rf_limit(rf, NFCS_RF_LIMIT_MAX_FRAME, t);
 	bool rf_tier = (nfcs_rf_tiers(rf, NFCS_RF_ROLE_LISTEN, t) & NFCS_TIER_RF) != 0U;
+	bool short_sent = false;
 
 	a = answer();
 	a.flags = NFCS_RF_TX_CRC | NFCS_RF_RX_CRC;
@@ -666,9 +667,24 @@ ZTEST(rf_conf, test_listen_send_options)
 	zassert_equal(sent_count(), 0U);
 
 	if (t == NFCS_TECH_A) {
-		/* A 4-bit ACK as a short frame. */
+		/*
+		 * A 4-bit ACK as a short frame. Which short frames a radio sends is
+		 * judged at the call (rf.h): one it cannot send in listen is -ENOTSUP,
+		 * nothing is sent and the frame still waits.
+		 */
+		int r;
+
 		a = (struct nfcs_rf_frame){.flags = NFCS_RF_SHORT_FRAME, .tx = ack, .tx_bits = 4U};
-		zassert_equal(nfcs_rf_listen_send(rf, &a), rf_tier ? 0 : -ENOTSUP);
+		r = nfcs_rf_listen_send(rf, &a);
+		if (rf_tier) {
+			zassert_true((r == 0) || (r == -ENOTSUP), "short frame: %d", r);
+			if (r == -ENOTSUP) {
+				zassert_equal(sent_count(), 0U);
+			}
+			short_sent = (r == 0);
+		} else {
+			zassert_equal(r, -ENOTSUP);
+		}
 	}
 	if (!rf_tier) {
 		/* The frame tier only: whole bytes with TX_CRC. */
@@ -678,7 +694,7 @@ ZTEST(rf_conf, test_listen_send_options)
 	}
 	a = answer();
 	a.flags = rf_tier ? 0U : NFCS_RF_TX_CRC;
-	zassert_equal(nfcs_rf_listen_send(rf, &a), (t == NFCS_TECH_A && rf_tier) ? -EBUSY : 0);
+	zassert_equal(nfcs_rf_listen_send(rf, &a), short_sent ? -EBUSY : 0);
 }
 
 ZTEST(rf_conf, test_listen_skip)

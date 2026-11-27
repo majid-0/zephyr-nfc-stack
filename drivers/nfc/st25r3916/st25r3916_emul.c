@@ -1929,6 +1929,15 @@ static const char *rf_check_fifo_frame(const struct st25r3916_emul_data *data, u
 	if (cmd == ST25R3916_CMD_TRANSMIT_WITH_CRC && no_tx_par) {
 		return "no_tx_par with Transmit with CRC";
 	}
+	if ((data->regs[0][ST25R3916_REG_MODE_DEFINITION] & ST25R3916_BIT_TARG) != 0 &&
+	    (nbtx != 0 || no_tx_par)) {
+		/*
+		 * DS13541 Table 71: nbtx applies to a bit oriented anticollision frame
+		 * or to Tx without parity bit generation; Table 28: antcl is for reader
+		 * mode, no_tx_par "not supported in card emulation modes" (note 1).
+		 */
+		return "partial last byte or no_tx_par in passive target mode";
+	}
 	if (data->fifo_count != ntx + (nbtx != 0 ? 1 : 0)) {
 		return "FIFO holds another number of bytes than ntx and nbtx announce";
 	}

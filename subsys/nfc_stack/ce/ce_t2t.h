@@ -41,6 +41,12 @@ enum nfcs_ce_t2t_result {
 	NFCS_CE_T2T_ANSWER_LEAVE,
 	/** OTHER: send nothing and leave the activated state. T2TOP Appendix D. */
 	NFCS_CE_T2T_OTHER,
+	/**
+	 * Send the answer (the ACK of a WRITE); the tag stays activated. Only once
+	 * it is sent does nfcs_ce_t2t_write() carry out the WRITE: a WRITE whose
+	 * ACK a radio cannot send leaves the image as it was (chosen, T-42).
+	 */
+	NFCS_CE_T2T_ANSWER_WRITE,
 };
 
 /**
@@ -71,5 +77,13 @@ void nfcs_ce_t2t_stop(const struct nfcs_ce_profile *p);
  */
 enum nfcs_ce_t2t_result nfcs_ce_t2t_command(const struct nfcs_ce_profile *p, const uint8_t *cmd,
 					    size_t cmd_bits, uint8_t *rsp, size_t *rsp_bits);
+
+/**
+ * @brief Carry out the WRITE of @ref NFCS_CE_T2T_ANSWER_WRITE, once its ACK is sent.
+ *
+ * @param p   The profile of that call.
+ * @param cmd The payload of that call, unchanged.
+ */
+void nfcs_ce_t2t_write(const struct nfcs_ce_profile *p, const uint8_t *cmd);
 
 #endif /* NFC_STACK_CE_T2T_H_ */

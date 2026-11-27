@@ -19,8 +19,9 @@
  *   targ 1, om 0001b, ISO14443A passive target (Table 24, B 25), no AM, no
  *   automatic response field (Table 22, B 23); Bit rate definition 00h,
  *   fc/128 both ways (Tables 25, 26, B 26, 27); ISO14443A settings 00h
- *   (Table 27, B 28: no_tx_par and no_rx_par are for reader modes only,
- *   antcl 0 "for all other frames and modes"); NFCIP-1 passive target
+ *   (Table 27, B 28: no_tx_par and no_rx_par "Supported in reader modes only,
+ *   not supported in card emulation modes", note 1; antcl 0 "for all other
+ *   frames and modes"); NFCIP-1 passive target
  *   definition (Table 32, B 33): fdel 2, the setting the table says "is
  *   expected to be a good setting" (CHOSEN from that sentence; the best value
  *   depends on filter and antenna, a bench point), AP2P frame recognition
@@ -63,11 +64,16 @@
  *   then the bytes as received; the CRC bytes stay in the FIFO, as they do
  *   in reader mode (ASSUMED in target mode too; section 2.2.13 removes the
  *   parity bits only).
- * - An answer (st25r3916_listen_send()): Clear FIFO, the number of bytes and
- *   bits (Tables 70, 71), the FIFO, then Transmit with or without CRC
- *   (section 4.4.4); a partial last byte, for a 4-bit ACK or NACK, goes out
- *   without CRC and without a parity bit (Table 71 and its note 2: short
- *   frames "only work for ISO-A/B using the command Transmit without CRC").
+ * - An answer (st25r3916_listen_send()): Clear FIFO, the number of bytes
+ *   (Tables 70, 71), the FIFO, then Transmit with or without CRC (section
+ *   4.4.4). Whole bytes only: a partial last byte (a 4-bit ACK or NACK) is
+ *   refused with -ENOTSUP and nothing reaches the chip. nbtx applies to a bit
+ *   oriented anticollision frame or to Tx without parity bit generation (Table
+ *   71), and antcl and no_tx_par are for reader modes only (Table 27, B 28,
+ *   note 1 of B 28: "not supported in card emulation modes"). Seen on the
+ *   bench before the refusal (T-42): the 4-bit ACK sent with parity generation
+ *   on was a damaged frame to the PN7160, and the ST25R3916B was not found
+ *   in the later rounds; with no_tx_par it was still a damaged frame.
  *   No Stop all activities before it: in passive target mode the frame
  *   follows a received one and the datasheets name no such step (4.2.13 is
  *   the reader's sequence). The chip places the answer: "Nominal FDT time is
@@ -575,7 +581,6 @@ int st25r3916_listen_read(const struct device *dev, uint8_t *rx, size_t rx_cap, 
 int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx_len,
 			  uint8_t last_bits, bool crc)
 {
-	size_t whole = tx_len - ((last_bits != 0U) ? 1U : 0U);
 	uint8_t regs[2];
 	uint64_t us;
 	uint32_t seen;
@@ -585,9 +590,18 @@ int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx
 	    (crc && (last_bits != 0U))) {
 		return -EINVAL;
 	}
-	regs[0] = (uint8_t)(whole / NTX_REG2_SPAN);
-	regs[1] = FIELD_PREP(ST25R3916_FIELD_NTX, whole % NTX_REG2_SPAN) |
-		  FIELD_PREP(ST25R3916_FIELD_NBTX, last_bits);
+	if (last_bits != 0U) {
+		/*
+		 * No short frame in passive target mode: nbtx applies to a bit oriented
+		 * anticollision frame or to Tx without parity bit generation (DS12484
+		 * and DS13541 Table 71), and antcl and no_tx_par are for reader modes
+		 * only (Table 27, B 28, and its note 1). Nothing reaches the chip.
+		 */
+		LOG_DBG("%s: listen: %u-bit answer refused", dev->name, (unsigned int)last_bits);
+		return -ENOTSUP;
+	}
+	regs[0] = (uint8_t)(tx_len / NTX_REG2_SPAN);
+	regs[1] = FIELD_PREP(ST25R3916_FIELD_NTX, tx_len % NTX_REG2_SPAN);
 
 	ret = st25r3916_cmd(dev, ST25R3916_CMD_CLEAR_FIFO);
 	if (ret == 0) {

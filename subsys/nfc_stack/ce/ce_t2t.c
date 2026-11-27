@@ -124,8 +124,12 @@ static bool static_locked(const struct nfcs_ce_profile *p)
 	return (p->mem[STATIC_LOCK] | p->mem[STATIC_LOCK + 1U]) != 0U;
 }
 
-/* Carry out a WRITE of block @p bno; false when it must be refused with NACK. */
-static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8_t *d)
+/*
+ * A WRITE of block @p bno: false when it must be refused with NACK. With
+ * @p apply false only the checks run and the image is not touched; with true
+ * the block is written (after its ACK is sent, nfcs_ce_t2t_write()).
+ */
+static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8_t *d, bool apply)
 {
 	const size_t base = bno * BLOCK;
 	const struct nfcs_ce_t2t_data *dl = p->t2t;
@@ -136,8 +140,10 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 	}
 	if (bno == LOCK_BLOCK) {
 		/* Lock bits once set stay set (T2TOP 2.1.2); bytes 0 and 1 kept (chosen). */
-		p->mem[STATIC_LOCK] |= d[2];
-		p->mem[STATIC_LOCK + 1U] |= d[3];
+		if (apply) {
+			p->mem[STATIC_LOCK] |= d[2];
+			p->mem[STATIC_LOCK + 1U] |= d[3];
+		}
 		return true;
 	}
 	if ((bno <= LAST_STATIC_BLOCK) && static_locked(p)) {
@@ -146,7 +152,7 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 	}
 	if (bno == CC_BLOCK) {
 		/* The CC is OR-ed with the data. T2TOP section 6.1. */
-		for (size_t i = 0U; i < BLOCK; i++) {
+		for (size_t i = 0U; apply && (i < BLOCK); i++) {
 			p->mem[base + i] |= d[i];
 		}
 		return true;
@@ -156,6 +162,9 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 			LOG_DBG("t2t: WRITE %zu refused (dynamic lock, byte %zu)", bno, base + i);
 			return false;
 		}
+	}
+	if (!apply) {
+		return true;
 	}
 	for (size_t i = 0U; i < BLOCK; i++) {
 		if (in_lock_bytes(dl, base + i)) {
@@ -196,12 +205,12 @@ enum nfcs_ce_t2t_result nfcs_ce_t2t_command(const struct nfcs_ce_profile *p, con
 	}
 	if ((cmd_bits == WRITE_CMD_BITS) && (cmd[0] == CMD_WRITE)) {
 		bno = cmd[1];
-		if ((bno >= blocks) || !write_block(p, bno, &cmd[2])) {
+		if ((bno >= blocks) || !write_block(p, bno, &cmd[2], false)) {
 			return nack(rsp, rsp_bits);
 		}
 		rsp[0] = NFCS_CE_T2T_ACK;
 		*rsp_bits = NFCS_CE_T2T_ACK_BITS;
-		return NFCS_CE_T2T_ANSWER;
+		return NFCS_CE_T2T_ANSWER_WRITE;
 	}
 	if ((cmd_bits == SEL1_CMD_BITS) && (cmd[0] == CMD_SECTOR_SELECT) &&
 	    (cmd[1] == SEL1_PARAM)) {
@@ -211,4 +220,10 @@ enum nfcs_ce_t2t_result nfcs_ce_t2t_command(const struct nfcs_ce_profile *p, con
 	}
 	LOG_DBG("t2t: OTHER, %zu bits, first byte %02x", cmd_bits, (cmd_bits >= 8U) ? cmd[0] : 0U);
 	return NFCS_CE_T2T_OTHER;
+}
+
+void nfcs_ce_t2t_write(const struct nfcs_ce_profile *p, const uint8_t *cmd)
+{
+	/* The checks of nfcs_ce_t2t_command() passed and nothing ran in between. */
+	(void)write_block(p, cmd[1], &cmd[2], true);
 }

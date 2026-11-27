@@ -1056,6 +1056,8 @@ int st25r3916_listen_read(const struct device *dev, uint8_t *rx, size_t rx_cap, 
  *
  * @retval 0 once sent.
  * @retval -EINVAL for an answer outside these rules.
+ * @retval -ENOTSUP for a partial last byte: no short frame in passive target mode (DS13541
+ *         Table 71, Table 28 note 1); nothing reaches the chip.
  * @retval -ECANCELED for the holder's abort mark (Stop all activities sent).
  * @retval -EIO on a bus error, or no end of transmission in time.
  */

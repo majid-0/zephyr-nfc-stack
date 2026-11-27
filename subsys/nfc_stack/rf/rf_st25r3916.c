@@ -1322,7 +1322,8 @@ static int rf_st_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_fram
 	ret = listen_air(rf, frame);
 	/* The frame is dumped after the answer is out (Architecture section 9). */
 	LOG_HEXDUMP_DBG(frame->tx, DIV_ROUND_UP(frame->tx_bits, 8U), "listen tx");
-	if (ret == -ECANCELED) {
+	if ((ret == -ECANCELED) || (ret == -ENOTSUP)) {
+		/* -ENOTSUP: a short frame the chip cannot send in listen; nothing went out. */
 		return ret;
 	}
 	if (ret != 0) {

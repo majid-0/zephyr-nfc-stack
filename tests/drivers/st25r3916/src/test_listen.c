@@ -216,22 +216,49 @@ TEST_BUS(st25r3916_listen, test_single_size_identity)
 	}
 }
 
-TEST_BUS(st25r3916_listen, test_short_answer_without_crc)
+/*
+ * A short answer (the 4-bit ACK or NACK of a Type 2 tag) is refused in
+ * passive target mode and nothing goes out: nbtx applies to a bit oriented
+ * anticollision frame or to a frame sent without parity bit generation
+ * (DS13541 Table 71), and both antcl and no_tx_par are for reader modes only
+ * (Table 28, note 1). The frame still waits: a whole answer goes out after.
+ */
+TEST_BUS(st25r3916_listen, test_short_answer_refused_in_listen)
 {
 	static const uint8_t ack = 0x0A;
-	struct st25r3916_emul_reader_frame f;
+	const struct test_chip *chip = &test_chip_b;
+	uint32_t before;
+
+	selected(chip, &id7);
+	zassert_ok(st25r3916_emul_reader_send(chip->emul, cmd, 16U, ST25R3916_EMUL_READER_CRC, NULL,
+					      0U, NULL));
+	zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME);
+	before = st25r3916_emul_reader_frame_count(chip->emul);
+	zassert_equal(st25r3916_listen_send(chip->dev, &ack, 1U, 4U, false), -ENOTSUP);
+	zassert_equal(st25r3916_emul_reader_frame_count(chip->emul), before,
+		      "a short frame went out");
+	zassert_equal(st25r3916_listen_send(chip->dev, &ack, 1U, 4U, true), -EINVAL);
+	zassert_ok(st25r3916_listen_send(chip->dev, reply, sizeof(reply), 0U, true));
+	zassert_equal(st25r3916_emul_reader_frame_count(chip->emul), before + 1U);
+}
+
+/* The emulator counts a partial last byte sent in passive target mode (Table 71, Table 28). */
+TEST_BUS(st25r3916_listen, test_emulator_counts_a_short_frame_in_target_mode)
+{
+	static const uint8_t ack = 0x0A;
+	const uint8_t ntx[2] = {0x00, 0x04};
 	const struct test_chip *chip = &test_chip_b;
 
 	selected(chip, &id7);
 	zassert_ok(st25r3916_emul_reader_send(chip->emul, cmd, 16U, ST25R3916_EMUL_READER_CRC, NULL,
 					      0U, NULL));
 	zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME);
-	zassert_ok(st25r3916_listen_send(chip->dev, &ack, 1U, 4U, false));
-	zassert_ok(st25r3916_emul_reader_frame_get(chip->emul, 0U, &f));
-	zassert_false(f.crc);
-	zassert_equal(f.bits, 4U);
-	zassert_equal(f.data[0] & 0x0F, 0x0A);
-	zassert_equal(st25r3916_listen_send(chip->dev, &ack, 1U, 4U, true), -EINVAL);
+	test_expect_violations(chip, 1U);
+	zassert_ok(st25r3916_cmd(chip->dev, ST25R3916_CMD_CLEAR_FIFO));
+	zassert_ok(st25r3916_reg_write_burst(chip->dev, ST25R3916_REG_NUMBER_OF_TRANSMITTED_BYTES_1,
+					     ntx, sizeof(ntx)));
+	zassert_ok(st25r3916_fifo_load(chip->dev, &ack, 1U));
+	zassert_ok(st25r3916_cmd(chip->dev, ST25R3916_CMD_TRANSMIT_WITHOUT_CRC));
 }
 
 TEST_BUS(st25r3916_listen, test_damaged_frame_and_rearm)

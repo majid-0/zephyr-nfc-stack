@@ -372,10 +372,12 @@ static enum nfcs_rf_listen_next next_of(const struct nfcs_stack *stack,
 /*
  * Send @p bits of the answer at the stack's tx buffer, then go to @p next.
  * An answer that can no longer start within the radio's reply time is not
- * sent. LEFT when the card left the activated state.
+ * sent. LEFT when the card left the activated state. @p sent, when not
+ * NULL, says whether the answer went out (0 is returned also when it did
+ * not: reply time passed, too long, or refused by the radio).
  */
-static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next,
-		     uint32_t t0, uint32_t fdt_us)
+static int answer_out(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next,
+		      uint32_t t0, uint32_t fdt_us, bool *sent)
 {
 	const struct nfcs_rf *rf = stack->rf;
 	const enum nfcs_tech tech = (enum nfcs_tech)stack->ce.profile->tech;
@@ -388,6 +390,9 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 	};
 	int ret;
 
+	if (sent != NULL) {
+		*sent = false;
+	}
 	if ((bits >= 8U) && (stack->ce.profile->kind == NFCS_CE_RAW_A)) {
 		/* The handler's parity bits, nothing added (rf.h, NFCS_RF_CALLER_PARITY). */
 		frame.flags = NFCS_RF_CALLER_PARITY;
@@ -415,6 +420,9 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 	LOG_HEXDUMP_DBG(stack->ce.tx, DIV_ROUND_UP(bits, 8U), "sent");
 	if (ret == 0) {
 		nfcs_listen_latency_sent(stack, us);
+		if (sent != NULL) {
+			*sent = true;
+		}
 	}
 	if (ret == -ETIMEDOUT) {
 		/* The radio's reply time had passed; nothing sent, the session goes on. */
@@ -427,6 +435,14 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 		LOG_ERR("answer of %zu bits too long for the radio, not sent", bits);
 		return skip(stack, next);
 	}
+	if (ret == -ENOTSUP) {
+		/*
+		 * A short frame the radio cannot send in listen (rf.h: judged at the
+		 * call): nothing sent, the frame is left unanswered, the card goes on.
+		 */
+		LOG_DBG("radio cannot send the %zu-bit answer, not sent", bits);
+		return skip(stack, next);
+	}
 	if (ret != 0) {
 		LOG_DBG("listen send: %d", ret);
 		return ret;
@@ -436,6 +452,12 @@ static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_
 	}
 	left(stack, next == NFCS_RF_LISTEN_GO_SLEEP);
 	return LEFT;
+}
+
+static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next,
+		     uint32_t t0, uint32_t fdt_us)
+{
+	return answer_out(stack, bits, next, t0, fdt_us, NULL);
 }
 
 /* answer_by() with the radio's reply time only. */
@@ -485,10 +507,20 @@ static int t2t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 {
 	size_t bits = 0U;
 
+	bool sent = false;
+	int ret;
+
 	switch (nfcs_ce_t2t_command(stack->ce.profile, stack->ce.rx, rx_bits, stack->ce.tx,
 				    &bits)) {
 	case NFCS_CE_T2T_ANSWER:
 		return answer(stack, bits, NFCS_RF_LISTEN_KEEP, t0);
+	case NFCS_CE_T2T_ANSWER_WRITE:
+		/* The WRITE lands only once its ACK is sent (ce_t2t.h). */
+		ret = answer_out(stack, bits, NFCS_RF_LISTEN_KEEP, t0, 0U, &sent);
+		if (sent) {
+			nfcs_ce_t2t_write(stack->ce.profile, stack->ce.rx);
+		}
+		return ret;
 	case NFCS_CE_T2T_ANSWER_LEAVE:
 		return answer(stack, bits, leave_to(stack), t0);
 	case NFCS_CE_T2T_OTHER:

@@ -147,6 +147,15 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   which it does only after the answer's SoS; an NFC-B frame now waits that SoS
   too, 1824 carrier periods (Digital 2.3 Table 110) on top of the frame wait
   (doc/status.md, finding 5).
+- ST25R3916 and ST25R3916B as an NFC-A card: after a Type 2 tag's WRITE the PN7160
+  no longer misses the chip's cards in the rounds that follow (on the bench, 24 of
+  24 rounds in 4 of 4 runs; before, most later rounds were missed, at times until a
+  power cycle). The chip sends no 4-bit frame
+  in passive target mode (DS13541 Table 71, Table 28 note 1), and the driver sent
+  the ACK as one, which the reader took as a damaged frame. `st25r3916_listen_send()`
+  and `nfcs_rf_listen_send()` now return -ENOTSUP for such an answer and send
+  nothing; the card goes on, and a Type 2 WRITE lands only once its ACK is sent, so
+  on this chip a Type 2 tag is read-only (doc/status.md, finding 3).
 
 ## [1.0.0] - 2026-11-25
 
