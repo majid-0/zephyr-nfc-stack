@@ -5,7 +5,7 @@
  *          7.3.3, 10.4.1, 10.6.1, 10.6.2, 10.7, 11 (preamble), 11.2.1, 13.2.1, Tables 14, 19,
  *          24, 25, 35-38, 73, 92-95, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
  * sections 6.1, 11.1.2.1, 11.4.3, 11.5.4, 13, 15.2.1, Tables 19, 20, 30, 35, 36, 39; NXP AN12988
- * Rev 1.6 section 7.5; NFC Forum NCI 2.0 Tables 5, 11, 12
+ * Rev 1.6 section 7.5; NFC Forum NCI 2.0 section 8.3.2.5, Tables 5, 11, 12, 129
  */
 
 /*
@@ -95,11 +95,15 @@
 #define PN7160_POLL_DEVICES_MAX 2U
 
 /**
- * Presence octet of RF_ISO_DEP_NACK_PRESENCE_NTF for a card still in the
- * field, 0x01; 0x00 means it is gone. UM11495 section 7.3.3, Table 73 (NCI
- * 2.0 section 8.3.2.5 codes it as a Status instead).
+ * Octet of RF_ISO_DEP_NAK_PRESENCE_NTF for a card that answered the R(NAK):
+ * STATUS_OK, 0x00, as NCI 2.0 section 8.3.2.5 codes it (a Status, Table 129;
+ * 0x03 STATUS_FAILED once the card has gone). UM11495 section 7.3.3, Table 73
+ * gives a Presence octet instead (0x01 still in the field, 0x00 gone); the
+ * chip on firmware 12.50.11 sends the NCI Status: 0x00 with the card there
+ * and 0x03 once it had gone (doc/status.md, finding 2, run
+ * 133543-pair-b-ncitrace).
  */
-#define PN7160_NAK_PRESENCE_OK 0x01U
+#define PN7160_NAK_PRESENCE_OK 0x00U
 
 /**
  * TOTAL_DURATION, one discovery period, default 0x03E8: 1000 ms. UM11495

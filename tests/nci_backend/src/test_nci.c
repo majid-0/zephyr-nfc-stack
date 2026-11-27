@@ -1127,8 +1127,10 @@ ZTEST(nci_backend, test_t2t_timeout_after_sector_select_is_not_repeated)
 
 /*
  * The presence octet is the chip description's (nak_presence_ok): the
- * emulated PN7160 codes "present" as 0x01 (UM11495 Table 73). With the NCI
- * coding (STATUS_OK, NCI 2.0 section 8.3.2.5) it reads as gone.
+ * emulated PN7160 codes "answered" as STATUS_OK, 0x00, and "gone" as
+ * STATUS_FAILED, 0x03 (NCI 2.0 section 8.3.2.5, Table 129), as the chip does
+ * on firmware 12.50.11. With UM11495 Table 73's coding (0x01 still in the
+ * field) a card that answered reads as gone.
  */
 ZTEST(nci_backend, test_presence_octet)
 {
@@ -1142,9 +1144,9 @@ ZTEST(nci_backend, test_presence_octet)
 	fx_rf_cmd_last(DOC_OID_PRESENCE, buf, sizeof(buf), &n);
 	zassert_equal(n, 0U);
 	zassert_equal(rf_stats().presence_cmds, 1U);
-	nfcs_nci_emul_rf_config(fx_nci(), 2U, 5000U, 0x00U, 0x03U, 255U, 1U);
-	zassert_equal(fx_be->api->presence(fx_be), -ENOTCONN);
 	nfcs_nci_emul_rf_config(fx_nci(), 2U, 5000U, 0x01U, 0x00U, 255U, 1U);
+	zassert_equal(fx_be->api->presence(fx_be), -ENOTCONN);
+	nfcs_nci_emul_rf_config(fx_nci(), 2U, 5000U, 0x00U, 0x03U, 255U, 1U);
 	zassert_ok(fx_be->api->presence(fx_be));
 	nfcs_nci_emul_rf_remove(fx_nci(), 0);
 	zassert_equal(fx_be->api->presence(fx_be), -ENOTCONN);

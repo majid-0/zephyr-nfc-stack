@@ -6,7 +6,7 @@
  *          99, 101; NXP
  * PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 6.3, 11.4.3.1, 11.4.3.4, Tables 20, 30; NXP
  *          AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0 sections 1.11, 4.3, 6.1, Tables 11,
- *          12, 13, 46
+ *          12, 13, 24, 46, 139
  */
 
 /*
@@ -520,6 +520,11 @@ struct poll_param {
 static const struct poll_param poll_params[] = {
 	/* NCI 2.0 section 6.1, Table 46: 2 octets, ms; UM11495 Table 14: default 1000 ms. */
 	{0x00U, false, "TOTAL_DURATION"},
+	/*
+	 * NCI 2.0 Table 24 (tag 0x09, Table 139): how many NFC-A targets one poll resolves;
+	 * UM11495 Table 14: default 0x02.
+	 */
+	{0x09U, false, "PA_DEVICES_LIMIT"},
 	/* UM11495 section 11.2.1, Table 99. */
 	{0x40U, true, "TAG_DETECTOR_CFG"},
 	{0x41U, true, "TAG_DETECTOR_THRESHOLD_CFG"},

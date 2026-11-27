@@ -5,7 +5,7 @@
  *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 10.6.1, 11.2.1, 13.2.1, Tables 5, 7, 10, 13, 14, 18,
  *          34-38, 73, 92-95, 97-99; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1,
  *          11.1.2.1, 11.2.2.1, 11.5.4, 15.2.1, Tables 15, 36, 42; NXP AN12988 Rev 1.6 section
- *          7.5; NFC Forum NCI 2.0 sections 1.11, 3.4, 4.1, Tables 5, 8, 139
+ *          7.5; NFC Forum NCI 2.0 sections 1.11, 3.4, 4.1, 8.3.2.5, Tables 5, 8, 129, 139
  */
 
 #define DT_DRV_COMPAT nxp_pn7160
@@ -75,9 +75,14 @@
  * (NXP RN00185 Rev 3.0 section 4).
  */
 #define EMUL_DISCOVER_FLOOR_MS 25U
-/* RF_ISO_DEP_NACK_PRESENCE_NTF: 0x01 card still in the field, 0x00 gone. UM11495 Table 73. */
-#define EMUL_PRESENCE_OK       0x01U
-#define EMUL_PRESENCE_GONE     0x00U
+/*
+ * RF_ISO_DEP_NAK_PRESENCE_NTF: a Status, 0x00 STATUS_OK when the card answered the R(NAK), 0x03
+ * STATUS_FAILED once it has gone (NCI 2.0 section 8.3.2.5, Table 129), as the PN7160 sends it on
+ * firmware 12.50.11 (doc/status.md, finding 2, run 133543-pair-b-ncitrace), not the Presence
+ * octet of UM11495 Table 73.
+ */
+#define EMUL_PRESENCE_OK       0x00U
+#define EMUL_PRESENCE_GONE     0x03U
 /* Static RF Connection: Max Data Packet Payload Size 255, 1 credit. UM11495 5.3.1, Table 10. */
 #define EMUL_RF_MAX_PAYLOAD    255U
 #define EMUL_RF_CREDITS        1U
@@ -620,6 +625,7 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 	/* 0x02E2018801A200F0, 19.2 MHz. */
 	static const uint8_t dpll[] = {0xF0U, 0x00U, 0xA2U, 0x01U, 0x88U, 0x01U, 0xE2U, 0x02U};
 	static const uint8_t total_duration[] = {0xE8U, 0x03U};
+	static const uint8_t devices_limit[] = {EMUL_DEVICES_LIMIT};
 	static const uint8_t zero[] = {0x00U};
 	static const uint8_t td_threshold[] = {0x04U};
 	static const uint8_t td_fallback[] = {0x50U};
@@ -665,6 +671,8 @@ static void load_power_on_state(struct pn7160_emul_data *data)
 
 	/* TOTAL_DURATION 1000 ms, little endian. UM11495 section 5.3.5, Table 14. */
 	cfg_define(data, 0x00U, total_duration, sizeof(total_duration), true);
+	/* PA_DEVICES_LIMIT 0x02 (NCI 2.0 Table 24, tag 0x09 Table 139). UM11495 Table 14. */
+	cfg_define(data, 0x09U, devices_limit, sizeof(devices_limit), true);
 	/* Poll Mode configuration defaults. UM11495 section 11.2.1, Table 99. */
 	cfg_define(data, PN7160_EMUL_TAG_TAG_DETECTOR, zero, 1U, true);
 	cfg_define(data, 0xA041U, td_threshold, 1U, true);

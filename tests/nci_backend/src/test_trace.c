@@ -134,6 +134,7 @@ ZTEST(nci_backend, test_poll_cfg_logged)
 	log_capture_clear();
 	fx_start();
 	zassert_true(found(LOG_LEVEL_INF, "nfcs_l0_pn7160", "TOTAL_DURATION", "0x03e8") > 0U);
+	zassert_true(found(LOG_LEVEL_INF, "nfcs_l0_pn7160", "PA_DEVICES_LIMIT", "0x02") > 0U);
 	zassert_true(found(LOG_LEVEL_INF, "nfcs_l0_pn7160", "TAG_DETECTOR_CFG", "0x00") > 0U);
 	zassert_true(found(LOG_LEVEL_INF, "nfcs_l0_pn7160", "POLL_PROFILE_SEL_CFG", "0x00") > 0U);
 	zassert_equal(found(LOG_LEVEL_WRN, "nfcs_l0_pn7160", "tag detector is on", NULL), 0U);

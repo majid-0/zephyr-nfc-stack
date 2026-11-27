@@ -126,6 +126,13 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Fixed
 
+- PN7160: `nfcs_rw_presence()` on an ISO-DEP card returned -ENOTCONN while the
+  card was there. The chip (firmware 12.50.11) answers the R(NAK) presence check
+  with the Status of NCI 2.0 section 8.3.2.5, 00h when the card answered, not with
+  the 01h of UM11495 Table 73; the driver now takes 00h, so the check gives 0 for
+  a card that is there and -ENOTCONN once it has gone (doc/status.md, finding 2).
+  With `NFC_STACK_PN7160_POLL_CFG_LOG` the log also shows the chip's
+  PA_DEVICES_LIMIT.
 - NFCT: a listen that never saw a reader's field no longer fails its stop with
   -EIO and leaves every later `nfct_open()` and card start at -EIO until a reset;
   the same after the raw NFC-A card's sessions. The peripheral is no longer

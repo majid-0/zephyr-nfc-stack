@@ -4,7 +4,8 @@
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.4.1, 5.4.4, 5.4.7,
  *          5.4.9, 6.1-6.3, 7.1.3-7.1.9, 10.6.1, 11.2.1, 13.2.1, Tables 5, 7, 10, 14, 15, 18, 35-38,
  *          47, 50, 51, 55-58, 73, 92-95, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
- *          sections 6.1, 11.1.2.1, 11.2, 11.5.4, 15.2.1, Tables 15, 36, 42
+ *          sections 6.1, 11.1.2.1, 11.2, 11.5.4, 15.2.1, Tables 15, 36, 42; NFC Forum NCI 2.0
+ *          section 8.3.2.5
  */
 
 /*
@@ -43,9 +44,10 @@
  *   VEN and both reset types. Every CORE_SET_CONFIG_CMD is counted as one
  *   EEPROM write (nfcs_nci_emul_stats.cfg_sets).
  * - RF (nci_emul_rf.h, reached through pn7160_emul_nci()): at most 2 targets
- *   per poll (PA_DEVICES_LIMIT, UM11495 Table 14); the presence octet of
- *   RF_ISO_DEP_NACK_PRESENCE_NTF 0x01 for a card in the field and 0x00 for
- *   one gone (Table 73); every activation with a Max Data Packet Payload Size
+ *   per poll (PA_DEVICES_LIMIT, UM11495 Table 14); the Status of
+ *   RF_ISO_DEP_NAK_PRESENCE_NTF 0x00 for a card that answered and 0x03 for
+ *   one gone (NCI 2.0 section 8.3.2.5, as the chip sends it on firmware
+ *   12.50.11; not UM11495 Table 73); every activation with a Max Data Packet Payload Size
  *   of 255 and 1 credit (section 5.3.1, Table 10). A discovery period of
  *   5 ms, a test value.
  * - The TAG-CMD RF Interface (UM11495 sections 5.4.4, 7.1.3 to 7.1.9), at

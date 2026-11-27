@@ -312,6 +312,10 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
    `nak_presence_ok` and `discovery_period_ms`. NCI 2.0 gives no response
    or credit time. Cite your chip's document for each value, or mark it as
    chosen; `pn7160_desc` in `drivers/nfc/pn7160/pn7160.c` is the example.
+   For `nak_presence_ok`, read the octet of RF_ISO_DEP_NAK_PRESENCE_NTF on
+   the chip, with a card there and with it gone: the PN7160's user manual
+   gives 01h for a card in the field (UM11495 Table 73), but the chip sends
+   the Status of NCI 2.0 section 8.3.2.5, 00h (doc/status.md, finding 2).
 3. **Transports.** One file per bus, each moving exactly one whole packet
    per call (`pn7160_bus.h`, `pn7160_bus_i2c.c`, `pn7160_bus_spi.c`). Built
    per bus with `$(dt_compat_on_bus,…)` in Kconfig. `write` returns

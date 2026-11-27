@@ -65,14 +65,16 @@ Path column.
 | ST25R3916 and PN7160 | NFCT | raw NFC-A card and frame card with the same answer, SEL_RES 00h and (with `CONFIG_NFC_STACK_NFCT_SELRES_RFU`) 08h, 7-byte NFCID1, and the raw card with a 4-byte NFCID1 under the ST25R3916: three rounds per cell of find within 5 s and ten READs (`test_zzzzzzz_nfct_raw_card_found_by_st25r`) | 2026-11-27: before the fix (b575f17) the raw card under the ST25R3916 was found in 0 of 3 rounds in each of its cells, every other cell 3 of 3 (`112022-nfct-raw`, `112543-nfct-raw-rfu`); at bbafe26 every cell 3 of 3 found and read in 4 of 4 runs (`123051-nfct-raw-proof1`, `123554-nfct-raw-proof2`, `124038-nfct-raw-proof3-rfu`, `124538-nfct-raw-proof4-rfu`) |
 | ST25R3916, its radio driven directly (rf.h) | NFCT | raw NFC-A card: READs with a wrong parity bit and a wrong CRC_A, each followed by a good READ; SLP_REQ, then ALL_REQ and selection in the same field, three times (`test_zzzzzzzz_nfct_raw_frames_of_a_direct_st25r`) | 2026-11-27: before the fix every READ answered and every ALL_REQ after SLP_REQ unanswered (`115046-nfct-raw-probe0`); at bbafe26 pass in 4 of 4 runs (the four above) |
 | both | NFCT | presence check, Type 2 (`test_presence_type2_*`) and Type 4 on the ST25R3916 (`test_presence_type4_st25r`) | pass: -EAGAIN while the card is there and after it went (rw.h: the backend cannot tell) |
-| PN7160 | NFCT | presence check, Type 4 (`test_presence_type4_pn7160`) | fail: -ENOTCONN while the card is there (finding 2) |
+| PN7160 | NFCT | presence check, Type 4 (`test_presence_type4_pn7160`) | fail: -ENOTCONN while the card is there (finding 2); 2026-11-27 (T-44) at a5b2e6c, after the fix of finding 2: pass in 2 of 2 runs (`144621-pair-proof-dig1`, `145113-pair-proof-dig2`) |
+| PN7160 | NFCT | presence check of a Type 4 tag three times while it is there, then three times after it has gone, each printed with its return and time (`test_pn7160_presence_there_and_gone`) | 2026-11-27 (T-44): before the fix -128 six times, 2 to 3 ms there, 246 to 247 ms gone (`131757-pair`); at a5b2e6c 0, 0, 0 (2 to 3 ms) then -128, -128, -128 (246 to 247 ms), 2 of 2 runs (`144621-pair-proof-dig1`, `145113-pair-proof-dig2`) |
 | both | NFCT | stop from another thread during a run of exchanges (`test_stop_during_exchange_*`) | pass: -ECANCELED after 300 ms and 303 ms |
 | ST25R3916 | PN7160 | Type 4 emulation through the controller, the reader's write reaches the emulated message (`test_pn7160_presents_type4_to_st25r`) and an APDU card (`test_apdu_card_of_pn7160_read_by_st25r`) | pass, both; 2026-11-26 at 5129540 the APDU card with TA(1) 80h and 4 historical bytes: the reader reports `78 80 40 00` and the 4 bytes, the historical bytes the profile's (LI_A_HIST_BY) and TA(1) 80h formed by the controller (`142329-ats`, `142450-ats212`) |
 | PN7160 | ST25R3916, listening NFC-A | Type 2, Type 4, APDU and frame cards, automatic discovery (`test_st25r_listens_type2_while_pn7160_polls`, `_type4_`, `test_apdu_card_of_st25r_read_by_pn7160`, `test_frame_card_of_st25r_read_by_pn7160`) | fail, 4 of 4 (finding 3): the Type 2 tag is found and its write fails; the other three are not found in 15 s. 2026-11-27 at 358a0eb (T-42), image without the digital backend: pass, 4 of 4, in 2 of 2 runs (`121047-st-card-p3-nodig`, `121215-st-card-p4-nodig`); the Type 2 tag is read-only on this chip, so its case now expects the write to fail and the image to keep the old message (finding 3) |
-| PN7160 | ST25R3916, listening NFC-A | a Type 2 tag and a frame card by turns, 24 rounds, a new NFCID1 each, automatic and manual discovery two rounds each in turn; find within 10 s, read (ten READs, or the NDEF message); the tag's write must fail and leave its image (`test_st25r_plain_card_found_every_round`) | 2026-11-27 (T-42): before the fix 0 of 15 and 1 of 24 (`071100-st-card`, `071538-st-card-nodig`), 0 of 24 after a power cycle (`095248-st-card-r7c`); after it 24 of 24 in 4 of 4 runs, two per image (`120048-st-card-p1` at 8ce971e, `120601-st-card-p2`, `121047-st-card-p3-nodig`, `121215-st-card-p4-nodig` at 358a0eb); found in 41 to 105 ms |
+| PN7160 | ST25R3916, listening NFC-A | a Type 2 tag and a frame card by turns, 24 rounds, a new NFCID1 each, automatic and manual discovery two rounds each in turn; find within 10 s, read (ten READs, or the NDEF message); the tag's write must fail and leave its image (`test_st25r_plain_card_found_every_round`) | 2026-11-27 (T-42): before the fix 0 of 15 and 1 of 24 (`071100-st-card`, `071538-st-card-nodig`), 0 of 24 after a power cycle (`095248-st-card-r7c`); after it 24 of 24 in 4 of 4 runs, two per image (`120048-st-card-p1` at 8ce971e, `120601-st-card-p2`, `121047-st-card-p3-nodig`, `121215-st-card-p4-nodig` at 358a0eb); found in 41 to 105 ms. 2026-11-27 (T-44) at a5b2e6c, digital image, the first run after a power cycle: 23 of 24, round 8 (manual, frame card) failed its READ after `st25r3916b@0: IRQ pin still high after 8 status reads` and `fault: layer 1, cause -5` on the card's side (`144621-pair-proof-dig1`); 24 of 24 in the run after it (`145113-pair-proof-dig2`) and in every T-44 run before: an intermittent, not read |
 | PN7160 | ST25R3916 alone, manual discovery | list and choose its Type 4 tag, read, write, read back (`test_pn7160_lists_a_lone_st25r_card`) | pass |
 | ST25R3916 | NFCT and PN7160 together | list both (the first list held 2), choose each in turn, read and write each, release to sleep (`test_st25r_lists_nfct_and_pn7160_and_chooses_each`) | pass |
-| PN7160 | NFCT and ST25R3916 together | the same (`test_pn7160_lists_nfct_and_st25r_and_chooses_each`); the NCI backend's list holds one card, each chosen in turn | pass; 2026-11-27: fail, no list in 15 s, the backend logging `a target answered and its activation failed` every 120 ms, in 2 of 2 runs at 358a0eb (`121047-st-card-p3-nodig`, `121215-st-card-p4-nodig`) and on main at 267ad3f without T-42 (`main-nodigital`, the orchestrator's run): not caused by T-42, cause not read |
+| PN7160 | NFCT and ST25R3916 together | the same (`test_pn7160_lists_nfct_and_st25r_and_chooses_each`); the NCI backend's list holds one card, each chosen in turn | pass; 2026-11-27: fail, no list in 15 s, the backend logging `a target answered and its activation failed` every 120 ms, in 2 of 2 runs at 358a0eb (`121047-st-card-p3-nodig`, `121215-st-card-p4-nodig`) and on main at 267ad3f without T-42 (`main-nodigital`, the orchestrator's run): not caused by T-42, cause not read. 2026-11-27 (T-44): fail in every run, 9 boots at 9f342ac and a5b2e6c (finding 9, open); since the power cycle and T-43 (a5b2e6c) it fails in 6 to 16 s with lists of the ST25R3916's card alone between the `activation failed` lines, the NFCT's card never listed (`145551-pair-proof-nodig1`, `145755-pair-proof-nodig2`). It passed in 4 of 4 runs up to 2026-11-26 (`013858-hw-st25r-listen`, `083200-paths-st25r-listen`, `083455-paths-st25r-listen2`, `083655-paths-st25r-listen3`), before the bench was rewired |
+| PN7160 | NFCT and ST25R3916, alone and together | five cells of three rounds, manual discovery unless said: (1) the NFCT's Type 2 tag alone, (2) the ST25R3916's Type 4 tag alone, (3) both, (4) both with automatic discovery, recorded only, (5) both, the kinds swapped; each card listed within 5 s, chosen, read, released to sleep (`test_pn7160_two_cards_cells`) | 2026-11-27 (T-44): `CELLS passed 6 of 12` in every run, 9 boots (finding 9, open): cells 1 and 2 3 of 3; cell 3 0 of 3 (the NFCT's card never listed, the ST25R3916's read); cell 4 the ST25R3916's card only; cell 5 0 of 3 (neither listed); e.g. `131547-pair`, `145551-pair-proof-nodig1`, `145755-pair-proof-nodig2` |
 | PN7160 | NFCT | select of a card that left: select() returns 0 and the next exchange -ENOTCONN (`test_pn7160_select_of_a_card_that_left`) | pass, as accepted |
 | PN7160 | NFCT | discovery after each sleep mode, 200 cycles each | cited from the section "Discovery after sleep" below, not measured again: VEN low 3 late and 1 absent, Standby 6 late and 7 absent, 0 NDEF timeouts in both |
 | PN7160 | two NFC-A cards | restart of discovery between a Type 2 and a Type 4 card, no pause (`test_pn7160_restart_between_two_nfca_cards`) | pass |
@@ -126,6 +128,15 @@ reads none of them (the row above).
 2. The PN7160's presence check of an NFCT Type 4 card that is there returns -ENOTCONN
    (`NOTE presence pn7160 of a card that is there: -128`); the ST25R3916's returns -EAGAIN for the
    same card, which rw.h allows.
+   Cause, found 2026-11-27 (T-44): the PN7160 on firmware 12.50.11 sends in
+   RF_ISO_DEP_NAK_PRESENCE_NTF the Status of NCI 2.0 section 8.3.2.5, 00h STATUS_OK when the card
+   answered the R(NAK) (2 ms after the command) and 03h STATUS_FAILED once it has gone (246 ms after
+   it), while the driver took the Presence octet of UM11495 Table 73, 01h for a card in the field
+   (`133543-pair-b-ncitrace`, the six notifications of `test_pn7160_presence_there_and_gone`; the
+   card answers each R(NAK), `134046-pair-b-cedbg`). Fixed in the chip description
+   (`PN7160_NAK_PRESENCE_OK` 00h) and in the emulated PN7160; on the bench 0 while the card is
+   there and -ENOTCONN once it has gone, 2 of 2 runs (`144621-pair-proof-dig1`,
+   `145113-pair-proof-dig2`).
 3. The PN7160 with automatic discovery does not find the cards the ST25R3916 presents, except
    a Type 2 tag whose write then fails; with manual discovery it lists and reads the Type 4 tag
    of the ST25R3916 (rows above). The baseline had the Type 4 tag found in 20 ms and the
@@ -203,6 +214,24 @@ reads none of them (the row above).
    (`083353-paths-digital5`: at 0.093 s, 2.567 s and 11.656 s of uptime), although every value
    the log shows as stored equals the value wanted. Which parameter that command carries was
    not found; whether the EEPROM is written at those starts is not known.
+9. Open (T-44, 2026-11-27): the PN7160 does not resolve the NFCT's and the ST25R3916's NFC-A
+   cards when both are in its field. It sends no RF_DISCOVER_NTF at all. With the NFCT's Type 2
+   tag and the ST25R3916's Type 4 tag it activates the ST25R3916's card by itself at every poll,
+   while the NFCT answers SENS_REQ, starts its collision resolution and reports COLLISION, and is
+   never selected (`132247-pair-a-ncitrace` line 237 on, `132522-pair-a-nfcttrace` lines 121 to
+   183, `132845-pair-a-rfstdbg` lines 145 to 422). With the kinds swapped, and in
+   `test_pn7160_lists_nfct_and_st25r_and_chooses_each`, it reports CORE_GENERIC_ERROR_NTF A1h
+   (DISCOVERY_TARGET_ACTIVATION_FAILED, NCI 2.0 Table 129) every 120 ms and selects neither
+   (`132247-pair-a-ncitrace` line 2196 on). Each card alone is listed and read in every run. Cell 3
+   of `test_pn7160_two_cards_cells` failed in 9 of 9 boots, among them one with each suspect taken
+   out: the NFCT's activation shortcut (`134549-pair-a-3a`), its clock per field
+   (`134755-pair-a-3b`), its driver as before d26652a (`135005-pair-a-3c`) and T-42's ST25R3916
+   listen (`135217-pair-a-3d`). The chip's PA_DEVICES_LIMIT reads 02h, its default (UM11495 Table
+   14; `145551-pair-proof-nodig1`). The same pair was listed by the PN7160 up to 2026-11-26, before
+   the bench was rewired. Not read: whether the NFCID1s of the cards matter (cell 3 and the older
+   case differ in them and in their place in the boot), and what fdef4b0, 546ef54, 19311d8,
+   ccecfb3 and T-42's other files (ce_engine.c, ce_t2t.c, rf_st25r3916.c) do to it; none of them
+   was taken out.
 
 ## Timing (measured)
 

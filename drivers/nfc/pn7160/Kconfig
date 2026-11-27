@@ -117,6 +117,7 @@ config NFC_STACK_PN7160_POLL_CFG_LOG
 	  At each initialisation, one more CORE_GET_CONFIG_CMD reads the
 	  stored values that shape the chip's discovery and that a Reset
 	  Configuration keeps (UM11495 section 6.1, Table 34): TOTAL_DURATION,
+	  PA_DEVICES_LIMIT (NCI 2.0 Table 24),
 	  the tag detector parameters, the poll profile, the NFC-A guard time
 	  and TechDet_AFTER_LPCD_CFG, and the crystal start-up settings
 	  (XTAL_SETTINGS_CFG; UM11495 section 11.1, Table 98). The Standby
