@@ -142,6 +142,17 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   it ends in the sense mode, reported as a field loss, and the reader's next field
   activates the card. A reader that keeps its field on across the way back sees the
   card once it switches the field off and on (doc/status.md, "NFCT without a field").
+- NFCT: the ST25R3916 with the digital backend never found a raw NFC-A card
+  (`NFCS_CE_RAW_A`, caller parity) on the NFCT, whatever its SEL_RES or NFCID1
+  length. Its poll puts each card it resolves to sleep with SLP_REQ and wakes it
+  with ALL_REQ in the same field, and the raw card's way back ended in the sense
+  mode, deaf until the field went off and on. Automatic collision resolution now
+  stays on with caller parity too (with `CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON`,
+  the default), so SLP_REQ takes the card to SLEEP_A and ALL_REQ wakes it; with the
+  parity and CRC checks off, a frame with a wrong parity bit or CRC_A does not
+  restart collision resolution (measured, doc/status.md, "NFCT raw NFC-A card under
+  the ST25R3916"). The way back to the sense mode of the entry above now holds only
+  with `CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n`.
 - ST25R3916 and ST25R3916B: the NFC-B poll found no card on hardware. The wait
   for an answer ended before the chip counted the card's SENSB_RES as started,
   which it does only after the answer's SoS; an NFC-B frame now waits that SoS

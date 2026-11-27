@@ -19,4 +19,5 @@ target_sources(app PRIVATE
   src/test_select.c
   src/test_recover.c
   src/test_st25r_card.c
+  src/test_nfct_raw.c
 )

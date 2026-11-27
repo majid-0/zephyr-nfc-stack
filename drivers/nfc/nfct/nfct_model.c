@@ -951,6 +951,20 @@ static size_t reader_air(const uint8_t *data, size_t bits, bool bad_parity, uint
 	return n;
 }
 
+/*
+ * Whether a frame received in ACTIVE_A can be judged damaged, and so restart collision resolution
+ * (section 8.13.8): only when the receive configuration of the armed receive checks parity or
+ * CRC_A. With both checks off (caller parity, RXD.FRAMECONFIG SOF only) a frame with a wrong parity
+ * bit or a wrong CRC_A did not restart it on the bench, with collision resolution on
+ * (doc/status.md, "NFCT raw NFC-A card under the ST25R3916"). Model choice: with one check on, each
+ * error counts as its check says in nfct_model_reader_send(); nfct_model_reader_send_air() judges
+ * parity and CRC_A together once either check is on (the driver sets both or neither).
+ */
+static bool rx_damage_checked(void)
+{
+	return (m.rx_cfg & (NFCT_RXD_FRAMECONFIG_PARITY | NFCT_RXD_FRAMECONFIG_CRC16RX)) != 0U;
+}
+
 /* A Standard Frame with valid parity bits and, from 3 bytes on, a valid CRC_A; or a Short Frame. */
 static bool standard_frame_ok(const uint8_t *air, size_t air_bits)
 {
@@ -1011,7 +1025,11 @@ int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uin
 	m.fdt_running = *reg(NFCT_FRAMEDELAYMODE) != NFCT_FRAMEDELAYMODE_FREERUN;
 
 	if (m.state == NFCT_MODEL_ACTIVE) {
-		bool damaged = !crc_ok || ((flags & NFCT_MODEL_BAD_PARITY) != 0U);
+		/* Damaged only by a check the receive configuration has on (rx_damage_checked()).
+		 */
+		bool damaged = (!crc_ok && ((m.rx_cfg & NFCT_RXD_FRAMECONFIG_CRC16RX) != 0U)) ||
+			       (((flags & NFCT_MODEL_BAD_PARITY) != 0U) &&
+				((m.rx_cfg & NFCT_RXD_FRAMECONFIG_PARITY) != 0U));
 
 		if (autocol && damaged) {
 			/*
@@ -1067,7 +1085,7 @@ int nfct_model_reader_send_air(const uint8_t *air, size_t air_bits)
 		m.fdt_fc = 0U;
 		m.fdt_expired = false;
 		m.fdt_running = *reg(NFCT_FRAMEDELAYMODE) != NFCT_FRAMEDELAYMODE_FREERUN;
-		if (autocol && !standard_frame_ok(air, air_bits)) {
+		if (autocol && rx_damage_checked() && !standard_frame_ok(air, air_bits)) {
 			/* Section 8.13.8: collision resolution restarts. */
 			m.state = NFCT_MODEL_IDLE;
 			m.level = 0U;

@@ -53,7 +53,14 @@
  * TASKS_GOSLEEP directly, and a frame received with a CRC or parity error
  * restarts collision resolution and ends the selection (section 8.13.8).
  * This is the setting with which a reader found the emulated tag on an
- * nRF54LM20 DK. The alternative (=n) switches it off at SELECTED, which
+ * nRF54LM20 DK. It holds with caller parity too: there the receive frame
+ * configuration has the parity and CRC checks off, and on the bench a frame
+ * with a wrong parity bit or a wrong CRC_A did not restart collision
+ * resolution, while SLP_REQ took the peripheral to SLEEP_A and the reader's
+ * ALL_REQ woke it in the same field (doc/status.md, "NFCT raw NFC-A card under
+ * the ST25R3916"). A reader that sleeps each card and wakes it with ALL_REQ
+ * before it selects it, as the digital backend does, needs that.
+ * The alternative (=n) switches it off at SELECTED, which
  * section 8.13.8 allows in ACTIVE_A, so that a damaged frame is dropped and
  * the listener stays selected; SLP_REQ then reaches the driver as a frame.
  * The way back is through the state tasks: the setting may be made only
@@ -70,13 +77,14 @@
  * is reported as a field loss, and activation waits for the next
  * FIELDDETECTED. A field that goes between that read and TASKS_ACTIVATE (register
  * writes and the poll for Disabled, up to 1 ms) still leaves the peripheral in
- * RampUp (doc/status.md). With caller parity and the FIELDDETECTED_ACTIVATE
- * shortcut (see Field below) the way back triggers no TASKS_ACTIVATE at all: it
- * is the suspected way into a RampUp that lasted on the bench (doc/status.md,
- * "NFCT without a field"; which activation it was is not read). It ends in the sense mode, reported
- * as a field loss, and the reader's next field activates it; a reader that keeps its field on
- * across the way back does not see the card until it switches the field off and on. On an nRF54LM20
- * DK no reader found the tag with the alternative; the cause is not yet known.
+ * RampUp (doc/status.md). With the alternative, caller parity and the
+ * FIELDDETECTED_ACTIVATE shortcut (see Field below) the way back triggers no TASKS_ACTIVATE at all:
+ * it is the suspected way into a RampUp that lasted on the bench (doc/status.md, "NFCT without a
+ * field"; which activation it was is not read). It ends in the sense mode, reported as a field
+ * loss, and the reader's next field activates it; a reader that keeps its field on across the way
+ * back, as the digital backend does between its SLP_REQ and the ALL_REQ of the activation, does
+ * not see the card until it switches the field off and on. Why no reader found a plain tag with the
+ * alternative on an nRF54LM20 DK, through TASKS_SENSE and TASKS_ACTIVATE, is still not known.
  *
  * Field. Listening starts in the sense mode (TASKS_SENSE), and a FIELDDETECTED
  * there activates the peripheral: the peripheral is never activated without a
@@ -91,7 +99,8 @@
  * takes; the owner thread reads NFCTAGSTATE to tell whether the shortcut
  * activated and triggers TASKS_ACTIVATE itself only on the way back of the
  * alternative CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n without caller parity
- * (see Collision resolution above). go() makes
+ * (see Collision resolution above; without the shortcut, "Otherwise" below, with
+ * caller parity too). go() makes
  * the handler's decision on the shortcut again after its own SHORTS write, and a
  * field loss that the owner thread sees after a new selection keeps that
  * selection (selected_again()). A field that comes back
@@ -425,23 +434,16 @@ static void colres_window(const struct device *dev)
 }
 
 /*
- * Collision resolution stays on while selected: with
- * CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON, and not with caller parity.
- * With it on, a frame with a parity or CRC error restarts collision
- * resolution (section 8.13.8), and the section does not say how a frame
- * received with both checks off is judged; off, no frame can.
+ * Selection: what must be done before the reader's first command (8.13.6, 8.13.8). Collision
+ * resolution stays on with CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON, with caller parity too: with
+ * the parity and CRC checks off, a frame with a wrong parity bit or CRC_A did not restart it on the
+ * bench (doc/status.md, "NFCT raw NFC-A card under the ST25R3916").
  */
-static bool keep_autocolres(const struct nfct_data *data)
-{
-	return KEEP_AUTOCOLRES && !data->raw;
-}
-
-/* Selection: what must be done before the reader's first command (8.13.6, 8.13.8). */
 static void selected_regs(const struct device *dev)
 {
 	struct nfct_data *data = dev->data;
 
-	if (!keep_autocolres(data)) {
+	if (!KEEP_AUTOCOLRES) {
 		autocolres(dev, false);
 	}
 	/* Only now: no shortcut may act during collision resolution (8.13.8). */
@@ -832,13 +834,14 @@ static void go(const struct device *dev, uint32_t task)
 	colres_window(dev);
 	/* Standard frames again before collision resolution can run (both branches). */
 	frames_for_colres(dev);
-	if (!keep_autocolres(data)) {
+	if (!KEEP_AUTOCOLRES) {
 		/*
-		 * With caller parity and the shortcut, no TASKS_ACTIVATE here: right
-		 * after TASKS_SENSE it is the suspected way into a RampUp that lasted
-		 * on the bench (doc/status.md, "NFCT without a field"; not read which
-		 * activation it was). The way back ends in the sense mode and the next
-		 * field activates it. Otherwise the field, read while still activated
+		 * Only with CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n. With caller
+		 * parity and the shortcut, no TASKS_ACTIVATE here: right after
+		 * TASKS_SENSE it is the suspected way into a RampUp that lasted on the
+		 * bench (doc/status.md, "NFCT without a field"; not read which activation
+		 * it was). The way back ends in the sense mode and the next field
+		 * activates it. Otherwise the field, read while still activated
 		 * (FIELDPRESENT is valid only then, 8.13.14.55): an activation without
 		 * a field stays in RampUp too.
 		 */

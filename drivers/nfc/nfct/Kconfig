@@ -62,7 +62,11 @@ config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	  selected (nRF54LM20 datasheet section 8.13.2, Figure 69); GOIDLE
 	  and GOSLEEP are triggered directly. A frame received with a CRC or
 	  parity error then restarts collision resolution and ends the
-	  selection (section 8.13.8). With this setting an ST25R3916 reader
+	  selection (section 8.13.8), when the receive configuration checks
+	  them. A listener started with caller parity keeps it on too: its
+	  receive configuration checks neither, and on the bench a frame with
+	  a wrong parity bit or CRC_A did not restart it (doc/status.md).
+	  With this setting an ST25R3916 reader
 	  found and read the emulated tag, as a Type 2 and as a Type 4 tag,
 	  with the crystal oscillator requested per field and no activation
 	  delay (doc/status.md).
@@ -73,10 +77,12 @@ config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	  may be made only while the peripheral is not activated (section
 	  8.13.14.71). This did not work on the bench: no reader found
 	  the emulated tag (doc/status.md). The cause is not yet known. It may still be wanted
-	  for the damaged-frame behaviour once the cause is found.
-	  A listener started with caller parity switches it off at SELECTED
-	  either way (the peripheral model judges a caller-parity frame
-	  damaged with it on; open for the bench).
+	  for the damaged-frame behaviour once the cause is found. With
+	  caller parity, the crystal oscillator held and no activation
+	  delay (the defaults) the way back then ends in the sense mode, so a
+	  reader that wakes the card with ALL_REQ in the same field after
+	  SLP_REQ, as the digital backend does, does not find it
+	  (doc/status.md).
 
 config NFC_STACK_NFCT_CLOCK_PER_FIELD
 	bool "Request the crystal oscillator per field, not per listening"
