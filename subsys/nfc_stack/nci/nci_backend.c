@@ -2818,6 +2818,13 @@ static int vendor_xfer(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 		xfer->rx_len = len;
 		xfer->rx_last_bits = 0U;
 	}
+	/* The length and the last octet only: the rest may be a card's content. */
+	if ((ret == -EIO) && (m.len > 0U)) {
+		LOG_WRN("vendor answer not understood: %u octets, last 0x%02x", (unsigned int)m.len,
+			m.payload[m.len - 1U]);
+	} else if (ret == -EIO) {
+		LOG_WRN("vendor answer not understood: 0 octets");
+	}
 
 	return ret;
 }

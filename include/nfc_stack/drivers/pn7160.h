@@ -78,7 +78,14 @@
  *   last (section 7.1.4, Tables 47, 51). The data field is returned whole,
  *   rx_last_bits 0: the chip carries a 4-bit answer in the low nibble of one
  *   data byte with the high nibble 0 and gives no bit count (Table 51), so it
- *   cannot be told from a byte. Status: PN7160_TAGCMD_STATUS_OK the data;
+ *   cannot be told from a byte. A status of 11h to 17h is an answer of n
+ *   bits, n the status less 10h, in the one data byte: TAG-CMD has the data
+ *   mapping of the Frame RF Interface (UM11495 section 7.1.4; NCI 2.0
+ *   section 8.2.1.2 and Table 129), though UM11495 Table 47 calls the values
+ *   RFU. It is returned as the STATUS_OK form of Table 51 is: that byte with
+ *   the bits above n cleared, rx_len 1, rx_last_bits 0; a data field of
+ *   another length is -EIO. Which of the two forms the chip sends has not
+ *   been read on a chip. Status: PN7160_TAGCMD_STATUS_OK the data;
  *   PN7160_TAGCMD_STATUS_FAILED -EPROTO (the request was refused);
  *   PN7160_TAGCMD_STATUS_RF_TRANSMISSION -EBADMSG;
  *   PN7160_TAGCMD_STATUS_RF_PROTOCOL -EPROTO; PN7160_TAGCMD_STATUS_RF_TIMEOUT

@@ -84,6 +84,50 @@ ZTEST(pn7160_tagcmd, test_exchange_response)
 	zassert_equal(ops()->xchg_unwrap(msg, 1U, rx, sizeof(rx), &n), -EIO);
 }
 
+/*
+ * A short answer of n bits, status 11h to 17h: the Frame RF Interface's data
+ * mapping (UM11495 section 7.1.4; NCI 2.0 section 8.2.1.2, Table 129). One
+ * data byte, the bits above n cleared.
+ */
+ZTEST(pn7160_tagcmd, test_exchange_response_short_answer)
+{
+	static const uint8_t want[] = {0x01, 0x03, 0x07, 0x0F, 0x1F, 0x3F, 0x7F};
+	uint8_t msg[] = {0x10, 0xFF, 0x00};
+	uint8_t rx[4];
+	size_t n;
+	int ret;
+
+	for (uint8_t i = 0U; i < ARRAY_SIZE(want); i++) {
+		msg[2] = 0x11U + i;
+		n = 99U;
+		rx[0] = 0x00U;
+		ret = ops()->xchg_unwrap(msg, sizeof(msg), rx, sizeof(rx), &n);
+		zassert_equal(ret, 0, "status 0x%02x: %d", msg[2], ret);
+		zassert_equal(n, 1U, "status 0x%02x", msg[2]);
+		zassert_equal(rx[0], want[i], "status 0x%02x", msg[2]);
+	}
+	/* The ACK of a Type 2 tag, 4 bits (NCI 2.0 section 8.2.1.2). */
+	zassert_ok(ops()->xchg_unwrap((const uint8_t[]){0x10, 0x0A, 0x14}, 3U, rx, sizeof(rx), &n));
+	zassert_equal(n, 1U);
+	zassert_equal(rx[0], 0x0AU);
+	/* No data byte, two data bytes. */
+	zassert_equal(ops()->xchg_unwrap((const uint8_t[]){0x10, 0x14}, 2U, rx, sizeof(rx), &n),
+		      -EIO);
+	zassert_equal(ops()->xchg_unwrap((const uint8_t[]){0x10, 0x0A, 0x0A, 0x14}, 4U, rx,
+					 sizeof(rx), &n),
+		      -EIO);
+	/* Just outside the range. */
+	zassert_equal(
+		ops()->xchg_unwrap((const uint8_t[]){0x10, 0x0A, 0x10}, 3U, rx, sizeof(rx), &n),
+		-EIO);
+	zassert_equal(
+		ops()->xchg_unwrap((const uint8_t[]){0x10, 0x0A, 0x18}, 3U, rx, sizeof(rx), &n),
+		-EIO);
+	/* No room for the byte. */
+	zassert_equal(ops()->xchg_unwrap((const uint8_t[]){0x10, 0x0A, 0x14}, 3U, rx, 0U, &n),
+		      -EMSGSIZE);
+}
+
 /* The authenticate request: ID 0x40, then the parameters of Table 56 as given. */
 ZTEST(pn7160_tagcmd, test_authenticate_request)
 {
@@ -136,6 +180,10 @@ ZTEST(pn7160_tagcmd, test_authenticate_response)
 				       2U, NULL, 0U, &n),
 		      -EACCES);
 	zassert_equal(ops()->op_unwrap(PN7160_TAGCMD_OP_AUTHENTICATE, (const uint8_t[]){0x40, 0x7E},
+				       2U, NULL, 0U, &n),
+		      -EIO);
+	/* Table 58 has no short-answer status: the authenticate response stays as it is. */
+	zassert_equal(ops()->op_unwrap(PN7160_TAGCMD_OP_AUTHENTICATE, (const uint8_t[]){0x40, 0x14},
 				       2U, NULL, 0U, &n),
 		      -EIO);
 	zassert_equal(ops()->op_unwrap(PN7160_TAGCMD_OP_AUTHENTICATE, (const uint8_t[]){0x10, 0x00},

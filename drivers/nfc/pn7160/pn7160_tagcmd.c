@@ -2,7 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 5.4.1 (Table 15), 5.4.4 (Table 18), 7.1.4, 7.1.5,
- *          7.1.7, 7.1.9, 7.1.10, Tables 47, 49-51, 55-58
+ *          7.1.7, 7.1.9, 7.1.10, Tables 47, 49-51, 55-58; NFC Forum NCI 2.0
+ *          section 8.2.1.2, Table 129
  */
 
 /*
@@ -24,9 +25,16 @@
 #include "pn7160_priv.h"
 
 /* REQ ID, then the parameters or the data. UM11495 section 7.1.4, Figure 43. */
-#define REQ_HDR_LEN 1U
+#define REQ_HDR_LEN     1U
 /* RSP: ID, data, status last. UM11495 section 7.1.4. */
-#define RSP_MIN_LEN 2U
+#define RSP_MIN_LEN     2U
+/*
+ * STATUS_OK_1_BIT to STATUS_OK_7_BIT: a short answer of 1 to 7 bits. NCI 2.0
+ * section 8.2.1.2, Table 129; TAG-CMD has the Frame RF Interface's data
+ * mapping, UM11495 section 7.1.4 (its Table 47 marks the values RFU).
+ */
+#define STATUS_OK_1_BIT 0x11U
+#define STATUS_OK_7_BIT 0x17U
 
 BUILD_ASSERT(sizeof(struct pn7160_tagcmd_auth) == PN7160_TAGCMD_AUTH_LEN,
 	     "the authenticate parameters are bytes in the order of UM11495 Table 56");
@@ -61,6 +69,27 @@ static int rsp_read(uint8_t id, const uint8_t *msg, size_t len, int failed, size
 	return status_code(msg[len - 1U], failed);
 }
 
+/*
+ * An answer of n bits, n = status less 10h: the data field is one byte, the
+ * answer in its low n bits. The caller reads it (an ACK or a NACK is not
+ * judged here).
+ */
+static int short_answer(const uint8_t *msg, size_t len, uint8_t *rx, size_t rx_cap, size_t *rx_len)
+{
+	uint8_t bits = msg[len - 1U] - (STATUS_OK_1_BIT - 1U);
+
+	if ((len - RSP_MIN_LEN) != 1U) {
+		return -EIO;
+	}
+	if (rx_cap < 1U) {
+		return -EMSGSIZE;
+	}
+	rx[0] = msg[1] & (uint8_t)BIT_MASK(bits);
+	*rx_len = 1U;
+
+	return 0;
+}
+
 static int xchg_wrap(const uint8_t *tx, size_t tx_len, uint8_t *msg, size_t cap, size_t *msg_len)
 {
 	if ((tx_len + REQ_HDR_LEN) > cap) {
@@ -76,8 +105,13 @@ static int xchg_wrap(const uint8_t *tx, size_t tx_len, uint8_t *msg, size_t cap,
 static int xchg_unwrap(const uint8_t *msg, size_t len, uint8_t *rx, size_t rx_cap, size_t *rx_len)
 {
 	size_t n = 0U;
-	int ret = rsp_read(PN7160_TAGCMD_REQ_XCHG_DATA, msg, len, -EPROTO, &n);
+	int ret;
 
+	if ((len >= RSP_MIN_LEN) && (msg[0] == PN7160_TAGCMD_REQ_XCHG_DATA) &&
+	    (msg[len - 1U] >= STATUS_OK_1_BIT) && (msg[len - 1U] <= STATUS_OK_7_BIT)) {
+		return short_answer(msg, len, rx, rx_cap, rx_len);
+	}
+	ret = rsp_read(PN7160_TAGCMD_REQ_XCHG_DATA, msg, len, -EPROTO, &n);
 	if (ret < 0) {
 		return ret;
 	}

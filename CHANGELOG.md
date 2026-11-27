@@ -174,6 +174,15 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   and `nfcs_rf_listen_send()` now return -ENOTSUP for such an answer and send
   nothing; the card goes on, and a Type 2 WRITE lands only once its ACK is sent, so
   on this chip a Type 2 tag is read-only (doc/status.md, finding 3).
+- PN7160 with `NFC_STACK_PN7160_TAGCMD`: a raw exchange whose short answer (a
+  4-bit ACK, say) the chip coded as NCI 2.0 codes it on the Frame RF Interface,
+  with a status of 11h to 17h (NCI 2.0 section 8.2.1.2, Table 129; UM11495
+  section 7.1.4), gave the caller -EIO and left the stack in a fault, with the
+  card dropped. `nfcs_rw_exchange()` now returns 0 with the one data byte, its
+  bits above n cleared, `rx_len` 1 and `rx_last_bits` 0, as for the STATUS_OK
+  form of UM11495 Table 51; an answer the chip part still does not understand
+  leaves a warning with its length and status octet. This is per the documents;
+  the octet was not read on the chip.
 
 ## [1.0.0] - 2026-11-25
 

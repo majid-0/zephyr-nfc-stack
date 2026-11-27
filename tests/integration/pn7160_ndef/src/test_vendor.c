@@ -125,6 +125,82 @@ ZTEST(pn7160_vendor, test_vendor_target_end_to_end)
 	zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_SLEEP));
 }
 
+/*
+ * A short answer of 4 bits coded as NCI 2.0 codes it on the Frame RF
+ * Interface, status 14h (UM11495 section 7.1.4; NCI 2.0 section 8.2.1.2,
+ * Table 129): one byte, rx_last_bits 0, and the stack is not in a fault.
+ */
+ZTEST(pn7160_vendor, test_vendor_short_answer_end_to_end)
+{
+	static const uint8_t write_cmd[] = {0xA0, 0x08};
+	static const uint8_t block[16] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+					  0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+	static const uint8_t ack = 0x0A;
+	struct pn7160_emul_tagcmd tc = {
+		.sens_res = {0x04, 0x00},
+		.nfcid1_len = sizeof(vid),
+		.sel_res = 0x08,
+		.entries = 3U,
+	};
+	struct nfcs_xfer x;
+	uint8_t rx[16];
+	size_t n = 0U;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_NFC_STACK_PN7160_TAGCMD);
+	memcpy(tc.nfcid1, vid, sizeof(vid));
+	memcpy(tc.key, key, sizeof(key));
+	memcpy(tc.table[0].cmd, cmd1, sizeof(cmd1));
+	tc.table[0].cmd_len = sizeof(cmd1);
+	memcpy(tc.table[0].ans, ans1, sizeof(ans1));
+	tc.table[0].ans_len = sizeof(ans1);
+	memcpy(tc.table[1].cmd, write_cmd, sizeof(write_cmd));
+	tc.table[1].cmd_len = sizeof(write_cmd);
+	tc.table[1].ans[0] = ack;
+	tc.table[1].ans_len = 1U;
+	tc.table[1].ans_status = 0x14U;
+	memcpy(tc.table[2].cmd, block, sizeof(block));
+	tc.table[2].cmd_len = sizeof(block);
+	tc.table[2].ans[0] = ack;
+	tc.table[2].ans_len = 1U;
+	tc.table[2].ans_status = 0x14U;
+	zassert_ok(pn7160_emul_tagcmd_add(it_emul, 2, &tc));
+	it_start();
+	zassert_equal(it_find()->protocol, NFCS_PROTO_VENDOR);
+	zassert_ok(authenticate(key));
+
+	x = (struct nfcs_xfer){
+		.tx = write_cmd,
+		.tx_len = sizeof(write_cmd),
+		.rx = rx,
+		.rx_cap = sizeof(rx),
+		.rx_last_bits = 0xFFU,
+		.timeout = K_MSEC(200),
+	};
+	zassert_ok(nfcs_rw_exchange(&it_stack, &x));
+	zassert_equal(x.rx_len, 1U);
+	zassert_equal(rx[0], ack);
+	zassert_equal(x.rx_last_bits, 0U);
+
+	x = (struct nfcs_xfer){
+		.tx = block,
+		.tx_len = sizeof(block),
+		.rx = rx,
+		.rx_cap = sizeof(rx),
+		.rx_last_bits = 0xFFU,
+		.timeout = K_MSEC(200),
+	};
+	zassert_ok(nfcs_rw_exchange(&it_stack, &x));
+	zassert_equal(x.rx_len, 1U);
+	zassert_equal(rx[0], ack);
+	zassert_equal(x.rx_last_bits, 0U);
+
+	/* The stack is not in a fault: the READ still answers, the release works. */
+	zassert_ok(exchange(rx, sizeof(rx), &n));
+	zassert_equal(n, sizeof(ans1));
+	zassert_mem_equal(rx, ans1, sizeof(ans1));
+	zassert_ok(nfcs_rw_release(&it_stack, NFCS_RELEASE_DROP));
+}
+
 /* A Type 2 tag on the same stack: not on a vendor interface, -ENOTSUP. */
 ZTEST(pn7160_vendor, test_other_target_is_enotsup)
 {

@@ -65,8 +65,10 @@
  *   - raw exchange (0x10, Tables 50, 51): before a successful authenticate
  *     STATUS_FAILED with no data (chosen: UM11495 does not say what the chip
  *     answers then; Table 47 has no closer code); after it, a command equal
- *     to an entry of the configured table gets that entry's answer and
- *     STATUS_OK, any other RF_TIMEOUT_ERROR with no data (no answer on air);
+ *     to an entry of the configured table gets that entry's answer and that
+ *     entry's status octet (ans_status: 0 is STATUS_OK; a test sets another,
+ *     such as the short-answer codes 11h to 17h of NCI 2.0 Table 129), any
+ *     other RF_TIMEOUT_ERROR with no data (no answer on air);
  *   - any other request ID: STATUS_FAILED.
  *   A deactivation or a new power-up ends the authentication. Not mapped,
  *   the target sits on the Frame RF Interface and answers no frame.
@@ -158,6 +160,8 @@ struct pn7160_emul_tagcmd_entry {
 	uint8_t cmd_len;
 	uint8_t ans[PN7160_EMUL_TAGCMD_BYTES];
 	uint8_t ans_len;
+	/** Status octet that ends this entry's XCHG_DATA_RSP; 0 is STATUS_OK (Table 47). */
+	uint8_t ans_status;
 };
 
 /** The target of the TAG-CMD model. */

@@ -464,7 +464,7 @@ static enum nfcs_nci_emul_rf_result tagcmd_data(void *ctx, uint8_t intf, const u
 			if ((e->cmd_len == len - 1U) &&
 			    (memcmp(e->cmd, &msg[1], e->cmd_len) == 0)) {
 				*ans_len = tagcmd_rsp(ans, EMUL_TAGCMD_XCHG, e->ans, e->ans_len,
-						      EMUL_TAGCMD_OK);
+						      e->ans_status);
 				break;
 			}
 		}
