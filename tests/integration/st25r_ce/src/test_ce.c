@@ -178,17 +178,15 @@ ZTEST(st25r_ce, test_type_2_tag_read_by_a_reader)
 }
 
 /*
- * T-42: the ST25R3916 sends no 4-bit frame in passive target mode (DS13541
- * Table 71, Table 28 note 1), so a WRITE gets no ACK: nothing goes out, the
- * block stays as it was, and the card answers the next READ.
+ * A WRITE gets its 4-bit ACK (0Ah, no CRC_A: the chip sends it with the NFC-A automaton off once
+ * selected, doc/status.md finding 3), the page lands, and the next READ returns it.
  */
-ZTEST(st25r_ce, test_type_2_write_gets_no_answer_and_does_not_land)
+ZTEST(st25r_ce, test_type_2_write_gets_its_ack_and_lands)
 {
 	static const uint8_t write_5[6] = {0xA2, 0x05, 0x11, 0x22, 0x33, 0x44};
 	static const uint8_t read_4[2] = {T2T_READ, 0x04};
 	struct st25r3916_emul_reader_frame f;
 	uint8_t img[sizeof(t2t_rw_mem)];
-	uint32_t n;
 
 	for (size_t i = 0; i < sizeof(t2t_rw_mem); i++) {
 		t2t_rw_mem[i] = (uint8_t)(0xB0U + i);
@@ -196,23 +194,21 @@ ZTEST(st25r_ce, test_type_2_write_gets_no_answer_and_does_not_land)
 	t2t_rw_mem[10] = 0U;
 	t2t_rw_mem[11] = 0U;
 	memcpy(img, t2t_rw_mem, sizeof(img));
+	memcpy(&img[20], &write_5[2], 4U);
 	zassert_ok(nfcs_start(&card, &listen_t2t_rw));
 	st25r3916_emul_reader_field(emul, true);
 	pump_once();
 	reader_activates(&id_t2t, false);
 
-	n = st25r3916_emul_reader_frame_count(emul);
-	zassert_ok(st25r3916_emul_reader_send(emul, write_5, 8U * sizeof(write_5),
-					      ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
-	for (int i = 0; i < 20; i++) {
-		pump_once();
-	}
-	zassert_equal(st25r3916_emul_reader_frame_count(emul), n, "the WRITE got an answer");
-	zassert_mem_equal(t2t_rw_mem, img, sizeof(img), "the WRITE landed without its ACK");
+	exchange(write_5, sizeof(write_5), &f);
+	zassert_equal(f.bits, 4U, "%zu bits", f.bits);
+	zassert_false(f.crc);
+	zassert_equal(f.data[0] & 0x0FU, 0x0AU, "answer %02x", f.data[0]);
 
 	exchange(read_4, sizeof(read_4), &f);
 	zassert_true(f.crc);
 	zassert_mem_equal(f.data, &img[16], 16U);
+	zassert_mem_equal(t2t_rw_mem, img, sizeof(img), "the WRITE did not land");
 
 	zassert_ok(nfcs_stop(&card));
 	zassert_equal(st25r3916_emul_violations(emul), 0U, "%s",
