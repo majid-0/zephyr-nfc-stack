@@ -289,8 +289,16 @@ TEST_BUS(st25r3916_listen, test_host_mode_while_selected)
 		zassert_ok(st25r3916_emul_reader_activate(chip->emul, false, NULL, NULL, NULL));
 		zassert_equal(wait_events(chip), ST25R3916_LISTEN_ACTIVE);
 
+		/* A stop and a start again, set-up included, arm it and sense. */
+		zassert_ok(st25r3916_listen_off(chip->dev));
+		zassert_ok(st25r3916_listen_setup_a(chip->dev));
 		zassert_ok(st25r3916_listen_start_a(chip->dev, &id7));
 		zassert_equal(test_emul_reg(chip, ptdef) & ST25R3916_BIT_D_106_AC_A, 0U);
+		zassert_equal(st25r3916_emul_pta_state(chip->emul), ST25R3916_EMUL_PTA_IDLE);
+		/* The detector switched on with the field present: I_eon (the emulator's model). */
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FIELD_ON);
+		zassert_ok(st25r3916_emul_reader_activate(chip->emul, false, NULL, NULL, NULL));
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_ACTIVE);
 	}
 }
 

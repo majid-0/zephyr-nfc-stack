@@ -31,8 +31,10 @@
  *   d_106_ac_a is set, which "disables the automatic responses in passive
  *   target mode, and completely operates via FIFO" (Table 32, B 33); in
  *   ACTIVE and ACTIVE* "the MCU must handle all commands" anyway (Table 69).
- *   It is cleared again before Go to sense and Go to sleep, and at I_eof
- *   followed by Go to sense, so the automaton answers the next poll. Seen
+ *   It is cleared again before Go to sense and Go to sleep, at I_eof and at
+ *   a start again, each followed by Go to sense or Go to sleep: the earlier
+ *   library found on the bench that the enable is taken at the command, not
+ *   at the register write. So the automaton answers the next poll. Seen
  *   on the bench (T-42, finding 3 of doc/status.md): with the automaton left
  *   on, the 4-bit ACK was a damaged frame to the PN7160 and to a phone, and
  *   the PN7160 then mostly missed the card in later rounds; the earlier
@@ -319,7 +321,6 @@ int st25r3916_listen_setup_a(const struct device *dev)
 	};
 	int ret;
 
-	((struct st25r3916_data *)dev->data)->pt_host = false;
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
 	if (ret == 0) {
 		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_MODE_DEFINITION, mode,
@@ -361,10 +362,9 @@ int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_li
 
 	ret = st25r3916_pt_memory_load(dev, ST25R3916_PT_AREA_A_CONFIG, pt, sizeof(pt));
 	if ((ret == 0) && data->pt_host) {
-		/* A start again after a selection: the automaton on for the next poll. */
+		/* A start again after a selection: the automaton on (Go to sense below). */
 		ret = st25r3916_reg_write(dev, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION,
 					  PT_DEF_A);
-		data->pt_host = (ret != 0);
 	}
 	if (ret == 0) {
 		ret = st25r3916_reg_write(
@@ -378,6 +378,15 @@ int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_li
 		ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL,
 					  ST25R3916_BIT_EN | ST25R3916_BIT_RX_EN |
 						  FIELD_PREP(ST25R3916_FIELD_EN_FD_C, FD_AUTO));
+	}
+	if ((ret == 0) && data->pt_host) {
+		/*
+		 * The automaton was off: Go to sense last, so that it takes the enable
+		 * (the earlier library's bench finding: taken at the command, not at
+		 * the register write).
+		 */
+		ret = st25r3916_cmd(dev, ST25R3916_CMD_GO_TO_SENSE);
+		data->pt_host = (ret != 0);
 	}
 	if (ret == 0) {
 		trace_regs(dev, "started");
@@ -515,10 +524,6 @@ int st25r3916_listen_send_f(const struct device *dev, const uint8_t *tx, size_t 
 int st25r3916_listen_off(const struct device *dev)
 {
 	int ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
-
-	if (ret == 0) {
-		ret = automaton_on(dev);
-	}
 
 	if (ret == 0) {
 		ret = st25r3916_irq_clear(dev);
@@ -722,7 +727,8 @@ int st25r3916_listen_go(const struct device *dev, enum st25r3916_listen_next nex
 	}
 	/*
 	 * The automaton on before Go to sense or Go to sleep, with which the host
-	 * moves the passive target (section 4.2.14): the next poll is its.
+	 * moves the passive target (section 4.2.14), so the command arms it: the
+	 * next poll is its.
 	 */
 	if ((cmd != ST25R3916_CMD_UNMASK_RECEIVE_DATA) && (automaton_on(dev) != 0)) {
 		return -EIO;
