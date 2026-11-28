@@ -12,8 +12,8 @@ suite runs in QEMU (`qemu_cortex_m3` or `mps2/an385`) unless a row says
 otherwise.
 
 `doc/skills/nfcs-testing/SKILL.md` is the short form of this guide as a
-skill. To use it with a coding assistant, link or copy that directory into
-`.claude/skills/`.
+skill. To use it with a coding agent, link or copy that directory into
+the agent's skills directory.
 
 ## Levels
 
