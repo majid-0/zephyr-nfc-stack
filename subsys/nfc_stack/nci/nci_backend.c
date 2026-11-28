@@ -1550,10 +1550,23 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 
 /* Bits the host sets. NCI 2.0 Tables 33 (SDD b4-b0, platform b3-b0), 34, 36, 37, 43. */
 #define SDD_MASK        0x1FU
+/*
+ * And b7-b6 of LA_BIT_FRAME_SDD, the NFCID1 size of SENS_RES byte 1 (Digital 2.3 Table 10):
+ * chosen. Table 33 gives the host b4-b0 only, but the PN7160 does not form the size bits from
+ * LA_NFCID1 (bench, 2026-11-27: a 7-byte NFCID1 under SENS_RES x4h), so the host writes them.
+ * b5, RFU, stays the controller's.
+ */
+#define SDD_SIZE_MASK   0xC0U
+#define SDD_SIZE_DOUBLE 0x40U
+#define SDD_SIZE_TRIPLE 0x80U
+#define SDD_HOST_MASK   (SDD_MASK | SDD_SIZE_MASK)
+#define NFCID1_DOUBLE   7U
+#define NFCID1_TRIPLE   10U
 #define PLATFORM_MASK   0x0FU
 /* LA_SEL_INFO: b6 NFC-DEP, b5 ISO-DEP (Table 34), as SEL_RES b7 and b6 (Digital 2.3 Table 20). */
 #define SEL_INFO_MASK   0x60U
 #define SENSB_ISO_DEP   0x01U
+/* LI_A_RATS_TC1 b1, DID supported; set, as the stack's own ISO-DEP sends TC(1) (ce.h). */
 #define TC1_DID         0x02U
 /*
  * LB_FWI_ADC_FO (Table 37): FWI b7-b4, b3 of ADC at b2, DID at b0; b3 and b1 the controller's.
@@ -1661,12 +1674,28 @@ static uint8_t lb_bit_rate(uint8_t cap)
 	return ((cap & PI_RATE_D2) != 0U) ? NFC_BIT_RATE_212 : NFC_BIT_RATE_106;
 }
 
+/* LA_BIT_FRAME_SDD of @p a: its SDD bits, and the size bits its NFCID1 length gives. */
+static uint8_t la_sdd_of(const struct nfcs_listen_a *a)
+{
+	uint8_t size = 0x00U;
+
+	if (a->nfcid1_len == NFCID1_TRIPLE) {
+		size = SDD_SIZE_TRIPLE;
+	} else if (a->nfcid1_len == NFCID1_DOUBLE) {
+		size = SDD_SIZE_DOUBLE;
+	} else {
+		/* Single size, 00b. */
+	}
+	return (uint8_t)((a->sens_res[0] & SDD_MASK) | size);
+}
+
 /*
  * The parameters a listen start compares and writes for @p prof (nci_backend.h, Listen), into
  * @p p; returns how many. An NFC-A card: its Listen A identity, the Listen B parameters back to
- * their defaults (NCI 2.0 Table 35, or @p def, the chip's), LI_A_RATS_TC1. An NFC-B card: the
- * Listen B parameters only, from its identity, and where its Protocol Info does not state a field
- * from the defaults. A parameter with no value to go back to (@p def NULL) is left out.
+ * their defaults (NCI 2.0 Table 35, or @p def, the chip's), LI_A_RATS_TC1 with DID. An NFC-B
+ * card: the Listen B parameters only, from its identity, and where its Protocol Info does not
+ * state a field from the defaults. A parameter with no value to go back to (@p def NULL) is
+ * left out.
  */
 static uint8_t listen_params_of(const struct nfcs_ce_profile *prof,
 				const struct nfcs_nci_listen_b_defaults *def,
@@ -1684,8 +1713,8 @@ static uint8_t listen_params_of(const struct nfcs_ce_profile *prof,
 	if (b == NULL) {
 		const struct nfcs_listen_a *a = prof->listen_a;
 
-		v = a->sens_res[0] & SDD_MASK;
-		param_of(&p[n++], CFG_LA_BIT_FRAME_SDD, SDD_MASK, &v, 1U);
+		v = la_sdd_of(a);
+		param_of(&p[n++], CFG_LA_BIT_FRAME_SDD, SDD_HOST_MASK, &v, 1U);
 		v = a->sens_res[1] & PLATFORM_MASK;
 		param_of(&p[n++], CFG_LA_PLATFORM_CONFIG, PLATFORM_MASK, &v, 1U);
 		v = a->sel_res & SEL_INFO_MASK;
@@ -1726,7 +1755,7 @@ static uint8_t listen_params_of(const struct nfcs_ce_profile *prof,
 		const uint8_t *hist = NULL;
 		size_t hist_len = 0U;
 
-		v = 0x00U;
+		v = TC1_DID;
 		param_of(&p[n++], CFG_LI_A_RATS_TC1, TC1_DID, &v, 1U);
 		/*
 		 * The profile's ATS (ce.h, Controller): its historical bytes, none for one without

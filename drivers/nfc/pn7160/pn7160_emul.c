@@ -583,8 +583,11 @@ static void load_listen_state(struct pn7160_emul_data *data)
 	static const uint8_t sensb_info[] = {0x81U};
 	static const uint8_t nfcid0[] = {0x00U, 0x00U, 0x00U, 0x00U};
 	static const uint8_t fwi_adc_fo[] = {0x05U};
-	/* Table 14 gives no default for LI_A_RATS_TC1; test value. */
-	static const uint8_t tc1[] = {0x02U};
+	/*
+	 * Table 14 gives no default for LI_A_RATS_TC1, and section 7.3.5 says the chip's is wrong;
+	 * test value, DID clear, so that a host which offers DID has to write it.
+	 */
+	static const uint8_t tc1[] = {0x00U};
 	struct nfcs_nci_emul_init_info ii;
 
 	cfg_define(data, 0x30U, sdd, sizeof(sdd), false);

@@ -219,7 +219,8 @@ ZTEST(nci_listen, test_caps_listen)
 /* discovery_start() with a profile: Keep Configuration, configuration, map, route, discover. */
 ZTEST(nci_listen, test_start_configures)
 {
-	static const uint8_t sdd[] = {0x04U};
+	/* The SDD bits and, for the 7-byte NFCID1, the double-size bits (Digital 2.3 Table 10). */
+	static const uint8_t sdd[] = {0x44U};
 	static const uint8_t plat[] = {0x00U};
 	static const uint8_t sel[] = {0x20U};
 	uint8_t p[64];
@@ -242,11 +243,12 @@ ZTEST(nci_listen, test_start_configures)
 	cfg_expect(LA_PLATFORM_CONFIG, plat, 1U);
 	cfg_expect(LA_SEL_INFO, sel, 1U);
 	cfg_expect(LA_NFCID1, id.nfcid1, id.nfcid1_len);
-	/* ISO-DEP on NFC-B (Table 36), DID not offered (Table 43). */
+	/* ISO-DEP on NFC-B (Table 36); DID offered, as the stack's own ISO-DEP does (Table 43). */
 	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LB_SENSB_INFO, &v, 1U, &vl));
 	zassert_true((v & BIT(0)) != 0U);
 	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LI_A_RATS_TC1, &v, 1U, &vl));
-	zassert_equal(v & BIT(1), 0U);
+	zassert_equal(v & BIT(1), BIT(1), "LI_A_RATS_TC1 0x%02x", v);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_RATS_TC1), 1U);
 
 	/* ISO-DEP in Listen Mode to the ISO-DEP RF Interface (Tables 48, 49). */
 	fx_rf_cmd_last(OID_MAP, p, sizeof(p), &n);
@@ -831,6 +833,53 @@ static void start_profile(const struct nfcs_ce_profile *p)
 	const struct nfcs_discovery_cfg cfg = {.listen = p};
 
 	zassert_ok(api()->discovery_start(fx_be, &cfg));
+}
+
+/*
+ * nci_backend.h, Listen: LA_BIT_FRAME_SDD carries the UID-size bits b8b7 of SENS_RES byte 1 as
+ * the NFCID1 length gives them (Digital 2.3 Table 10: 00b single, 01b double, 10b triple), beside
+ * the profile's SDD bits; the PN7160 does not form them itself. b6, RFU, stays the controller's.
+ */
+static const struct nfcs_listen_a id_single = {
+	.sens_res = {0x04U, 0x00U},
+	.sel_res = 0x20U,
+	.nfcid1_len = 4U,
+	.nfcid1 = {0x5AU, 0x11U, 0x22U, 0x33U},
+};
+static const struct nfcs_listen_a id_triple = {
+	.sens_res = {0x82U, 0x00U},
+	.sel_res = 0x20U,
+	.nfcid1_len = 10U,
+	.nfcid1 = {0x04U, 0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U, 0x77U, 0x88U, 0x99U},
+};
+
+NFCS_CE_APDU_A_DEFINE(listen_card_single, &id_single, NULL, 0U, no_apdu, NULL);
+NFCS_CE_APDU_A_DEFINE(listen_card_triple, &id_triple, NULL, 0U, no_apdu, NULL);
+
+ZTEST(nci_listen, test_listen_sdd_carries_the_uid_size)
+{
+	static const uint8_t single[] = {0x04U};
+	static const uint8_t dbl[] = {0x44U};
+	static const uint8_t triple[] = {0x82U};
+	static const uint8_t own_rfu[] = {0x21U};
+	static const uint8_t dbl_rfu[] = {0x64U};
+
+	start_profile(&listen_card_triple);
+	cfg_expect(LA_BIT_FRAME_SDD, triple, 1U);
+	zassert_ok(api()->stop(fx_be));
+
+	start_profile(&listen_card_single);
+	cfg_expect(LA_BIT_FRAME_SDD, single, 1U);
+	zassert_ok(api()->stop(fx_be));
+
+	listen_start();
+	cfg_expect(LA_BIT_FRAME_SDD, dbl, 1U);
+	zassert_ok(api()->stop(fx_be));
+
+	/* The controller's b6 written back as read. */
+	zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), LA_BIT_FRAME_SDD, own_rfu, 1U));
+	listen_start();
+	cfg_expect(LA_BIT_FRAME_SDD, dbl_rfu, 1U);
 }
 
 static void expect_lb(const uint8_t *nfcid0, const uint8_t *app, uint8_t sfgi, uint8_t fwi_adc_fo,

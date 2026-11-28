@@ -119,10 +119,13 @@
  * 4 tag included), and TA(1) the controller forms from the highest bit rate
  * the profile's TA(1) offers either way (chosen; Digital 2.3 Table 61), 106
  * kbit/s for a profile without a TA(1) of its own, which the controller may
- * lower and then serves itself; T0 with FSCI (also where struct nfcs_ce_ats
+ * lower and then serves itself; TC(1) offers DID as on a radio (DID
+ * supported, NCI 2.0 Table 43); T0 with FSCI (also where struct nfcs_ce_ats
  * states one: NCI 2.0 Table 42 has no parameter for it), TB(1) (also where
- * struct nfcs_ce_ats states one) and the rest of TC(1) are the controller's. @ref NFCS_CE_SILENT,
- * @ref NFCS_CE_GO_IDLE and
+ * struct nfcs_ce_ats states one) and the rest of TC(1) are the controller's.
+ * SENS_RES byte 1 carries the NFCID1 size bits of the profile's NFCID1
+ * length, written by the backend with the SDD bits.
+ * @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
  * @ref NFCS_CE_GO_SLEEP all send nothing and leave the link to the
  * controller (chosen: the backend has no listen-side deactivation). The
  * controller answers collision
