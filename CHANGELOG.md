@@ -135,7 +135,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   sleep and at the loss of the field. The 4-bit ACK the driver sent with the
   automaton left on was a damaged frame to a PN7160 and a phone; an earlier
   library on the same chip that switched it off at selection had its ACKs
-  accepted. Not yet confirmed on the bench (doc/status.md, finding 3).
+  accepted. On the bench (2026-11-28) a PN7160 wrote an NTAG215 image to the
+  chip's card, pages 4 to 129 read back the same, and a phone wrote an NDEF Text
+  record (doc/status.md, finding 3).
 - PN7160 (NCI backend): an NFC-A card profile (Type 4 tag, `NFCS_CE_APDU_A_DEFINE()`)
   now listens on NFC-A alone, its technology-based route NFC-A alone, so it no
   longer answers a reader's NFC-B poll. Read by the ST25R3916B right after a DK
@@ -182,13 +184,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   (doc/status.md, finding 5).
 - ST25R3916 and ST25R3916B as an NFC-A card: after a Type 2 tag's WRITE the PN7160
   no longer misses the chip's cards in the rounds that follow (on the bench, 24 of
-  24 rounds in 4 of 4 runs; before, most later rounds were missed, at times until a
-  power cycle). The chip sends no 4-bit frame
-  in passive target mode (DS13541 Table 71, Table 28 note 1), and the driver sent
-  the ACK as one, which the reader took as a damaged frame. `st25r3916_listen_send()`
-  and `nfcs_rf_listen_send()` now return -ENOTSUP for such an answer and send
-  nothing; the card goes on, and a Type 2 WRITE lands only once its ACK is sent, so
-  on this chip a Type 2 tag is read-only (doc/status.md, finding 3).
+  24 rounds in 4 of 4 runs). The -ENOTSUP for a 4-bit answer that this first
+  brought, and with it a read-only Type 2 tag on this chip, is superseded by the
+  4-bit ACK entry above.
 - PN7160 with `NFC_STACK_PN7160_TAGCMD`: a raw exchange whose short answer (a
   4-bit ACK, say) the chip coded as NCI 2.0 codes it on the Frame RF Interface,
   with a status of 11h to 17h (NCI 2.0 section 8.2.1.2, Table 129; UM11495

@@ -14,11 +14,10 @@
  * read it (ten READs of the frame card; the NDEF message of the tag); then the reader and the card
  * stop.
  *
- * The tag is read-only on this chip: the ST25R3916 sends no 4-bit frame in passive target mode
- * (DS13541 Table 71, Table 28 note 1), so a WRITE gets no ACK (st25r3916_listen_send(), -ENOTSUP)
- * and does not land (ce_t2t.h). Each tag round still sends a WRITE: it must fail, the tag's image
- * must still hold the old message, and the rounds after it must find the card (T-42: a 4-bit ACK
- * sent as it was before left the card unseen in the rounds after it).
+ * Each tag round also writes the tag: the chip sends the 4-bit ACK with the NFC-A automaton off
+ * once selected (doc/status.md, finding 3), so the WRITE must pass, the tag's image must hold the
+ * new message, and the rounds after it must find the card (T-42: a 4-bit ACK sent with the
+ * automaton on left the card unseen in the rounds after it).
  *
  * A round that fails prints its number, the discovery, the card and the step that failed, and the
  * case goes on to the next round, so that one run shows the pattern. Every round prints one ROUND
@@ -123,7 +122,7 @@ struct round {
 	enum step failed;
 	int ret;
 	int find_ms;
-	/* What the WRITE of a tag round returned (it must fail on this chip). */
+	/* What the WRITE of a tag round returned (it must pass). */
 	int write_ret;
 };
 
@@ -255,7 +254,7 @@ static int read_message(struct nfcs_stack *reader, const uint8_t *want, size_t w
 	return ((len == want_len) && (memcmp(buf, want, want_len) == 0)) ? 0 : -EBADMSG;
 }
 
-/* One round: the card presented, found, read, for the tag a WRITE that must fail, both stopped. */
+/* One round: the card presented, found, read, for the tag a WRITE that must pass, both stopped. */
 static void run_round(unsigned int r, struct round *res)
 {
 	struct nfcs_stack *reader = &hw_nci_stack;
@@ -305,11 +304,10 @@ static void run_round(unsigned int r, struct round *res)
 		}
 	}
 	if ((ret == 0) && res->tag) {
-		/* Read-only on this chip: the WRITE must fail (no ACK). */
 		res->write_ret = nfcs_rw_write_ndef(reader, hw_msg_new, sizeof(hw_msg_new));
-		if (res->write_ret == 0) {
+		if (res->write_ret != 0) {
 			res->failed = STEP_WRITE;
-			res->ret = 0;
+			res->ret = res->write_ret;
 		}
 	}
 	if (res->find_ms >= 0) {
@@ -323,10 +321,10 @@ static void run_round(unsigned int r, struct round *res)
 		res->failed = STEP_STOP;
 		res->ret = (stop_reader != 0) ? stop_reader : stop_card;
 	}
-	/* The tag's own image still holds the old message (T2TOP 2.3: the NDEF Message TLV). */
+	/* The tag's own image holds the new message (T2TOP 2.3: the NDEF Message TLV). */
 	if ((res->failed == STEP_DONE) && res->tag &&
-	    ((tag_mem[17] != sizeof(hw_msg_old)) ||
-	     (memcmp(&tag_mem[18], hw_msg_old, sizeof(hw_msg_old)) != 0))) {
+	    ((tag_mem[17] != sizeof(hw_msg_new)) ||
+	     (memcmp(&tag_mem[18], hw_msg_new, sizeof(hw_msg_new)) != 0))) {
 		res->failed = STEP_WRITE;
 		res->ret = -EBADMSG;
 	}

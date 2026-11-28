@@ -104,9 +104,9 @@ ZTEST(three_radios_hw, test_pn7160_presents_type4_to_st25r)
 }
 
 /*
- * Read-only on this chip (T-42): the ST25R3916 sends no 4-bit frame in passive target mode
- * (DS13541 Table 71, Table 28 note 1), so the WRITE gets no ACK and does not land (ce_t2t.h).
- * The reader finds and reads the tag, its write fails, and the image keeps the old message.
+ * The reader finds and reads the tag and writes it: the chip sends the 4-bit ACK with the NFC-A
+ * automaton off once selected (doc/status.md, finding 3), so the WRITE lands and the image
+ * holds the new message.
  */
 ZTEST(three_radios_hw, test_st25r_listens_type2_while_pn7160_polls)
 {
@@ -128,13 +128,13 @@ ZTEST(three_radios_hw, test_st25r_listens_type2_while_pn7160_polls)
 	zassert_equal(len, sizeof(hw_msg_old), "length %zu", len);
 	zassert_mem_equal(buf, hw_msg_old, sizeof(hw_msg_old));
 	ret = nfcs_rw_write_ndef(&hw_nci_stack, hw_msg_new, sizeof(hw_msg_new));
-	zassert_not_equal(ret, 0, "the write to a read-only Type 2 card passed");
+	zassert_ok(ret, "write %d", ret);
 	(void)nfcs_rw_release(&hw_nci_stack, NFCS_RELEASE_DROP);
 	hw_stop_both(&hw_nci_stack);
 
-	/* The NDEF Message TLV of the image still holds the old message. */
-	zassert_equal(st_t2t_mem[17], sizeof(hw_msg_old), "TLV length %u", st_t2t_mem[17]);
-	zassert_mem_equal(&st_t2t_mem[18], hw_msg_old, sizeof(hw_msg_old));
+	/* The NDEF Message TLV of the image holds the new message. */
+	zassert_equal(st_t2t_mem[17], sizeof(hw_msg_new), "TLV length %u", st_t2t_mem[17]);
+	zassert_mem_equal(&st_t2t_mem[18], hw_msg_new, sizeof(hw_msg_new));
 }
 
 ZTEST(three_radios_hw, test_st25r_listens_type4_while_pn7160_polls)
