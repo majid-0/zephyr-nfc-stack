@@ -189,8 +189,12 @@
  * nfcid1_len gives beside its SDD bits (Digital 2.3 Table 10; chosen: NCI 2.0
  * Table 33 gives the host b4-b0 only, and the PN7160 does not form the size
  * bits itself), and LI_A_RATS_TC1 with DID offered (Table 43), as the stack's
- * own ISO-DEP sends TC(1) (ce.h); TB(1) stays the controller's, since the
- * profile states none. The Listen B parameters, not listened on, still
+ * own ISO-DEP sends TC(1) (ce.h), and LI_A_RATS_TB1 the TB(1) its struct
+ * nfcs_ce_ats states, as given (Table 42; no FWI floor: the controller keeps
+ * its own reply time, chosen). Where it states none LI_A_RATS_TB1 is neither
+ * read nor written: the controller keeps what it holds, a TB(1) an earlier
+ * card wrote included (no default to go back to: UM11495 Table 14 gives 04h,
+ * the PN7160 has presented 40h). The Listen B parameters, not listened on, still
  * go back to their defaults so that nothing of an NFC-B card started before
  * stays in the controller: LB_APPLICATION_DATA 00000000h and
  * LB_BIT_RATE 106 kbit/s as NCI 2.0 Table 35 gives them, LB_NFCID0, LB_SFGI and

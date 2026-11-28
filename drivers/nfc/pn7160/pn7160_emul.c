@@ -583,6 +583,7 @@ static void load_listen_state(struct pn7160_emul_data *data)
 	static const uint8_t sensb_info[] = {0x81U};
 	static const uint8_t nfcid0[] = {0x00U, 0x00U, 0x00U, 0x00U};
 	static const uint8_t fwi_adc_fo[] = {0x05U};
+	static const uint8_t tb1[] = {0x04U};
 	/*
 	 * Table 14 gives no default for LI_A_RATS_TC1, and section 7.3.5 says the chip's is wrong;
 	 * test value, DID clear, so that a host which offers DID has to write it.
@@ -602,6 +603,8 @@ static void load_listen_state(struct pn7160_emul_data *data)
 	cfg_define(data, 0x3BU, zero, sizeof(zero), false);
 	cfg_define(data, 0x3CU, fwi_adc_fo, sizeof(fwi_adc_fo), false);
 	cfg_define(data, 0x3EU, zero, sizeof(zero), false);
+	/* LI_A_RATS_TB1 04h: UM11495 Table 14. */
+	cfg_define(data, 0x58U, tb1, sizeof(tb1), false);
 	cfg_define(data, 0x5CU, tc1, sizeof(tc1), false);
 	/* LI_A_HIST_BY "empty", LI_A_BIT_RATE 00h (106 kbit/s): UM11495 Table 14. */
 	cfg_define(data, 0x59U, zero, 0U, false);

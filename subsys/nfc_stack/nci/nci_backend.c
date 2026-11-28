@@ -1544,6 +1544,7 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 #define CFG_LB_SFGI            0x3BU
 #define CFG_LB_FWI_ADC_FO      0x3CU
 #define CFG_LB_BIT_RATE        0x3EU
+#define CFG_LI_A_RATS_TB1      0x58U
 #define CFG_LI_A_RATS_TC1      0x5CU
 #define CFG_LI_A_HIST_BY       0x59U
 #define CFG_LI_A_BIT_RATE      0x5BU
@@ -1602,7 +1603,7 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
  * three of Listen ISO-DEP (LI_A_RATS_TC1, LI_A_HIST_BY, LI_A_BIT_RATE); an NFC-B card has the six
  * of Listen B only.
  */
-#define LISTEN_PARAMS  13U
+#define LISTEN_PARAMS  14U
 /* The longest value: the historical bytes (15, Digital 2.3 section 14.6.2), then an NFCID1 (10). */
 #define LISTEN_VAL_MAX MAX(NFCS_CE_HIST_MAX, NFCS_NCI_BACKEND_NFCID1_MAX)
 /*
@@ -1692,7 +1693,8 @@ static uint8_t la_sdd_of(const struct nfcs_listen_a *a)
 /*
  * The parameters a listen start compares and writes for @p prof (nci_backend.h, Listen), into
  * @p p; returns how many. An NFC-A card: its Listen A identity, the Listen B parameters back to
- * their defaults (NCI 2.0 Table 35, or @p def, the chip's), LI_A_RATS_TC1 with DID. An NFC-B
+ * their defaults (NCI 2.0 Table 35, or @p def, the chip's), LI_A_RATS_TC1 with DID, LI_A_RATS_TB1
+ * where its ATS states one. An NFC-B
  * card: the Listen B parameters only, from its identity, and where its Protocol Info does not
  * state a field from the defaults. A parameter with no value to go back to (@p def NULL) is
  * left out.
@@ -1757,6 +1759,14 @@ static uint8_t listen_params_of(const struct nfcs_ce_profile *prof,
 
 		v = TC1_DID;
 		param_of(&p[n++], CFG_LI_A_RATS_TC1, TC1_DID, &v, 1U);
+		/*
+		 * The TB(1) the profile's ATS states, as given (NCI 2.0 Table 42), with no FWI
+		 * floor: the controller terminates ISO-DEP and keeps its own reply time (ce.h,
+		 * Controller; chosen). None stated (0): not written, the controller keeps its own.
+		 */
+		if (prof->ats_given && (prof->ats != NULL) && (prof->ats->tb1 != 0U)) {
+			param_of(&p[n++], CFG_LI_A_RATS_TB1, 0U, &prof->ats->tb1, 1U);
+		}
 		/*
 		 * The profile's ATS (ce.h, Controller): its historical bytes, none for one without
 		 * (the Type 4 tag included), and the highest bit rate its TA(1) offers, 106 kbit/s

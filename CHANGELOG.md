@@ -80,8 +80,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   SFGI. On a radio the stack announces its SFGI as given and the larger of its FWI and the
   one the stack would choose, so the frame waiting time announced still covers the radio's
   reply time; 0, as left out, is not stated and gives the TB(1) of today. An FWI or SFGI
-  above 8 (Digital 2.3 Table 114) is -EINVAL at `nfcs_start()`. On a controller TB(1)
-  stays the controller's.
+  above 8 (Digital 2.3 Table 114) is -EINVAL at `nfcs_start()`. On a controller the NCI
+  backend writes a stated TB(1) to LI_A_RATS_TB1 as given, with no FWI floor, and leaves the
+  controller's own where none is stated.
 - `struct nfcs_ce_ats` has a member `fsci`: the FSCI of T0 a caller states for an APDU
   card of `NFCS_CE_APDU_A_ATS_DEFINE()`. On a radio the stack announces it when it is
   not above the FSCI it would choose, and its own otherwise; 0, as left out, is not
@@ -133,6 +134,10 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Fixed
 
+- An NCI controller emulating an NFC-A ISO-DEP card (the PN7160) presents the NFCID1 size
+  bits of SENS_RES byte 1: the backend writes them to LA_BIT_FRAME_SDD from the NFCID1
+  length (a 7-byte NFCID1 read as single size before). LI_A_RATS_TC1 offers DID, as the
+  stack's own ISO-DEP does on a radio, and a TB(1) the caller states goes to LI_A_RATS_TB1.
 - ST25R3916 and ST25R3916B as an NFC-A card: a 4-bit answer (a Type 2 tag's ACK
   or NACK) is sent again, as ntx and nbtx with Transmit without CRC, so a Type 2
   tag on this chip is writable; `st25r3916_listen_send()` no longer returns

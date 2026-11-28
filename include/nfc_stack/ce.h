@@ -121,8 +121,11 @@
  * kbit/s for a profile without a TA(1) of its own, which the controller may
  * lower and then serves itself; TC(1) offers DID as on a radio (DID
  * supported, NCI 2.0 Table 43); T0 with FSCI (also where struct nfcs_ce_ats
- * states one: NCI 2.0 Table 42 has no parameter for it), TB(1) (also where
- * struct nfcs_ce_ats states one) and the rest of TC(1) are the controller's.
+ * states one: NCI 2.0 Table 42 has no parameter for it) and the rest of TC(1)
+ * are the controller's; TB(1) is the one struct nfcs_ce_ats states, as given
+ * (LI_A_RATS_TB1, Table 42; no FWI floor, chosen: the controller terminates
+ * ISO-DEP and keeps its own reply time), and the controller's where it states
+ * none.
  * SENS_RES byte 1 carries the NFCID1 size bits of the profile's NFCID1
  * length, written by the backend with the SDD bits.
  * @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
@@ -679,8 +682,9 @@ struct nfcs_ce_ats {
 	 * once. 00h (FWI 0, SFGI 0) so gives what not stating does. A listener
 	 * sets FWI and SFGI to 8 at most (FWI_T4AT,MAX and SFGI_T4AT,MAX, Table
 	 * 114; 15 is RFU): a nibble above 8 is @c -EINVAL at nfcs_start(). On a
-	 * controller TB(1) stays the controller's; a value outside that range is
-	 * @c -EINVAL there too.
+	 * controller the backend gives the stated TB(1) to the controller as it
+	 * is, its FWI not raised (ce.h, "Controller"); a value outside that range
+	 * is @c -EINVAL there too.
 	 */
 	uint8_t tb1;
 };
@@ -832,7 +836,8 @@ struct nfcs_ce_profile {
  * stack's ISO-DEP on a radio, the core and a controller's backend): the caller's ATS of
  * NFCS_CE_APDU_A_ATS_DEFINE(), or TA(1) 00h with the profile's own historical bytes (none for a
  * Type 4 tag, or a kind without an ATS). 0, or -EINVAL for an ATS ce.h refuses (its FSCI and
- * TB(1) included, which only the stack's ISO-DEP reads: ce_isodep.c).
+ * TB(1) included, which the stack's ISO-DEP reads, ce_isodep.c, and the TB(1) also an NCI
+ * backend, nci_backend.c).
  */
 static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
 				 const uint8_t **hist, size_t *hist_len)

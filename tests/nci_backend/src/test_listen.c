@@ -51,6 +51,7 @@
 #define LB_SFGI            0x3BU
 #define LB_FWI_ADC_FO      0x3CU
 #define LB_BIT_RATE        0x3EU
+#define LI_A_RATS_TB1      0x58U
 #define LI_A_RATS_TC1      0x5CU
 #define LI_A_HIST_BY       0x59U
 #define LI_A_BIT_RATE      0x5BU
@@ -1154,6 +1155,56 @@ ZTEST(nci_listen, test_listen_writes_the_profiles_ats)
 	zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), LI_A_HIST_BY, long_hist, sizeof(long_hist)));
 	listen_start();
 	cfg_expect(LI_A_HIST_BY, long_hist, 0U);
+}
+
+/*
+ * ce.h, Controller; nci_backend.h, Listen: the TB(1) an ATS states (struct nfcs_ce_ats, tb1) goes
+ * to LI_A_RATS_TB1 as given (NCI 2.0 Table 42), compared first and written where it differs; a
+ * profile that states none leaves the parameter as the controller holds it (the emulated chip
+ * starts at 04h, UM11495 Table 14).
+ */
+static const struct nfcs_ce_ats ats_tb1_81 = {.tb1 = 0x81U};
+static const struct nfcs_ce_ats ats_tb1_70 = {.tb1 = 0x70U};
+
+NFCS_CE_APDU_A_ATS_DEFINE(listen_card_tb1_81, &id, &ats_tb1_81, no_apdu, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(listen_card_tb1_70, &id, &ats_tb1_70, no_apdu, NULL);
+
+ZTEST(nci_listen, test_listen_writes_the_callers_tb1)
+{
+	static const uint8_t tb1_04 = 0x04U;
+	static const uint8_t tb1_81 = 0x81U;
+	static const uint8_t tb1_70 = 0x70U;
+	struct nfcs_nci_emul_stats st;
+	uint32_t first;
+
+	/* Not stated: not written, the chip's own kept. */
+	start_profile(&listen_card_ats);
+	cfg_expect(LI_A_RATS_TB1, &tb1_04, 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_RATS_TB1), 0U);
+	zassert_ok(api()->stop(fx_be));
+
+	start_profile(&listen_card_tb1_81);
+	cfg_expect(LI_A_RATS_TB1, &tb1_81, 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_RATS_TB1), 1U);
+	zassert_ok(api()->stop(fx_be));
+
+	/* The same card again: read, compared, nothing written. */
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	first = st.cfg_sets;
+	start_profile(&listen_card_tb1_81);
+	nfcs_nci_emul_stats_get(fx_nci(), &st);
+	zassert_equal(st.cfg_sets, first, "a second start wrote the configuration again");
+	zassert_ok(api()->stop(fx_be));
+
+	start_profile(&listen_card_tb1_70);
+	cfg_expect(LI_A_RATS_TB1, &tb1_70, 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_RATS_TB1), 2U);
+	zassert_ok(api()->stop(fx_be));
+
+	/* A Type 4 tag next states none: the controller keeps what it holds. */
+	listen_start();
+	cfg_expect(LI_A_RATS_TB1, &tb1_70, 1U);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_RATS_TB1), 2U);
 }
 
 /*
