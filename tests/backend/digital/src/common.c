@@ -459,8 +459,11 @@ void test_settle(void)
 
 void test_before(void *fixture)
 {
-	/* The suites that rely on the default poll period skip in the short one. */
-	if (!test_period_normal(NULL)) {
+	/*
+	 * The suites that rely on the default poll period skip in the short one,
+	 * and in the start window (digital_first_find runs there).
+	 */
+	if (!test_period_normal(NULL) || (CONFIG_NFC_STACK_DIGITAL_POLL_START_MS != 0)) {
 		ztest_test_skip();
 	}
 	test_before_any(fixture);

@@ -58,6 +58,7 @@ target_sources(app PRIVATE
   src/test_discovery.c
   src/test_errors.c
   src/test_faults.c
+  src/test_first_find.c
   src/test_hidden.c
   src/test_poll_flow.c
   src/test_release.c

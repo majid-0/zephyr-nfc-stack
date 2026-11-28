@@ -180,7 +180,11 @@
  * "Found nothing" also covers -ETIMEDOUT from detect, and any error but -EIO
  * and -ECANCELED from either activation. After it: field off, put,
  * @c next_poll = now + the larger of CONFIG_NFC_STACK_DIGITAL_POLL_PERIOD_MS
- * and tFIELD_OFF (NFCS_ACT_FIELD_OFF_US). No air error leaves the backend:
+ * and tFIELD_OFF (NFCS_ACT_FIELD_OFF_US); within
+ * CONFIG_NFC_STACK_DIGITAL_POLL_START_MS of discovery_start() (@c start_until)
+ * CONFIG_NFC_STACK_DIGITAL_POLL_START_PERIOD_MS takes the place of the
+ * period, so that a card that missed the first SENS_REQ is found soon after
+ * the start (the start window). No air error leaves the backend:
  * the core passes wait_event()'s code to nfcs_process(), which has no code
  * for one.
  *
@@ -373,6 +377,11 @@ struct nfcs_digital_data {
 	uint8_t slept_count;
 	/** Earliest start of the next poll. */
 	k_timepoint_t next_poll;
+	/**
+	 * End of the start window (CONFIG_NFC_STACK_DIGITAL_POLL_START_MS), set by
+	 * discovery_start().
+	 */
+	k_timepoint_t start_until;
 	/**
 	 * Earliest next field-on: tFIELD_OFF after the field was last switched
 	 * off. In the past if it was never switched off.

@@ -453,6 +453,31 @@ config NFC_STACK_DIGITAL_POLL_PERIOD_MS
 	  chip may be suspended in between. Never shorter than tFIELD_OFF
 	  (5.1 ms). The default is chosen, not taken from a document.
 
+config NFC_STACK_DIGITAL_POLL_START_MS
+	int "Start window with the shorter poll period, in milliseconds"
+	default 100
+	range 0 60000
+	help
+	  For this long after discovery_start(), a poll that found nothing is
+	  followed by the next after NFC_STACK_DIGITAL_POLL_START_PERIOD_MS
+	  instead of NFC_STACK_DIGITAL_POLL_PERIOD_MS. A card started together
+	  with the reader, or put down just before, that misses the first
+	  SENS_REQ is then found a few milliseconds later, not a whole period
+	  later. After the window the period is the usual one. 0 turns the
+	  window off. The guard times are kept either way: GT after every
+	  field-on, and tFIELD_OFF before it. The default is chosen, not taken
+	  from a document.
+
+config NFC_STACK_DIGITAL_POLL_START_PERIOD_MS
+	int "Time between polls in the start window, in milliseconds"
+	default 10
+	range 1 60000
+	help
+	  Time from the end of a poll that found nothing to the start of the
+	  next, while the start window of NFC_STACK_DIGITAL_POLL_START_MS
+	  lasts. Never shorter than tFIELD_OFF (5.1 ms). The default is chosen,
+	  not taken from a document.
+
 config NFC_STACK_DIGITAL_ISODEP
 	bool "ISO-DEP (Type 4A) targets"
 	default y

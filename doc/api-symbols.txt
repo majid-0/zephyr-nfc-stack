@@ -230,6 +230,8 @@ kconfig NFC_STACK_DIGITAL_FIELD_TRACE Kconfig
 kconfig NFC_STACK_DIGITAL_ISODEP Kconfig
 kconfig NFC_STACK_DIGITAL_ISODEP_CHAINING Kconfig
 kconfig NFC_STACK_DIGITAL_POLL_PERIOD_MS Kconfig
+kconfig NFC_STACK_DIGITAL_POLL_START_MS Kconfig
+kconfig NFC_STACK_DIGITAL_POLL_START_PERIOD_MS Kconfig
 kconfig NFC_STACK_LOG_DEFAULT_LEVEL Kconfig
 kconfig NFC_STACK_NCI subsys/nfc_stack/nci/Kconfig
 kconfig NFC_STACK_NCI_BACKEND subsys/nfc_stack/nci/Kconfig

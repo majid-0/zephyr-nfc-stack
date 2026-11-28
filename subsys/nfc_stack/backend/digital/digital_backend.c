@@ -62,6 +62,11 @@ BUILD_ASSERT(NFCS_DIGITAL_MAX_XFER == NFCS_DIG_ISODEP_MAX_XFER,
 	MAX((uint64_t)CONFIG_NFC_STACK_DIGITAL_POLL_PERIOD_MS * 1000U,                             \
 	    (uint64_t)NFCS_ACT_FIELD_OFF_US)
 
+/* The same wait in the start window after discovery_start(); never below tFIELD_OFF. */
+#define POLL_START_GAP_US                                                                          \
+	MAX((uint64_t)CONFIG_NFC_STACK_DIGITAL_POLL_START_PERIOD_MS * 1000U,                       \
+	    (uint64_t)NFCS_ACT_FIELD_OFF_US)
+
 static const char *const state_name[NFCS_DIGITAL_ACTIVE + 1U] = {
 	[NFCS_DIGITAL_IDLE] = "IDLE",
 	[NFCS_DIGITAL_POLLING] = "POLLING",
@@ -225,6 +230,21 @@ static void to_polling(struct nfcs_digital_data *data, const char *why, uint64_t
 }
 
 /*
+ * The gap after a poll that found nothing: the period, or in the start window
+ * the start period (digital_backend.h). A card that is not yet listening at
+ * the first SENS_REQ, such as one started together with the reader, is then
+ * found a few milliseconds later instead of a period later (R-10).
+ */
+static uint64_t nothing_gap_us(const struct nfcs_digital_data *data)
+{
+	if ((CONFIG_NFC_STACK_DIGITAL_POLL_START_MS > 0) &&
+	    !sys_timepoint_expired(data->start_until)) {
+		return MIN(POLL_START_GAP_US, POLL_GAP_US);
+	}
+	return POLL_GAP_US;
+}
+
+/*
  * The end of a poll, or of candidates, that gives no event: field off, put,
  * POLLING, next poll after the gap. 0, or -EIO if the radio did not follow
  * (then the next poll comes after tFIELD_OFF).
@@ -234,7 +254,7 @@ static int found_nothing(const struct nfcs_digital_config *cfg, struct nfcs_digi
 {
 	int ret = release_radio(cfg, data);
 
-	to_polling(data, why, (ret == 0) ? POLL_GAP_US : NFCS_ACT_FIELD_OFF_US);
+	to_polling(data, why, (ret == 0) ? nothing_gap_us(data) : NFCS_ACT_FIELD_OFF_US);
 
 	return ret;
 }
@@ -1100,6 +1120,7 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 	data->attached = true;
 	data->poll_techs = (uint8_t)cfg->poll_techs;
 	data->manual = (cfg->flags & NFCS_DISCOVERY_SELECT_MANUAL) != 0U;
+	data->start_until = sys_timepoint_calc(K_MSEC(CONFIG_NFC_STACK_DIGITAL_POLL_START_MS));
 	nfcs_rf_tap_set(config->rf, data->tap, data->tap_user);
 
 	set_state(data, NFCS_DIGITAL_POLLING, "discovery started");

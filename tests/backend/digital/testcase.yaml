@@ -37,6 +37,12 @@ tests:
   nfc_stack.backend.digital.tick_100hz:
     extra_configs:
       - CONFIG_SYS_CLOCK_TICKS_PER_SEC=100
+  # The start window of the default configuration (100 ms at a 10 ms period,
+  # Kconfig): only the digital_first_find suite runs; every other suite counts
+  # polls at the poll period.
+  nfc_stack.backend.digital.start_window:
+    extra_configs:
+      - CONFIG_NFC_STACK_DIGITAL_POLL_START_MS=100
   # A poll period shorter than tFIELD_OFF: only the suite that checks the gaps runs.
   nfc_stack.backend.digital.period_1ms:
     extra_configs:
