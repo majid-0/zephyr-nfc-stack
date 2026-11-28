@@ -70,6 +70,15 @@ struct st25r3916_data {
 	struct k_sem irq_sem;
 	/** Interrupts read from the chip and not yet consumed by a wait. */
 	uint32_t irq_collected;
+	/** k_cycle_get_32() when the IRQ pin last went active, written by the callback. */
+	atomic_t irq_edge;
+	/**
+	 * irq_edge when a status read first collected I_rxe: never later than the
+	 * end of that reception, as long as I_rxe is enabled (the pin cannot fall
+	 * and rise again while it is set and unread); earlier when another
+	 * interrupt raised the pin first.
+	 */
+	uint32_t rxe_cyc;
 	/** The token of the user holding the chip (st25r3916_take()), NULL for none. */
 	atomic_ptr_t holder;
 	/**
@@ -95,6 +104,13 @@ struct st25r3916_data {
 	 * IDLE or HALT.
 	 */
 	bool pt_host;
+	/**
+	 * Listen: rxe_cyc of the frame the next answer is for, valid while rx_window is set
+	 * (st25r3916_listen.c, the reply window).
+	 */
+	uint32_t rx_stamp;
+	/** Listen: a frame was reported and not yet answered or left. */
+	bool rx_window;
 	/**
 	 * The frame image (ST25R3916_FRAME_IMAGE_SIZE): the FIFO's bytes where they are not the
 	 * caller's own. One buffer for uses that never overlap: a poll frame's coded NFC-V stream

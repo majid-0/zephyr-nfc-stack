@@ -178,6 +178,35 @@ int st25r3916_irq_wait_abortable(const struct device *dev, uint32_t irqs, k_time
 int st25r3916_irq_poll(const struct device *dev, uint32_t irqs, uint32_t *seen);
 
 /**
+ * @brief Read the status registers once and say which of some interrupts are pending.
+ *
+ * As st25r3916_irq_poll(), but nothing is consumed: what is read joins what
+ * was collected, and a later wait still returns it. For a caller that must
+ * know what came before a command that clears the status registers or the
+ * FIFO.
+ *
+ * @param dev     Chip device.
+ * @param irqs    Interrupt word of the interrupts to look at.
+ * @param pending Where those of @p irqs collected so far go; 0 if none.
+ *                Untouched on a bus error.
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
+int st25r3916_irq_pending(const struct device *dev, uint32_t irqs, uint32_t *pending);
+
+/**
+ * @brief Add interrupts to what was collected, as if read from the chip.
+ *
+ * For an event the caller learned another way (a register that shows it)
+ * and that a later wait must still return. Bits that name no interrupt of
+ * the chip are dropped. Sends nothing to the chip.
+ *
+ * @param dev  Chip device.
+ * @param irqs Interrupt word of the interrupts to add.
+ */
+void st25r3916_irq_post(const struct device *dev, uint32_t irqs);
+
+/**
  * Reads in a row with the pin still high after which the pin counts as stuck.
  * A chosen bound, not a chip value.
  */

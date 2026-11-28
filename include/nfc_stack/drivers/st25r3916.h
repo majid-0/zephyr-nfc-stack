@@ -971,6 +971,8 @@ int st25r3916_listen_tsn_refill(const struct device *dev);
 /**
  * @brief Answer an NFC-F frame: @p tx is LEN and the payload; CRC_F added with @p crc.
  *
+ * The guards of st25r3916_listen_send() but the reply window, which is NFC-A's.
+ *
  * @retval 0 once sent; otherwise as st25r3916_listen_send().
  */
 int st25r3916_listen_send_f(const struct device *dev, const uint8_t *tx, size_t tx_len, bool crc);
@@ -1055,10 +1057,20 @@ int st25r3916_listen_read(const struct device *dev, uint8_t *rx, size_t rx_cap, 
  *                  @p crc. Sent as ntx and nbtx with Transmit without CRC (DS13541 Table 71).
  * @param crc       The chip appends CRC_A.
  *
+ * Not sent when stale (st25r3916_listen.c, the answer guards): later than
+ * CONFIG_NFC_STACK_ST25R3916_LISTEN_REPLY_US after the IRQ pin rose for the
+ * frame of the last ST25R3916_LISTEN_FRAME (the receiver is then armed
+ * again), or with the field gone or a newer frame pending, which the next
+ * st25r3916_listen_wait() reports. Without a frame reported since the last
+ * answer, st25r3916_listen_go() or set-up, no reply window applies.
+ *
  * @retval 0 once sent.
  * @retval -EINVAL for an answer outside these rules.
+ * @retval -ETIMEDOUT not sent, stale as above; or the field went while it was on air (no end of
+ *         transmission, efd_o 0 or I_eof): Stop all activities sent, and the next wait reports
+ *         ST25R3916_LISTEN_FIELD_OFF.
  * @retval -ECANCELED for the holder's abort mark (Stop all activities sent).
- * @retval -EIO on a bus error, or no end of transmission in time.
+ * @retval -EIO on a bus error, or no end of transmission in time with the field present.
  */
 int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx_len,
 			  uint8_t last_bits, bool crc);

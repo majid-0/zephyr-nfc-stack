@@ -76,7 +76,7 @@ static uint32_t irq_valid(const struct device *dev)
 	return IRQ_VALID_COMMON;
 }
 
-/* Interrupt context: wake the waiting thread, nothing else. */
+/* Interrupt context: note the time and wake the waiting thread, nothing else. */
 static void irq_pin_callback(const struct device *port, struct gpio_callback *cb,
 			     gpio_port_pins_t pins)
 {
@@ -85,6 +85,7 @@ static void irq_pin_callback(const struct device *port, struct gpio_callback *cb
 	ARG_UNUSED(port);
 	ARG_UNUSED(pins);
 
+	(void)atomic_set(&data->irq_edge, (atomic_val_t)k_cycle_get_32());
 	k_sem_give(&data->irq_sem);
 }
 
@@ -97,6 +98,7 @@ static int irq_read(const struct device *dev)
 {
 	struct st25r3916_data *data = dev->data;
 	uint8_t buf[IRQ_REG_COUNT];
+	uint32_t read;
 	int ret;
 
 	/* The status registers are at consecutive addresses, read with auto-increment. */
@@ -106,7 +108,12 @@ static int irq_read(const struct device *dev)
 	}
 
 	/* The Main interrupt register is the first byte and goes to bits 7:0. */
-	data->irq_collected |= sys_get_le32(buf) & irq_valid(dev);
+	read = sys_get_le32(buf) & irq_valid(dev);
+	if (((read & ~data->irq_collected) & ST25R3916_IRQ_RXE) != 0U) {
+		/* The edge that woke this read, or an earlier one: see st25r3916_data. */
+		data->rxe_cyc = (uint32_t)atomic_get(&data->irq_edge);
+	}
+	data->irq_collected |= read;
 
 	return 0;
 }
@@ -185,6 +192,30 @@ int st25r3916_irq_poll(const struct device *dev, uint32_t irqs, uint32_t *seen)
 	data->irq_collected &= ~irqs;
 
 	return 0;
+}
+
+int st25r3916_irq_pending(const struct device *dev, uint32_t irqs, uint32_t *pending)
+{
+	struct st25r3916_data *data = dev->data;
+	int ret;
+
+	__ASSERT_NO_MSG(pending != NULL);
+
+	ret = irq_read(dev);
+	if (ret < 0) {
+		return ret;
+	}
+
+	*pending = data->irq_collected & irqs;
+
+	return 0;
+}
+
+void st25r3916_irq_post(const struct device *dev, uint32_t irqs)
+{
+	struct st25r3916_data *data = dev->data;
+
+	data->irq_collected |= irqs & irq_valid(dev);
 }
 
 static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout, uint32_t *seen,

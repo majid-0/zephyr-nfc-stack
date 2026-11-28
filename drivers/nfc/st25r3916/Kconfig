@@ -48,6 +48,23 @@ config NFC_STACK_ST25R3916_LISTEN_F
 	  hardware matrix says where that stands. Without it the capability
 	  table has no listen NFC-F.
 
+config NFC_STACK_ST25R3916_LISTEN_REPLY_US
+	int "Latest NFC-A listen answer after the frame it answers (us)"
+	depends on NFC_STACK_ST25R3916_LISTEN
+	default 4000
+	range 500 77000
+	help
+	  The chip places an answer on the FDT grid itself but has no latest
+	  time for it (DS12484 Table 32, DS13541 Table 33), so the chip layer
+	  keeps one: st25r3916_listen_send() returns -ETIMEDOUT and sends
+	  nothing once this long has passed since the IRQ pin rose for the
+	  frame it answers. The radio provider gives it as
+	  NFCS_RF_LIMIT_REPLY_US for NFC-A; the card emulation layer then
+	  chooses the ATS FWI from it (4000 us gives FWI 4, 4833 us).
+	  4000 us is the earlier library's value on the same chip: below the
+	  about 4.4 ms (60000/fc) an NTAG reader waits, while its normal
+	  answer path took 0.2 to 0.3 ms. A bench point for this stack.
+
 config NFC_STACK_ST25R3916_WAKE_UP
 	bool "Wake-up mode (low-power card detection) of the chip layer"
 	default y

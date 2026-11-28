@@ -90,6 +90,25 @@
  *   the reader's sequence). The chip places the answer: "Nominal FDT time is
  *   produced in logic" (Table 32, B 33). Where it is placed when the host
  *   loads it late the datasheets do not say: a bench point.
+ * - Guards on an answer (st25r3916_listen_send()), CHOSEN, the earlier
+ *   library's on the same chip, which its bench runs with phones relied on:
+ *   - The reply window: an NFC-A answer more than
+ *     CONFIG_NFC_STACK_ST25R3916_LISTEN_REPLY_US after the IRQ pin rose for
+ *     its frame is not sent (-ETIMEDOUT), checked before the FIFO is touched
+ *     and again right before Transmit; the receiver is armed again (Unmask
+ *     receive data) so the reader's retry is heard.
+ *   - Before Clear FIFO the status registers are read without consuming
+ *     (section 4.3.1 lists Clear FIFO among what clears the interrupt
+ *     status, section 4.4.3 says it does not: either way nothing is lost).
+ *     I_eof pending (the field went) or a newer I_rxe pending (the reader
+ *     sent again, its frame in the FIFO): the answer is for a stale frame
+ *     and is not sent (-ETIMEDOUT), the FIFO is not cleared, and the next
+ *     wait reports what is pending.
+ *   - No I_txe in time: with the field gone (efd_o 0 or I_eof) that is the
+ *     field's loss, not a chip fault: Stop all activities, so the answer
+ *     does not go out under the next field, -ETIMEDOUT, and the next wait
+ *     reports the field off (and with it Go to sense, host_mode()). With the
+ *     field present it stays -EIO.
  * - Next state (st25r3916_listen_go()): Unmask receive data, which "prepares
  *   the RX decoders for a new data reception" when no transmission is planned
  *   (section 4.4.6); Go to sense and Go to sleep (Table 13, B 14), with which
@@ -158,6 +177,9 @@ LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 #define IRQ_WU_A_STAR ST25R3916_IRQ_PT(ST25R3916_BIT_I_WU_A_STAR)
 #define IRQ_WU_F      ST25R3916_IRQ_PT(ST25R3916_BIT_I_WU_F)
 #define IRQ_SL_WL     ST25R3916_IRQ_PT(ST25R3916_BIT_I_SL_WL)
+
+/* Pending before an answer, each makes it stale: the field went, or a newer frame came. */
+#define ANSWER_STALE (IRQ_EOF | ST25R3916_IRQ_RXE)
 
 /*
  * What a wait takes; the end of transmission is waited for by st25r3916_listen_send() alone. The
@@ -321,6 +343,7 @@ int st25r3916_listen_setup_a(const struct device *dev)
 	};
 	int ret;
 
+	((struct st25r3916_data *)dev->data)->rx_window = false;
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
 	if (ret == 0) {
 		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_MODE_DEFINITION, mode,
@@ -394,6 +417,145 @@ int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_li
 	return (ret < 0) ? -EIO : 0;
 }
 
+/*
+ * Whether the reply window of the frame reported last has closed. Only with
+ * a frame reported and not yet answered or left; without one there is no
+ * window to judge (the caller's frame, if any, is not this layer's).
+ */
+static bool reply_late(const struct device *dev)
+{
+	const struct st25r3916_data *data = dev->data;
+	uint32_t us;
+
+	if (!data->rx_window) {
+		return false;
+	}
+	us = k_cyc_to_us_floor32(k_cycle_get_32() - data->rx_stamp);
+	if (us <= (uint32_t)CONFIG_NFC_STACK_ST25R3916_LISTEN_REPLY_US) {
+		return false;
+	}
+	LOG_DBG("%s: listen answer %u us after its frame: not sent", dev->name, us);
+	return true;
+}
+
+/*
+ * The answer is not sent, too late: the receiver armed again, so the
+ * reader's next frame is heard. -ETIMEDOUT, or -EIO on a bus error.
+ */
+static int answer_refused(const struct device *dev)
+{
+	return (st25r3916_cmd(dev, ST25R3916_CMD_UNMASK_RECEIVE_DATA) < 0) ? -EIO : -ETIMEDOUT;
+}
+
+/*
+ * No I_txe in time: the field's loss, or a chip fault. efd_o is read before
+ * the status registers, so an I_eof of the same loss is among them.
+ * -ETIMEDOUT for the field (the transmission stopped, I_eof collected for
+ * the next wait), -EIO otherwise.
+ */
+static int answer_lost(const struct device *dev)
+{
+	uint32_t eof = 0U;
+	bool present = true;
+
+	if ((st25r3916_listen_field(dev, &present) != 0) ||
+	    (st25r3916_irq_pending(dev, IRQ_EOF, &eof) < 0)) {
+		return -EIO;
+	}
+	if ((eof == 0U) && present) {
+		LOG_ERR("%s: listen: no end of transmission in time", dev->name);
+		return -EIO;
+	}
+	LOG_DBG("%s: listen: the field went during the answer", dev->name);
+	if (st25r3916_cmd(dev, ST25R3916_CMD_STOP_ALL_ACTIVITIES) < 0) {
+		return -EIO;
+	}
+	/* efd_o fell with no I_eof read: the next wait still reports the field off. */
+	st25r3916_irq_post(dev, IRQ_EOF);
+	return -ETIMEDOUT;
+}
+
+/*
+ * Clear FIFO, the number of bytes, the FIFO, Transmit, and the wait for
+ * I_txe, behind the answer guards (the comment at the top); @p windowed
+ * applies the reply window (NFC-A only).
+ */
+static int listen_tx(const struct device *dev, const uint8_t *tx, size_t tx_len, uint8_t last_bits,
+		     bool crc, bool windowed)
+{
+	struct st25r3916_data *data = dev->data;
+	uint8_t regs[2];
+	size_t whole;
+	uint64_t us;
+	uint32_t seen = 0U;
+	int ret;
+
+	if ((tx == NULL) || (tx_len == 0U) || (tx_len > ST25R3916_FIFO_SIZE) || (last_bits > 7U) ||
+	    (crc && (last_bits != 0U))) {
+		return -EINVAL;
+	}
+	/* ntx the whole bytes, nbtx the bits of a partial last one (Tables 70, 71). */
+	whole = tx_len - ((last_bits != 0U) ? 1U : 0U);
+	regs[0] = (uint8_t)(whole / NTX_REG2_SPAN);
+	regs[1] = FIELD_PREP(ST25R3916_FIELD_NTX, whole % NTX_REG2_SPAN) |
+		  FIELD_PREP(ST25R3916_FIELD_NBTX, last_bits);
+
+	if (st25r3916_irq_pending(dev, ANSWER_STALE, &seen) < 0) {
+		return -EIO;
+	}
+	if (seen != 0U) {
+		LOG_DBG("%s: listen answer not sent: %s", dev->name,
+			((seen & IRQ_EOF) != 0U) ? "the field went" : "a newer frame came");
+		data->rx_window = false;
+		return -ETIMEDOUT;
+	}
+	if (windowed && reply_late(dev)) {
+		data->rx_window = false;
+		return answer_refused(dev);
+	}
+
+	ret = st25r3916_cmd(dev, ST25R3916_CMD_CLEAR_FIFO);
+	if (ret == 0) {
+		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_NUMBER_OF_TRANSMITTED_BYTES_1,
+						regs, sizeof(regs));
+	}
+	if (ret == 0) {
+		ret = st25r3916_fifo_load(dev, tx, tx_len);
+	}
+	if (ret < 0) {
+		return -EIO;
+	}
+	if (windowed && reply_late(dev)) {
+		/* Late while loading: the answer leaves the FIFO unsent. */
+		data->rx_window = false;
+		return (st25r3916_cmd(dev, ST25R3916_CMD_CLEAR_FIFO) < 0) ? -EIO
+									  : answer_refused(dev);
+	}
+	if (data->rx_window) {
+		/* For the bench: how much of the window the host path takes. */
+		LOG_DBG("%s: listen answer: Transmit %u us after its frame", dev->name,
+			k_cyc_to_us_floor32(k_cycle_get_32() - data->rx_stamp));
+	}
+	data->rx_window = false;
+	if (st25r3916_cmd(dev, crc ? ST25R3916_CMD_TRANSMIT_WITH_CRC
+				   : ST25R3916_CMD_TRANSMIT_WITHOUT_CRC) < 0) {
+		return -EIO;
+	}
+
+	us = DIV_ROUND_UP((uint64_t)(tx_len + 2U) * BYTE_BOUND_FC * USEC_PER_SEC,
+			  (uint64_t)ST25R3916_FC_HZ) +
+	     MARGIN_US;
+	ret = st25r3916_irq_wait_abortable(dev, ST25R3916_IRQ_TXE, K_USEC((int64_t)us), &seen);
+	if (ret == -ECANCELED) {
+		(void)st25r3916_cmd(dev, ST25R3916_CMD_STOP_ALL_ACTIVITIES);
+		return ret;
+	}
+	if (ret == -EAGAIN) {
+		return answer_lost(dev);
+	}
+	return (ret < 0) ? -EIO : 0;
+}
+
 #ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
 
 int st25r3916_listen_setup_f(const struct device *dev, bool rate_424)
@@ -408,6 +570,7 @@ int st25r3916_listen_setup_f(const struct device *dev, bool rate_424)
 	int ret;
 
 	((struct st25r3916_data *)dev->data)->pt_host = false;
+	((struct st25r3916_data *)dev->data)->rx_window = false;
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
 	if (ret == 0) {
 		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_MODE_DEFINITION, mode,
@@ -516,14 +679,17 @@ int st25r3916_listen_send_f(const struct device *dev, const uint8_t *tx, size_t 
 		buf[tx_len + 1U] = (uint8_t)c;
 		tx_len += 2U;
 	}
-	return st25r3916_listen_send(dev, buf, tx_len, 0U, false);
+	return listen_tx(dev, buf, tx_len, 0U, false, false);
 }
 
 #endif /* CONFIG_NFC_STACK_ST25R3916_LISTEN_F */
 
 int st25r3916_listen_off(const struct device *dev)
 {
-	int ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
+	int ret;
+
+	((struct st25r3916_data *)dev->data)->rx_window = false;
+	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
 
 	if (ret == 0) {
 		ret = st25r3916_irq_clear(dev);
@@ -612,6 +778,13 @@ int st25r3916_listen_wait(const struct device *dev, k_timeout_t timeout, uint32_
 			return -EIO;
 		}
 		if (ev != 0U) {
+			if ((ev & ST25R3916_LISTEN_FRAME) != 0U) {
+				/* The reply window of this frame opens (the answer guards). */
+				struct st25r3916_data *data = dev->data;
+
+				data->rx_stamp = data->rxe_cyc;
+				data->rx_window = true;
+			}
 			*events = ev;
 			return 0;
 		}
@@ -661,57 +834,14 @@ int st25r3916_listen_read(const struct device *dev, uint8_t *rx, size_t rx_cap, 
 int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx_len,
 			  uint8_t last_bits, bool crc)
 {
-	uint8_t regs[2];
-	size_t whole;
-	uint64_t us;
-	uint32_t seen;
-	int ret;
-
-	if ((tx == NULL) || (tx_len == 0U) || (tx_len > ST25R3916_FIFO_SIZE) || (last_bits > 7U) ||
-	    (crc && (last_bits != 0U))) {
-		return -EINVAL;
-	}
-	/* ntx the whole bytes, nbtx the bits of a partial last one (Tables 70, 71). */
-	whole = tx_len - ((last_bits != 0U) ? 1U : 0U);
-	regs[0] = (uint8_t)(whole / NTX_REG2_SPAN);
-	regs[1] = FIELD_PREP(ST25R3916_FIELD_NTX, whole % NTX_REG2_SPAN) |
-		  FIELD_PREP(ST25R3916_FIELD_NBTX, last_bits);
-
-	ret = st25r3916_cmd(dev, ST25R3916_CMD_CLEAR_FIFO);
-	if (ret == 0) {
-		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_NUMBER_OF_TRANSMITTED_BYTES_1,
-						regs, sizeof(regs));
-	}
-	if (ret == 0) {
-		ret = st25r3916_fifo_load(dev, tx, tx_len);
-	}
-	if (ret == 0) {
-		ret = st25r3916_cmd(dev, crc ? ST25R3916_CMD_TRANSMIT_WITH_CRC
-					     : ST25R3916_CMD_TRANSMIT_WITHOUT_CRC);
-	}
-	if (ret < 0) {
-		return -EIO;
-	}
-
-	us = DIV_ROUND_UP((uint64_t)(tx_len + 2U) * BYTE_BOUND_FC * USEC_PER_SEC,
-			  (uint64_t)ST25R3916_FC_HZ) +
-	     MARGIN_US;
-	ret = st25r3916_irq_wait_abortable(dev, ST25R3916_IRQ_TXE, K_USEC((int64_t)us), &seen);
-	if (ret == -ECANCELED) {
-		(void)st25r3916_cmd(dev, ST25R3916_CMD_STOP_ALL_ACTIVITIES);
-		return ret;
-	}
-	if (ret == -EAGAIN) {
-		LOG_ERR("%s: listen: no end of transmission in time", dev->name);
-		return -EIO;
-	}
-	return (ret < 0) ? -EIO : 0;
+	return listen_tx(dev, tx, tx_len, last_bits, crc, true);
 }
 
 int st25r3916_listen_go(const struct device *dev, enum st25r3916_listen_next next)
 {
 	uint8_t cmd;
 
+	((struct st25r3916_data *)dev->data)->rx_window = false;
 	switch (next) {
 	case ST25R3916_LISTEN_RX_AGAIN:
 		cmd = ST25R3916_CMD_UNMASK_RECEIVE_DATA;

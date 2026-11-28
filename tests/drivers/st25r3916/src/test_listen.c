@@ -359,6 +359,145 @@ TEST_BUS(st25r3916_listen, test_frame_longer_than_the_buffer)
 	zassert_equal(st25r3916_listen_read(chip->dev, rx, sizeof(rx), &len, &last), -EMSGSIZE);
 }
 
+/* A frame for the host, taken from the FIFO. */
+static void frame_in(const struct test_chip *chip, const uint8_t *data, size_t bits)
+{
+	uint8_t rx[16];
+	size_t len = 0U;
+	uint8_t last = 0U;
+
+	zassert_ok(st25r3916_emul_reader_send(chip->emul, data, bits, ST25R3916_EMUL_READER_CRC,
+					      NULL, 0U, NULL),
+		   "%s", chip->name);
+	zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME, "%s", chip->name);
+	zassert_ok(st25r3916_listen_read(chip->dev, rx, sizeof(rx), &len, &last));
+}
+
+/*
+ * An answer later than CONFIG_NFC_STACK_ST25R3916_LISTEN_REPLY_US after its
+ * frame is not sent: -ETIMEDOUT, and the receiver is armed again so that the
+ * reader's retry is heard and answered.
+ */
+TEST_BUS(st25r3916_listen, test_late_answer_not_sent)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t before;
+
+		selected(chip, &id7);
+		frame_in(chip, cmd, 16U);
+		before = st25r3916_emul_reader_frame_count(chip->emul);
+		k_busy_wait(CONFIG_NFC_STACK_ST25R3916_LISTEN_REPLY_US + 1000U);
+		zassert_equal(st25r3916_listen_send(chip->dev, reply, sizeof(reply), 0U, true),
+			      -ETIMEDOUT, "%s", chip->name);
+		zassert_equal(st25r3916_emul_reader_frame_count(chip->emul), before);
+		zassert_true(st25r3916_emul_reader_rx_ready(chip->emul), "%s", chip->name);
+
+		frame_in(chip, cmd, 16U);
+		zassert_ok(st25r3916_listen_send(chip->dev, reply, sizeof(reply), 0U, true));
+		zassert_equal(st25r3916_emul_reader_frame_count(chip->emul), before + 1U);
+	}
+}
+
+/*
+ * A newer frame came before the answer went: the answer is for a stale
+ * frame and is not sent, and Clear FIFO does not wipe the newer frame, which
+ * the next wait delivers.
+ */
+TEST_BUS(st25r3916_listen, test_answer_dropped_for_a_newer_frame)
+{
+	static const uint8_t cmd2[2] = {0x30, 0x08};
+
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint8_t rx[16];
+		size_t len = 0U;
+		uint8_t last = 0U;
+		uint32_t before;
+
+		selected(chip, &id7);
+		frame_in(chip, cmd, 16U);
+		zassert_ok(st25r3916_listen_go(chip->dev, ST25R3916_LISTEN_RX_AGAIN));
+		zassert_ok(st25r3916_emul_reader_send(chip->emul, cmd2, 16U,
+						      ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
+		before = st25r3916_emul_reader_frame_count(chip->emul);
+		zassert_equal(st25r3916_listen_send(chip->dev, reply, sizeof(reply), 0U, true),
+			      -ETIMEDOUT, "%s", chip->name);
+		zassert_equal(st25r3916_emul_reader_frame_count(chip->emul), before);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME, "%s", chip->name);
+		zassert_ok(st25r3916_listen_read(chip->dev, rx, sizeof(rx), &len, &last));
+		zassert_equal(len, 4U);
+		zassert_mem_equal(rx, cmd2, sizeof(cmd2));
+	}
+}
+
+/*
+ * The field went after the frame and before the answer: nothing is sent,
+ * -ETIMEDOUT, and the next wait reports the field off with the automaton
+ * armed again (d_106_ac_a clear) for the next field.
+ */
+TEST_BUS(st25r3916_listen, test_answer_dropped_when_the_field_went)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+
+		selected(chip, &id7);
+		frame_in(chip, cmd, 16U);
+		st25r3916_emul_reader_field(chip->emul, false);
+		zassert_equal(st25r3916_listen_send(chip->dev, reply, sizeof(reply), 0U, true),
+			      -ETIMEDOUT, "%s", chip->name);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FIELD_OFF, "%s", chip->name);
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION) &
+				      ST25R3916_BIT_D_106_AC_A,
+			      0U);
+	}
+}
+
+static struct {
+	struct k_work_delayable work;
+	const struct emul *emul;
+} field_drop;
+
+static void field_drop_run(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	st25r3916_emul_reader_field(field_drop.emul, false);
+}
+
+/*
+ * The field goes while the answer is on air, so no I_txe comes: field loss
+ * (efd_o low, I_eof), not a chip fault. -ETIMEDOUT, the transmission is
+ * stopped, and the next wait reports the field off with sensing armed again.
+ * Without the field loss a lost I_txe stays -EIO.
+ */
+TEST_BUS(st25r3916_listen, test_lost_end_of_transmission_with_the_field_gone)
+{
+	const struct test_chip *chip = &test_chip_b;
+	uint8_t last_cmd = 0U;
+
+	k_work_init_delayable(&field_drop.work, field_drop_run);
+	field_drop.emul = chip->emul;
+
+	selected(chip, &id7);
+	frame_in(chip, cmd, 16U);
+	st25r3916_emul_rf_faults(chip->emul, ST25R3916_EMUL_RF_NO_TXE);
+	zassert_equal(st25r3916_listen_send(chip->dev, reply, sizeof(reply), 0U, true), -EIO);
+
+	zassert_ok(st25r3916_listen_go(chip->dev, ST25R3916_LISTEN_RX_AGAIN));
+	frame_in(chip, cmd, 16U);
+	(void)k_work_schedule(&field_drop.work, K_MSEC(2));
+	zassert_equal(st25r3916_listen_send(chip->dev, reply, sizeof(reply), 0U, true), -ETIMEDOUT);
+	zassert_ok(st25r3916_emul_cmd_get(chip->emul, 0U, &last_cmd));
+	zassert_equal(last_cmd, ST25R3916_CMD_STOP_ALL_ACTIVITIES, "last command %02x", last_cmd);
+	zassert_equal(wait_events(chip), ST25R3916_LISTEN_FIELD_OFF);
+	zassert_equal(test_emul_reg(chip, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION) &
+			      ST25R3916_BIT_D_106_AC_A,
+		      0U);
+	zassert_ok(st25r3916_emul_cmd_get(chip->emul, 0U, &last_cmd));
+	zassert_equal(last_cmd, ST25R3916_CMD_GO_TO_SENSE, "last command %02x", last_cmd);
+	st25r3916_emul_rf_faults(chip->emul, 0U);
+}
+
 TEST_BUS(st25r3916_listen, test_field_off_and_on_again)
 {
 	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
