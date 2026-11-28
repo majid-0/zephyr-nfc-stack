@@ -658,6 +658,9 @@ struct st25r3916_emul_data {
 
 	/* Interrupt word of bits to set right after their register is read. */
 	uint32_t irq_after_read;
+	/* Interrupt word of bits set again after each read, and the reads left for that. */
+	uint32_t irq_reassert;
+	uint32_t irq_reassert_reads;
 	bool pin_stuck;
 	bool pin_level;
 
@@ -2262,8 +2265,15 @@ static uint8_t bus_reg_read(const struct st25r3916_emul_cfg *cfg, struct st25r39
 		unsigned int shift = 8 * (addr - EMUL_IRQ_FIRST);
 		uint8_t late = (data->irq_after_read >> shift) & 0xFF;
 
+		if (data->irq_reassert_reads > 0U) {
+			late |= (uint8_t)((data->irq_reassert >> shift) & 0xFF);
+			if (addr == EMUL_IRQ_LAST) {
+				data->irq_reassert_reads--;
+			}
+		}
 		data->regs[space][addr] = late;
-		data->irq_after_read &= ~((uint32_t)late << shift);
+		data->irq_after_read &=
+			~((uint32_t)((data->irq_after_read >> shift) & 0xFF) << shift);
 	}
 
 	return val;
@@ -3204,6 +3214,16 @@ void st25r3916_emul_irq_raise_after_read(const struct emul *target, uint32_t irq
 	k_spinlock_key_t key = k_spin_lock(&data->lock);
 
 	data->irq_after_read |= irqs;
+	k_spin_unlock(&data->lock, key);
+}
+
+void st25r3916_emul_irq_reassert(const struct emul *target, uint32_t irqs, uint32_t reads)
+{
+	struct st25r3916_emul_data *data = target->data;
+	k_spinlock_key_t key = k_spin_lock(&data->lock);
+
+	data->irq_reassert = irqs;
+	data->irq_reassert_reads = reads;
 	k_spin_unlock(&data->lock, key);
 }
 

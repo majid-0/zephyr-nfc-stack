@@ -604,27 +604,109 @@ TEST_BUS(st25r3916_irq, test_wait_rereads_while_the_pin_stays_high)
 	}
 }
 
-TEST_BUS(st25r3916_irq, test_wait_gives_up_on_a_stuck_pin)
+/*
+ * A pin high with nothing new in the status registers (R-9): the wait reads it
+ * ST25R3916_IRQ_MAX_READS times in a row, then reads again at a bounded rate
+ * until its deadline. It ends with -EAGAIN, as any wait that saw nothing does,
+ * not with -EIO, and it does not spin: the reads are bounded by the time.
+ */
+TEST_BUS(st25r3916_irq, test_wait_rides_out_a_stuck_pin)
 {
 	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
 		const struct test_chip *chip = test_chips[i];
 		uint32_t seen = UNTOUCHED;
 		uint32_t base = irq_start(chip, IRQ_RXE);
 		int64_t start = k_uptime_get();
+		uint32_t reads;
 
 		st25r3916_emul_irq_pin_stuck(chip->emul, true);
-		zassert_equal(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(1000), &seen), -EIO,
+		zassert_equal(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(50), &seen), -EAGAIN,
 			      "%s", chip->name);
 		zassert_equal(seen, UNTOUCHED);
-		zassert_true(k_uptime_get() - start < 100 + test_tick_ms(), "%s: waited",
+		zassert_true(k_uptime_get() - start >= 50, "%s: ended early", chip->name);
+		zassert_true(k_uptime_get() - start < 50 + 10 + test_tick_ms(), "%s: waited",
 			     chip->name);
-		zassert_equal(frames_since(chip, base), ST25R3916_IRQ_MAX_READS,
-			      "%s: %u reads, want %u", chip->name, frames_since(chip, base),
-			      ST25R3916_IRQ_MAX_READS);
-		for (size_t back = 0; back < ST25R3916_IRQ_MAX_READS; back++) {
+		reads = frames_since(chip, base);
+		zassert_true(reads > ST25R3916_IRQ_MAX_READS, "%s: %u reads", chip->name, reads);
+		zassert_true(reads <= ST25R3916_IRQ_MAX_READS +
+					      (50U * USEC_PER_MSEC / ST25R3916_IRQ_REREAD_US) + 2U,
+			     "%s: %u reads, a spin", chip->name, reads);
+		for (size_t back = 0; back < MIN(reads, 16U); back++) {
 			TEST_EXPECT_FRAME_HEAD(chip, back, 5, RD(ST25R3916_REG_MAIN_INTERRUPT));
 		}
+
+		/* K_NO_WAIT still returns at once. */
+		base = st25r3916_emul_frame_count(chip->emul);
+		start = k_uptime_get();
+		zassert_equal(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_NO_WAIT, &seen), -EAGAIN,
+			      "%s", chip->name);
+		zassert_true(k_uptime_get() - start <= test_tick_ms(), "%s: waited", chip->name);
+		zassert_true(frames_since(chip, base) <= ST25R3916_IRQ_MAX_READS + 1U, "%s",
+			     chip->name);
 		st25r3916_emul_irq_pin_stuck(chip->emul, false);
+	}
+}
+
+/* An interrupt that comes while the pin is stuck high, so with no edge, is still found. */
+TEST_BUS(st25r3916_irq, test_wait_finds_an_interrupt_behind_a_stuck_pin)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t seen = 0;
+		int64_t start;
+
+		irq_start(chip, IRQ_RXE);
+		st25r3916_emul_irq_pin_stuck(chip->emul, true);
+		raise_in(0, chip, IRQ_RXE, K_MSEC(20));
+		start = k_uptime_get();
+		zassert_ok(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(500), &seen), "%s",
+			   chip->name);
+		zassert_equal(seen, IRQ_RXE, "%s: seen %08x", chip->name, seen);
+		/* The timer may fire a tick late, and a read follows within one more. */
+		zassert_true(k_uptime_get() - start < 20 + 2 + 2 * test_tick_ms(), "%s: found late",
+			     chip->name);
+		st25r3916_emul_irq_pin_stuck(chip->emul, false);
+	}
+}
+
+/*
+ * An unmasked source the caller does not wait for sets again at every read
+ * (R-9: the pin stays high across more than ST25R3916_IRQ_MAX_READS reads):
+ * the wanted interrupt is still returned, and with none the wait times out
+ * with -EAGAIN, never -EIO.
+ */
+TEST_BUS(st25r3916_irq, test_wait_past_a_source_that_sets_again_at_every_read)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t seen = UNTOUCHED;
+		uint32_t base = irq_start(chip, IRQ_RXE | IRQ_TXE);
+		uint32_t reads;
+
+		st25r3916_emul_irq_raise(chip->emul, IRQ_TXE);
+		st25r3916_emul_irq_reassert(chip->emul, IRQ_TXE, 4U * ST25R3916_IRQ_MAX_READS);
+		raise_in(0, chip, IRQ_RXE, K_MSEC(10));
+		zassert_ok(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(500), &seen), "%s",
+			   chip->name);
+		zassert_equal(seen, IRQ_RXE, "%s: seen %08x", chip->name, seen);
+		zassert_true(frames_since(chip, base) > ST25R3916_IRQ_MAX_READS, "%s", chip->name);
+
+		/* Without the wanted one: a timeout, not a fault; the reads stay bounded. */
+		zassert_ok(st25r3916_irq_clear(chip->dev));
+		base = st25r3916_emul_frame_count(chip->emul);
+		st25r3916_emul_irq_raise(chip->emul, IRQ_TXE);
+		st25r3916_emul_irq_reassert(chip->emul, IRQ_TXE, UINT32_MAX);
+		seen = UNTOUCHED;
+		zassert_equal(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(30), &seen), -EAGAIN,
+			      "%s", chip->name);
+		zassert_equal(seen, UNTOUCHED);
+		reads = frames_since(chip, base);
+		zassert_true(reads <= ST25R3916_IRQ_MAX_READS +
+					      (30U * USEC_PER_MSEC / ST25R3916_IRQ_REREAD_US) + 2U,
+			     "%s: %u reads, a spin", chip->name, reads);
+		st25r3916_emul_irq_reassert(chip->emul, 0U, 0U);
+		zassert_ok(st25r3916_irq_clear(chip->dev));
+		zassert_equal(st25r3916_emul_irq_pin_get(chip->emul), 0);
 	}
 }
 

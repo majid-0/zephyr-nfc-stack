@@ -91,10 +91,10 @@ static void irq_pin_callback(const struct device *port, struct gpio_callback *cb
 
 /*
  * Read the four status registers in one frame; the chip clears each one as
- * it is read (section 4.3.1). What was read joins what was collected.
- * Reserved bits are dropped.
+ * it is read (section 4.3.1). What was read joins what was collected and
+ * goes to @p word. Reserved bits are dropped.
  */
-static int irq_read(const struct device *dev)
+static int irq_read_word(const struct device *dev, uint32_t *word)
 {
 	struct st25r3916_data *data = dev->data;
 	uint8_t buf[IRQ_REG_COUNT];
@@ -114,8 +114,33 @@ static int irq_read(const struct device *dev)
 		data->rxe_cyc = (uint32_t)atomic_get(&data->irq_edge);
 	}
 	data->irq_collected |= read;
+	*word = read;
 
 	return 0;
+}
+
+/* irq_read_word() for a caller that needs only what was collected. */
+static int irq_read(const struct device *dev)
+{
+	uint32_t word;
+
+	return irq_read_word(dev, &word);
+}
+
+/*
+ * The sleep before the next read once the pin stayed high past
+ * ST25R3916_IRQ_MAX_READS reads: ST25R3916_IRQ_REREAD_US, or what is left
+ * of the wait if that is shorter.
+ */
+static k_timeout_t reread_timeout(k_timepoint_t end)
+{
+	k_timeout_t left = sys_timepoint_timeout(end);
+	k_ticks_t step = (k_ticks_t)k_us_to_ticks_ceil64(ST25R3916_IRQ_REREAD_US);
+
+	if (K_TIMEOUT_EQ(left, K_FOREVER) || (left.ticks > step)) {
+		return K_TICKS(step);
+	}
+	return left;
 }
 
 int st25r3916_irq_init(const struct device *dev)
@@ -225,6 +250,9 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 	struct st25r3916_data *data = dev->data;
 	k_timepoint_t end;
 	unsigned int reads = 0U;
+	uint32_t streak = 0U;
+	bool noted = false;
+	uint32_t word;
 	uint32_t hit;
 	int active;
 	int ret;
@@ -271,21 +299,43 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 
 		if (active != 0) {
 			if (reads >= ST25R3916_IRQ_MAX_READS) {
-				LOG_ERR("%s: IRQ pin still high after %u status reads", dev->name,
-					reads);
-				return -EIO;
+				/*
+				 * Still high after the reads in a row: an unmasked source
+				 * sets again as fast as it is read (DS13541 section 4.3.1:
+				 * the pin goes low only once every bit that raised it is
+				 * read), or the pin does not follow the chip. Neither is a
+				 * fault of the wait: read again at a bounded rate until the
+				 * deadline. While the pin stays high no edge comes, so the
+				 * semaphore cannot be what wakes the next read.
+				 */
+				if (!noted) {
+					LOG_WRN("%s: IRQ pin high after %u status reads (read "
+						"%08x, waiting for %08x); reading every %u us",
+						dev->name, reads, streak, irqs,
+						(unsigned int)ST25R3916_IRQ_REREAD_US);
+					noted = true;
+				}
+				if (sys_timepoint_expired(end)) {
+					return -EAGAIN;
+				}
+				(void)k_sem_take(&data->irq_sem, reread_timeout(end));
 			}
 
-			ret = irq_read(dev);
+			ret = irq_read_word(dev, &word);
 			if (ret < 0) {
 				return ret;
 			}
 
-			reads++;
+			streak |= word;
+			if (reads < ST25R3916_IRQ_MAX_READS) {
+				reads++;
+			}
 			continue;
 		}
 
 		reads = 0U;
+		streak = 0U;
+		noted = false;
 
 		/*
 		 * The pin is low: sleep until an edge or the deadline. A wake-up

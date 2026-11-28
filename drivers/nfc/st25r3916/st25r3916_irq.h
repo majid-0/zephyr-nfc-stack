@@ -114,7 +114,12 @@ int st25r3916_irq_clear(const struct device *dev);
  * Returns at once if one of @p irqs was collected earlier. Otherwise waits
  * for the IRQ pin, reads the status registers, and repeats until one of
  * @p irqs shows up or the time is over. The pin is level-driven, so after
- * each read the service reads again while the pin is still high.
+ * each read the service reads again while the pin is still high: back to
+ * back up to ST25R3916_IRQ_MAX_READS times in a row, then once every
+ * ST25R3916_IRQ_REREAD_US until the time is over. A pin that stays high
+ * (a source that sets again as fast as it is read, or a pin that does not
+ * follow the chip) is no fault: it is logged once per episode, with what
+ * the reads found, and the wait goes on.
  *
  * The interrupts returned in @p seen are consumed. Other interrupts read
  * along the way stay collected for a later wait. The status registers also
@@ -123,16 +128,15 @@ int st25r3916_irq_clear(const struct device *dev);
  *
  * @param dev     Chip device.
  * @param irqs    Interrupt word of the interrupts to wait for; not 0.
- * @param timeout How long to wait. K_NO_WAIT reads once if the pin is high.
+ * @param timeout How long to wait. K_NO_WAIT reads while the pin is high, at most
+ *                ST25R3916_IRQ_MAX_READS times.
  * @param seen    Where the interrupts of @p irqs that happened go; not 0 on
  *                success, untouched otherwise.
  *
  * @retval 0 if at least one of @p irqs happened.
  * @retval -EINVAL if @p irqs is 0.
  * @retval -EAGAIN if the time is over and none happened. Nothing is consumed.
- * @retval -EIO on a bus error, if the pin cannot be read, or if the pin
- *         stays high although the status registers were read
- *         ST25R3916_IRQ_MAX_READS times in a row.
+ * @retval -EIO on a bus error, or if the pin cannot be read.
  */
 int st25r3916_irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout,
 		       uint32_t *seen);
@@ -207,9 +211,18 @@ int st25r3916_irq_pending(const struct device *dev, uint32_t irqs, uint32_t *pen
 void st25r3916_irq_post(const struct device *dev, uint32_t irqs);
 
 /**
- * Reads in a row with the pin still high after which the pin counts as stuck.
- * A chosen bound, not a chip value.
+ * Reads in a row with the pin still high, back to back, before a wait reads
+ * at the slower rate of ST25R3916_IRQ_REREAD_US. A chosen bound, not a chip
+ * value.
  */
 #define ST25R3916_IRQ_MAX_READS 8
+
+/**
+ * Time between two reads of a wait once the pin stayed high for
+ * ST25R3916_IRQ_MAX_READS reads, in microseconds, rounded up to whole ticks.
+ * A chosen value, not a chip value: short against a frame at 106 kbit/s,
+ * long against one status read.
+ */
+#define ST25R3916_IRQ_REREAD_US 100
 
 #endif /* NFC_STACK_DRIVERS_NFC_ST25R3916_IRQ_H_ */

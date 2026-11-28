@@ -380,6 +380,21 @@ void st25r3916_emul_irq_raise(const struct emul *target, uint32_t irqs);
 void st25r3916_emul_irq_raise_after_read(const struct emul *target, uint32_t irqs);
 
 /**
+ * @brief Set interrupts again after each of the next reads of the status registers.
+ *
+ * Models a source that sets its status bit again while the host reads, so
+ * that the IRQ pin stays high across reads (a field detector that chatters,
+ * or events that come faster than the reads). After each read of the four
+ * status registers, @p irqs are set again, @p reads times; the pin follows
+ * the masks as usual. A call replaces an earlier one; 0 reads ends it.
+ *
+ * @param target The emulator.
+ * @param irqs   Interrupt word of the bits to set again.
+ * @param reads  Reads after which they are set again.
+ */
+void st25r3916_emul_irq_reassert(const struct emul *target, uint32_t irqs, uint32_t reads);
+
+/**
  * @brief Hold the IRQ pin high whatever the interrupt registers say.
  *
  * @param target The emulator.
