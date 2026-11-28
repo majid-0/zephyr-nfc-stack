@@ -30,6 +30,14 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   period later per failed poll. GT and
   tFIELD_OFF are kept; after the window the period is unchanged. 0 turns the
   window off.
+- Devicetree property `nxp,standby-disable` of the PN7160 binding: the driver
+  sends CORE_SET_POWER_MODE_CMD with Mode 0x00 (Standby disabled, UM11495
+  section 10.6.1) at the end of every initialisation and never switches
+  Standby on again, so a crystal-clocked board does not restart its crystal
+  after each session. The chip idles in Idle, not Standby, while VEN is high;
+  Hard Power Down with runtime PM is unchanged. The PN7160 driver also logs
+  each CORE_GENERIC_ERROR_NTF with Status E9h (crystal start retried) at
+  warning level.
 - `NFC_STACK_ST25R3916_LISTEN_REPLY_US` (default 4000): the ST25R3916 chip
   layer's reply window in NFC-A listen. `st25r3916_listen_send()` now returns
   `-ETIMEDOUT` and sends nothing when the answer is later than this after its

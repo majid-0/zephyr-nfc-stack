@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 5.4.5, 5.4.9, 10.7, Tables 19, 24, 25;
+ * Sources: NXP UM11495 Rev 1.8 sections 5.4.5, 5.4.9, 10.7, Tables 19, 24, 25, 98;
  *          NFC Forum NCI 2.0 section 4.1, Table 5
  */
 
@@ -154,6 +154,34 @@ ZTEST(pn7160_hook, test_hook_silent_for_others)
 		nci_test_expect_ntf(&c->t, 0x0U, 0x00U, buf, sizeof(buf), &len);
 		zassert_equal(chip_errors(NULL), 0U,
 			      "%s: an error for a reset with a standard trigger", c->t.name);
+	}
+}
+
+/*
+ * CORE_GENERIC_ERROR_NTF with the proprietary Status E9h: the crystal failed
+ * its start and was retried (UM11495 Table 98, ENABLE_OTHER_NTF_CFG). A
+ * warning for each, naming the crystal; the core goes on.
+ */
+ZTEST(pn7160_hook, test_hook_xtal_retry_warns)
+{
+	static const uint8_t e9[] = {0xE9U};
+	static const char *const words[] = {"crystal", NULL};
+
+	ARRAY_FOR_EACH(main_chips, _k) {
+		struct chip *c = main_chips[_k];
+
+		uint8_t buf[4];
+		size_t len;
+
+		nci_test_init(&c->t, NULL);
+		log_capture_clear();
+		for (uint32_t n = 1U; n <= 2U; n++) {
+			zassert_ok(nfcs_nci_emul_queue_ntf(chip_nci(c), 0x0U, 0x07U, e9, 1U, 0U));
+			nci_test_expect_ntf(&c->t, 0x0U, 0x07U, buf, sizeof(buf), &len);
+			zassert_equal(log_capture_find(LOG_LEVEL_WRN, "nfcs_l0_pn7160", words), n,
+				      "%s: retry %u not warned", c->t.name, n);
+		}
+		zassert_ok(nci_test_cmd(&c->t, buf, sizeof(buf), &len), "%s", c->t.name);
 	}
 }
 

@@ -94,4 +94,29 @@ ZTEST(pn7160_lpcd, test_lpcd_standby_while_discovering)
 	}
 }
 
+/*
+ * nxp,standby-disable wins over the option: Standby off from the
+ * initialisation on (Mode 0x00, UM11495 Table 93), and discovering sends no
+ * Mode 0x01.
+ */
+ZTEST(pn7160_lpcd, test_lpcd_standby_disable_wins)
+{
+	static const enum nfcs_nci_session_state states[] = {
+		NFCS_NCI_SESSION_DISCOVERING,
+		NFCS_NCI_SESSION_TARGET,
+		NFCS_NCI_SESSION_DISCOVERING,
+	};
+	struct chip *c = &chip_spi_nostby;
+
+	nci_test_init(&c->t, NULL);
+	zassert_equal(power_modes(c), 1U, "%u commands at init", power_modes(c));
+	zassert_false(pn7160_emul_standby(c->emul));
+	ARRAY_FOR_EACH(states, i) {
+		zassert_ok(nfcs_nci_session_state(c->t.dev, states[i]), "step %zu", i);
+		zassert_equal(power_modes(c), 1U, "step %zu: %u commands", i, power_modes(c));
+		zassert_false(pn7160_emul_standby(c->emul), "step %zu: Standby on", i);
+	}
+	chip_assert_clean(c);
+}
+
 ZTEST_SUITE(pn7160_lpcd, NULL, NULL, before, after, NULL);

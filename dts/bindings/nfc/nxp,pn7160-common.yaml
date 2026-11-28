@@ -1,9 +1,10 @@
 # Copyright (c) 2026 zephyr-nfc-stack contributors
 # SPDX-License-Identifier: Apache-2.0
 # Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 10, 11.3, 11.4.3, 11.5, 15.2.1,
-#          15.3.2, 15.3.3, 15.3.6, Tables 7, 18, 19, 20, 30, 36; NXP UM11495 Rev 1.8 sections
-#          4.1, 6.4, 6.5, 6.6, 10.4, 10.5.1.1, 11.2.1, 11.3, 13.2.1, Tables 98, 99, 101; NXP
-#          AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0 section 1.11
+#          15.3.2, 15.3.3, 15.3.6, Tables 7, 18, 19, 20, 30, 35, 36; NXP UM11495 Rev 1.8
+#          sections 4.1, 6.1, 6.4, 6.5, 6.6, 10.4, 10.5.1.1, 10.6.1, 11.2.1, 11.3, 13.2.1,
+#          Tables 34, 92-95, 98, 99, 101; NXP AN12988 Rev 1.6 section 7.5; NFC Forum NCI 2.0
+#          section 1.11
 
 # Properties of the PN7160 and PN7161 on either bus.
 
@@ -86,6 +87,43 @@ properties:
       initialisation and writes it only if it differs, an EEPROM cycle,
       logged, and then resets and initialises the chip again. The build
       fails for a value outside the range.
+      With nxp,standby-disable the chip never enters Standby, so the value
+      has no effect then; it is still compared and written as above.
+
+  nxp,standby-disable:
+    type: boolean
+    description: |
+      Keep the chip out of Standby while VEN is high. At every
+      initialisation, after the last CORE_RESET_CMD and CORE_INIT_CMD
+      (also the ones that follow a configuration write), the driver sends
+      CORE_SET_POWER_MODE_CMD with Mode 0x00, "Standby mode disabled"
+      (UM11495 section 10.6.1, Tables 92 to 95), and logs it once at info
+      level; from then on it never sends Mode 0x01: not at the end of a
+      session, and not while discovering with CONFIG_NFC_STACK_POLL_LPCD
+      (the property wins). The mode is not an EEPROM setting: it is a
+      command, not one of the configuration parameters of UM11495 chapter
+      11, a reset reboots the chip (Table 34), and the chip comes up with
+      Standby enabled (section 10.6.1, note), so it is sent again after
+      each reset. A firmware that refuses the command is logged at warning
+      level and the initialisation goes on; the next session state asks
+      again.
+
+      Trade-off: while VEN is high and the chip is not discovering, it
+      waits in Idle instead of Standby, a higher current (data sheet Rev
+      4.2 Table 35), and UM11495 section 10.6.1 restricts disabling
+      Standby to debug sessions. Hard Power Down still applies: with
+      zephyr,pm-device-runtime-auto the end of a session takes VEN low as
+      before.
+
+      Why: on a board clocked by the 27.12 MHz crystal (CLOCK_SEL_CFG
+      0x18), each leave from Standby restarts the crystal, and a start
+      that fails is retried: the chip sends CORE_GENERIC_ERROR_NTF with
+      the proprietary Status E9h (UM11495 Table 98, ENABLE_OTHER_NTF_CFG),
+      and the discovery that follows can find nothing for whole periods.
+      On the OM27160 bench an alternating card and reader soak missed 12
+      reads in about 640 with Standby after each session; with the chip
+      kept out of Standby it went 100 of 100 without an E9h
+      (doc/status.md).
 
   nxp,vdd-up-microvolt:
     type: int

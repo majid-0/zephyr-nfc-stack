@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 section 4.2.1, Tables 5, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
+ * Sources: NXP UM11495 Rev 1.8 sections 4.2.1, 10.6.1, Tables 5, 98, 99; NXP PN7160/PN7161 data sheet Rev 4.2
  *          section 11.2.2.1; NXP AN12988 Rev 1.6 section 7.5
  */
 
@@ -18,7 +18,9 @@
  * one that names the time before Standby (TO_BEFORE_STDBY_CFG, Table 98). The
  * 3.3 V board also declares three contactless interface blocks (Table 101). One
  * more chip, on a second emulated GPIO controller (the first has no pin left),
- * declares the low-power card detector and the poll settings of Table 99.
+ * declares the low-power card detector and the poll settings of Table 99, and
+ * another on it keeps the chip out of Standby (CORE_SET_POWER_MODE_CMD,
+ * UM11495 section 10.6.1).
  */
 
 #include <zephyr/dt-bindings/i2c/i2c.h>
@@ -188,5 +190,15 @@
 		nxp,techdet-after-lpcd = <0x23>;
 		nxp,poll-profile = "nfc-forum";
 		nxp,guard-time-nfca = <0x1000>;
+	};
+
+	/* A board that keeps the chip out of Standby (UM11495 section 10.6.1); no DWL_REQ. */
+	pn7160_spi_nostby: pn7160@8 {
+		compatible = "nxp,pn7160";
+		reg = <8>;
+		spi-max-frequency = <7000000>;
+		irq-gpios = <&emul_gpio2 3 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&emul_gpio2 4 GPIO_ACTIVE_HIGH>;
+		nxp,standby-disable;
 	};
 };

@@ -28,7 +28,8 @@
  * in the binding).
  *
  * Also the chip's power mode for the state of a session (CORE_SET_POWER_MODE):
- * session_state() and session_end().
+ * session_state() and session_end(); with nxp,standby-disable, Standby mode
+ * off at the end of every initialisation and never on again.
  */
 
 #include <errno.h>
@@ -991,18 +992,53 @@ static int power_mode(const struct device *dev, uint8_t mode, const char *what)
  */
 static int standby_set(const struct device *dev, bool on)
 {
+	const struct pn7160_config *cfg = dev->config;
 	struct pn7160_data *data = dev->data;
-	uint8_t want = on ? PN7160_STANDBY_ENABLED : PN7160_STANDBY_DISABLED;
+	/* nxp,standby-disable: never on again (the crystal restart, pn7160_priv.h). */
+	bool set_on = on && !cfg->standby_disable;
+	uint8_t want = set_on ? PN7160_STANDBY_ENABLED : PN7160_STANDBY_DISABLED;
 	int ret;
 
 	if (data->standby == want) {
 		return 0;
 	}
-	ret = power_mode(dev, on ? PN7160_POWER_MODE_STANDBY_ON : PN7160_POWER_MODE_STANDBY_OFF,
-			 on ? "on" : "off");
+	ret = power_mode(dev, set_on ? PN7160_POWER_MODE_STANDBY_ON : PN7160_POWER_MODE_STANDBY_OFF,
+			 set_on ? "on" : "off");
 	data->standby = (ret == 0) ? want : (uint8_t)PN7160_STANDBY_UNKNOWN;
 
 	return ret;
+}
+
+/*
+ * nxp,standby-disable at the end of an initialisation: Mode 0x00, which a
+ * reset does not keep (UM11495 section 10.6.1, note; Table 34). A refusing
+ * Status is logged and the initialisation goes on, the mode not known; the
+ * code of nfcs_nci_cmd() otherwise.
+ */
+static int standby_disable_at_init(const struct device *dev)
+{
+	struct pn7160_data *data = dev->data;
+	uint8_t mode = PN7160_POWER_MODE_STANDBY_OFF;
+	size_t len = 0U;
+	int ret;
+
+	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_PROPRIETARY, PN7160_OID_POWER_MODE, &mode, 1U,
+			   data->rsp, sizeof(data->rsp), &len);
+	if (ret < 0) {
+		LOG_WRN("%s: Standby mode not switched off (%d)", dev->name, ret);
+		return ret;
+	}
+	if ((len < 1U) || (data->rsp[0] != NFCS_NCI_STATUS_OK)) {
+		LOG_WRN("%s: nxp,standby-disable: the firmware refused Standby mode off (Status "
+			"0x%02x); asked again at the next session state",
+			dev->name, (len > 0U) ? data->rsp[0] : 0xFFU);
+		data->standby = PN7160_STANDBY_UNKNOWN;
+		return 0;
+	}
+	data->standby = PN7160_STANDBY_DISABLED;
+	LOG_INF("%s: Standby mode disabled (nxp,standby-disable)", dev->name);
+
+	return 0;
 }
 
 int pn7160_session_state(const struct device *dev, enum nfcs_nci_session_state state)
@@ -1185,6 +1221,14 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 	if (again) {
 		/* The values take effect after another reset and init. UM11495 chapter 11. */
 		return NFCS_NCI_VENDOR_INIT_AGAIN;
+	}
+
+	if (cfg->standby_disable) {
+		/* After the last CORE_RESET_CMD and CORE_INIT_CMD: every pass that returns 0. */
+		ret = standby_disable_at_init(dev);
+		if (ret < 0) {
+			return ret;
+		}
 	}
 
 #if defined(CONFIG_NFC_STACK_PN7160_POLL_CFG_LOG)

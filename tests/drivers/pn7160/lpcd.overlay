@@ -57,3 +57,7 @@
 &pn7160_spi_det {
 	nxp,tag-detector = "on";
 };
+
+&pn7160_spi_nostby {
+	nxp,tag-detector = "on";
+};

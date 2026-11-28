@@ -15,7 +15,8 @@ description: |
   zephyr,pm-device-runtime-auto on the node (with CONFIG_PM_DEVICE_RUNTIME)
   turns on the stack's power rule: the chip is suspended (VEN low, Hard Power
   Down) whenever the stack state does not need it. Without it VEN stays high
-  after a session and the chip idles in Standby mode.
+  after a session and the chip idles in Standby mode (in Idle with
+  nxp,standby-disable).
 
 compatible: "nxp,pn7160"
 

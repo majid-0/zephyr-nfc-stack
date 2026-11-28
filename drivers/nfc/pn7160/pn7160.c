@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1, 7, 11.1.2.1, 11.2.1, 11.2.2,
  *          11.5.4, 15.2.1, Tables 2, 15, 36, 39; NXP UM11495 Rev 1.8 sections 4.2.1, 4.2.4,
- *          4.3.4, 5.3.1, 5.4.9, 7.3.2, 7.4, 10.2, 10.3, 10.4.1, 10.5.1.1, 10.7, 11.2.1, 13.2.1,
- *          Tables 5, 14, 19, 24, 25, 68, 77, 78, 99; NFC Forum NCI 2.0 Tables 96, 139; NXP RN00185
+ *          4.3.4, 5.3.1, 5.4.9, 7.3.2, 7.4, 10.2, 10.3, 10.4.1, 10.5.1.1, 10.6.1, 10.7, 11.2.1,
+ *          13.2.1, Tables 5, 14, 19, 24, 25, 68, 77, 78, 98, 99; NFC Forum NCI 2.0 Tables 96,
+ *          139; NXP RN00185
  * Rev 3.0 section 4
  */
 
@@ -67,6 +68,12 @@ LOG_MODULE_REGISTER(nfcs_l0_pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
 
 /* OID of CORE_RESET_NTF in the Core group. NCI 2.0 Table 139. */
 #define OID_CORE_RESET 0x00U
+
+/* OID of CORE_GENERIC_ERROR_NTF in the Core group. NCI 2.0 Table 139. */
+#define OID_CORE_GENERIC_ERROR 0x07U
+
+/* Its proprietary Status for a crystal start that failed and was retried. UM11495 Table 98. */
+#define STATUS_XTAL_RETRY 0xE9U
 
 /* The chip's own Reset Triggers of CORE_RESET_NTF. UM11495 section 5.4.9, Table 24. */
 #define RESET_TRIGGER_ASSERT    0xA0U
@@ -279,6 +286,15 @@ void pn7160_ntf_hook(const struct device *dev, uint8_t gid, uint8_t oid, const u
 			LOG_ERR("%s: the chip reset itself, reason 0x%02x", dev->name, payload[0]);
 			break;
 		}
+		return;
+	}
+
+	if ((gid == NFCS_NCI_GID_CORE) && (oid == OID_CORE_GENERIC_ERROR) && (len >= 1U) &&
+	    (payload[0] == STATUS_XTAL_RETRY)) {
+		/* ENABLE_OTHER_NTF_CFG, UM11495 Table 98: one notification per retry. */
+		LOG_WRN("%s: the crystal failed its start and was retried (CORE_GENERIC_ERROR_NTF "
+			"E9h); RF may stay off meanwhile",
+			dev->name);
 		return;
 	}
 
@@ -568,6 +584,7 @@ static int pn7160_init(const struct device *dev)
 		.txldo = DT_INST_ENUM_IDX_OR(inst, nxp_txldo_config, -1) + 1,                      \
 		.vdd_up_uv = DT_INST_PROP_OR(inst, nxp_vdd_up_microvolt, 0),                       \
 		.standby_ms = DT_INST_PROP(inst, nxp_standby_timeout_ms),                          \
+		.standby_disable = DT_INST_PROP(inst, nxp_standby_disable),                        \
 		.rf =                                                                              \
 			{                                                                          \
 				[PN7160_RF_DLMA_CTRL] = PN7160_RF_DECL(inst, nxp_rf_dlma_ctrl),    \

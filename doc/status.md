@@ -392,6 +392,13 @@ PN7160's gm is the lowest of the controllers listed in its Table 5. Keeping the
 crystal running between sessions (Standby off, VEN held high) avoids the cold
 start but is not the chosen design.
 
+2026-11-28 (orchestrator's bench, OM27160, CLOCK_SEL_CFG 0x18): an alternating card and
+reader soak missed 12 reads in about 640, all with the PN7160 as reader and the chip
+idling into Standby after each session (crystal retries, E9h, on the restart); with
+TO_BEFORE_STDBY_CFG 65535 ms 100 of 100 with no E9h (24 of 25 before, E9h at the miss). A board may now keep the chip out of
+Standby with `nxp,standby-disable` (CORE_SET_POWER_MODE_CMD Mode 0x00 at each
+initialisation, UM11495 section 10.6.1); not yet run on the bench.
+
 Not tried: the XTAL_SETTINGS_CFG kick and start times. UM11495 Table 98 names the
 fields, but no document gives their range, and the parameter survives a
 firmware download.

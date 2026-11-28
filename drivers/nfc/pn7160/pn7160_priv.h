@@ -316,6 +316,11 @@ struct pn7160_config {
 	uint32_t vdd_up_uv;
 	/** nxp,standby-timeout-ms: TO_BEFORE_STDBY_CFG, from PN7160_STANDBY_TIMEOUT_MIN_MS. */
 	uint16_t standby_ms;
+	/**
+	 * nxp,standby-disable: Standby mode off at every initialisation, and
+	 * never switched on again.
+	 */
+	bool standby_disable;
 	/** The nxp,rf-* properties, by enum pn7160_rf_block; none declared: @c len 0. */
 	struct pn7160_rf_decl rf[PN7160_RF_BLOCKS];
 	/** The settings of enum pn7160_det that are declared: BIT(enum pn7160_det). */
@@ -469,8 +474,14 @@ int pn7160_hard_reset(const struct device *dev);
  * must match.
  * On the pass that returns 0, the driver takes the chip's Standby mode as
  * enabled: a reset leaves it so (UM11495 section 10.6.1, note), and no mode
- * command is sent here. The mode follows the state of the session through
- * pn7160_session_state().
+ * command is sent here, unless the node has nxp,standby-disable: then
+ * CORE_SET_POWER_MODE_CMD with Mode 0x00 (Tables 92 to 95) ends every such
+ * pass, so it follows the last CORE_RESET_CMD and CORE_INIT_CMD, also those
+ * after a configuration write; the mode is not kept over a reset. Its success
+ * is logged at info level. A Status other than STATUS_OK (a firmware that
+ * refuses it) is logged at warning level, the mode is then not known, and the
+ * initialisation goes on; a failure of the command itself fails it. The mode
+ * follows the state of the session through pn7160_session_state().
  *
  * Tags of this chip's configuration are two octets (UM11495 section 5.4.7),
  * not the one octet of NCI 2.0 Tables 11 and 12; this step builds and parses
@@ -515,6 +526,8 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
  *   CARD_ACTIVE sends nothing, the chip being in that mode already. The manual
  *   restricts disabling Standby to debug sessions (UM11495 section 10.6.1,
  *   note); this is chosen on the bench result.
+ * With nxp,standby-disable every state wants Standby mode disabled, also
+ * DISCOVERING with CONFIG_NFC_STACK_POLL_LPCD: the property wins.
  * A refused command is logged at warning level, and the mode is then not
  * known, so that the next state asks again.
  *
@@ -543,7 +556,9 @@ int pn7160_session_state(const struct device *dev, enum nfcs_nci_session_state s
  * runtime PM on the device, or another reference held) VEN stays high after
  * the session: Standby mode enabled (Mode 0x01, UM11495 section 10.6.1,
  * Table 93) if the chip is not in it, so that the chip idles in Standby and
- * not in Idle (data sheet Table 35). A refusal is logged at warning level.
+ * not in Idle (data sheet Table 35); with nxp,standby-disable Standby mode
+ * stays disabled (Mode 0x00 only if the mode is not known). A refusal is
+ * logged at warning level.
  *
  * @param dev Chip device.
  *
@@ -561,6 +576,9 @@ int pn7160_session_end(const struct device *dev);
  *   error level, the reason (0xA0 assert, with its program counter; 0xA1
  *   over temperature; 0xA3 watchdog or core reset; UM11495 section 5.4.9). The
  *   core already serves it as a reset by the chip without reading its fields.
+ * - CORE_GENERIC_ERROR_NTF with the proprietary Status E9h: warning level,
+ *   one per notification: the crystal failed its start and was retried
+ *   (UM11495 Table 98, ENABLE_OTHER_NTF_CFG). The core counts it too.
  * - RF_PLL_UNLOCKED_NTF: error level, the clock does not match the stored
  *   clock configuration; names nxp,clock and
  *   CONFIG_NFC_STACK_PN7160_WRITE_CLOCK_CFG (UM11495 section 10.7).

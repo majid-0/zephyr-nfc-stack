@@ -12,7 +12,9 @@
  * is sent only when the mode changes; Standby mode is switched on again when
  * the session ends (nfcs_nci_session_end()), unless runtime PM is on for the
  * device, whose suspend then takes VEN low. A reset leaves Standby mode on
- * (UM11495 section 10.6.1, note), so an initialisation sends no mode.
+ * (UM11495 section 10.6.1, note), so an initialisation sends no mode, but
+ * on a node with nxp,standby-disable: there every initialisation sends Mode
+ * 0x00 and nothing switches Standby on again.
  */
 
 #include <errno.h>
@@ -213,6 +215,95 @@ ZTEST(pn7160_chip, test_chip_session_end_not_initialised)
 		zassert_ok(nfcs_nci_session_end(c->t.dev));
 		zassert_equal(power_modes(c), 0U, "%s", c->t.name);
 	}
+}
+
+/*
+ * nxp,standby-disable: the Standby mode is not kept over a reset (it is on
+ * after every one, UM11495 section 10.6.1, note), so every initialisation ends
+ * with Mode 0x00, after its last CORE_INIT_CMD.
+ */
+ZTEST(pn7160_chip, test_chip_standby_disable_each_init)
+{
+	struct chip *c = &chip_spi_nostby;
+
+	for (uint32_t n = 1U; n <= 2U; n++) {
+		nci_test_init(&c->t, NULL);
+		zassert_equal(power_modes(c), n, "init %u: %u commands", n, power_modes(c));
+		zassert_equal(last_mode(c), DOC_STANDBY_OFF);
+		zassert_false(pn7160_emul_standby(c->emul), "init %u: Standby on", n);
+	}
+	chip_assert_clean(c);
+}
+
+/* TO_BEFORE_STDBY_CFG (UM11495 Table 98), which the test sets to differ from the node's. */
+#define DOC_TAG_TO_BEFORE_STDBY 0xA009U
+
+/*
+ * A configuration write resets and initialises the chip again: Mode 0x00
+ * comes once, after the last CORE_INIT_CMD of the second pass.
+ */
+ZTEST(pn7160_chip, test_chip_standby_disable_after_config_write)
+{
+	static const uint8_t stby_500[] = {0xF4U, 0x01U};
+	struct chip *c = &chip_spi_nostby;
+	int mode_at;
+	int init_at;
+
+	zassert_ok(nfcs_nci_emul_cfg_set(chip_nci(c), DOC_TAG_TO_BEFORE_STDBY, stby_500,
+					 sizeof(stby_500)));
+	nci_test_init(&c->t, NULL);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(chip_nci(c), 0x0U, 0x00U), 2U, "no second reset");
+	zassert_equal(power_modes(c), 1U, "%u commands", power_modes(c));
+	mode_at = nfcs_nci_emul_cmd_find_last(chip_nci(c), DOC_GID_PROP, DOC_OID_POWER_MODE);
+	init_at = nfcs_nci_emul_cmd_find_last(chip_nci(c), 0x0U, 0x01U);
+	zassert_true((mode_at >= 0) && (init_at >= 0));
+	zassert_true(mode_at > init_at, "Mode 0x00 at %d, before the last CORE_INIT_CMD at %d",
+		     mode_at, init_at);
+	zassert_equal(last_mode(c), DOC_STANDBY_OFF);
+	zassert_false(pn7160_emul_standby(c->emul));
+}
+
+/*
+ * With nxp,standby-disable nothing switches Standby on again: not a
+ * discovering session (with or without CONFIG_NFC_STACK_POLL_LPCD), not the
+ * end of a session with VEN high.
+ */
+ZTEST(pn7160_chip, test_chip_standby_disable_session_keeps_off)
+{
+	static const enum nfcs_nci_session_state states[] = {
+		NFCS_NCI_SESSION_DISCOVERING, NFCS_NCI_SESSION_TARGET,
+		NFCS_NCI_SESSION_LISTENING,   NFCS_NCI_SESSION_CARD_ACTIVE,
+		NFCS_NCI_SESSION_DISCOVERING,
+	};
+	struct chip *c = &chip_spi_nostby;
+
+	nci_test_init(&c->t, NULL);
+	ARRAY_FOR_EACH(states, i) {
+		zassert_ok(nfcs_nci_session_state(c->t.dev, states[i]), "step %zu", i);
+	}
+	zassert_ok(nfcs_nci_session_end(c->t.dev));
+	zassert_equal(power_modes(c), 1U, "%u commands", power_modes(c));
+	zassert_equal(last_mode(c), DOC_STANDBY_OFF);
+	zassert_false(pn7160_emul_standby(c->emul), "Standby on again");
+	chip_assert_clean(c);
+}
+
+/*
+ * A firmware that refuses Mode 0x00 at initialisation: the initialisation
+ * goes on, and the next session state asks again.
+ */
+ZTEST(pn7160_chip, test_chip_standby_disable_refused_at_init)
+{
+	struct chip *c = &chip_spi_nostby;
+
+	pn7160_emul_power_mode_status(c->emul, DOC_STATUS_SEMANTIC);
+	nci_test_init(&c->t, NULL);
+	zassert_equal(power_modes(c), 1U);
+	zassert_true(pn7160_emul_standby(c->emul));
+	pn7160_emul_power_mode_status(c->emul, 0x00U);
+	zassert_ok(nfcs_nci_session_state(c->t.dev, NFCS_NCI_SESSION_TARGET));
+	zassert_equal(power_modes(c), 2U, "not asked again");
+	zassert_false(pn7160_emul_standby(c->emul));
 }
 
 /* Firmware 12.50.11, the first with the crystal start-up settings. UM11495 Table 98. */
