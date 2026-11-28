@@ -120,8 +120,9 @@
  * the profile's TA(1) offers either way (chosen; Digital 2.3 Table 61), 106
  * kbit/s for a profile without a TA(1) of its own, which the controller may
  * lower and then serves itself; T0 with FSCI (also where struct nfcs_ce_ats
- * states one: NCI 2.0 Table 42 has no parameter for it), TB(1) and the rest
- * of TC(1) are the controller's. @ref NFCS_CE_SILENT, @ref NFCS_CE_GO_IDLE and
+ * states one: NCI 2.0 Table 42 has no parameter for it), TB(1) (also where
+ * struct nfcs_ce_ats states one) and the rest of TC(1) are the controller's. @ref NFCS_CE_SILENT,
+ * @ref NFCS_CE_GO_IDLE and
  * @ref NFCS_CE_GO_SLEEP all send nothing and leave the link to the
  * controller (chosen: the backend has no listen-side deactivation). The
  * controller answers collision
@@ -258,12 +259,18 @@
  *   frame waiting time, (4096 / fc) x 2^FWI (section 14.8.1), is not shorter
  *   than the radio's @ref NFCS_RF_LIMIT_REPLY_US, so that every answer the
  *   radio still sends starts within it; 8 when the radio states no reply
- *   time, or one longer than FWI 8 allows (chosen). An answer the stack
+ *   time, or one longer than FWI 8 allows (chosen). For an APDU card of
+ *   NFCS_CE_APDU_A_ATS_DEFINE() whose struct nfcs_ce_ats states a TB(1),
+ *   its FWI when it is above this, and this otherwise (chosen: a longer
+ *   frame waiting time only lets the reader wait longer, Req 14.8.1.4; a
+ *   shorter one than the radio needs is not announced). An answer the stack
  *   cannot start within the frame waiting time is not sent.
  * - TA(1) is 00h: 106 kbit/s both ways only; for an APDU card of
  *   NFCS_CE_APDU_A_ATS_DEFINE() it is the caller's, sent as given, and the
  *   stack still runs at 106 kbit/s both ways. SFGI is 0: the radio holds a
- *   frame that arrives before the pump asks for it. TC(1) is 02h: DID
+ *   frame that arrives before the pump asks for it; for an APDU card of
+ *   NFCS_CE_APDU_A_ATS_DEFINE() whose struct nfcs_ce_ats states a TB(1),
+ *   its SFGI, as given (the reader waits that guard time, Req 14.8.2.1). TC(1) is 02h: DID
  *   supported, NAD not (Table 63).
  * - S(WTX) is never sent: every answer is built inside nfcs_process() from
  *   the buffer, with no application code, in far less than the frame
@@ -659,6 +666,20 @@ struct nfcs_ce_ats {
 	 * it); a value outside that range is @c -EINVAL there too.
 	 */
 	uint8_t fsci;
+	/**
+	 * Interface byte TB(1), FWI in b8 to b5 and SFGI in b4 to b1 (Digital 2.3
+	 * Table 62); 0 for not stated. The stack announces the larger of this FWI
+	 * and the one it would choose (ce.h, "Type 4 tag, activation and
+	 * ISO-DEP"), so the card never announces a frame waiting time shorter than
+	 * the radio needs (Req 14.8.1.4), and this SFGI as given, a guard time the
+	 * reader keeps before its next frame (Req 14.8.2.1); the stack is ready at
+	 * once. 00h (FWI 0, SFGI 0) so gives what not stating does. A listener
+	 * sets FWI and SFGI to 8 at most (FWI_T4AT,MAX and SFGI_T4AT,MAX, Table
+	 * 114; 15 is RFU): a nibble above 8 is @c -EINVAL at nfcs_start(). On a
+	 * controller TB(1) stays the controller's; a value outside that range is
+	 * @c -EINVAL there too.
+	 */
+	uint8_t tb1;
 };
 
 /** @cond INTERNAL_HIDDEN */
@@ -699,9 +720,10 @@ struct nfcs_ce_t2t_data {
 #if defined(CONFIG_NFC_STACK_CE_ISODEP)
 /* The ISO-DEP session of a Type 4 or APDU profile, written by the pump only (ce/ce_isodep.c). */
 struct nfcs_ce_isodep_data {
-	/* Fixed at nfcs_start(): FSCI, FWI and the largest block to send. */
+	/* Fixed at nfcs_start(): FSCI, FWI, SFGI and the largest block to send. */
 	uint8_t fsci;
 	uint8_t fwi;
+	uint8_t sfgi;
 	size_t frame_max;
 	/* The command buffer and its size, and where the response is taken from. */
 	uint8_t *cmd;
@@ -797,11 +819,17 @@ struct nfcs_ce_profile {
 #define NFCS_CE_FSCI_MAX 0xCU
 
 /*
+ * FWI and SFGI a listener may announce in TB(1): 0 to 8 (FWI_T4AT,MAX and SFGI_T4AT,MAX of a
+ * listener, Digital 2.3 Table 114, Reqs 14.6.2.24 and 14.6.2.27; 15 is RFU, Table 62).
+ */
+#define NFCS_CE_TB1_NIBBLE_MAX 8U
+
+/*
  * The TA(1) and historical bytes of the ATS of an ISO-DEP profile, for every provider (the
  * stack's ISO-DEP on a radio, the core and a controller's backend): the caller's ATS of
  * NFCS_CE_APDU_A_ATS_DEFINE(), or TA(1) 00h with the profile's own historical bytes (none for a
- * Type 4 tag, or a kind without an ATS). 0, or -EINVAL for an ATS ce.h refuses (its FSCI
- * included, which only the stack's ISO-DEP reads: ce_isodep.c).
+ * Type 4 tag, or a kind without an ATS). 0, or -EINVAL for an ATS ce.h refuses (its FSCI and
+ * TB(1) included, which only the stack's ISO-DEP reads: ce_isodep.c).
  */
 static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
 				 const uint8_t **hist, size_t *hist_len)
@@ -821,6 +849,10 @@ static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
 		*hist_len = p->ats->hist_len;
 		if ((p->ats->fsci != 0U) &&
 		    ((p->ats->fsci < NFCS_CE_FSCI_MIN) || (p->ats->fsci > NFCS_CE_FSCI_MAX))) {
+			return -EINVAL;
+		}
+		if (((p->ats->tb1 >> 4) > NFCS_CE_TB1_NIBBLE_MAX) ||
+		    ((p->ats->tb1 & 0x0FU) > NFCS_CE_TB1_NIBBLE_MAX)) {
 			return -EINVAL;
 		}
 	} else {
@@ -1010,8 +1042,9 @@ static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
  * @brief Define an ISO-DEP card on NFC-A with the caller's ATS bytes.
  *
  * As NFCS_CE_APDU_A_DEFINE(), with TA(1) and the historical bytes of the ATS
- * from @p _ats (struct nfcs_ce_ats) instead of TA(1) 00h, and its FSCI when it
- * states one that the stack can take. On a radio of rf.h
+ * from @p _ats (struct nfcs_ce_ats) instead of TA(1) 00h, its FSCI when it
+ * states one that the stack can take, and the SFGI and FWI of its TB(1) when
+ * it states one, the FWI not below the stack's own. On a radio of rf.h
  * TA(1) is sent as given and the stack stays at 106 kbit/s both ways: a PPS
  * for another divisor is not answered (ce.h, PPS), so a TA(1) that offers
  * more invites a PPS the card ignores; that cost is the caller's. On a
@@ -1022,8 +1055,9 @@ static inline int nfcs_ce_ats_of(const struct nfcs_ce_profile *p, uint8_t *ta1,
  * @param _ats      Pointer to the ATS bytes, a `const struct nfcs_ce_ats`
  *                  that outlives the profile; not NULL, a TA(1) with b4
  *                  clear, at most 15 historical bytes and not at NULL when
- *                  there are some, an FSCI of 0 or 2h to Ch, or nfcs_start()
- *                  returns @c -EINVAL.
+ *                  there are some, an FSCI of 0 or 2h to Ch, a TB(1) whose
+ *                  FWI and SFGI are 8 at most, or nfcs_start() returns
+ *                  @c -EINVAL.
  * @param _fn       The APDU handler; not NULL, or nfcs_start() returns
  *                  @c -EINVAL.
  * @param _user     Passed to @p _fn as is.

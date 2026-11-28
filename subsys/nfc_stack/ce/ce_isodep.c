@@ -46,14 +46,15 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= NFCS_CE_ISODEP_FRAME_MIN,
 #define FSCI_TOP  8U
 
 /* ATS: TL T0 TA(1) TB(1) TC(1), then the historical bytes. Digital 2.3 Tables 58, 59. */
-#define ATS_LEN     5U
-#define T0_TA_TB_TC 0x70U
-/* SFGI 0: no guard time after the ATS. Digital 2.3 Table 62, section 14.8.2. */
-#define SFGI        0x0U
+#define ATS_LEN       5U
+#define T0_TA_TB_TC   0x70U
+/* TB(1): FWI in b8 to b5, SFGI in b4 to b1. Digital 2.3 Table 62. */
+#define TB1_FWI_SHIFT 4U
+#define TB1_SFGI_MASK 0x0FU
 /* TC(1): DID supported (b2), NAD not (b1). Digital 2.3 Table 63. */
-#define TC1_DID     0x02U
+#define TC1_DID       0x02U
 /* FWI_T4AT,MAX of a listener. Digital 2.3 Table 114. */
-#define FWI_MAX     8U
+#define FWI_MAX       8U
 
 /* FWT = (256 x 16 / fc) x 2^FWI (Digital 2.3 section 14.8.1); fc = 13.56 MHz (section 1.11). */
 #define FWT_UNIT_FC 4096U
@@ -206,8 +207,19 @@ int nfcs_ce_isodep_start(const struct nfcs_ce_profile *p, size_t frame_max, uint
 			}
 		}
 	}
+	/*
+	 * SFGI 0, no guard time after the ATS (section 14.8.2), unless the caller's TB(1) states
+	 * one: then its SFGI as given, and its FWI when it is above the one above, so the frame
+	 * waiting time announced still covers the radio's reply time (Req 14.8.1.4; ce.h, struct
+	 * nfcs_ce_ats). Its range was checked by nfcs_ce_ats_of() in buffers_set().
+	 */
+	d->sfgi = 0U;
+	if ((p->kind == NFCS_CE_APDU) && p->ats_given) {
+		d->fwi = MAX(d->fwi, (uint8_t)(p->ats->tb1 >> TB1_FWI_SHIFT));
+		d->sfgi = p->ats->tb1 & TB1_SFGI_MASK;
+	}
 	d->state = ST_ACTIVE_A;
-	LOG_DBG("isodep: FSCI %u, FWI %u", d->fsci, d->fwi);
+	LOG_DBG("isodep: FSCI %u, FWI %u, SFGI %u", d->fsci, d->fwi, d->sfgi);
 	return 0;
 }
 
@@ -252,7 +264,7 @@ static enum nfcs_ce_isodep_result rats(const struct nfcs_ce_profile *p, uint8_t 
 	tx[1] = T0_TA_TB_TC | d->fsci;
 	/* TA(1) as the profile gives it, 00h by default; the stack stays at 106 kbit/s (ce.h). */
 	tx[2] = ta1;
-	tx[3] = (uint8_t)((d->fwi << 4) | SFGI);
+	tx[3] = (uint8_t)((d->fwi << TB1_FWI_SHIFT) | d->sfgi);
 	tx[4] = TC1_DID;
 	if (hist != 0U) {
 		memcpy(&tx[ATS_LEN], hist_at, hist);

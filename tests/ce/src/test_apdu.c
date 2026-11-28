@@ -248,6 +248,74 @@ ZTEST(ce_apdu, test_ats_carries_the_callers_fsci)
 	zassert_equal(ce_fake.calls_total, 0U, "the radio was touched");
 }
 
+/*
+ * The caller's TB(1) (ce.h, struct nfcs_ce_ats): the larger of its FWI and the stack's own, so the
+ * frame waiting time announced is never shorter than the radio needs (Digital 2.3 Req 14.8.1.4),
+ * and its SFGI as given. Not stated (0) is the stack's own byte. A listener sets FWI and SFGI to 8
+ * at most (Table 114; 15 RFU, Table 62): a nibble above 8 is refused.
+ */
+static const struct nfcs_ce_ats ats_tb1_81 = {.tb1 = 0x81};
+static const struct nfcs_ce_ats ats_tb1_70 = {.tb1 = 0x70};
+static const struct nfcs_ce_ats ats_tb1_12 = {.tb1 = 0x12};
+static const struct nfcs_ce_ats ats_tb1_08 = {.tb1 = 0x08};
+static const struct nfcs_ce_ats ats_tb1_none = {.ta1 = 0x80};
+static const struct nfcs_ce_ats ats_tb1_90 = {.tb1 = 0x90};
+static const struct nfcs_ce_ats ats_tb1_f0 = {.tb1 = 0xF0};
+static const struct nfcs_ce_ats ats_tb1_09 = {.tb1 = 0x09};
+static const struct nfcs_ce_ats ats_tb1_0f = {.tb1 = 0x0F};
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_81, &t4p_id, &ats_tb1_81, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_70, &t4p_id, &ats_tb1_70, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_12, &t4p_id, &ats_tb1_12, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_08, &t4p_id, &ats_tb1_08, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_none, &t4p_id, &ats_tb1_none, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_90, &t4p_id, &ats_tb1_90, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_f0, &t4p_id, &ats_tb1_f0, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_09, &t4p_id, &ats_tb1_09, handler, NULL);
+NFCS_CE_APDU_A_ATS_DEFINE(apdu_tb1_0f, &t4p_id, &ats_tb1_0f, handler, NULL);
+
+ZTEST(ce_apdu, test_ats_carries_the_callers_tb1)
+{
+	const struct {
+		const struct nfcs_ce_profile *p;
+		uint8_t stated;
+	} given[] = {{&apdu_tb1_81, 0x81},
+		     {&apdu_tb1_70, 0x70},
+		     {&apdu_tb1_12, 0x12},
+		     {&apdu_tb1_08, 0x08},
+		     {&apdu_tb1_none, 0x00}};
+	const struct nfcs_ce_profile *const refused[] = {&apdu_tb1_90, &apdu_tb1_f0, &apdu_tb1_09,
+							 &apdu_tb1_0f};
+	const struct fake_rf_sent *s;
+	struct t4p r;
+	uint8_t own;
+
+	/* The stack's own: the FWI of the radio's reply time with SFGI 0, as today. */
+	t4p_start(&r, &ce_stack, &apdu_card);
+	own = rats(&r, T4P_PARAM)->tx[3];
+	zassert_equal(own & 0x0FU, 0x0U, "own TB(1) %02x", own);
+	zassert_true((own >> 4) < 0x7U, "own FWI %x leaves no stated FWI above it", own >> 4);
+	zassert_equal(nfcs_stop(&ce_stack), 0);
+
+	ARRAY_FOR_EACH(given, i) {
+		const uint8_t fwi = MAX(given[i].stated >> 4, own >> 4);
+		const uint8_t expect = (uint8_t)((fwi << 4) | (given[i].stated & 0x0FU));
+
+		t4p_start(&r, &ce_stack, given[i].p);
+		s = rats(&r, T4P_PARAM);
+		zassert_equal(s->tx[3], expect, "stated %02x: TB(1) %02x, own %02x",
+			      given[i].stated, s->tx[3], own);
+		zassert_equal(nfcs_stop(&ce_stack), 0);
+	}
+
+	fake_rf_reset_all(&ce_fake);
+	ARRAY_FOR_EACH(refused, i) {
+		const struct nfcs_discovery_cfg c = {.listen = refused[i]};
+
+		zassert_equal(nfcs_start(&ce_stack, &c), -EINVAL, "profile %zu", i);
+	}
+	zassert_equal(ce_fake.calls_total, 0U, "the radio was touched");
+}
+
 ZTEST(ce_apdu, test_without_historical_bytes_the_ats_is_five_bytes)
 {
 	struct t4p r;

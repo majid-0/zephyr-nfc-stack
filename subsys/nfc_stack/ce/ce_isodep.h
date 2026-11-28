@@ -78,7 +78,7 @@ struct nfcs_ce_isodep_out {
  * @retval -EINVAL  The message length at a Type 4 profile is above its
  *                  buffer, or an APDU profile has an ATS ce.h refuses
  *                  (nfcs_ce_ats_of(): TA(1) b4 set, historical bytes at NULL
- *                  or more than 15, no ATS given).
+ *                  or more than 15, FSCI or TB(1) out of range, no ATS given).
  */
 int nfcs_ce_isodep_start(const struct nfcs_ce_profile *p, size_t frame_max, uint32_t reply_us);
 

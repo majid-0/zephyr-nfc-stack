@@ -75,6 +75,13 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   technologies on both emulated chips. `nfcs_card_model_poll_res()`, for
   emulated chips: what a controller's discovery reports of a card (its SENSB_RES,
   SENSF_RES or INVENTORY_RES).
+- `struct nfcs_ce_ats` has a member `tb1`: the TB(1) a caller states for an APDU card of
+  `NFCS_CE_APDU_A_ATS_DEFINE()`, so that an emulated card presents a stored card's FWI and
+  SFGI. On a radio the stack announces its SFGI as given and the larger of its FWI and the
+  one the stack would choose, so the frame waiting time announced still covers the radio's
+  reply time; 0, as left out, is not stated and gives the TB(1) of today. An FWI or SFGI
+  above 8 (Digital 2.3 Table 114) is -EINVAL at `nfcs_start()`. On a controller TB(1)
+  stays the controller's.
 - `struct nfcs_ce_ats` has a member `fsci`: the FSCI of T0 a caller states for an APDU
   card of `NFCS_CE_APDU_A_ATS_DEFINE()`. On a radio the stack announces it when it is
   not above the FSCI it would choose, and its own otherwise; 0, as left out, is not
