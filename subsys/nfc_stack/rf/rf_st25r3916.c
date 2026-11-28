@@ -974,11 +974,14 @@ static int rf_st_lpcd_wait(const struct nfcs_rf *rf, k_timeout_t timeout)
  *   the MCU handles SLEEP/HALT); NFCS_RF_THEN_SLEEP and NFCS_RF_LISTEN_GO_SLEEP
  *   are Go to sleep, NFCS_RF_THEN_IDLE and NFCS_RF_LISTEN_GO_IDLE Go to
  *   sense, NFCS_RF_LISTEN_KEEP Unmask receive data.
- * - NFCS_RF_LIMIT_REPLY_US is 0: the chip places an answer on the FDT grid
- *   itself ("Nominal FDT time is produced in logic", DS12484 Table 32,
- *   DS13541 Table 33) and states no latest time for loading it; how it
- *   places a late answer is a bench point, so the provider never returns
- *   -ETIMEDOUT.
+ * - NFCS_RF_LIMIT_REPLY_US for NFC-A is the chip layer's reply window,
+ *   CONFIG_NFC_STACK_ST25R3916_LISTEN_REPLY_US: the chip places an answer on
+ *   the FDT grid itself ("Nominal FDT time is produced in logic", DS12484
+ *   Table 32, DS13541 Table 33) but states no latest time for loading it, so
+ *   st25r3916_listen_send() keeps one. Its -ETIMEDOUT (late, the field gone,
+ *   a newer frame pending, or the field lost on air) is the provider's:
+ *   nothing sent, the listener does not move, the session goes on (rf.h).
+ *   NFC-F has none (0).
  * - No caller parity in listen: no_tx_par and no_rx_par are for reader modes
  *   only (DS12484 Table 27 note 1, DS13541 Table 28 note 1). No NFC-B listen
  *   (DS12484 Table 24 has none). NFC-F listen: rf_st_listen_start_f().
@@ -1322,8 +1325,11 @@ static int rf_st_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_fram
 	ret = listen_air(rf, frame);
 	/* The frame is dumped after the answer is out (Architecture section 9). */
 	LOG_HEXDUMP_DBG(frame->tx, DIV_ROUND_UP(frame->tx_bits, 8U), "listen tx");
-	if ((ret == -ECANCELED) || (ret == -ENOTSUP)) {
-		/* -ENOTSUP: a short frame the provider refuses; nothing went out. */
+	if ((ret == -ECANCELED) || (ret == -ENOTSUP) || (ret == -ETIMEDOUT)) {
+		/*
+		 * -ENOTSUP: a short frame the provider refuses; -ETIMEDOUT: a stale answer the
+		 * chip layer did not send (listen section). Nothing went out, no THEN_ move.
+		 */
 		return ret;
 	}
 	if (ret != 0) {
@@ -1443,6 +1449,11 @@ static const struct nfcs_rf_api rf_st_api = {
 #define RF_ST_LISTEN_NFCID1  0U
 #define RF_ST_LISTEN_FEAT    0U
 #endif
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN
+#define RF_ST_REPLY_US_A ((uint32_t)CONFIG_NFC_STACK_ST25R3916_LISTEN_REPLY_US)
+#else
+#define RF_ST_REPLY_US_A 0U
+#endif
 #ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
 #define RF_ST_LISTEN_TIER_F  NFCS_TIER_RF
 #define RF_ST_LISTEN_RATES_F (BIT(NFCS_BITRATE_212) | BIT(NFCS_BITRATE_424))
@@ -1470,6 +1481,7 @@ static const struct nfcs_rf_caps rf_st_caps = {
 		      [NFCS_TECH_F] = RF_ST_MAX_FRAME_F,
 		      [NFCS_TECH_V] = RF_ST_MAX_FRAME_V},
 	.nfcid1_max = RF_ST_LISTEN_NFCID1,
+	.reply_us = {[NFCS_TECH_A] = RF_ST_REPLY_US_A},
 	.transport_ms = RF_ST_TRANSPORT_MS,
 	.fwt_fc_max = ST25R3916_NFCA_NO_RESPONSE_FC_MAX,
 	.bitrates = {[NFCS_RF_ROLE_POLL] = {[NFCS_TECH_A] = BIT(NFCS_BITRATE_106),

@@ -243,7 +243,12 @@ ZTEST(rf_st25r3916, test_capabilities)
 		      BIT(NFCS_BITRATE_106));
 	/* nfc_id: 4 or 7 bytes (DS12484 Table 36, DS13541 Table 37). */
 	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_NFCID1_MAX, NFCS_TECH_A), 7U);
-	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A), 0U);
+	/* The chip layer's reply window (st25r3916_listen.c); none for NFC-F. */
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A),
+		      CONFIG_NFC_STACK_ST25R3916_LISTEN_REPLY_US);
+#endif
+	zassert_equal(nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_F), 0U);
 	zassert_true(nfcs_rf_limit(rf, NFCS_RF_LIMIT_TRANSPORT_MS, NFCS_TECH_A) > 0U);
 }
 
@@ -460,6 +465,92 @@ ZTEST(rf_st25r3916, test_release_after_listen_leaves_a_reader)
 	zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION, &mode));
 	zassert_equal(mode, MODE_READER, "mode %02x", mode);
 }
+
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN
+/* Listening on NFC-A, activated, with a frame for the caller (READ 04h). */
+static void listen_a_with_a_frame(struct nfcs_rf_listen_evt *evt)
+{
+	static const struct nfcs_listen_a id = {
+		.sens_res = {0x44, 0x00},
+		.sel_res = 0x00,
+		.nfcid1_len = 7U,
+		.nfcid1 = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66},
+	};
+
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_ok(nfcs_rf_listen_start_a(rf, &id, 0U));
+	st25r3916_emul_reader_field(target_emul, true);
+	zassert_ok(nfcs_rf_listen_wait(rf, evt, K_MSEC(200)));
+	zassert_equal(evt->type, NFCS_RF_LISTEN_FIELD);
+	zassert_ok(st25r3916_emul_reader_activate(target_emul, false, NULL, NULL, NULL));
+	zassert_ok(nfcs_rf_listen_wait(rf, evt, K_MSEC(200)));
+	zassert_equal(evt->type, NFCS_RF_LISTEN_ACTIVATED);
+}
+
+static void read_cmd_in(struct nfcs_rf_listen_evt *evt)
+{
+	static const uint8_t read4[2] = {0x30, 0x04};
+
+	zassert_ok(st25r3916_emul_reader_send(target_emul, read4, 16U, ST25R3916_EMUL_READER_CRC,
+					      NULL, 0U, NULL));
+	zassert_ok(nfcs_rf_listen_wait(rf, evt, K_MSEC(200)));
+	zassert_equal(evt->type, NFCS_RF_LISTEN_DATA);
+}
+
+static const uint8_t page[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+
+/*
+ * An answer later than NFCS_RF_LIMIT_REPLY_US is -ETIMEDOUT (rf.h): nothing
+ * sent, the frame no longer waits, and the session goes on: the reader's
+ * retry is heard and answered.
+ */
+ZTEST(rf_st25r3916, test_listen_late_answer_is_etimedout_and_the_session_goes_on)
+{
+	struct nfcs_rf_listen_evt evt = {.rx = rx, .rx_cap = sizeof(rx)};
+	struct nfcs_rf_frame a = {.flags = NFCS_RF_TX_CRC, .tx = page, .tx_bits = 32U};
+	uint32_t before;
+
+	listen_a_with_a_frame(&evt);
+	read_cmd_in(&evt);
+	before = st25r3916_emul_reader_frame_count(target_emul);
+	k_busy_wait(nfcs_rf_limit(rf, NFCS_RF_LIMIT_REPLY_US, NFCS_TECH_A) + 1000U);
+	zassert_equal(nfcs_rf_listen_send(rf, &a), -ETIMEDOUT);
+	zassert_equal(st25r3916_emul_reader_frame_count(target_emul), before);
+	zassert_equal(nfcs_rf_listen_send(rf, &a), -EBUSY);
+
+	read_cmd_in(&evt);
+	zassert_ok(nfcs_rf_listen_send(rf, &a));
+	zassert_equal(st25r3916_emul_reader_frame_count(target_emul), before + 1U);
+	zassert_ok(nfcs_rf_release(rf));
+}
+
+/*
+ * The field went before the answer: -ETIMEDOUT, nothing sent, and the next
+ * waits report the deactivation and the field off (rf.h order).
+ */
+ZTEST(rf_st25r3916, test_listen_answer_after_the_field_went_is_etimedout)
+{
+	struct nfcs_rf_listen_evt evt = {.rx = rx, .rx_cap = sizeof(rx)};
+	struct nfcs_rf_frame a = {
+		.flags = NFCS_RF_TX_CRC | NFCS_RF_THEN_SLEEP, .tx = page, .tx_bits = 32U};
+	uint32_t before;
+
+	listen_a_with_a_frame(&evt);
+	read_cmd_in(&evt);
+	before = st25r3916_emul_reader_frame_count(target_emul);
+	st25r3916_emul_reader_field(target_emul, false);
+	zassert_equal(nfcs_rf_listen_send(rf, &a), -ETIMEDOUT);
+	zassert_equal(st25r3916_emul_reader_frame_count(target_emul), before);
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_equal(evt.type, NFCS_RF_LISTEN_DEACTIVATED);
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_equal(evt.type, NFCS_RF_LISTEN_FIELD);
+	zassert_false(evt.field_present);
+	zassert_ok(nfcs_rf_release(rf));
+}
+#endif /* CONFIG_NFC_STACK_ST25R3916_LISTEN */
 
 ZTEST(rf_st25r3916, test_unready_chip_is_enodev_and_second_chip_works)
 {

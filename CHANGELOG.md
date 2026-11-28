@@ -21,6 +21,13 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Added
 
+- `NFC_STACK_ST25R3916_LISTEN_REPLY_US` (default 4000): the ST25R3916 chip
+  layer's reply window in NFC-A listen. `st25r3916_listen_send()` now returns
+  `-ETIMEDOUT` and sends nothing when the answer is later than this after its
+  frame, when the field went or a newer frame is pending, or when the field
+  was lost while the answer was on air (before, `-EIO` or a stale answer).
+  The ST25R3916 radio states it as `NFCS_RF_LIMIT_REPLY_US` for NFC-A (it was
+  0), so an ISO-DEP card on it presents FWI 4 instead of 8.
 - `NFC_STACK_SHELL` (default n, needs `SHELL`): the shell command `nfc` with
   `radios`, `start`, `stop`, `poll` and `read` for bringing up a board. It
   defines a stack of its own on every node a polling backend serves, so an

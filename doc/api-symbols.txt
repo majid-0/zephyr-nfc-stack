@@ -286,6 +286,7 @@ kconfig NFC_STACK_ST25R3916_EMUL drivers/nfc/st25r3916/Kconfig
 kconfig NFC_STACK_ST25R3916_INIT_PRIORITY drivers/nfc/st25r3916/Kconfig
 kconfig NFC_STACK_ST25R3916_LISTEN drivers/nfc/st25r3916/Kconfig
 kconfig NFC_STACK_ST25R3916_LISTEN_F drivers/nfc/st25r3916/Kconfig
+kconfig NFC_STACK_ST25R3916_LISTEN_REPLY_US drivers/nfc/st25r3916/Kconfig
 kconfig NFC_STACK_ST25R3916_LISTEN_TRACE drivers/nfc/st25r3916/Kconfig
 kconfig NFC_STACK_ST25R3916_WAKE_UP drivers/nfc/st25r3916/Kconfig
 kconfig NFC_STACK_TAG_T2T Kconfig
