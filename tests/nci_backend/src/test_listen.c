@@ -4,8 +4,9 @@
  * Sources: NFC Forum NCI 2.0 sections 4.1, 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.2, 6.3.2, 7.1,
  *          8.3.3, Tables 10, 33-37, 43, 48-55, 59, 66, 78-81, 98, 130-134, 138;
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) section 7.6.2, Tables 30, 31 (Protocol
- *          Info); NXP UM11495 Rev 1.8 section 5.3.5, Table 14 (the Listen B defaults);
- *          NXP UM11495 Rev 1.8 section 6.1, Table 34 (Keep Configuration) and chapter 11
+ *          Info), Table 10 (SENS_RES byte 1); NXP UM11495 Rev 1.8 section 5.3.5, Table 14
+ *          (the Listen B defaults); NXP UM11495 Rev 1.8 section 6.1, Table 34 (Keep
+ *          Configuration) and chapter 11
  *          (every CORE_SET_CONFIG_CMD is an EEPROM write); subsys/nfc_stack/backend/backend.h
  *          and nci_backend.h (the contract under test); NXP UM11495 Rev 1.8 section 10.6.1,
  *          Table 93 (Standby mode)
@@ -243,12 +244,9 @@ ZTEST(nci_listen, test_start_configures)
 	cfg_expect(LA_PLATFORM_CONFIG, plat, 1U);
 	cfg_expect(LA_SEL_INFO, sel, 1U);
 	cfg_expect(LA_NFCID1, id.nfcid1, id.nfcid1_len);
-	/* ISO-DEP on NFC-B (Table 36); DID offered, as the stack's own ISO-DEP does (Table 43). */
+	/* ISO-DEP on NFC-B (Table 36). */
 	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LB_SENSB_INFO, &v, 1U, &vl));
 	zassert_true((v & BIT(0)) != 0U);
-	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LI_A_RATS_TC1, &v, 1U, &vl));
-	zassert_equal(v & BIT(1), BIT(1), "LI_A_RATS_TC1 0x%02x", v);
-	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_RATS_TC1), 1U);
 
 	/* ISO-DEP in Listen Mode to the ISO-DEP RF Interface (Tables 48, 49). */
 	fx_rf_cmd_last(OID_MAP, p, sizeof(p), &n);
@@ -275,6 +273,21 @@ ZTEST(nci_listen, test_start_configures)
 	zassert_true(has_param(p, n, MODE_A_LISTEN));
 	zassert_false(has_param(p, n, MODE_B_LISTEN), "an NFC-A card listens on NFC-A alone");
 	zassert_false(has_param(p, n, 0x00U), "no poll while listening");
+}
+
+/*
+ * ce.h, Controller; nci_backend.h, Listen: LI_A_RATS_TC1 offers DID (NCI 2.0 Table 43), as the
+ * stack's own ISO-DEP sends TC(1) 02h on a radio; the emulated chip starts with it clear.
+ */
+ZTEST(nci_listen, test_listen_tc1_offers_did)
+{
+	uint8_t v = 0U;
+	size_t vl = 0U;
+
+	listen_start();
+	zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), LI_A_RATS_TC1, &v, 1U, &vl));
+	zassert_equal(v & BIT(1), BIT(1), "LI_A_RATS_TC1 0x%02x", v);
+	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_RATS_TC1), 1U);
 }
 
 /* CORE_SET_CONFIG_CMD is an EEPROM write (UM11495 chapter 11): read, compare, write on difference.
@@ -838,7 +851,8 @@ static void start_profile(const struct nfcs_ce_profile *p)
 /*
  * nci_backend.h, Listen: LA_BIT_FRAME_SDD carries the UID-size bits b8b7 of SENS_RES byte 1 as
  * the NFCID1 length gives them (Digital 2.3 Table 10: 00b single, 01b double, 10b triple), beside
- * the profile's SDD bits; the PN7160 does not form them itself. b6, RFU, stays the controller's.
+ * the profile's SDD bits, whatever size bits its SENS_RES holds; the PN7160 does not form them
+ * itself. b6, RFU, stays the controller's.
  */
 static const struct nfcs_listen_a id_single = {
 	.sens_res = {0x04U, 0x00U},
@@ -853,8 +867,24 @@ static const struct nfcs_listen_a id_triple = {
 	.nfcid1 = {0x04U, 0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U, 0x77U, 0x88U, 0x99U},
 };
 
+/* Size bits that disagree with the length, as in a copy read through a radio that lost them. */
+static const struct nfcs_listen_a id_double_as_single = {
+	.sens_res = {0x04U, 0x00U},
+	.sel_res = 0x20U,
+	.nfcid1_len = 7U,
+	.nfcid1 = {0x04U, 0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U},
+};
+static const struct nfcs_listen_a id_single_as_double = {
+	.sens_res = {0x44U, 0x00U},
+	.sel_res = 0x20U,
+	.nfcid1_len = 4U,
+	.nfcid1 = {0x5AU, 0x11U, 0x22U, 0x33U},
+};
+
 NFCS_CE_APDU_A_DEFINE(listen_card_single, &id_single, NULL, 0U, no_apdu, NULL);
 NFCS_CE_APDU_A_DEFINE(listen_card_triple, &id_triple, NULL, 0U, no_apdu, NULL);
+NFCS_CE_APDU_A_DEFINE(listen_card_double_as_single, &id_double_as_single, NULL, 0U, no_apdu, NULL);
+NFCS_CE_APDU_A_DEFINE(listen_card_single_as_double, &id_single_as_double, NULL, 0U, no_apdu, NULL);
 
 ZTEST(nci_listen, test_listen_sdd_carries_the_uid_size)
 {
@@ -874,6 +904,14 @@ ZTEST(nci_listen, test_listen_sdd_carries_the_uid_size)
 
 	listen_start();
 	cfg_expect(LA_BIT_FRAME_SDD, dbl, 1U);
+	zassert_ok(api()->stop(fx_be));
+
+	/* The size bits follow the NFCID1 length, not SENS_RES as given. */
+	start_profile(&listen_card_double_as_single);
+	cfg_expect(LA_BIT_FRAME_SDD, dbl, 1U);
+	zassert_ok(api()->stop(fx_be));
+	start_profile(&listen_card_single_as_double);
+	cfg_expect(LA_BIT_FRAME_SDD, single, 1U);
 	zassert_ok(api()->stop(fx_be));
 
 	/* The controller's b6 written back as read. */

@@ -8,7 +8,7 @@
  *          (ACK value); NCI 2.0 sections 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.1.12, 6.3.2, 8.3.3,
  *          Tables 10-12, 33-37, 42, 43, 49-55, 59, 98, 99, 116, 130, 132, 138 (listen side);
  *          NFC Forum Digital Protocol 2.3 section 7.6.2, Tables 28, 30, 31, 35, 36 (the Protocol
- *          Info of SENSB_RES); NCI 2.0
+ *          Info of SENSB_RES), Table 10 (the NFCID1 size bits of SENS_RES); NCI 2.0
  *          sections 4.1, 8.3.2.4, Table 129 (the Status codes of nci_status_to_errno() and
  *          the proprietary range; CORE_RESET_CMD starts the controller's reset procedure)
  */

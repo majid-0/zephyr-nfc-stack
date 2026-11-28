@@ -2,8 +2,8 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NXP UM11495 Rev 1.8 sections 4.2.2-4.2.5, 4.3.1-4.3.6, 5.3.1, 5.3.5, 5.4.4,
- *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 10.6.1, 11.2.1, 13.2.1, Tables 5, 7, 10, 13, 14, 18,
- *          34-38, 73, 92-95, 97-99; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1,
+ *          5.4.7, 5.4.9, 6.1-6.3, 7.3.3, 7.3.5, 10.6.1, 11.2.1, 13.2.1, Tables 5, 7, 10, 13,
+ *          14, 18, 34-38, 73, 92-95, 97-99; NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.1,
  *          11.1.2.1, 11.2.2.1, 11.5.4, 15.2.1, Tables 15, 36, 42; NXP AN12988 Rev 1.6 section
  *          7.5; NFC Forum NCI 2.0 sections 1.11, 3.4, 4.1, 8.3.2.5, Tables 5, 8, 129, 139
  */
