@@ -89,6 +89,13 @@ struct st25r3916_data {
 	 */
 	bool power_down_due;
 	/**
+	 * NFC-A listen: the passive target is ACTIVE or ACTIVE* and the automatic
+	 * anticollision is off (d_106_ac_a 1, st25r3916_listen.c), so every frame
+	 * is the host's; it is switched on again before the card goes back to
+	 * IDLE or HALT.
+	 */
+	bool pt_host;
+	/**
 	 * The frame image (ST25R3916_FRAME_IMAGE_SIZE): the FIFO's bytes where they are not the
 	 * caller's own. One buffer for uses that never overlap: a poll frame's coded NFC-V stream
 	 * or NFC-F frame, built and read back inside st25r3916_poll_transceive(); a listen frame

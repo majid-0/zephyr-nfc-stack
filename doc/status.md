@@ -167,6 +167,11 @@ reads none of them (the row above).
    answer and does not land, the reader times out), and so are its NACKs (none is sent); why the
    damaged ACK left the chip unseen in later rounds, and why that sometimes ended without a power
    cycle, is not read.
+   2026-11-28, by code comparison with an earlier library on the same DK and chip, whose ACKs
+   a phone accepted (an NDEF write of pages 4 to 7): it sent the same ACK (ntx 0, nbtx 4,
+   parity generation on, Transmit without CRC) but switched the NFC-A automaton off
+   (d_106_ac_a) at selection, which this driver did not. The driver now does the same and
+   sends the 4-bit answer again (night/st25r-card-ack); not yet run on the bench.
 4. NFC-F: the ST25R3916's listen answers the PN7160's polling (the NCI backend logs `a target
    answered and its activation failed`, once per discovery round) but no target is activated.
 5. The NCI backend serves an NFC-B ISO-DEP card (`NFCS_CE_APDU_B_DEFINE()`): the PN7160 starts

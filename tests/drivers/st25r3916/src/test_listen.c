@@ -217,33 +217,85 @@ TEST_BUS(st25r3916_listen, test_single_size_identity)
 }
 
 /*
- * A short answer (the 4-bit ACK or NACK of a Type 2 tag) is refused in
- * passive target mode and nothing goes out: nbtx applies to a bit oriented
- * anticollision frame or to a frame sent without parity bit generation
- * (DS13541 Table 71), and both antcl and no_tx_par are for reader modes only
- * (Table 28, note 1). The frame still waits: a whole answer goes out after.
+ * A short answer (the 4-bit ACK of a Type 2 tag) goes out: ntx 0 and nbtx 4
+ * (DS13541 Tables 70, 71), the nibble in the FIFO, Transmit without CRC
+ * (Table 71 note 2); the reader gets 4 bits, 0Ah, no CRC. Not with a CRC.
  */
-TEST_BUS(st25r3916_listen, test_short_answer_refused_in_listen)
+TEST_BUS(st25r3916_listen, test_short_answer_sent_in_listen)
 {
 	static const uint8_t ack = 0x0A;
-	const struct test_chip *chip = &test_chip_b;
-	uint32_t before;
 
-	selected(chip, &id7);
-	zassert_ok(st25r3916_emul_reader_send(chip->emul, cmd, 16U, ST25R3916_EMUL_READER_CRC, NULL,
-					      0U, NULL));
-	zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME);
-	before = st25r3916_emul_reader_frame_count(chip->emul);
-	zassert_equal(st25r3916_listen_send(chip->dev, &ack, 1U, 4U, false), -ENOTSUP);
-	zassert_equal(st25r3916_emul_reader_frame_count(chip->emul), before,
-		      "a short frame went out");
-	zassert_equal(st25r3916_listen_send(chip->dev, &ack, 1U, 4U, true), -EINVAL);
-	zassert_ok(st25r3916_listen_send(chip->dev, reply, sizeof(reply), 0U, true));
-	zassert_equal(st25r3916_emul_reader_frame_count(chip->emul), before + 1U);
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		struct st25r3916_emul_reader_frame f;
+		uint32_t before;
+
+		selected(chip, &id7);
+		zassert_ok(st25r3916_emul_reader_send(chip->emul, cmd, 16U,
+						      ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL));
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME);
+		before = st25r3916_emul_reader_frame_count(chip->emul);
+		zassert_equal(st25r3916_listen_send(chip->dev, &ack, 1U, 4U, true), -EINVAL);
+		zassert_ok(st25r3916_listen_send(chip->dev, &ack, 1U, 4U, false), "%s", chip->name);
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_NUMBER_OF_TRANSMITTED_BYTES_1),
+			      0x00);
+		zassert_equal(test_emul_reg(chip, ST25R3916_REG_NUMBER_OF_TRANSMITTED_BYTES_2),
+			      0x04);
+		zassert_equal(st25r3916_emul_reader_frame_count(chip->emul), before + 1U);
+		zassert_ok(st25r3916_emul_reader_frame_get(chip->emul, before, &f));
+		zassert_equal(f.bits, 4U, "%s: %u bits", chip->name, (unsigned int)f.bits);
+		zassert_false(f.crc);
+		zassert_equal(f.data[0] & 0x0FU, ack);
+		/* The receiver is armed again: the next WRITE is heard. */
+		zassert_true(st25r3916_emul_reader_rx_ready(chip->emul));
+	}
 }
 
-/* The emulator counts a partial last byte sent in passive target mode (Table 71, Table 28). */
-TEST_BUS(st25r3916_listen, test_emulator_counts_a_short_frame_in_target_mode)
+/*
+ * Selected, the passive target is in host mode: d_106_ac_a set (DS13541
+ * Table 33), every frame the host's. Go to sense, Go to sleep and the loss of
+ * the field each switch the automatic anticollision on again, so the card is
+ * selected again by the next poll; so does a start again.
+ */
+TEST_BUS(st25r3916_listen, test_host_mode_while_selected)
+{
+	const uint8_t ptdef = ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION;
+
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+
+		selected(chip, &id7);
+		zassert_true((test_emul_reg(chip, ptdef) & ST25R3916_BIT_D_106_AC_A) != 0U, "%s",
+			     chip->name);
+		zassert_ok(st25r3916_listen_go(chip->dev, ST25R3916_LISTEN_RX_AGAIN));
+		zassert_true((test_emul_reg(chip, ptdef) & ST25R3916_BIT_D_106_AC_A) != 0U);
+
+		zassert_ok(st25r3916_listen_go(chip->dev, ST25R3916_LISTEN_SENSE));
+		zassert_equal(test_emul_reg(chip, ptdef) & ST25R3916_BIT_D_106_AC_A, 0U);
+		zassert_ok(st25r3916_emul_reader_activate(chip->emul, false, NULL, NULL, NULL));
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_ACTIVE);
+		zassert_true((test_emul_reg(chip, ptdef) & ST25R3916_BIT_D_106_AC_A) != 0U);
+
+		zassert_ok(st25r3916_listen_go(chip->dev, ST25R3916_LISTEN_SLEEP));
+		zassert_equal(test_emul_reg(chip, ptdef) & ST25R3916_BIT_D_106_AC_A, 0U);
+		zassert_ok(st25r3916_emul_reader_activate(chip->emul, true, NULL, NULL, NULL));
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_ACTIVE_STAR);
+
+		st25r3916_emul_reader_field(chip->emul, false);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FIELD_OFF);
+		zassert_equal(test_emul_reg(chip, ptdef) & ST25R3916_BIT_D_106_AC_A, 0U);
+		st25r3916_emul_reader_field(chip->emul, true);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FIELD_ON);
+		zassert_ok(st25r3916_emul_reader_activate(chip->emul, false, NULL, NULL, NULL));
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_ACTIVE);
+
+		zassert_ok(st25r3916_listen_start_a(chip->dev, &id7));
+		zassert_equal(test_emul_reg(chip, ptdef) & ST25R3916_BIT_D_106_AC_A, 0U);
+	}
+}
+
+/* The emulator takes a partial last byte in passive target mode, but not no_tx_par there. */
+TEST_BUS(st25r3916_listen, test_emulator_refuses_no_tx_par_in_target_mode)
 {
 	static const uint8_t ack = 0x0A;
 	const uint8_t ntx[2] = {0x00, 0x04};
@@ -254,6 +306,8 @@ TEST_BUS(st25r3916_listen, test_emulator_counts_a_short_frame_in_target_mode)
 					      0U, NULL));
 	zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME);
 	test_expect_violations(chip, 1U);
+	zassert_ok(st25r3916_reg_write(chip->dev, ST25R3916_REG_ISO14443A_AND_NFC_106KB_S_SETTINGS,
+				       ST25R3916_BIT_NO_TX_PAR));
 	zassert_ok(st25r3916_cmd(chip->dev, ST25R3916_CMD_CLEAR_FIFO));
 	zassert_ok(st25r3916_reg_write_burst(chip->dev, ST25R3916_REG_NUMBER_OF_TRANSMITTED_BYTES_1,
 					     ntx, sizeof(ntx)));

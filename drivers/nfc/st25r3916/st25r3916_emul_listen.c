@@ -70,10 +70,15 @@
  *   while it is not armed is lost and counted.
  * - The host's transmissions in target mode: Transmit with or without CRC
  *   as in reader mode, nbtx bits after the whole bytes without a parity bit
- *   (Table 71 and its note 2). Only in ACTIVE or ACTIVE*; elsewhere a
- *   violation. The reader receives the frame at I_txe.
+ *   (Table 71 and its note 2), with Transmit without CRC. Only in ACTIVE or
+ *   ACTIVE*; elsewhere a violation. The reader receives the frame at I_txe.
  * - Go to sense puts the chip in IDLE, Go to sleep in HALT (Table 13); Set
  *   default ends listening (targ 0).
+ * - d_106_ac_a set (NFCIP-1 passive target definition, Table 32: "Disables
+ *   the automatic responses in passive target mode"): outside ACTIVE and
+ *   ACTIVE* no frame is answered and none reaches the host (ASSUMED: the
+ *   datasheets do not say where such a frame goes). In ACTIVE and ACTIVE* it
+ *   changes nothing. The state is not changed by the write itself.
  * - Writing the Passive target modulation register while targ is 1 is a
  *   violation: ptm_res and pt_res "must be set before the Mode definition
  *   register is set to passive target mode" (Table 80).
@@ -439,6 +444,13 @@ static int send_locked(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size
 
 	if (!in->ext_field || !in->listening || tech_of(regs) != LT_TECH_A) {
 		return -ENODEV;
+	}
+	if (!selected(in) && in->state != ST25R3916_EMUL_PTA_POWER_OFF &&
+	    (regs[ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION] & ST25R3916_BIT_D_106_AC_A) !=
+		    0U) {
+		/* The automaton off (Table 32): no automatic answer, the frame ignored (ASSUMED).
+		 */
+		return 0;
 	}
 	switch (in->state) {
 	case ST25R3916_EMUL_PTA_IDLE:

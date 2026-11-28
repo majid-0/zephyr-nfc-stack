@@ -27,6 +27,18 @@
  *   depends on filter and antenna, a bench point), AP2P frame recognition
  *   off (passive only), the automatic SENSF_RES off (NFC-A only), the
  *   automatic NFC-A anticollision on.
+ * - Host mode once selected (st25r3916_listen_wait()): at I_wu_a or I_wu_a*
+ *   d_106_ac_a is set, which "disables the automatic responses in passive
+ *   target mode, and completely operates via FIFO" (Table 32, B 33); in
+ *   ACTIVE and ACTIVE* "the MCU must handle all commands" anyway (Table 69).
+ *   It is cleared again before Go to sense and Go to sleep, and at I_eof
+ *   followed by Go to sense, so the automaton answers the next poll. Seen
+ *   on the bench (T-42, finding 3 of doc/status.md): with the automaton left
+ *   on, the 4-bit ACK was a damaged frame to the PN7160 and to a phone, and
+ *   the PN7160 then mostly missed the card in later rounds; the earlier
+ *   library on the same chip set d_106_ac_a at selection and its 4-bit ACKs
+ *   were accepted by a phone. That the bit is what decides is INFERRED from
+ *   that comparison, not stated by the datasheets: a bench point.
  * - The Passive target modulation register is not written: ptm_res and
  *   pt_res must be set before the Mode definition register selects passive
  *   target mode (Table 80), and depend on the antenna; the chip's reset
@@ -66,14 +78,11 @@
  *   parity bits only).
  * - An answer (st25r3916_listen_send()): Clear FIFO, the number of bytes
  *   (Tables 70, 71), the FIFO, then Transmit with or without CRC (section
- *   4.4.4). Whole bytes only: a partial last byte (a 4-bit ACK or NACK) is
- *   refused with -ENOTSUP and nothing reaches the chip. nbtx applies to a bit
- *   oriented anticollision frame or to Tx without parity bit generation (Table
- *   71), and antcl and no_tx_par are for reader modes only (Table 27, B 28,
- *   note 1 of B 28: "not supported in card emulation modes"). Seen on the
- *   bench before the refusal (T-42): the 4-bit ACK sent with parity generation
- *   on was a damaged frame to the PN7160, and the ST25R3916B was not found
- *   in the later rounds; with no_tx_par it was still a damaged frame.
+ *   4.4.4). A partial last byte (a 4-bit ACK or NACK) is ntx whole bytes and
+ *   nbtx bits, Transmit without CRC ("Transmission of short or incomplete
+ *   messages only works for ISO-A/B using the command Transmit without CRC",
+ *   Table 71 note 2), parity generation as set: no_tx_par is for reader modes
+ *   only (Table 27, B 28, note 1), and with it the bench saw no better ACK.
  *   No Stop all activities before it: in passive target mode the frame
  *   follows a received one and the datasheets name no such step (4.2.13 is
  *   the reader's sequence). The chip places the answer: "Nominal FDT time is
@@ -111,6 +120,16 @@ LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /* fdel 2: "expected to be a good setting". DS12484 Table 32; DS13541 Table 33. */
 #define FDEL_CHOSEN 2U
+
+/*
+ * NFCIP-1 passive target definition in NFC-A listen: fdel, AP2P frames and
+ * the automatic SENSF_RES off, the automatic NFC-A anticollision on; and the
+ * same with it off (d_106_ac_a), for ACTIVE and ACTIVE*. Table 32, B 33.
+ */
+#define PT_DEF_A                                                                                   \
+	(FIELD_PREP(ST25R3916_FIELD_FDEL, FDEL_CHOSEN) | ST25R3916_BIT_D_AC_AP2P |                 \
+	 ST25R3916_BIT_D_212_424_1R)
+#define PT_DEF_A_HOST (PT_DEF_A | ST25R3916_BIT_D_106_AC_A)
 
 /* Passive target memory, NFC-A area. DS12484 Table 7; DS13541 Table 8. */
 #define PT_SENS    10U
@@ -248,6 +267,48 @@ static void trace_regs(const struct device *dev, const char *when)
 		(v[13] & ST25R3916_BIT_EN_PEER) != 0U, (v[13] & ST25R3916_BIT_EN_AC) != 0U);
 }
 
+/* The automatic NFC-A anticollision back on (d_106_ac_a 0) when the host had it off. */
+static int automaton_on(const struct device *dev)
+{
+	struct st25r3916_data *data = dev->data;
+	int ret = 0;
+
+	if (data->pt_host) {
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION,
+					  PT_DEF_A);
+		data->pt_host = (ret != 0);
+	}
+	return ret;
+}
+
+/*
+ * The automaton after the events of one wait: off at a selection (the host
+ * handles every frame, Table 69), on again with Go to sense at the loss of the
+ * field (the next field finds the card in IDLE). The loss wins when both come
+ * in one wait. 0 or a bus error.
+ */
+static int host_mode(const struct device *dev, uint32_t ev)
+{
+	struct st25r3916_data *data = dev->data;
+	int ret = 0;
+
+	if ((ev & ST25R3916_LISTEN_FIELD_OFF) != 0U) {
+		if (data->pt_host) {
+			ret = automaton_on(dev);
+			if (ret == 0) {
+				ret = st25r3916_cmd(dev, ST25R3916_CMD_GO_TO_SENSE);
+			}
+		}
+	} else if ((ev & (ST25R3916_LISTEN_ACTIVE | ST25R3916_LISTEN_ACTIVE_STAR)) != 0U) {
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION,
+					  PT_DEF_A_HOST);
+		data->pt_host = true;
+	} else {
+		/* nothing to change */
+	}
+	return ret;
+}
+
 int st25r3916_listen_setup_a(const struct device *dev)
 {
 	const uint8_t mode[] = {
@@ -258,6 +319,7 @@ int st25r3916_listen_setup_a(const struct device *dev)
 	};
 	int ret;
 
+	((struct st25r3916_data *)dev->data)->pt_host = false;
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
 	if (ret == 0) {
 		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_MODE_DEFINITION, mode,
@@ -269,9 +331,7 @@ int st25r3916_listen_setup_a(const struct device *dev)
 	}
 	if (ret == 0) {
 		ret = st25r3916_reg_write(dev, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION,
-					  FIELD_PREP(ST25R3916_FIELD_FDEL, FDEL_CHOSEN) |
-						  ST25R3916_BIT_D_AC_AP2P |
-						  ST25R3916_BIT_D_212_424_1R);
+					  PT_DEF_A);
 	}
 	if (ret == 0) {
 		ret = st25r3916_irq_set_enabled(dev, LISTEN_IRQS);
@@ -284,6 +344,7 @@ int st25r3916_listen_setup_a(const struct device *dev)
 
 int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_listen_a *id)
 {
+	struct st25r3916_data *data = dev->data;
 	uint8_t pt[ST25R3916_PT_MEMORY_A_CONFIG_LEN] = {0};
 	bool seven;
 	int ret;
@@ -299,6 +360,12 @@ int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_li
 	pt[PT_SELR_L2] = seven ? id->sel_res : 0U;
 
 	ret = st25r3916_pt_memory_load(dev, ST25R3916_PT_AREA_A_CONFIG, pt, sizeof(pt));
+	if ((ret == 0) && data->pt_host) {
+		/* A start again after a selection: the automaton on for the next poll. */
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION,
+					  PT_DEF_A);
+		data->pt_host = (ret != 0);
+	}
 	if (ret == 0) {
 		ret = st25r3916_reg_write(
 			dev, ST25R3916_REG_AUXILIARY_DEFINITION,
@@ -331,6 +398,7 @@ int st25r3916_listen_setup_f(const struct device *dev, bool rate_424)
 	};
 	int ret;
 
+	((struct st25r3916_data *)dev->data)->pt_host = false;
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
 	if (ret == 0) {
 		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_MODE_DEFINITION, mode,
@@ -449,6 +517,10 @@ int st25r3916_listen_off(const struct device *dev)
 	int ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
 
 	if (ret == 0) {
+		ret = automaton_on(dev);
+	}
+
+	if (ret == 0) {
 		ret = st25r3916_irq_clear(dev);
 	}
 	return (ret < 0) ? -EIO : 0;
@@ -531,6 +603,9 @@ int st25r3916_listen_wait(const struct device *dev, k_timeout_t timeout, uint32_
 		/* Damage read before the end of its frame belongs to that frame. */
 		seen |= damage;
 		ev = events_of(seen);
+		if ((ev != 0U) && (host_mode(dev, ev) != 0)) {
+			return -EIO;
+		}
 		if (ev != 0U) {
 			*events = ev;
 			return 0;
@@ -582,6 +657,7 @@ int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx
 			  uint8_t last_bits, bool crc)
 {
 	uint8_t regs[2];
+	size_t whole;
 	uint64_t us;
 	uint32_t seen;
 	int ret;
@@ -590,18 +666,11 @@ int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx
 	    (crc && (last_bits != 0U))) {
 		return -EINVAL;
 	}
-	if (last_bits != 0U) {
-		/*
-		 * No short frame in passive target mode: nbtx applies to a bit oriented
-		 * anticollision frame or to Tx without parity bit generation (DS12484
-		 * and DS13541 Table 71), and antcl and no_tx_par are for reader modes
-		 * only (Table 27, B 28, and its note 1). Nothing reaches the chip.
-		 */
-		LOG_DBG("%s: listen: %u-bit answer refused", dev->name, (unsigned int)last_bits);
-		return -ENOTSUP;
-	}
-	regs[0] = (uint8_t)(tx_len / NTX_REG2_SPAN);
-	regs[1] = FIELD_PREP(ST25R3916_FIELD_NTX, tx_len % NTX_REG2_SPAN);
+	/* ntx the whole bytes, nbtx the bits of a partial last one (Tables 70, 71). */
+	whole = tx_len - ((last_bits != 0U) ? 1U : 0U);
+	regs[0] = (uint8_t)(whole / NTX_REG2_SPAN);
+	regs[1] = FIELD_PREP(ST25R3916_FIELD_NTX, whole % NTX_REG2_SPAN) |
+		  FIELD_PREP(ST25R3916_FIELD_NBTX, last_bits);
 
 	ret = st25r3916_cmd(dev, ST25R3916_CMD_CLEAR_FIFO);
 	if (ret == 0) {
@@ -650,6 +719,13 @@ int st25r3916_listen_go(const struct device *dev, enum st25r3916_listen_next nex
 		break;
 	default:
 		return -EINVAL;
+	}
+	/*
+	 * The automaton on before Go to sense or Go to sleep, with which the host
+	 * moves the passive target (section 4.2.14): the next poll is its.
+	 */
+	if ((cmd != ST25R3916_CMD_UNMASK_RECEIVE_DATA) && (automaton_on(dev) != 0)) {
+		return -EIO;
 	}
 	return (st25r3916_cmd(dev, cmd) < 0) ? -EIO : 0;
 }

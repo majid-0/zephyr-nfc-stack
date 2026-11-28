@@ -1051,13 +1051,12 @@ int st25r3916_listen_read(const struct device *dev, uint8_t *rx, size_t rx_cap, 
  * @param dev       Chip device.
  * @param tx        The bytes, a partial last one included.
  * @param tx_len    Bytes at @p tx, 1 to ST25R3916_FIFO_SIZE.
- * @param last_bits Valid bits of a partial last byte, or 0; not with @p crc.
+ * @param last_bits Valid bits of a partial last byte (a 4-bit ACK or NACK), or 0; not with
+ *                  @p crc. Sent as ntx and nbtx with Transmit without CRC (DS13541 Table 71).
  * @param crc       The chip appends CRC_A.
  *
  * @retval 0 once sent.
  * @retval -EINVAL for an answer outside these rules.
- * @retval -ENOTSUP for a partial last byte: no short frame in passive target mode (DS13541
- *         Table 71, Table 28 note 1); nothing reaches the chip.
  * @retval -ECANCELED for the holder's abort mark (Stop all activities sent).
  * @retval -EIO on a bus error, or no end of transmission in time.
  */

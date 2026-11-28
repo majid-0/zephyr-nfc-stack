@@ -126,6 +126,16 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Fixed
 
+- ST25R3916 and ST25R3916B as an NFC-A card: a 4-bit answer (a Type 2 tag's ACK
+  or NACK) is sent again, as ntx and nbtx with Transmit without CRC, so a Type 2
+  tag on this chip is writable; `st25r3916_listen_send()` no longer returns
+  -ENOTSUP for a partial last byte. Once selected the passive target now runs
+  with the automatic NFC-A anticollision off (d_106_ac_a, DS13541 Table 33),
+  every frame the host's, and switches it on again before Go to sense, Go to
+  sleep and at the loss of the field. The 4-bit ACK the driver sent with the
+  automaton left on was a damaged frame to a PN7160 and a phone; an earlier
+  library on the same chip that switched it off at selection had its ACKs
+  accepted. Not yet confirmed on the bench (doc/status.md, finding 3).
 - PN7160 (NCI backend): an NFC-A card profile (Type 4 tag, `NFCS_CE_APDU_A_DEFINE()`)
   now listens on NFC-A alone, its technology-based route NFC-A alone, so it no
   longer answers a reader's NFC-B poll. Read by the ST25R3916B right after a DK

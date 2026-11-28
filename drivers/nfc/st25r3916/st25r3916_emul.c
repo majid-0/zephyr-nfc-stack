@@ -164,7 +164,12 @@
  *   byte is not stated): any other count, or no byte at all, is a violation.
  *   nbtx not 0 or no_tx_par with Transmit with CRC is a violation (Table 71 fn2,
  *   Table 27/28 fn of no_tx_par). Transmit REQA or WUPA with antcl set and nbtx
- *   not 0 is a violation (4.4.4).
+ *   not 0 is a violation (4.4.4). In a target mode a partial last byte with
+ *   Transmit without CRC is accepted ("Transmission of short or incomplete
+ *   messages only works for ISO-A/B using the command Transmit without CRC",
+ *   Table 71 note 2; the 4-bit ACK of a Type 2 tag, sent so on the bench by an
+ *   earlier library on this chip); no_tx_par there is a violation (Table 28
+ *   note 1).
  * - The bytes leave the FIFO when the transmission starts. A FIFO load during the
  *   transmission (the water level procedure of 4.2.13) is stored, not sent.
  * - Transmission time: 128/fc per bit; 9 bits per whole byte (8 with no_tx_par),
@@ -1929,14 +1934,9 @@ static const char *rf_check_fifo_frame(const struct st25r3916_emul_data *data, u
 	if (cmd == ST25R3916_CMD_TRANSMIT_WITH_CRC && no_tx_par) {
 		return "no_tx_par with Transmit with CRC";
 	}
-	if ((data->regs[0][ST25R3916_REG_MODE_DEFINITION] & ST25R3916_BIT_TARG) != 0 &&
-	    (nbtx != 0 || no_tx_par)) {
-		/*
-		 * DS13541 Table 71: nbtx applies to a bit oriented anticollision frame
-		 * or to Tx without parity bit generation; Table 28: antcl is for reader
-		 * mode, no_tx_par "not supported in card emulation modes" (note 1).
-		 */
-		return "partial last byte or no_tx_par in passive target mode";
+	if ((data->regs[0][ST25R3916_REG_MODE_DEFINITION] & ST25R3916_BIT_TARG) != 0 && no_tx_par) {
+		/* DS13541 Table 28: no_tx_par "not supported in card emulation modes" (note 1). */
+		return "no_tx_par in passive target mode";
 	}
 	if (data->fifo_count != ntx + (nbtx != 0 ? 1 : 0)) {
 		return "FIFO holds another number of bytes than ntx and nbtx announce";
