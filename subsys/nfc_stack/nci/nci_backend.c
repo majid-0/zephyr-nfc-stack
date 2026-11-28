@@ -1553,7 +1553,7 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 #define SDD_MASK        0x1FU
 /*
  * And b7-b6 of LA_BIT_FRAME_SDD, the NFCID1 size of SENS_RES byte 1 (Digital 2.3 Table 10):
- * chosen. Table 33 gives the host b4-b0 only, but the PN7160 does not form the size bits from
+ * chosen. Table 33 gives the host b4-b0 only, but a controller does not form the size bits from
  * LA_NFCID1 (bench, 2026-11-27: a 7-byte NFCID1 under SENS_RES x4h), so the host writes them.
  * b5, RFU, stays the controller's.
  */

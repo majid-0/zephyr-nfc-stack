@@ -180,21 +180,21 @@
  * Listen. discovery_start() with a profile (cfg->listen; include/nfc_stack/ce.h)
  * makes the controller answer a reader as an ISO-DEP card, on NFC-A alone for
  * a profile on NFC-A, on NFC-B alone for one on NFC-B (chosen: listening on
- * both, the PN7160 answered a reader's NFC-B poll for an NFC-A card and the
+ * both, the controller answered a reader's NFC-B poll for an NFC-A card and the
  * reader's NFC-A session then failed; doc/status.md); the controller runs
  * collision resolution, RATS or ATTRIB and the ISO-DEP blocks, and the host
  * sees one command APDU per data message and sends one response APDU per data
  * message (NCI 2.0 section 8.3.3). A profile on NFC-A gives the NFC-A identity
  * (its struct nfcs_listen_a), LA_BIT_FRAME_SDD with the NFCID1 size bits its
  * nfcid1_len gives beside its SDD bits (Digital 2.3 Table 10; chosen: NCI 2.0
- * Table 33 gives the host b4-b0 only, and the PN7160 does not form the size
+ * Table 33 gives the host b4-b0 only, and a controller does not form the size
  * bits itself), and LI_A_RATS_TC1 with DID offered (Table 43), as the stack's
  * own ISO-DEP sends TC(1) (ce.h), and LI_A_RATS_TB1 the TB(1) its struct
  * nfcs_ce_ats states, as given (Table 42; no FWI floor: the controller keeps
  * its own reply time, chosen). Where it states none LI_A_RATS_TB1 is neither
  * read nor written: the controller keeps what it holds, a TB(1) an earlier
- * card wrote included (no default to go back to: UM11495 Table 14 gives 04h,
- * the PN7160 has presented 40h). The Listen B parameters, not listened on, still
+ * card wrote included (no default to go back to: its manual gives 04h,
+ * the controller has presented 40h). The Listen B parameters, not listened on, still
  * go back to their defaults so that nothing of an NFC-B card started before
  * stays in the controller: LB_APPLICATION_DATA 00000000h and
  * LB_BIT_RATE 106 kbit/s as NCI 2.0 Table 35 gives them, LB_NFCID0, LB_SFGI and
