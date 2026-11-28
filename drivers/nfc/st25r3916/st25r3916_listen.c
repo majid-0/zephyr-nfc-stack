@@ -344,7 +344,11 @@ int st25r3916_listen_setup_a(const struct device *dev)
 	int ret;
 
 	((struct st25r3916_data *)dev->data)->rx_window = false;
-	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
+	/* No transmission of an earlier session carries over (see st25r3916_listen_off()). */
+	ret = st25r3916_cmd(dev, ST25R3916_CMD_STOP_ALL_ACTIVITIES);
+	if (ret == 0) {
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
+	}
 	if (ret == 0) {
 		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_MODE_DEFINITION, mode,
 						sizeof(mode));
@@ -384,10 +388,11 @@ int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_li
 	pt[PT_SELR_L2] = seven ? id->sel_res : 0U;
 
 	ret = st25r3916_pt_memory_load(dev, ST25R3916_PT_AREA_A_CONFIG, pt, sizeof(pt));
-	if ((ret == 0) && data->pt_host) {
-		/* A start again after a selection: the automaton on (Go to sense below). */
+	if (ret == 0) {
+		/* The automaton on, whatever the last session left (Go to sense below). */
 		ret = st25r3916_reg_write(dev, ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION,
 					  PT_DEF_A);
+		data->pt_host = false;
 	}
 	if (ret == 0) {
 		ret = st25r3916_reg_write(
@@ -402,14 +407,15 @@ int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_li
 					  ST25R3916_BIT_EN | ST25R3916_BIT_RX_EN |
 						  FIELD_PREP(ST25R3916_FIELD_EN_FD_C, FD_AUTO));
 	}
-	if ((ret == 0) && data->pt_host) {
+	if (ret == 0) {
 		/*
-		 * The automaton was off: Go to sense last, so that it takes the enable
-		 * (the earlier library's bench finding: taken at the command, not at
-		 * the register write).
+		 * Go to sense last at every start, so that the automaton takes the
+		 * enable (taken at the command, not at the register write) and starts
+		 * in SENSE whatever state the last session left: a reader's HLTA
+		 * answered by the automaton after a NAK left it in SLEEP, where only a
+		 * WUPA is answered (bench 2026-11-28: every later start was silent).
 		 */
 		ret = st25r3916_cmd(dev, ST25R3916_CMD_GO_TO_SENSE);
-		data->pt_host = (ret != 0);
 	}
 	if (ret == 0) {
 		trace_regs(dev, "started");
@@ -689,8 +695,16 @@ int st25r3916_listen_off(const struct device *dev)
 	int ret;
 
 	((struct st25r3916_data *)dev->data)->rx_window = false;
-	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
-
+	/*
+	 * Stop all activities first: a transmission still under way (tx_on in the
+	 * auxiliary display) would otherwise outlive the session, and the next
+	 * listen would neither receive nor see the field (bench 2026-11-28: after
+	 * a 4-bit NAK every later start stayed silent with tx_on 1).
+	 */
+	ret = st25r3916_cmd(dev, ST25R3916_CMD_STOP_ALL_ACTIVITIES);
+	if (ret == 0) {
+		ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
+	}
 	if (ret == 0) {
 		ret = st25r3916_irq_clear(dev);
 	}
