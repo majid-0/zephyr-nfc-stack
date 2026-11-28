@@ -129,13 +129,13 @@ static int irq_read(const struct device *dev)
 
 /*
  * The sleep before the next read once the pin stayed high past
- * ST25R3916_IRQ_MAX_READS reads: ST25R3916_IRQ_REREAD_US, or what is left
- * of the wait if that is shorter.
+ * ST25R3916_IRQ_MAX_READS reads: @p step_us, or what is left of the wait if
+ * that is shorter.
  */
-static k_timeout_t reread_timeout(k_timepoint_t end)
+static k_timeout_t reread_timeout(k_timepoint_t end, uint32_t step_us)
 {
 	k_timeout_t left = sys_timepoint_timeout(end);
-	k_ticks_t step = (k_ticks_t)k_us_to_ticks_ceil64(ST25R3916_IRQ_REREAD_US);
+	k_ticks_t step = (k_ticks_t)k_us_to_ticks_ceil64(step_us);
 
 	if (K_TIMEOUT_EQ(left, K_FOREVER) || (left.ticks > step)) {
 		return K_TICKS(step);
@@ -251,6 +251,7 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 	k_timepoint_t end;
 	unsigned int reads = 0U;
 	uint32_t streak = 0U;
+	uint32_t step_us = ST25R3916_IRQ_REREAD_US;
 	bool noted = false;
 	uint32_t word;
 	uint32_t hit;
@@ -310,7 +311,8 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 				 */
 				if (!noted) {
 					LOG_WRN("%s: IRQ pin high after %u status reads (read "
-						"%08x, waiting for %08x); reading every %u us",
+						"%08x, waiting for %08x); reading every %u us or "
+						"less often",
 						dev->name, reads, streak, irqs,
 						(unsigned int)ST25R3916_IRQ_REREAD_US);
 					noted = true;
@@ -318,7 +320,7 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 				if (sys_timepoint_expired(end)) {
 					return -EAGAIN;
 				}
-				(void)k_sem_take(&data->irq_sem, reread_timeout(end));
+				(void)k_sem_take(&data->irq_sem, reread_timeout(end, step_us));
 			}
 
 			ret = irq_read_word(dev, &word);
@@ -326,6 +328,12 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 				return ret;
 			}
 
+			/* Reads that find nothing come less often, up to the longest step. */
+			if (reads >= ST25R3916_IRQ_MAX_READS) {
+				step_us = (word != 0U)
+						  ? ST25R3916_IRQ_REREAD_US
+						  : MIN(2U * step_us, ST25R3916_IRQ_REREAD_MAX_US);
+			}
 			streak |= word;
 			if (reads < ST25R3916_IRQ_MAX_READS) {
 				reads++;
@@ -335,6 +343,7 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 
 		reads = 0U;
 		streak = 0U;
+		step_us = ST25R3916_IRQ_REREAD_US;
 		noted = false;
 
 		/*

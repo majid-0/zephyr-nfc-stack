@@ -116,7 +116,8 @@ int st25r3916_irq_clear(const struct device *dev);
  * @p irqs shows up or the time is over. The pin is level-driven, so after
  * each read the service reads again while the pin is still high: back to
  * back up to ST25R3916_IRQ_MAX_READS times in a row, then once every
- * ST25R3916_IRQ_REREAD_US until the time is over. A pin that stays high
+ * ST25R3916_IRQ_REREAD_US (less often, up to ST25R3916_IRQ_REREAD_MAX_US,
+ * while the reads find nothing) until the time is over. A pin that stays high
  * (a source that sets again as fast as it is read, or a pin that does not
  * follow the chip) is no fault: it is logged once per episode, with what
  * the reads found, and the wait goes on.
@@ -224,5 +225,13 @@ void st25r3916_irq_post(const struct device *dev, uint32_t irqs);
  * long against one status read.
  */
 #define ST25R3916_IRQ_REREAD_US 100
+
+/**
+ * The longest time between two such reads, in microseconds. While the reads
+ * find nothing (a pin that does not follow the chip) the time doubles from
+ * ST25R3916_IRQ_REREAD_US up to this; a read that finds a bit sets it back.
+ * A chosen value, not a chip value.
+ */
+#define ST25R3916_IRQ_REREAD_MAX_US 1000
 
 #endif /* NFC_STACK_DRIVERS_NFC_ST25R3916_IRQ_H_ */

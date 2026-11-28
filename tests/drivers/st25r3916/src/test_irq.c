@@ -647,6 +647,32 @@ TEST_BUS(st25r3916_irq, test_wait_rides_out_a_stuck_pin)
 	}
 }
 
+/*
+ * A pin stuck high with nothing in the status registers, on a long wait: the
+ * reads that find nothing come less and less often, up to one every
+ * ST25R3916_IRQ_REREAD_MAX_US, so that a K_FOREVER wait does not keep the
+ * bus busy at the rate of ST25R3916_IRQ_REREAD_US.
+ */
+TEST_BUS(st25r3916_irq, test_wait_reads_a_silent_stuck_pin_less_often)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t seen = UNTOUCHED;
+		uint32_t base = irq_start(chip, IRQ_RXE);
+		uint32_t reads;
+
+		st25r3916_emul_irq_pin_stuck(chip->emul, true);
+		zassert_equal(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(200), &seen), -EAGAIN,
+			      "%s", chip->name);
+		reads = frames_since(chip, base);
+		/* At the full rate it would be 2000; at the slowest 200, and a few on the way. */
+		zassert_true(reads <= ST25R3916_IRQ_MAX_READS + 16U +
+					      (200U * USEC_PER_MSEC / ST25R3916_IRQ_REREAD_MAX_US),
+			     "%s: %u reads", chip->name, reads);
+		st25r3916_emul_irq_pin_stuck(chip->emul, false);
+	}
+}
+
 /* An interrupt that comes while the pin is stuck high, so with no edge, is still found. */
 TEST_BUS(st25r3916_irq, test_wait_finds_an_interrupt_behind_a_stuck_pin)
 {
@@ -662,9 +688,11 @@ TEST_BUS(st25r3916_irq, test_wait_finds_an_interrupt_behind_a_stuck_pin)
 		zassert_ok(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(500), &seen), "%s",
 			   chip->name);
 		zassert_equal(seen, IRQ_RXE, "%s: seen %08x", chip->name, seen);
-		/* The timer may fire a tick late, and a read follows within one more. */
-		zassert_true(k_uptime_get() - start < 20 + 2 + 2 * test_tick_ms(), "%s: found late",
-			     chip->name);
+		/* The timer may fire a tick late, and a read follows within the slowest re-read. */
+		zassert_true(k_uptime_get() - start <
+				     20 + 2 + 2 * test_tick_ms() +
+					     ST25R3916_IRQ_REREAD_MAX_US / USEC_PER_MSEC,
+			     "%s: found late", chip->name);
 		st25r3916_emul_irq_pin_stuck(chip->emul, false);
 	}
 }
