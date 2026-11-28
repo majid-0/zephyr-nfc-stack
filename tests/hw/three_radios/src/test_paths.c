@@ -950,7 +950,7 @@ ZTEST(three_radios_paths, test_stop_during_exchange_pn7160)
 
 /*
  * A restart of discovery on the PN7160 between two NFC-A cards, with no pause: stop, start again.
- * It exercises the 25 ms floor after a deactivation (plans/nfcs-architecture.md, hardware
+ * It exercises the 25 ms floor after a deactivation (hardware
  * matrix). The first card is a Type 2 tag, the second a Type 4 tag.
  */
 ZTEST(three_radios_paths, test_pn7160_restart_between_two_nfca_cards)

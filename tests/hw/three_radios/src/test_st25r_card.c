@@ -16,7 +16,7 @@
  *
  * Each tag round also writes the tag: the chip sends the 4-bit ACK with the NFC-A automaton off
  * once selected (doc/status.md, finding 3), so the WRITE must pass, the tag's image must hold the
- * new message, and the rounds after it must find the card (T-42: a 4-bit ACK sent with the
+ * new message, and the rounds after it must find the card (a 4-bit ACK sent with the
  * automaton on left the card unseen in the rounds after it).
  *
  * A round that fails prints its number, the discovery, the card and the step that failed, and the

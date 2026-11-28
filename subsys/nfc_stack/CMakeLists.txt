@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sources: none
 
-# One include path per layer (doc: plans/ARCHITECTURE-target.md, section 2). A source file sees
+# One include path per layer. A source file sees
 # its own directory (the compiler's rule for a quoted include), the interface of the layer
 # below, and the public headers. There is no flat path shared by every layer: each group of
 # files below gets the directories it needs, and no others.

@@ -35,7 +35,7 @@
  *   a start again, each followed by Go to sense or Go to sleep: the earlier
  *   library found on the bench that the enable is taken at the command, not
  *   at the register write. So the automaton answers the next poll. Seen
- *   on the bench (T-42, finding 3 of doc/status.md): with the automaton left
+ *   on the bench (finding 3 of doc/status.md): with the automaton left
  *   on, the 4-bit ACK was a damaged frame to the PN7160 and to a phone, and
  *   the PN7160 then mostly missed the card in later rounds; the earlier
  *   library on the same chip set d_106_ac_a at selection and its 4-bit ACKs

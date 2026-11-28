@@ -181,7 +181,7 @@ ZTEST(ce_t2t_reader, test_a_locked_tag_refuses_the_write)
 }
 
 /*
- * A WRITE lands only once its ACK is out (T-42, decided): a radio that cannot
+ * A WRITE lands only once its ACK is out (decided): a radio that cannot
  * send the 4-bit ACK (the ST25R3916B in passive target mode, DS13541 Table 71
  * with Table 28 note 1) leaves the reader told nothing, so the block must
  * stay as it was.

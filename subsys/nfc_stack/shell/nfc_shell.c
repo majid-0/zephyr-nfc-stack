@@ -7,7 +7,7 @@
 /*
  * Bring-up shell (CONFIG_NFC_STACK_SHELL): the command "nfc" with radios,
  * start, stop, poll and read, for a board whose radio is not yet known to
- * work. plans/ARCHITECTURE-target.md, section 9.
+ * work.
  *
  * The shell defines one stack of its own on every devicetree node a polling
  * backend serves, so an application that defines a stack on such a node

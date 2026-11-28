@@ -44,7 +44,7 @@ enum nfcs_ce_t2t_result {
 	/**
 	 * Send the answer (the ACK of a WRITE); the tag stays activated. Only once
 	 * it is sent does nfcs_ce_t2t_write() carry out the WRITE: a WRITE whose
-	 * ACK a radio cannot send leaves the image as it was (chosen, T-42).
+	 * ACK a radio cannot send leaves the image as it was (a chosen behaviour).
 	 */
 	NFCS_CE_T2T_ANSWER_WRITE,
 };

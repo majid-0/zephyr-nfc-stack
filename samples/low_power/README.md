@@ -7,7 +7,7 @@ Sources: none
 # low_power
 
 Sleep between polls, wake on a card. The sample switches on the two parts of the power rule of
-`plans/ARCHITECTURE-target.md` section 10 that an application chooses:
+the stack that an application chooses:
 
 - **The stack state decides the radio's power.** The radio is powered only while the stack needs
   it, and is suspended (the ST25R3916: Power-down) once the stack stops. This needs runtime PM on
