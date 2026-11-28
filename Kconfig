@@ -455,15 +455,17 @@ config NFC_STACK_DIGITAL_POLL_PERIOD_MS
 
 config NFC_STACK_DIGITAL_POLL_START_MS
 	int "Start window with the shorter poll period, in milliseconds"
-	default 100
+	default 300
 	range 0 60000
 	help
 	  For this long after discovery_start(), a poll that found nothing is
 	  followed by the next after NFC_STACK_DIGITAL_POLL_START_PERIOD_MS
 	  instead of NFC_STACK_DIGITAL_POLL_PERIOD_MS. A card started together
 	  with the reader, or put down just before, that misses the first
-	  SENS_REQ is then found a few milliseconds later, not a whole period
-	  later. After the window the period is the usual one. 0 turns the
+	  SENS_REQ, or whose first activations fail on air, is then found a few
+	  milliseconds later, not a whole period later per failed poll (on the
+	  bench up to four in a row). After the window the period is the usual
+	  one, so the steady duty of the field is unchanged. 0 turns the
 	  window off. The guard times are kept either way: GT after every
 	  field-on, and tFIELD_OFF before it. The default is chosen, not taken
 	  from a document.

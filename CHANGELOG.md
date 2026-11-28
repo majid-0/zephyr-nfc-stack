@@ -21,12 +21,13 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Added
 
-- `NFC_STACK_DIGITAL_POLL_START_MS` (default 100) and
+- `NFC_STACK_DIGITAL_POLL_START_MS` (default 300) and
   `NFC_STACK_DIGITAL_POLL_START_PERIOD_MS` (default 10): for the first
-  100 ms after a discovery start the digital backend polls again 10 ms after a
+  300 ms after a discovery start the digital backend polls again 10 ms after a
   poll that found nothing, instead of after `NFC_STACK_DIGITAL_POLL_PERIOD_MS`.
-  A card that misses the first SENS_REQ (started together with the reader) is
-  found tens of milliseconds after the start, not a period later. GT and
+  A card that misses the first SENS_REQ (started together with the reader),
+  or whose first activations fail, is found tens of milliseconds later, not a
+  period later per failed poll. GT and
   tFIELD_OFF are kept; after the window the period is unchanged. 0 turns the
   window off.
 - `NFC_STACK_ST25R3916_LISTEN_REPLY_US` (default 4000): the ST25R3916 chip

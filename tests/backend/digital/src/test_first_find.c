@@ -96,6 +96,37 @@ DTEST(digital_first_find, test_a_card_late_for_the_first_poll_is_found_soon)
 }
 
 /*
+ * The bench's longer tail: polls that failed one after another, for up to
+ * 870 ms (two to four missed periods). Here the card enters the field four
+ * fifths into the start window, after many polls found nothing, and is found
+ * within one start period and one poll of that, not at the next period.
+ */
+#define CARD_MID_WINDOW_MS ((CONFIG_NFC_STACK_DIGITAL_POLL_START_MS * 4) / 5)
+
+DTEST(digital_first_find, test_a_card_that_comes_in_the_window_is_found_within_it)
+{
+	struct nfcs_backend_event evt;
+	int64_t t0;
+	int64_t found_ms;
+
+	test_card_add(0, id4, 4, NFCA_CARD_SEL_RES_T2T);
+	test_card_present(0, false);
+
+	t0 = k_uptime_get();
+	test_start();
+	(void)k_work_schedule(&card_work, K_MSEC(CARD_MID_WINDOW_MS));
+	evt = test_wait(TEST_EVENT_TIMEOUT, 0);
+	found_ms = k_uptime_get() - t0;
+	(void)k_work_cancel_delayable(&card_work);
+
+	test_expect_activated(&evt, id4, 4);
+	zassert_true(found_ms < CARD_MID_WINDOW_MS + FIRST_FIND_BOUND_MS, "found after %lld ms",
+		     found_ms);
+	test_check_timing(0);
+	test_stop();
+}
+
+/*
  * With no card: in the start window each poll follows the field-off of the
  * one before after the start period (never below tFIELD_OFF), and after the
  * window after the usual period, so the steady duty of the field is the one
