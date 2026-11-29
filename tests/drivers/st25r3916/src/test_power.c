@@ -238,6 +238,74 @@ TEST_BUS(st25r3916_power, test_turn_on_leaves_power_down_set_up_from_devicetree)
 	}
 }
 
+/*
+ * The RF settings the node declares (st,receiver-configuration,
+ * st,tx-driver, st,field-detector-thresholds) are read after Set default and
+ * written only where they differ; a node that declares none gets no extra
+ * frame and keeps the reset values (finding 15). In the overlay the ST25R3916B
+ * declares its Receiver configuration reset values, a TX driver and field
+ * detector thresholds that differ; the ST25R3916 declares nothing.
+ */
+TEST_BUS(st25r3916_power, test_turn_on_applies_the_declared_rf_settings)
+{
+	static const uint16_t regs[] = {
+		ST25R3916_REG_RECEIVER_CONFIGURATION_1,
+		ST25R3916_REG_RECEIVER_CONFIGURATION_2,
+		ST25R3916_REG_RECEIVER_CONFIGURATION_3,
+		ST25R3916_REG_RECEIVER_CONFIGURATION_4,
+		ST25R3916_REG_TX_DRIVER,
+		ST25R3916_REG_EXTERNAL_FIELD_DETECTOR_ACTIVATION_THRESHOLD,
+		ST25R3916_REG_EXTERNAL_FIELD_DETECTOR_DEACTIVATION_THRESHOLD,
+	};
+	static const uint8_t declared_b[] = {0x08, 0x2D, 0xD8, 0x00, 0x72, 0x13, 0x02};
+	static const bool written_b[] = {false, false, false, false, true, true, true};
+	static const uint8_t reset_a[] = {0x00, 0x2C, 0xD8, 0x00, 0x70, 0x33, 0x33};
+
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		bool is_b = chip->ic_type == ST25R3916_IC_TYPE_ST25R3916B;
+		uint32_t base = st25r3916_emul_frame_count(chip->emul);
+		size_t n;
+
+		turn_on(chip);
+		n = collect(chip, base);
+		for (size_t r = 0; r < ARRAY_SIZE(regs); r++) {
+			uint8_t val = 0U;
+			bool wrote = false;
+
+			zassert_ok(st25r3916_emul_reg_get(chip->emul, regs[r], &val));
+			zassert_equal(val, is_b ? declared_b[r] : reset_a[r], "%s: %02xh is %02xh",
+				      chip->name, regs[r], val);
+			for (size_t k = 0; k < n; k++) {
+				uint8_t w;
+
+				wrote = wrote || frame_writes(&frames[k], regs[r], &w);
+			}
+			zassert_equal(wrote, is_b && written_b[r], "%s: %02xh written %d",
+				      chip->name, regs[r], wrote);
+		}
+	}
+
+	/* They last: through a resume, the reader and listen set-ups, a suspend and resume. */
+	zassert_ok(st25r3916_pm_action(test_chip_b.dev, PM_DEVICE_ACTION_RESUME));
+	zassert_ok(st25r3916_nfca_setup(test_chip_b.dev));
+	zassert_ok(st25r3916_poll_setup(test_chip_b.dev, ST25R3916_POLL_B));
+	zassert_ok(st25r3916_poll_setup(test_chip_b.dev, ST25R3916_POLL_F212));
+	zassert_ok(st25r3916_poll_setup(test_chip_b.dev, ST25R3916_POLL_V));
+#ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN
+	zassert_ok(st25r3916_listen_setup_a(test_chip_b.dev));
+	zassert_ok(st25r3916_listen_off(test_chip_b.dev));
+#endif
+	zassert_ok(st25r3916_pm_action(test_chip_b.dev, PM_DEVICE_ACTION_SUSPEND));
+	zassert_ok(st25r3916_pm_action(test_chip_b.dev, PM_DEVICE_ACTION_RESUME));
+	for (size_t r = 0; r < ARRAY_SIZE(regs); r++) {
+		uint8_t val = 0U;
+
+		zassert_ok(st25r3916_emul_reg_get(test_chip_b.emul, regs[r], &val));
+		zassert_equal(val, declared_b[r], "%02xh is %02xh after the set-ups", regs[r], val);
+	}
+}
+
 TEST_BUS(st25r3916_power, test_turn_on_stops_a_running_chip)
 {
 	/*

@@ -201,6 +201,46 @@ static int st25r3916_init(const struct device *dev)
 	return pm_device_driver_init(dev, st25r3916_pm_action);
 }
 
+/* RF setting of register @p addr: element @p idx of an array @p prop, or an int @p prop. */
+#define ST25R3916_RF_ARRAY(inst, prop, idx, addr)                                                  \
+	{.reg = (addr),                                                                            \
+	 .declared = DT_INST_NODE_HAS_PROP(inst, prop),                                            \
+	 .val = COND_CODE_1(DT_INST_NODE_HAS_PROP(inst, prop),                                     \
+			    (DT_INST_PROP_BY_IDX(inst, prop, idx)), (0U))}
+#define ST25R3916_RF_INT(inst, prop, addr)                                                         \
+	{.reg = (addr),                                                                            \
+	 .declared = DT_INST_NODE_HAS_PROP(inst, prop),                                            \
+	 .val = (uint8_t)DT_INST_PROP_OR(inst, prop, 0)}
+
+/*
+ * The RF-shaping registers a node may declare (st,st25r3916-common.yaml), in the order of
+ * struct st25r3916_config.rf. DS12484 and DS13541 Tables 40 to 43, 76, 83 and 86.
+ */
+#define ST25R3916_RF_SETTINGS(inst)                                                                \
+	BUILD_ASSERT(DT_INST_PROP_LEN_OR(inst, st_receiver_configuration, 4) == 4,                 \
+		     "st,receiver-configuration takes 4 bytes");                                   \
+	BUILD_ASSERT(DT_INST_PROP_LEN_OR(inst, st_field_detector_thresholds, 2) == 2,              \
+		     "st,field-detector-thresholds takes 2 bytes");                                \
+	BUILD_ASSERT(IN_RANGE(DT_INST_PROP_OR(inst, st_tx_driver, 0), 0, UINT8_MAX),               \
+		     "st,tx-driver is one byte")
+
+#define ST25R3916_RF_TABLE(inst)                                                                   \
+	{                                                                                          \
+		ST25R3916_RF_ARRAY(inst, st_receiver_configuration, 0,                             \
+				   ST25R3916_REG_RECEIVER_CONFIGURATION_1),                        \
+		ST25R3916_RF_ARRAY(inst, st_receiver_configuration, 1,                             \
+				   ST25R3916_REG_RECEIVER_CONFIGURATION_2),                        \
+		ST25R3916_RF_ARRAY(inst, st_receiver_configuration, 2,                             \
+				   ST25R3916_REG_RECEIVER_CONFIGURATION_3),                        \
+		ST25R3916_RF_ARRAY(inst, st_receiver_configuration, 3,                             \
+				   ST25R3916_REG_RECEIVER_CONFIGURATION_4),                        \
+		ST25R3916_RF_INT(inst, st_tx_driver, ST25R3916_REG_TX_DRIVER),                     \
+		ST25R3916_RF_ARRAY(inst, st_field_detector_thresholds, 0,                          \
+				   ST25R3916_REG_EXTERNAL_FIELD_DETECTOR_ACTIVATION_THRESHOLD),    \
+		ST25R3916_RF_ARRAY(inst, st_field_detector_thresholds, 1,                          \
+				   ST25R3916_REG_EXTERNAL_FIELD_DETECTOR_DEACTIVATION_THRESHOLD),  \
+	}
+
 /*
  * One device for instance @p inst of the current compatible, named by @p name.
  * A devicetree SPI property that would change the frame format is a build
@@ -213,12 +253,14 @@ static int st25r3916_init(const struct device *dev)
 	BUILD_ASSERT(!DT_INST_PROP(inst, spi_cpol) && !DT_INST_PROP(inst, spi_lsb_first) &&        \
 			     !DT_INST_PROP(inst, spi_cs_high) && !DT_INST_PROP(inst, spi_hold_cs), \
 		     "spi-cpol, spi-lsb-first, spi-cs-high and spi-hold-cs do not fit the chip");  \
+	ST25R3916_RF_SETTINGS(inst);                                                               \
 	static const struct st25r3916_config name##_config_##inst = {                              \
 		.bus = SPI_DT_SPEC_INST_GET(inst, ST25R3916_SPI_OPERATION),                        \
 		.irq = GPIO_DT_SPEC_INST_GET(inst, irq_gpios),                                     \
 		.ic_type = (type),                                                                 \
 		.supply_3v3 = DT_INST_ENUM_HAS_VALUE(inst, st_supply_mode, 3v3),                   \
 		.strong_io_drive = DT_INST_PROP(inst, st_strong_io_drive),                         \
+		.rf = ST25R3916_RF_TABLE(inst),                                                    \
 	};                                                                                         \
 	static struct st25r3916_data name##_data_##inst;                                           \
 	PM_DEVICE_DT_INST_DEFINE(inst, st25r3916_pm_action);                                       \

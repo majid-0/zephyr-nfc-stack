@@ -47,6 +47,19 @@
 #define ST25R3916_RC_CALIBRATION_TIMEOUT K_MSEC(10)
 
 /** Constant, per-instance configuration, from devicetree. */
+/** The RF-shaping registers a node may declare (st,st25r3916-common.yaml). */
+#define ST25R3916_RF_SETTING_COUNT 7
+
+/** One RF-shaping register: its value from devicetree, if the node declares one. */
+struct st25r3916_rf_setting {
+	/** The register, in space A. */
+	uint8_t reg;
+	/** The declared value. */
+	uint8_t val;
+	/** The node declares it; else the register is left at its reset value. */
+	bool declared;
+};
+
 struct st25r3916_config {
 	/** SPI bus and chip select. */
 	struct spi_dt_spec bus;
@@ -58,6 +71,8 @@ struct st25r3916_config {
 	bool supply_3v3;
 	/** Use the stronger drive on the chip's digital outputs. */
 	bool strong_io_drive;
+	/** Receiver configuration 1 to 4, TX driver, field detector thresholds, in that order. */
+	struct st25r3916_rf_setting rf[ST25R3916_RF_SETTING_COUNT];
 };
 
 /** Mutable, per-instance state. */

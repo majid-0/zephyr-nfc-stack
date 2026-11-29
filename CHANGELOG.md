@@ -21,6 +21,12 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Added
 
+- ST25R3916 and ST25R3916B devicetree properties `st,receiver-configuration`
+  (Receiver configuration registers 1 to 4), `st,tx-driver` (TX driver
+  register) and `st,field-detector-thresholds` (external field detector
+  activation and deactivation thresholds), all optional. A declared value is
+  read after Set default at power-on, written only if it differs, and logged;
+  without them the registers keep their reset values, as before.
 - `NFC_STACK_DIGITAL_POLL_START_MS` (default 300) and
   `NFC_STACK_DIGITAL_POLL_START_PERIOD_MS` (default 10): for the first
   300 ms after a discovery start the digital backend polls again 10 ms after a

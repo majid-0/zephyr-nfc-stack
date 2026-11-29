@@ -1,6 +1,8 @@
 # Copyright (c) 2026 zephyr-nfc-stack contributors
 # SPDX-License-Identifier: Apache-2.0
-# Sources: ST DS12484 Rev 8 sections 4.2.11, 4.3; ST DS13541 Rev 11 sections 4.2.10, 4.3
+# Sources: ST DS12484 Rev 8 sections 4.2.10, 4.2.11, 4.3; ST DS13541 Rev 11 sections 4.2.9,
+#          4.2.10, 4.3; both 4.5.14 to 4.5.17, 4.5.48, 4.5.52, 4.5.54, Tables 40 to 43, 76 to 78,
+#          83, 86 to 88
 
 # Properties shared by the ST25R3916 family on SPI.
 
@@ -34,3 +36,31 @@ properties:
     description: |
       Use the stronger drive on the chip's MISO, IRQ and MCU_CLK outputs. The
       datasheets recommend it when the I/O supply (VDD_IO) is below 3.3 V.
+
+  # RF-shaping settings. Each one left out keeps the register at the value Set default gives it,
+  # which differs between the two chips in places; the driver does not touch it. Each one given
+  # is read after Set default at power-on, written only if it differs, and logged.
+
+  st,receiver-configuration:
+    type: uint8-array
+    description: |
+      Receiver configuration registers 1 to 4 (0Bh to 0Eh), four bytes in
+      that order: filter and demodulator, AGC and squelch, first-stage and
+      second-stage gain (DS12484 and DS13541 Tables 40 to 43). Tune these
+      for the antenna and matching circuit of the board.
+
+  st,tx-driver:
+    type: int
+    description: |
+      TX driver register (28h): AM modulation index am_mod in bits 7:4 and
+      RFO driver resistance d_res in bits 3:0 (DS12484 and DS13541 Tables 76
+      to 78). 0 to 255.
+
+  st,field-detector-thresholds:
+    type: uint8-array
+    description: |
+      External field detector activation and deactivation threshold
+      registers (2Ah, 2Bh), two bytes in that order: trg_l / rfe_t and
+      trg_ld / rfe_td, the peer detection and collision avoidance levels on
+      RFI1 (DS12484 and DS13541 Tables 83, 86 to 88; DS12484 section 4.2.10,
+      DS13541 section 4.2.9).

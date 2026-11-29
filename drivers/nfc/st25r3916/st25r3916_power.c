@@ -54,6 +54,44 @@ static int wait_for(const struct device *dev, uint32_t irq, k_timeout_t timeout,
 }
 
 /*
+ * The RF-shaping registers the node declares, after Set default: each read,
+ * written only if it differs, and logged with what was found. A register the
+ * node does not declare is not touched and keeps its reset value, which
+ * differs between the two chips in places (DS12484 and DS13541 Tables 40 to
+ * 43, 76, 83, 86).
+ */
+static int rf_settings_apply(const struct device *dev)
+{
+	const struct st25r3916_config *cfg = dev->config;
+
+	for (size_t i = 0; i < ARRAY_SIZE(cfg->rf); i++) {
+		const struct st25r3916_rf_setting *rf = &cfg->rf[i];
+		uint8_t found = 0U;
+		int ret;
+
+		if (!rf->declared) {
+			continue;
+		}
+		ret = st25r3916_reg_read(dev, rf->reg, &found);
+		if (ret < 0) {
+			return ret;
+		}
+		if (found == rf->val) {
+			LOG_INF("%s: register %02Xh %02Xh, as declared", dev->name, rf->reg, found);
+			continue;
+		}
+		ret = st25r3916_reg_write(dev, rf->reg, rf->val);
+		if (ret < 0) {
+			return ret;
+		}
+		LOG_INF("%s: register %02Xh %02Xh, written %02Xh as declared", dev->name, rf->reg,
+			found, rf->val);
+	}
+
+	return 0;
+}
+
+/*
  * TURN_ON: the chip has just been powered. Put every register in a known
  * state and leave the chip in Power-down mode.
  */
@@ -127,6 +165,11 @@ static int chip_setup(const struct device *dev)
 	}
 
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_IO_CONFIGURATION_2, io_conf_2);
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = rf_settings_apply(dev);
 	if (ret < 0) {
 		return ret;
 	}

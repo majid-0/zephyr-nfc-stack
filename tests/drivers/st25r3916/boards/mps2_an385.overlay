@@ -21,6 +21,10 @@
 		irq-gpios = <&emul_gpio 2 GPIO_ACTIVE_HIGH>;
 		st,supply-mode = "3v3";
 		st,strong-io-drive;
+		/* Receiver configuration at its reset values; the other two differ from theirs. */
+		st,receiver-configuration = [08 2d d8 00];
+		st,tx-driver = <0x72>;
+		st,field-detector-thresholds = [13 02];
 	};
 
 	st25r3916: st25r3916@1 {
