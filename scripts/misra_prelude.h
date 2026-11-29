@@ -45,6 +45,9 @@
  */
 #define __asm__(...)
 
+/* The largest size_t, which <stdint.h> gives as SIZE_MAX. */
+#define __SIZE_MAX__ 0xffffffffU
+
 /* The integer constant macros of <stdint.h>, which the generated devicetree header uses. */
 #define INT8_C(x)   x
 #define UINT8_C(x)  x
