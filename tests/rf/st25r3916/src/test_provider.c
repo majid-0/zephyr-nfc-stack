@@ -1209,6 +1209,48 @@ ZTEST(rf_st25r3916, test_transport_bound_holds_when_the_chip_stops_reporting)
 }
 
 /*
+ * rf.h: on return from lpcd_wait the radio is in the poll mode set before.
+ * After NFC-B, NFC-F at 424 kbit/s or NFC-V the chip is in that mode again,
+ * not in NFC-A (finding 27).
+ */
+ZTEST(rf_st25r3916, test_lpcd_wait_restores_the_poll_mode_set)
+{
+	static const struct {
+		enum nfcs_tech tech;
+		enum nfcs_bitrate rate;
+	} modes[] = {
+		{NFCS_TECH_B, NFCS_BITRATE_106},
+		{NFCS_TECH_F, NFCS_BITRATE_424},
+		{NFCS_TECH_V, NFCS_BITRATE_V_26},
+	};
+
+	if (!IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_WAKE_UP)) {
+		ztest_test_skip();
+		return;
+	}
+	zassert_ok(nfcs_rf_claim(rf));
+	for (size_t i = 0; i < ARRAY_SIZE(modes); i++) {
+		uint8_t before[2];
+		uint8_t after[2];
+
+		zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, modes[i].tech, modes[i].rate,
+					    modes[i].rate),
+			   "tech %d", (int)modes[i].tech);
+		zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION,
+						  &before[0]));
+		zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_BIT_RATE_DEFINITION,
+						  &before[1]));
+		zassert_equal(nfcs_rf_lpcd_wait(rf, K_MSEC(5)), -EAGAIN);
+		zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_MODE_DEFINITION,
+						  &after[0]));
+		zassert_ok(st25r3916_emul_reg_get(target_emul, ST25R3916_REG_BIT_RATE_DEFINITION,
+						  &after[1]));
+		zassert_mem_equal(after, before, sizeof(before), "tech %d: %02x %02x",
+				  (int)modes[i].tech, after[0], after[1]);
+	}
+}
+
+/*
  * rf.h, Abort: a blocked call returns -ECANCELED within 30 ms. An abort of
  * the Wake-up mode wait must not wait for the oscillator, which may take
  * long to start (here 60 ms; the chip layer allows it 100 ms). The radio is

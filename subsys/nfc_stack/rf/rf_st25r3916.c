@@ -248,6 +248,8 @@ struct rf_st_data {
 	bool field_maybe_on;
 	/* The technology of that mode. */
 	enum nfcs_tech tech;
+	/* Its chip layer set-up when not NFC-A, for the poll mode set again after LPCD. */
+	enum st25r3916_poll_tech poll;
 #ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN
 	/* Listen (rf_st25r3916.c, listen section): the mode set is listen NFC-A. */
 	bool listen_mode;
@@ -502,6 +504,7 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 	}
 	data_of(rf)->mode_set = true;
 	data_of(rf)->tech = tech;
+	data_of(rf)->poll = poll;
 	st25r3916_abort_clear(chip, rf->data);
 	LOG_DBG("set_mode: poll, technology %d", (int)tech);
 	return 0;
@@ -913,9 +916,10 @@ static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *fram
 
 /*
  * Low-power card detection: the chip layer's Wake-up mode (DS12484 section
- * 4.2.5, st25r3916_wake_up_wait()), then the poll mode set again, since
- * leaving Wake-up mode leaves the NFC-A interrupts masked. The field is off
- * before and after (rf.h, the dispatch layer checks it).
+ * 4.2.5, st25r3916_wake_up_wait()), then the poll mode that was set, set up
+ * again (rf.h: the radio returns in it), since leaving Wake-up mode leaves the
+ * frame interrupts masked. The field is off before and after (rf.h, the
+ * dispatch layer checks it).
  */
 static int rf_st_lpcd_wait(const struct nfcs_rf *rf, k_timeout_t timeout)
 {
@@ -934,7 +938,8 @@ static int rf_st_lpcd_wait(const struct nfcs_rf *rf, k_timeout_t timeout)
 		 */
 		return ret;
 	}
-	err = st25r3916_nfca_setup(chip);
+	err = (data_of(rf)->tech == NFCS_TECH_A) ? st25r3916_nfca_setup(chip)
+						 : st25r3916_poll_setup(chip, data_of(rf)->poll);
 	if (err != 0) {
 		LOG_DBG("lpcd_wait: poll mode again: %d", err);
 		return -EIO;
