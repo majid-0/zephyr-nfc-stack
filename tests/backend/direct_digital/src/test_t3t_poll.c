@@ -242,3 +242,44 @@ ZTEST(direct_t3t_poll, test_manual_nfca_after_nfcf_stop)
 	zassert_equal(t->tech, NFCS_TECH_A);
 	zassert_equal(t->protocol, NFCS_PROTO_T2T);
 }
+
+/* One exchange of a command the card does not answer; the No-response time the chip was set to. */
+static uint32_t silent_exchange_nrt(k_timeout_t timeout)
+{
+	/* A code the card model leaves unanswered, its NFCID2 after it. */
+	uint8_t cmd[1 + 8] = {0x7EU};
+	uint8_t rx[16];
+	struct nfcs_xfer x = {
+		.tx = cmd,
+		.tx_len = sizeof(cmd),
+		.rx = rx,
+		.rx_cap = sizeof(rx),
+		.timeout = timeout,
+	};
+	uint32_t n;
+
+	memcpy(&cmd[1], id1, sizeof(id1));
+	zassert_equal(nfcs_rw_exchange(&dd_stack, &x), -ETIMEDOUT);
+	n = dd_air_count();
+	zassert_true(n > 0U);
+	return dd_air(n - 1U).nrt_fc;
+}
+
+/*
+ * An NFC-F exchange with an absolute timeout waits as long as with the same
+ * relative one (xfer.h: either kind). Findings item 30: the backend read the
+ * timeout's raw ticks, which an absolute timeout encodes otherwise.
+ */
+ZTEST(direct_t3t_poll, test_exchange_absolute_timeout)
+{
+	/* Two ticks of the 100 us tick, in carrier periods: the two deadlines differ by less. */
+	const uint32_t slack_fc = 2U * 1356U;
+	uint32_t rel;
+	uint32_t abs;
+
+	(void)card_found();
+	rel = silent_exchange_nrt(K_MSEC(5));
+	abs = silent_exchange_nrt(K_TIMEOUT_ABS_TICKS(k_uptime_ticks() + k_ms_to_ticks_ceil64(5)));
+	zassert_true((abs + slack_fc >= rel) && (abs <= rel + slack_fc),
+		     "No-response time %u fc absolute, %u fc relative", abs, rel);
+}

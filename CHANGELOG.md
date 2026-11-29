@@ -244,6 +244,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 - Digital backend fault record: the first cause noted is kept (a failed release after a radio
   fault no longer replaces it), a failed field-off is noted, and a radio that refuses a call of an
   NFC-B, NFC-F or NFC-V poll (`-EINVAL`, `-ENOTSUP`) is a radio error, not "nothing answered".
+- Digital backend: an absolute timeout (`K_TIMEOUT_ABS_*`) on an NFC-B, NFC-F or NFC-V exchange
+  is the time left until it, as a relative one is. The raw ticks were read, so the wait was the
+  radio's longest (about 20 s on the ST25R3916) or, on NFC-V, the caller's limit was ignored.
 
 ## [1.0.0] - 2026-11-25
 

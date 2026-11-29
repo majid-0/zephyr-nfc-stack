@@ -299,8 +299,11 @@ int nfcs_dig_nfcv_exchange_rf(const struct nfcs_rf *rf, struct nfcs_xfer *xfer)
 	}
 	write_alike = nfcs_dig_nfcv_write_alike(xfer->tx, xfer->tx_len);
 	fwt = write_alike ? NFCS_DIG_NFCV_FWT_WRITE_FC : NFCS_DIG_NFCV_FWT_READ_FC;
-	/* A shorter timeout of the caller cuts the wait short (xfer.h). */
-	ms = k_ticks_to_ms_floor64(xfer->timeout.ticks);
+	/*
+	 * A shorter timeout of the caller cuts the wait short (xfer.h); relative
+	 * or absolute, taken as the time left from now, not from its raw ticks.
+	 */
+	ms = k_ticks_to_ms_floor64(sys_timepoint_timeout(sys_timepoint_calc(xfer->timeout)).ticks);
 	if ((ms >= 0) && ((uint64_t)ms * NFCV_FC_PER_MS < fwt)) {
 		fwt = MAX((uint32_t)ms * NFCV_FC_PER_MS, 1U);
 	}

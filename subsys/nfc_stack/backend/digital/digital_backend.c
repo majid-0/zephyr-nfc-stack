@@ -1618,6 +1618,24 @@ static int t2t_exchange(const struct nfcs_digital_config *cfg, struct nfcs_digit
 				     &cut);
 }
 
+/*
+ * The caller's timeout as a frame wait in carrier periods, at most @p max.
+ * A timeout is relative or absolute (xfer.h); the time left from now is
+ * taken through a time point, never from the raw ticks, which an absolute
+ * timeout encodes otherwise.
+ */
+static uint32_t xfer_wait_fc(k_timeout_t timeout, uint32_t max)
+{
+	k_timeout_t left = sys_timepoint_timeout(sys_timepoint_calc(timeout));
+	uint64_t us = k_ticks_to_us_ceil64((uint64_t)left.ticks);
+
+	if (us > ((uint64_t)max * USEC_PER_SEC / 13560000U)) {
+		return max;
+	}
+
+	return MAX((uint32_t)(us * 13560000U / USEC_PER_SEC), 1U);
+}
+
 /* NFC-V: the Type 5 exchange with its resends (activity_nfcv.h). */
 static int nfcv_exchange(const struct nfcs_digital_config *cfg, struct nfcs_xfer *xfer)
 {
@@ -1642,9 +1660,9 @@ static int nfcf_exchange(const struct nfcs_digital_config *cfg, struct nfcs_digi
 		.flags = NFCS_RF_TX_CRC | NFCS_RF_RX_CRC,
 		.tx = data->buf,
 		.tx_bits = (xfer->tx_len + 1U) * 8U,
-		.fwt_fc = (uint32_t)MIN(
-			k_ticks_to_us_ceil64(xfer->timeout.ticks) * 13560000U / USEC_PER_SEC,
-			(uint64_t)nfcs_rf_limit(cfg->rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_F)),
+		.fwt_fc =
+			xfer_wait_fc(xfer->timeout,
+				     nfcs_rf_limit(cfg->rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_F)),
 		.rx = data->buf,
 		.rx_cap = sizeof(data->buf),
 	};
@@ -1696,9 +1714,9 @@ static int nfcb_exchange(const struct nfcs_digital_config *cfg, struct nfcs_xfer
 			       : (NFCS_RF_TX_CRC | NFCS_RF_RX_CRC),
 		.tx = xfer->tx,
 		.tx_bits = xfer->tx_len * 8U,
-		.fwt_fc = (uint32_t)MIN(
-			k_ticks_to_us_ceil64(xfer->timeout.ticks) * 13560000U / USEC_PER_SEC,
-			(uint64_t)nfcs_rf_limit(cfg->rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_B)),
+		.fwt_fc =
+			xfer_wait_fc(xfer->timeout,
+				     nfcs_rf_limit(cfg->rf, NFCS_RF_LIMIT_FWT_FC_MAX, NFCS_TECH_B)),
 		.rx = no_rx ? NULL : xfer->rx,
 		.rx_cap = no_rx ? 0U : xfer->rx_cap,
 	};
