@@ -665,8 +665,10 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   is still initialised in RFST_IDLE; CORE_GET_CONFIG_CMD, for a profile on
  *   NFC-A, of LA_BIT_FRAME_SDD (SENS_RES byte 1, b5-b1), LA_PLATFORM_CONFIG
  *   (byte 2, b4-b1), LA_SEL_INFO (b7 and b6 of SEL_RES), LA_NFCID1, the Listen
- *   B parameters below, LI_A_RATS_TC1 (b1 clear: no DID, chosen; the
- *   controller runs ISO-DEP), LI_A_HIST_BY and LI_A_BIT_RATE (Listen above);
+ *   B parameters below, LI_A_RATS_TC1 (b1 set: DID supported, as the
+ *   stack's own ISO-DEP offers it; the controller runs ISO-DEP),
+ *   LI_A_RATS_TB1 when the profile's ATS states one, LI_A_HIST_BY and
+ *   LI_A_BIT_RATE (Listen above);
  *   for one on NFC-B of the Listen B parameters only:
  *   LB_SENSB_INFO (b0, ISO-DEP), LB_NFCID0, LB_APPLICATION_DATA, LB_SFGI,
  *   LB_FWI_ADC_FO (b7-b4, b2, b0) and LB_BIT_RATE, each with the value Listen

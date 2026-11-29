@@ -9,7 +9,8 @@ Sources: none
 This guide says where a test for a change goes and how small it should be. It
 describes the suites as they are now and says where one is missing. Every
 suite runs in QEMU (`qemu_cortex_m3` or `mps2/an385`) unless a row says
-otherwise.
+otherwise: `tests/hw/three_radios` and `tests/hw/nfct_check` allow only the
+nRF54LM20 DK boards.
 
 `doc/skills/nfcs-testing/SKILL.md` is the short form of this guide as a
 skill. To use it with a coding agent, link or copy that directory into
@@ -25,11 +26,11 @@ yet says "none yet".
 | unit | A codec or a tag layer, against the documents | `tests/ndef`, `tests/ndef_wkt`, `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t` | QEMU |
 | core | States, errors, stop and events on a fake backend; the NCI core on a stub chip | `tests/core`, `tests/ce`, `tests/nci` | QEMU |
 | conformance, radios | One contract of `rf.h`, one test body, run once per radio provider | `tests/rf/conformance` (a fake radio) with the library in `tests/rf/conformance/lib`; the library is also built into `tests/rf/st25r3916`, `tests/rf/nfct` and `tests/rf/skelfe` | QEMU |
-| conformance, backends | One contract of the backend interface, run once per backend | none yet: `tests/backend/conformance` does not exist. The cases every NCI backend must pass are `tests/nci_backend/src/test_conformance.c`, which `tests/drivers/skelnci` also compiles. The digital backend has its own suites: `tests/backend/digital`, `tests/backend/digital_fake`, `tests/backend/nfcbf`, `tests/backend/nfcv`. `tests/backend/direct_digital` and `tests/backend/direct_nci` run the direct-use calls of `stack.h` and `rw.h` on the digital and the NCI backend | QEMU |
+| conformance, backends | One contract of the backend interface, run once per backend | the library in `tests/backend/conformance/lib` (`be_conf.cmake`), with no suite of its own: `tests/backend/digital`, `tests/nci_backend` and `tests/drivers/skelnci` build it. The NCI backend's own cases are `tests/nci_backend/src/test_conformance.c`, which `tests/drivers/skelnci` also compiles. The digital backend has its own suites: `tests/backend/digital`, `tests/backend/digital_fake`, `tests/backend/nfcbf`, `tests/backend/nfcv`. `tests/backend/direct_digital` and `tests/backend/direct_nci` run the direct-use calls of `stack.h` and `rw.h` on the digital and the NCI backend | QEMU |
 | chip | A chip layer against its emulated chip | `tests/drivers/st25r3916`, `tests/drivers/pn7160`, `tests/drivers/skelnci`, `tests/drivers/nfct` | QEMU |
 | integration | A whole path on emulated chips and modelled cards | `tests/integration/*` (`bfv_poll`, `card_model`, `pn7160_ce`, `pn7160_ndef`, `st25r_ce`, `t2t_ndef`, `t4t_ndef`, `three_radios`), `tests/card_model`; `tests/build/pn7160` and `tests/build/three_radios` only build | QEMU |
-| robustness | Every parser of received bytes, against mutated input with a fixed seed | none yet: no suite has a mutated-input case | QEMU |
-| hardware | The three radios against each other, hands-free | none yet: `tests/hw/three_radios` does not exist. `tests/hw/nfct_check` only builds. `tests/hw/st25r3916_check` runs on the emulated chip in QEMU, and a person runs it by hand on a board | a development kit |
+| robustness | Every parser of received bytes, against mutated input with a fixed seed | the `test_mutate.c` of `tests/ndef`, `tests/ndef_wkt`, `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t`, `tests/nci`, `tests/nci_backend`, `tests/backend/digital`, `tests/backend/nfcbf` and `tests/backend/nfcv`, with the helpers of `tests/support/mutate.c` | QEMU |
+| hardware | The three radios against each other, hands-free | `tests/hw/three_radios`, on the nRF54LM20 DK with the three radios stacked; Twister only builds it, the bench runs it. `tests/hw/nfct_check` only builds. `tests/hw/st25r3916_check` runs on the emulated chip in QEMU, and a person runs it by hand on a board | a development kit |
 
 `tests/integration/three_radios` puts the three radios in one image, but on
 emulated chips. It is not a hardware test.
@@ -40,6 +41,15 @@ Find the source directory you changed, extend the suite in the next column,
 and run the command in the last column while you work. The commands are
 scoped: they build and run only the suites under the directories you name,
 then the header, gate, format and style checks.
+
+`nfcs` is not in this repository: it is a contributor's shell wrapper that
+sets the build environment (`ZEPHYR_BASE`, the Zephyr SDK's QEMU, the
+workspace's Python) and runs from the top of the checkout. `nfcs verify` is
+`scripts/verify.sh` with those arguments, `nfcs gates` and `nfcs headers` are
+`scripts/check_gates.sh` and `scripts/check_headers.sh`, `nfcs build` is
+`west build` with this repository as an extra Zephyr module, and `nfcs gate`
+is the merge gate, kept outside the repository. Without the wrapper, set the
+environment yourself and run the script it names.
 
 | Source directory | Suite to extend | Command |
 |---|---|---|
@@ -74,10 +84,10 @@ These rules say how much to test and where.
    write the test first and watch it fail.
 2. One contract, one body. A rule of `rf.h` is tested once, in
    `tests/rf/conformance/lib`, and every radio provider runs it through
-   `rf_conf.cmake`. Do not copy a case into a provider's suite. For backends
-   no shared library exists yet (`tests/backend/conformance` is missing), so
-   extend `tests/nci_backend/src/test_conformance.c` for the NCI backend and
-   do not copy it.
+   `rf_conf.cmake`. Do not copy a case into a provider's suite. A rule of the
+   backend interface goes in `tests/backend/conformance/lib` (`be_conf.cmake`),
+   which every backend's suite builds; a case for the NCI backend alone goes in
+   `tests/nci_backend/src/test_conformance.c`. Do not copy either.
 3. A variant compiles only the files whose cases depend on it (see
    Variants). A Kconfig option gets one build-only scenario that builds
    without it, plus the cases that exercise it.
@@ -86,9 +96,9 @@ These rules say how much to test and where.
 5. Do not test a mock's own bookkeeping. A helper or an emulator gets one
    small suite of its own, not a test in every suite that uses it.
 6. Every parser of received bytes gets a mutated-input case beside its unit
-   suite. No suite has one today, so the first one is new work.
-7. Hardware has one suite, where each radio is the other's card. It does not
-   exist yet; until it does, do not add a second hardware suite.
+   suite, in that suite's `test_mutate.c` (helpers in `tests/support/mutate.c`).
+7. Hardware has one suite, `tests/hw/three_radios`, where each radio is the
+   other's card. Do not add a second hardware suite.
 8. Build everything, run what the change touches. `nfcs gate` builds every
    scenario of every `testcase.yaml` and `sample.yaml` without running it, so
    no merge leaves a suite that does not build, and it runs the suites the

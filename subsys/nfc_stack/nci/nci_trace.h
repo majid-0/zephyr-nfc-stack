@@ -44,7 +44,7 @@
  */
 void nfcs_nci_trace_pkt(const struct device *dev, bool out, const uint8_t *pkt, size_t len);
 
-/** One line of text, printf-style, at most 159 characters. */
+/** One line of text, printf-style, at most 199 characters; a longer one is cut. */
 __printf_like(1, 2) void nfcs_nci_tracef(const char *fmt, ...);
 
 /** The name of an NCI control message, "?" when NCI 2.0 Table 139 names none. */

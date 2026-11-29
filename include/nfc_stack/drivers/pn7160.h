@@ -38,8 +38,8 @@
  * Interface (section 8.1.1: the Frame RF Interface is not supported in
  * listen). The TAG-CMD interface below is a reader/writer interface
  * (section 7.1): it is mapped in Poll Mode only, and nothing can be
- * emulated through it. The stack's NCI backend has no listen side yet: it
- * reports no listen technology at all.
+ * emulated through it. The stack's NCI backend listens on NFC-A or NFC-B,
+ * one at a time, as an ISO-DEP card on the ISO-DEP RF Interface.
  *
  * Low-power card detection. The chip's own detector (UM11495 section 10.4.1)
  * sends pulses of unmodulated RF field between two discoveries and starts a
