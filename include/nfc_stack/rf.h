@@ -928,7 +928,10 @@ int nfcs_rf_chip_reset(const struct nfcs_rf *rf);
  * it has found no other field, at the time of this call, during
  * TID + n x TRFW with n random, as initial RF collision avoidance asks
  * (Activity 2.3 section 3.3.1.1; the values are in its Appendix C); the radio,
- * not the caller, applies that time and draws n. The caller waits the guard
+ * not the caller, applies that time and draws n. The check is optional per
+ * radio (chosen): a radio that does not make it switches the field on at
+ * once and never returns @c -EAGAIN, and its provider states that departure
+ * in its header (no capability bit reports it). The caller waits the guard
  * time before the first frame. Switching to the state the field is in
  * already returns 0 (chosen). With an abort pending the field cannot be
  * switched, off included: nfcs_rf_reset() or nfcs_rf_set_mode() switches it
