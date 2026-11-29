@@ -78,7 +78,8 @@ write cannot clear the length and then fail to send the data
 | 3 | read access 0 | `-ENOENT` |
 
 Then walk the TLVs from byte 16: NULL is skipped; lock-control and memory-control TLVs define
-reserved areas the data must skip (at most 4); the first NDEF TLV ends the walk. A Terminator
+reserved areas the data must skip (at most 4; without `CONFIG_NFC_STACK_TAG_T2T_DYNAMIC` such a
+TLV is `-ENOTSUP`); the first NDEF TLV ends the walk. A Terminator
 before any NDEF TLV, or reaching the end without one, is `-EPROTO`.
 
 **Memory.** Data bytes are addressed by index; `nfcs_t2t_phys_addr()` maps an index to a tag
@@ -137,7 +138,7 @@ NDEF TLV, so other TLVs are preserved.
 |---|---|---|
 | Message does not fit | `-ENOSPC` | Untouched |
 | Tag says read-only (capability container) | `-EACCES` | Untouched |
-| Tag refuses a write (NACK, status word, error flag) | `-EACCES` | Zero length or partial: see below |
+| Tag refuses a write (NACK, status word, error flag) | `-EACCES` (a Type 2 answer that is neither ACK nor NACK is `-EPROTO`) | Zero length or partial: see below |
 | No NDEF formatting | `-ENOENT` | Untouched |
 | Malformed structure | `-EPROTO` | Untouched |
 | Structure the build or stack does not support | `-ENOTSUP` | Untouched |

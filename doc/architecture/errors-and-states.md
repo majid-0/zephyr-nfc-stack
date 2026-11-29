@@ -85,7 +85,7 @@ A lower-layer cause is translated once, where it is first known:
 | Boundary | Function |
 |---|---|
 | ST25R3916 interrupt bits to errno | `answer_check()` (`drivers/nfc/st25r3916/st25r3916_rf.c:910-971`) |
-| Radio errno to backend errno | `radio_to_errno()` (`subsys/nfc_stack/backend/digital/digital_backend.c:100-122`) |
+| Radio errno to backend errno | `radio_to_errno()` (`subsys/nfc_stack/backend/digital/digital_backend.c:104-123`) |
 | NCI status to errno | `nci_status_to_errno()` (`subsys/nfc_stack/nci/nci_backend.c:305-332`) |
 | Type 4 status word to errno | `nfcs_t4t_resp_check()` (`subsys/nfc_stack/tag/t4t.c:239-290`) |
 | Type 5 response flags to errno | `nfcs_t5t_resp_check()` (`subsys/nfc_stack/tag/t5t.c:236-285`) |
@@ -139,7 +139,8 @@ What "reset" is per chip:
   (`subsys/nfc_stack/rf/rf_st25r3916.c:528-562`).
 - PN7160: a VEN pulse and a full NCI initialisation with "keep configuration"
   (`subsys/nfc_stack/nci/nci_backend.c:3307-3337`).
-- NFCT: the peripheral is disabled and re-opened.
+- NFCT: a software disable. The peripheral is disabled and every event, status and interrupt
+  is cleared; the driver stays open (`drivers/nfc/nfct/nfct.c:1569-1580`).
 
 ### Why the stack does not restart itself
 
@@ -150,7 +151,7 @@ would need a thread or a timer of its own. The samples show the recovery loop.
 ### Stop after a fault
 
 `nfcs_stop()` always ends in STOPPED. If a clean-up step fails it returns `-EIO`
-(`subsys/nfc_stack/core/stack.c:516-524`). Because only the first record of a run is kept, a
+(`subsys/nfc_stack/core/stack.c:513-519`). Because only the first record of a run is kept, a
 clean-up failure after an earlier fault is not stored; see [findings.md](findings.md).
 
 ## Recovery paths that are not faults

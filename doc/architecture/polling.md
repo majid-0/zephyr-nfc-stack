@@ -144,7 +144,7 @@ which does not read it.
 | Technology | Detect / resolve | Activation |
 |---|---|---|
 | B (`CONFIG_NFC_STACK_POLL_B`) | SENSB_REQ with one slot; on collision ALLB_REQ and slot markers, up to 16 slots (`subsys/nfc_stack/backend/digital/activity_nfcb.c:197-300`). | A Type 4B card gets ATTRIB and becomes ISO-DEP. Any other is reported with no protocol and its frames go through raw. |
-| F (`CONFIG_NFC_STACK_POLL_F`) | SENSF_REQ, system code FFFFh, 4 time slots, 212 kbit/s only. | None needed. Reported as Type 3. An NFC-DEP NFCID2 is rejected. |
+| F (`CONFIG_NFC_STACK_POLL_F`) | SENSF_REQ, system code FFFFh, 4 time slots for detection, 212 kbit/s only. | None needed. Reported as Type 3. An NFC-DEP NFCID2 is rejected. |
 | V (`CONFIG_NFC_STACK_POLL_V`) | INVENTORY with 1 slot, then up to 32 rounds of 16 slots with masks. | None needed. Reported as Type 5, commands are addressed by UID. |
 
 These three are off by default.
@@ -157,9 +157,11 @@ software. ACK is Ah. A NACK is `-EPROTO`. Waits: READ about 24 ms, WRITE about 2
 (`subsys/nfc_stack/backend/digital/digital_t2t.h:97-122`).
 
 Recovery (`subsys/nfc_stack/backend/digital/digital_backend.c:1487-1585`): after a NACK or a
-timeout a Type 2 tag falls back to idle and stops answering. For READ, WRITE and SECTOR SELECT
-the backend re-activates the tag (ALL_REQ, SEL_REQ) and sends the command once more. So a single
-lost frame does not surface to the tag layer.
+timeout a Type 2 tag falls back to idle and stops answering. For READ and WRITE the backend
+re-activates the tag (ALL_REQ, SEL_REQ), restores the sector if one was selected, and sends the
+command once more. After a failed SECTOR SELECT it re-activates only; the caller repeats the
+command. Recovery does not run when the caller's own timeout cut the wait short. So a single lost
+frame of a READ or WRITE does not surface to the tag layer.
 
 **NFC-F, raw NFC-B**: length byte handled by the backend, CRC by the radio, one try, wait from
 the caller's timeout. **NFC-V**: up to 3 tries on timeout or damage
@@ -224,10 +226,11 @@ header gives the exact bound.
 
 ### After a failure the session is dead
 
-Any exchange that failed after a frame went out marks the session dead; every later exchange
+Any exchange that failed after a frame went out marks the session dead (the one exception is an
+answer too long for the caller's buffer, above); every later exchange
 returns `-EPROTO` until the target is released
 (`subsys/nfc_stack/backend/digital/digital_isodep.c:1107-1112`). Why
-(`subsys/nfc_stack/backend/digital/digital_isodep.h:1056-1065`): the card may answer the next
+(`subsys/nfc_stack/backend/digital/digital_isodep.h:992-1011`): the card may answer the next
 command with its old, pending block, and the reader cannot tell that from a fresh answer.
 
 ### Release and presence
@@ -279,8 +282,8 @@ configure it and translate its notifications.
 ### Exchanges
 
 - **Frame RF interface (Type 2, 3, 5).** The last octet of each data message is an NCI status.
-  A 4-bit answer comes back as "status: n bits"; the backend turns nibble Ah into the same ACK
-  the digital backend reports and anything else into `-EPROTO`
+  A 4-bit answer comes back as "status: n bits"; for a Type 2 target the backend turns nibble Ah
+  into the same ACK the digital backend reports and any other 4-bit value into `-EPROTO`
   (`subsys/nfc_stack/nci/nci_backend.c:2525-2580`). So the Type 2 tag layer sees the same thing on
   both backends.
 - **Type 2 recovery.** On a timeout of READ or WRITE the backend re-activates the tag and sends

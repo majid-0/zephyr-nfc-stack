@@ -194,7 +194,7 @@ follow the devicetree), `NFC_STACK_NCI` (hidden, selected by a controller chip),
 | `irq-gpios` (required) | The chip's IRQ output. Must support an edge interrupt. |
 | `st,supply-mode` (required) | `"3v3"` or `"5v"`. Written to the chip before the regulators start. |
 | `st,strong-io-drive` | Stronger output drive, for an I/O supply below 3.3 V. |
-| `spi-max-frequency` | At most 10 MHz; above 5 MHz only with an I/O supply of 3.0 V or more. |
+| `spi-max-frequency` | At most 10 MHz; above 5 MHz only with an I/O supply of 3.0 V or more (text in `dts/bindings/nfc/st,st25r3916.yaml:11-13`). |
 
 Compatibles: `st,st25r3916` and `st,st25r3916b`. The driver checks the chip's identity against the
 compatible and fails with `-ENODEV` on a mismatch (`drivers/nfc/st25r3916/st25r3916.c:51-74`).
@@ -215,7 +215,10 @@ compatible and fails with `-ENODEV` on a mismatch (`drivers/nfc/st25r3916/st25r3
 | `nxp,rf-dlma-ctrl`, `-dlma-rssi`, `-dlma-tx`, `-rext-rssi`, `-rfld`, `-nfcld`, `-dpc` | RF settings blocks; a wrong length fails the build. |
 
 Every property that is present is compared with the chip at start and written only if it differs
-([radios.md](radios.md)). A property that is absent is not read and not written.
+([radios.md](radios.md)). A property that is absent and has no default is never written. Two
+details: the standby timeout has a default, so it is always compared
+(`drivers/nfc/pn7160/pn7160_vendor.c:1126`); and the RF blocks are read and logged at every
+start even when none is declared.
 
 The bus-specific bindings add `zephyr,pm-device-runtime-auto` semantics: with it VEN goes low
 when a session ends; without it VEN stays high

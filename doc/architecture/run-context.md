@@ -15,7 +15,7 @@ Who runs what, where it blocks, and what protects shared data.
   (`*_emul*`, `nfct_model.c`, `test/card_model.c`). So there are no stack priorities and no stack
   sizes to configure: both are those of the application thread that pumps.
 - Everything runs in the **pump**: the thread that called `nfcs_start()`. It is recorded there
-  (`subsys/nfc_stack/core/stack.c:384`) and checked on every pump-only call
+  (`subsys/nfc_stack/core/stack.c:384`) and checked on every pump-only call while the stack is started
   (`subsys/nfc_stack/core/stack.c:120-133`).
 - Three interrupt handlers exist, one per chip. Each does as little as possible.
 - One kernel timer exists, in the NFCT driver.
@@ -103,10 +103,10 @@ Consequences:
 | Stack flags, `in_backend` | Atomics | Start/stop against the pump. |
 | Stack `state` | One global spinlock (`subsys/nfc_stack/core/state.c:85`) | The pump and the stopper both write it. |
 | Fault record | One global spinlock (`subsys/nfc_stack/core/stack.c:55`) | Any thread reads it. |
-| Radio state word | One atomic word, claim and in-call bits taken by compare-and-swap (`subsys/nfc_stack/rf/rf.c:275-298`) | Owner calls against take-over by a stopper. |
+| Radio state word | One atomic word; the in-call bit and the claim bit are taken by compare-and-swap (`subsys/nfc_stack/rf/rf.c:275-298`, `subsys/nfc_stack/rf/rf.c:495-502`) | Owner calls against take-over by a stopper. |
 | Digital backend | Atomic `cancelled` flag plus a `wake` semaphore (`subsys/nfc_stack/backend/digital/digital_backend.c:1981-1998`) | Abort against sleeps. |
 | NCI core | Atomic flags plus a `wake` semaphore (`subsys/nfc_stack/nci/nci.c:1079-1097`) | Abort and the IRQ against waits. |
-| ST25R3916 driver | `irq_sem` (limit 1) and an atomic edge timestamp (`drivers/nfc/st25r3916/st25r3916_irq.c:79-90`) | IRQ against the waiting thread. |
+| ST25R3916 driver | `irq_sem` (limit 1, `drivers/nfc/st25r3916/st25r3916_irq.c:154`) and an atomic edge timestamp (`drivers/nfc/st25r3916/st25r3916_irq.c:79-90`) | IRQ against the waiting thread. |
 | NFCT driver | Atomics `fired`, `isr`, `rx_end`, `inten`; `irq_lock` once (`drivers/nfc/nfct/nfct.c:912-915`) | ISR against the owner thread. |
 
 Everything else is owned by one thread and has no lock at all. This is deliberate: the "one thread
@@ -138,6 +138,8 @@ leaves no time for a thread: a reader's next frame can come 86 us after the prev
 - at SELECTED the receiver is armed (frame-delay window, receive buffer, `ENABLERXDATA`);
 - at STARTED of a transmission, `MAXLEN` is restored for the next receive;
 - the "activate on field" shortcut is re-armed;
+- on a field detection, when the activation delay is in use, the delay timer is started
+  (`drivers/nfc/nfct/nfct.c:498-503`);
 - the semaphore is given.
 
 Everything else (frame decode, clock requests, going to sleep or idle) runs in the owner thread.

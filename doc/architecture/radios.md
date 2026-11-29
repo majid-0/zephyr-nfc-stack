@@ -47,7 +47,8 @@ Type 2 profile on a radio without the RF tier, because a Type 2 tag must send a 
 `rf.c` sits between callers and providers. It checks everything a table can answer: NULL
 pointers, owner thread, state, frame flags and lengths, tier, feature, limit, pending abort. A
 provider is called only with arguments that passed, from the owner thread, with no abort pending
-(`subsys/nfc_stack/rf/rf_provider.h:17-44`). The provider judges only what needs the chip: an
+(`subsys/nfc_stack/rf/rf_provider.h:17-44`). The exceptions are `release` and `listen_stop`,
+which may come from another thread and with an abort pending. The provider judges only what needs the chip: an
 identity it cannot present, a short-frame value, a bit-rate pair, the reply time.
 
 Why: three providers would otherwise each re-implement the same forty checks, and each would do it
@@ -152,8 +153,9 @@ calibration (3916B only), which interrupt bits are valid, and how wake-up refere
   its CRC in software. V is coded and decoded in software in the chip's stream mode. The header
   says V has not run on a real chip.
 - **Errors.** Interrupt bits map to `-EBADMSG` with a damage kind (framing, collision, CRC,
-  parity); the timer to `-ETIMEDOUT`; FIFO overflow to `-EMSGSIZE`
-  (`drivers/nfc/st25r3916/st25r3916_rf.c:910-971`).
+  parity) (`drivers/nfc/st25r3916/st25r3916_rf.c:910-971`); the no-response timer to
+  `-ETIMEDOUT` (`drivers/nfc/st25r3916/st25r3916_rf.c:769-772`); FIFO overflow to `-EMSGSIZE`
+  (`drivers/nfc/st25r3916/st25r3916_rf.c:1003-1006`).
 
 ### Listen side: automaton, then host mode
 
@@ -219,7 +221,8 @@ Provider: `subsys/nfc_stack/rf/rf_nfct.c`.
 ### Hardware seam
 
 The driver never touches a register directly. It calls `nfct_hw_read()` and `nfct_hw_write()`
-with register offsets, and three clock calls (`drivers/nfc/nfct/nfct_hw.h:172-248`). Exactly one
+with register offsets, three clock calls and one query for the activation delay
+(`drivers/nfc/nfct/nfct_hw.h:236-294`). Exactly one
 implementation is linked: `nfct_hw_soc.c` on the SoC, or `nfct_model.c` in tests. Why: the driver
 can then run in QEMU against a model of the peripheral, with no Nordic HAL.
 
@@ -326,7 +329,8 @@ itself after a timeout; the driver switches the mode per session state, and
 ### NCI core
 
 - **One owner thread, no reader thread.** The owner reads packets inside its own waits; the
-  interrupt only gives a semaphore (`subsys/nfc_stack/nci/nci.c:722-761`).
+  interrupt only gives a semaphore (`subsys/nfc_stack/nci/nci.c:722-761`,
+  `drivers/nfc/pn7160/pn7160.c:188-197`).
 - **A ring of whole messages.** Notifications and data are reassembled from segments and stored
   until asked for (`subsys/nfc_stack/nci/nci.c:13-34`). When the ring is full the core stops
   reading; the controller keeps its packet and its request line, so nothing is lost
@@ -356,7 +360,7 @@ states:
 | IDLE | RFST_IDLE, or not set up |
 | DISCOVERY | RFST_DISCOVERY |
 | CANDIDATES, SLEPT | RFST_W4_HOST_SELECT |
-| SELECTING | W4_HOST_SELECT, then POLL_ACTIVE |
+| SELECTING | RFST_W4_HOST_SELECT (the select command is out) |
 | ACTIVE | RFST_POLL_ACTIVE |
 | LISTEN | RFST_DISCOVERY or LISTEN_SLEEP |
 | LISTEN_ACTIVE | RFST_LISTEN_ACTIVE |

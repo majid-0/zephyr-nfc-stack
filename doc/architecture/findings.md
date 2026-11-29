@@ -81,8 +81,9 @@ Items are ranked by impact inside each group.
 
 - **Where**: `subsys/nfc_stack/backend/digital/digital_backend.c:1981-1998`,
   `subsys/nfc_stack/backend/digital/activity_wait.h:38-55`.
-- **Evidence**: the B, F and V activities wait with `nfcs_act_wait_until()`, which looks only at
-  the radio's abort flag. `dig_abort()` sets that flag only when LPCD is built and the radio has
+- **Evidence**: the B and F activities wait with `nfcs_act_wait_until()`, which looks only at
+  the radio's abort flag; the V activity busy-waits and reads no abort flag at all
+  (`subsys/nfc_stack/backend/digital/activity_nfcv.c:140-147`). `dig_abort()` sets that flag only when LPCD is built and the radio has
   it. Otherwise it sets the backend's own flag, which these activities never read.
 - **Impact**: `nfcs_stop()` during an NFC-B resolution (up to 31 slots) or NFC-V inventory (up to
   32 rounds) waits until the activity ends by itself, hundreds of milliseconds. The header
@@ -213,8 +214,9 @@ Items are ranked by impact inside each group.
 
 - **Where**: `drivers/nfc/st25r3916/st25r3916_power.c:109-129`,
   `drivers/nfc/st25r3916/st25r3916_bus.c:151-168`.
-- **Evidence**: only the supply mode and the I/O drive come from devicetree. Receiver, antenna
-  driver, regulator and threshold registers are never written. The read-modify-write helper
+- **Evidence**: only the supply mode and the I/O drive come from devicetree. No tuned receiver,
+  antenna-driver or threshold value is ever written (the regulator control register is only
+  toggled during bring-up, and one correlator register is set to a fixed value). The read-modify-write helper
   `st25r3916_reg_update()` is used by tests only.
 - **Impact**: RF behaviour on a new antenna cannot be tuned without changing the driver. This is
   the opposite of the PN7160 driver, where every RF setting is declared and verified.
@@ -255,7 +257,7 @@ Each of these says something the code no longer does.
 | `subsys/nfc_stack/nci/Kconfig:63-69` | NFC-A poll, Type 2 and ISO-DEP. | A/B/F/V poll, A/B listen. |
 | `subsys/nfc_stack/backend/digital/digital_backend.h:485-499` | Capabilities and start accept exactly NFC-A. | A mask of the built technologies. |
 | `Kconfig:577-583` | NFC-F polls at 212 and 424 kbit/s. | 212 only. |
-| `subsys/nfc_stack/nci/nci_backend.h:667` | TC(1) announces no CID. | CID support is set (`subsys/nfc_stack/nci/nci_backend.c:1760-1761`). |
+| `subsys/nfc_stack/nci/nci_backend.h:666` | TC(1) announces no CID. | CID support is set (`subsys/nfc_stack/nci/nci_backend.c:1760-1761`). |
 | `include/nfc_stack/xfer.h:148-149` | A second thread gets `-EBUSY`. | `-EPERM` (`subsys/nfc_stack/core/stack.c:157-160`). |
 | `subsys/nfc_stack/nci/nci_trace.h:46` | Lines of at most 159 characters. | The buffer is 200. |
 | Old `doc/architecture.md`, section 14 | No shell, two samples. | A shell and six samples exist. |
@@ -377,8 +379,8 @@ Confidence: shown for the code; impacts inferred.
 ### 30. Timeouts that read `.ticks` directly
 
 The raw NFC-B and NFC-F exchanges convert `xfer->timeout.ticks`
-(`subsys/nfc_stack/backend/digital/digital_backend.c:1594`,
-`subsys/nfc_stack/backend/digital/digital_backend.c:1648`), and the NCI core adds one tick to it
+(`subsys/nfc_stack/backend/digital/digital_backend.c:1595`,
+`subsys/nfc_stack/backend/digital/digital_backend.c:1649`), and the NCI core adds one tick to it
 (`subsys/nfc_stack/nci/nci.c:198`). An absolute timeout is encoded differently and would be
 misread. Confidence: inferred.
 
@@ -406,7 +408,7 @@ documented rules; neither is enforced.
 
 ### 33. Test and tooling gaps
 
-- `subsys/nfc_stack/shell/nfc_shell.c` is built by two scenarios and executed by none.
+- `subsys/nfc_stack/shell/nfc_shell.c` is built by one scenario and executed by none.
 - Parsers of received bytes without a mutation case: card emulation (reader frames and APDUs)
   and the PN7160 TAG-CMD answers. Inferred from the list of `test_mutate.c` files.
 - `scripts/verify.sh` runs neither the MISRA check nor the footprint budget check.

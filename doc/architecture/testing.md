@@ -42,14 +42,13 @@ antenna. Real hardware is a separate, manual level.
 | Build only | `tests/build/*`, `tests/footprint` | Nothing is run | Every option-off variant and every profile links; sizes. |
 | Hardware | `tests/hw/*` | Real chips | See below. |
 
-There are 43 `testcase.yaml` and 6 `sample.yaml` files with 185 scenarios, 49 of them build-only.
+There are 38 `testcase.yaml` and 6 `sample.yaml` files with 185 scenarios, 49 of them build-only.
 
 ## Test doubles
 
 ### ST25R3916 emulator
 
-`drivers/nfc/st25r3916/st25r3916_emul*.c`. It plugs in as a Zephyr SPI emulator
-(`drivers/nfc/st25r3916/st25r3916_emul.c:388`); the IRQ pin is an emulated GPIO. It models both
+`drivers/nfc/st25r3916/st25r3916_emul*.c`. It plugs in as a Zephyr SPI emulator; the IRQ pin is an emulated GPIO. It models both
 register spaces, the FIFO, passive-target memory, oscillator start, an NFC-A reader at
 106 kbit/s, the no-response and mask-receive timers, and listen mode
 (`drivers/nfc/st25r3916/st25r3916_emul.c:21-50`). Time comes from kernel timers.
@@ -75,7 +74,7 @@ adds VEN and boot timing, the non-volatile configuration tags and the TAG-CMD in
 
 ### NFCT model
 
-`drivers/nfc/nfct/nfct_model.c` stands where the register block stands: it implements the five
+`drivers/nfc/nfct/nfct_model.c` stands where the register block stands: it implements the
 `nfct_hw_*` functions (`drivers/nfc/nfct/nfct_hw.h:9-17`). It models the registers, the tag state
 machine, hardware collision resolution, frames with parity and CRC, and raises the real
 interrupt line. Tests play the reader through back-door calls. The header says plainly that each
@@ -122,7 +121,7 @@ three implementations returning the same code for the same condition.
 `tests/support/mutate.c`: every parser of received bytes is fed 2000 mutated inputs per entry
 point (bit flips, bytes forced to 00h or FFh, truncation, changed length fields) from a fixed
 seed (`tests/support/mutate.h:26-29`). Guard bytes around buffers detect overruns; the return
-value must be a code of `errors.h`. Eleven suites have a `test_mutate.c`. One seed makes the run
+value must be a code of `errors.h`. Ten suites have a `test_mutate.c`. One seed makes the run
 repeatable, and also shallow.
 
 ## Hardware tests
@@ -137,8 +136,9 @@ Wiring of `three_radios` (`tests/hw/three_radios/boards/nrf54lm20dk_nrf54lm20a_c
 ST25R3916B on SPI at 2 MHz with a 5 V supply setting; PN7160 on I2C at 100 kHz, address 28h; the
 SoC's own NFCT on its antenna pins.
 
-Because the digital backend never emulates, cases where the ST25R3916 presents a card need a
-second image built without the digital backend.
+Cases where the ST25R3916 presents a card run in a second image built without the digital
+backend. The suite's own notes say that image is kept although a stack with the digital backend
+can now emulate on the node's radio too (`tests/hw/three_radios/testcase.yaml:22-24`).
 
 The hardware suites are **not** part of the default run: `scripts/verify.sh` uses the QEMU boards
 only. `--build-only` builds them.
@@ -172,7 +172,7 @@ kept outside it. From the repository alone, `scripts/verify.sh` and
 - **An emulator encodes the author's reading of the datasheet.** When the same person wrote the
   driver and the emulator from the same pages, their agreement proves consistency, not
   correctness. The code says so itself for the NFC-V stream mode
-  (`drivers/nfc/st25r3916/st25r3916_emul_bfv.h:21-23`).
+  (`drivers/nfc/st25r3916/st25r3916_emul_bfv.h:25-27`).
 - **No analog.** Field strength, coupling, receiver gain, antenna tuning and real collision
   shapes do not exist in QEMU.
 - **Timing is modelled.** Reply windows, FDT and oscillator start are kernel timers in an

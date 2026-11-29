@@ -219,8 +219,8 @@ help text gives the reason; "inferred" means this document concluded it from the
 ## 19. SPI speed of the ST25R3916 is bounded at build time, with a documented condition
 
 - **Decision.** The build refuses more than 10 MHz. The condition "above 5 MHz only with an I/O
-  supply of 3.0 V or more" is carried in the binding text
-  (`drivers/nfc/st25r3916/st25r3916_reg.h:55-59`). The hardware test board runs at 2 MHz.
+  supply of 3.0 V or more" is carried in a header comment and the binding text
+  (`drivers/nfc/st25r3916/st25r3916_reg.h:55-59`, `dts/bindings/nfc/st,st25r3916.yaml:11-13`). The hardware test board runs at 2 MHz.
 - **Consequences.** The condition is not enforced; a board at 8 MHz and 1.8 V I/O builds.
 - Reason: stated.
 

@@ -12,12 +12,12 @@ What each directory is for, what it offers, and what it may depend on.
 
 The rules are enforced by `scripts/check_gates.sh`, which greps `#include` lines. The build also
 gives each layer its own include path, so a wrong include does not even compile
-(`subsys/nfc_stack/CMakeLists.txt:13-20`, used at `subsys/nfc_stack/CMakeLists.txt:77-96`).
+(`subsys/nfc_stack/CMakeLists.txt:10-19`, used at `subsys/nfc_stack/CMakeLists.txt:72-95`).
 
 | Rule | Where it is checked |
 |---|---|
 | A chip layer includes no other chip's header. | `scripts/check_gates.sh:208-219` |
-| A chip layer includes nothing of the stack above it (`stack.h`, `rw.h`, `xfer.h`, `rf.h`, `ce.h`, `rf_provider.h`, `backend.h`). | `scripts/check_gates.sh:221-223` |
+| A chip layer includes nothing of the stack above it (`stack.h`, `rw.h`, `xfer.h`, `rf.h`, `ce.h`, `rf_provider.h`, `backend.h`, `stack_priv.h`). | `scripts/check_gates.sh:221-223` |
 | Core, tag layers, card emulation and the NDEF codec include no chip header. | `scripts/check_gates.sh:225-229` |
 | Nothing under `subsys/nfc_stack/` includes a chip header. One exact exemption: `rf/rf_<chip>.c` may include `<nfc_stack/drivers/<chip>.h>` of its own chip. | `scripts/check_gates.sh:231-263` |
 | The ST25R3916 NFC-B/F/V reader calls are used only by its radio provider. | `scripts/check_gates.sh:265-276` |
@@ -30,7 +30,7 @@ gives each layer its own include path, so a wrong include does not even compile
 | A public header includes no private header. | `scripts/check_gates.sh:345-350` |
 | No heap call anywhere (`malloc`, `k_malloc`, `k_heap_alloc`, ...). | `scripts/check_gates.sh:352-360` |
 | No card-family name in the stack, its public headers or its tests. | `scripts/check_gates.sh:438-455` |
-| Every `bool` option with a prompt has a scenario that builds with it off. | `scripts/check_gates.sh:457-506` |
+| Every `bool` or `tristate` option with a prompt has a scenario that builds with it off. A short list is exempt (the module switch, options that follow the devicetree, the emulators). | `scripts/check_gates.sh:457-506` |
 | The public API equals the snapshot `doc/api-symbols.txt`. | `scripts/check_gates.sh:508-517` |
 
 The rules are include-based. They do not stop a file from *calling* something it got through an
@@ -115,7 +115,7 @@ Activity procedures over a radio of `rf.h`.
 | `activity_wait.h` | A sleep that an abort on the radio ends. |
 | `digital_trace.c` | Optional field on/off log lines. |
 
-It may include `backend/` and `rf/` only (`subsys/nfc_stack/CMakeLists.txt:85-94`). It includes no
+It may include `backend/` and `rf/` only (`subsys/nfc_stack/CMakeLists.txt:82-91`). It includes no
 chip header: it works on any radio whose capabilities are enough.
 
 ## `subsys/nfc_stack/nci/` (L2)

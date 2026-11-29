@@ -76,7 +76,7 @@ The flag `ON_RADIO` records the choice for the run. The two paths share the Type
        ACTIVATED   -> state CE_ACTIVE, return NFCS_EVT_CE_ACTIVATED
        DEACTIVATED -> state LISTENING, return NFCS_EVT_CE_DEACTIVATED
        DATA        -> t0 = now
-                      on_frame(): SLP_REQ? T2T? ISO-DEP? handler?
+                      on_frame(): raw? ISO-DEP kind? not NFC-A? SLP_REQ? T2T? handler
                       answer_out(): too late? -> skip, count a miss
                                     else nfcs_rf_listen_send()
                       card left the selected state -> return NFCS_EVT_CE_DEACTIVATED
@@ -191,9 +191,10 @@ answer the reader has already given up on. With the ST25R3916 default of 4 ms th
 
 ### 4-bit ACK and NAK
 
-Only the Type 2 kind and the frame handler send them. They need a radio with the RF tier, since a
-frame-tier radio can only send whole bytes with CRC
-(`subsys/nfc_stack/ce/ce_engine.c:167-184`). On the ST25R3916 the 4-bit frame is the reason the
+The Type 2 kind, the frame handler and the raw kind send them. They need a radio with the RF
+tier, since a frame-tier radio can only send whole bytes with CRC. For Type 2 and raw this is
+checked at start (`subsys/nfc_stack/ce/ce_engine.c:167-184`); for the frame handler when an
+answer is sent (`subsys/nfc_stack/ce/ce_engine.c:533-545`). On the ST25R3916 the 4-bit frame is the reason the
 automaton is switched off after selection ([radios.md](radios.md)).
 
 ## Type 4 tag
@@ -229,7 +230,7 @@ them between pump calls" (`include/nfc_stack/ce.h:356-359`).
  read listen parameters, write only those that differ
  (if written to non-volatile memory: reset and init again, keep configuration)
  RF_DISCOVER_MAP_CMD        ISO-DEP protocol -> ISO-DEP RF interface, listen mode
- RF_SET_LISTEN_MODE_ROUTING ISO-DEP -> device host
+ RF_SET_LISTEN_MODE_ROUTING ISO-DEP -> device host (by protocol, or by technology)
  RF_DISCOVER_CMD            NFC-A passive listen  (or NFC-B for an NFC-B profile)
 ```
 
@@ -242,7 +243,9 @@ controller runs ISO-DEP and keeps its own reply time.
 The NFCID1 size bits are written by the host because the controller did not derive them from the
 NFCID1 itself (`subsys/nfc_stack/nci/nci_backend.c:1554-1558`).
 
-Routing: one protocol-based entry, ISO-DEP to the host. There is no AID routing
+Routing: one protocol-based entry, ISO-DEP to the host. A controller that announces only
+technology-based routing gets one technology entry instead; one that announces neither gets no
+routing command. There is no AID routing
 (`subsys/nfc_stack/nci/nci_backend.c:1961-2018`).
 
 ### One technology at a time
