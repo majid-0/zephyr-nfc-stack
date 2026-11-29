@@ -890,7 +890,7 @@ struct st25r3916_listen_a {
 #define ST25R3916_LISTEN_ACTIVE_STAR BIT(3)
 /** A frame was received (I_rxe); st25r3916_listen_read() takes it. */
 #define ST25R3916_LISTEN_FRAME       BIT(4)
-/** With it, a CRC, parity or hard framing error (I_crc, I_par, I_err1). */
+/** With it, a CRC, parity or hard framing error (I_crc, I_par, I_err1), also one read earlier. */
 #define ST25R3916_LISTEN_DAMAGED     BIT(5)
 /** NFC-F: the chip sent SENSF_RES by itself (I_wu_f, Table 65). */
 #define ST25R3916_LISTEN_ACTIVE_F    BIT(6)

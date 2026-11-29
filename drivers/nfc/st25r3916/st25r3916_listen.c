@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 2.2.1, 4.2.10, 4.2.14 (listen mode, PT
  *          memory Table 7, B Table 8), 4.3.1, 4.4.3, 4.4.4, 4.4.6, Tables 13 (B 14), 21 (B 22),
- *          22 to 26 (B 23 to 27), 27 (B 28), 32 (B 33), 36 (B 37), 61 to 71, 80; NFC Forum
- *          Digital Protocol 2.3 (2021-08-03) section 6.8.2 (Table 20, cascade bit)
+ *          22 to 26 (B 23 to 27), 27 (B 28), 32 (B 33), 36 (B 37), 61 to 71, 80; DS13541 section
+ *          4.2.13 (error interrupts during reception); NFC Forum Digital Protocol 2.3 (2021-08-03)
+ *          section 6.8.2 (Table 20, cascade bit)
  */
 
 /*
@@ -344,6 +345,7 @@ int st25r3916_listen_setup_a(const struct device *dev)
 	int ret;
 
 	((struct st25r3916_data *)dev->data)->rx_window = false;
+	((struct st25r3916_data *)dev->data)->listen_damage = 0U;
 	/* No transmission of an earlier session carries over (see st25r3916_listen_off()). */
 	ret = st25r3916_cmd(dev, ST25R3916_CMD_STOP_ALL_ACTIVITIES);
 	if (ret == 0) {
@@ -577,6 +579,7 @@ int st25r3916_listen_setup_f(const struct device *dev, bool rate_424)
 
 	((struct st25r3916_data *)dev->data)->pt_host = false;
 	((struct st25r3916_data *)dev->data)->rx_window = false;
+	((struct st25r3916_data *)dev->data)->listen_damage = 0U;
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_OPERATION_CONTROL, ST25R3916_BIT_EN);
 	if (ret == 0) {
 		ret = st25r3916_reg_write_burst(dev, ST25R3916_REG_MODE_DEFINITION, mode,
@@ -695,6 +698,7 @@ int st25r3916_listen_off(const struct device *dev)
 	int ret;
 
 	((struct st25r3916_data *)dev->data)->rx_window = false;
+	((struct st25r3916_data *)dev->data)->listen_damage = 0U;
 	/*
 	 * Stop all activities first: a transmission still under way (tx_on in the
 	 * auxiliary display) would otherwise outlive the session, and the next
@@ -759,11 +763,12 @@ static uint32_t events_of(uint32_t seen)
 
 int st25r3916_listen_wait(const struct device *dev, k_timeout_t timeout, uint32_t *events)
 {
+	struct st25r3916_data *data = dev->data;
 	k_timepoint_t end = sys_timepoint_calc(timeout);
-	uint32_t damage = 0U;
 
 	for (;;) {
 		uint32_t seen = 0U;
+		uint32_t damage;
 		uint32_t ev;
 		k_timeout_t left = sys_timepoint_timeout(end);
 		bool slice = IS_ENABLED(CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE) &&
@@ -785,24 +790,36 @@ int st25r3916_listen_wait(const struct device *dev, k_timeout_t timeout, uint32_
 		if (ret < 0) {
 			return -EIO;
 		}
-		/* Damage read before the end of its frame belongs to that frame. */
-		seen |= damage;
+		/*
+		 * Damage read before the end of its frame belongs to that frame: an
+		 * error interrupt can come during reception, before I_rxe (DS13541
+		 * section 4.2.13, Table 64). Damage read in the same status read as
+		 * another event may be the next frame's, so it is kept past that
+		 * event for the frame; damage read earlier than the event came before
+		 * it and is dropped there. The frame is gone with the field.
+		 */
+		damage = seen & LISTEN_DAMAGE;
+		seen |= data->listen_damage;
 		ev = events_of(seen);
+		if ((ev & (ST25R3916_LISTEN_FRAME | ST25R3916_LISTEN_FIELD_OFF)) != 0U) {
+			data->listen_damage = 0U;
+		} else if (ev != 0U) {
+			data->listen_damage = damage;
+		} else {
+			data->listen_damage |= damage;
+		}
 		if ((ev != 0U) && (host_mode(dev, ev) != 0)) {
 			return -EIO;
 		}
 		if (ev != 0U) {
 			if ((ev & ST25R3916_LISTEN_FRAME) != 0U) {
 				/* The reply window of this frame opens (the answer guards). */
-				struct st25r3916_data *data = dev->data;
-
 				data->rx_stamp = data->rxe_cyc;
 				data->rx_window = true;
 			}
 			*events = ev;
 			return 0;
 		}
-		damage = seen & LISTEN_DAMAGE;
 	}
 }
 

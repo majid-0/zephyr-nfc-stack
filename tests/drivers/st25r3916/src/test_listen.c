@@ -2,7 +2,7 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: ST DS12484 Rev 8 and DS13541 Rev 11, sections 4.2.14 (Table 7, B Table 8), 4.4.6,
- *          Tables 21 to 27 (B 22 to 28), 32 (B 33), 36 (B 37), 65, 69, 71, 80;
+ *          Tables 21 to 27 (B 22 to 28), 32 (B 33), 36 (B 37), 64, 65, 69, 71, 80; DS13541 4.2.13;
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.4, 6.6 to 6.9, Table 20
  */
 
@@ -342,6 +342,62 @@ TEST_BUS(st25r3916_listen, test_damaged_frame_and_rearm)
 		chip->emul, cmd, 16U, ST25R3916_EMUL_READER_CRC | ST25R3916_EMUL_READER_BAD_PARITY,
 		NULL, 0U, NULL));
 	zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME | ST25R3916_LISTEN_DAMAGED);
+}
+
+/*
+ * Damage read in the same status read as another event, before the end of its
+ * frame (DS13541 section 4.2.13: an error interrupt is sent during reception;
+ * Table 64): the other event is returned first, and the damage still marks the
+ * frame that ends next (finding 2).
+ */
+TEST_BUS(st25r3916_listen, test_damage_read_with_another_event_marks_the_next_frame)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+
+		selected(chip, &id7);
+		st25r3916_emul_irq_raise(chip->emul, ST25R3916_IRQ_TIMER_NFC(ST25R3916_BIT_I_EON) |
+							     ST25R3916_IRQ_CRC);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FIELD_ON, "%s", chip->name);
+		zassert_ok(st25r3916_emul_reader_send(chip->emul, cmd, 16U,
+						      ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL),
+			   "%s", chip->name);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME | ST25R3916_LISTEN_DAMAGED,
+			      "%s", chip->name);
+
+		/* Reported once: the frame after it is clean. */
+		zassert_ok(st25r3916_listen_go(chip->dev, ST25R3916_LISTEN_RX_AGAIN));
+		zassert_ok(st25r3916_emul_reader_send(chip->emul, cmd, 16U,
+						      ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL),
+			   "%s", chip->name);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME, "%s", chip->name);
+	}
+}
+
+/*
+ * Damage read alone, then an event in a later read: the damage came before
+ * that event, so it is no part of the frame after it (finding 2: only damage
+ * read together with an event is carried past it).
+ */
+TEST_BUS(st25r3916_listen, test_damage_before_an_event_does_not_mark_a_later_frame)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t ev = 0U;
+
+		listening(chip, &id7);
+		st25r3916_emul_reader_field(chip->emul, true);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FIELD_ON, "%s", chip->name);
+		st25r3916_emul_irq_raise(chip->emul, ST25R3916_IRQ_CRC);
+		zassert_equal(st25r3916_listen_wait(chip->dev, K_MSEC(10), &ev), -EAGAIN, "%s",
+			      chip->name);
+		zassert_ok(st25r3916_emul_reader_activate(chip->emul, false, NULL, NULL, NULL));
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_ACTIVE, "%s", chip->name);
+		zassert_ok(st25r3916_emul_reader_send(chip->emul, cmd, 16U,
+						      ST25R3916_EMUL_READER_CRC, NULL, 0U, NULL),
+			   "%s", chip->name);
+		zassert_equal(wait_events(chip), ST25R3916_LISTEN_FRAME, "%s", chip->name);
+	}
 }
 
 TEST_BUS(st25r3916_listen, test_frame_longer_than_the_buffer)

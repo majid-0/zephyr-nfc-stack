@@ -112,6 +112,13 @@ struct st25r3916_data {
 	/** Listen: a frame was reported and not yet answered or left. */
 	bool rx_window;
 	/**
+	 * Listen: damage bits (CRC, parity, hard framing) read before the end of
+	 * their frame and not yet reported with it. Kept across waits, so that a
+	 * wait that returns another event read in the same status read does not
+	 * lose them (st25r3916_listen_wait()).
+	 */
+	uint32_t listen_damage;
+	/**
 	 * The frame image (ST25R3916_FRAME_IMAGE_SIZE): the FIFO's bytes where they are not the
 	 * caller's own. One buffer for uses that never overlap: a poll frame's coded NFC-V stream
 	 * or NFC-F frame, built and read back inside st25r3916_poll_transceive(); a listen frame
