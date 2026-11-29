@@ -471,12 +471,17 @@ static int answer(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_nex
 static int isodep_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 {
 	struct nfcs_ce_isodep_out out = {0};
+	bool sent = false;
 	int ret;
 
 	switch (nfcs_ce_isodep_frame(stack->ce.profile, stack->ce.rx, rx_bits, stack->ce.tx,
 				     &out)) {
 	case NFCS_CE_ISODEP_SEND:
-		ret = answer_by(stack, out.len * 8U, NFCS_RF_LISTEN_KEEP, t0, out.fdt_us);
+		ret = answer_out(stack, out.len * 8U, NFCS_RF_LISTEN_KEEP, NFCS_RF_LISTEN_KEEP, t0,
+				 out.fdt_us, &sent);
+		if (sent) {
+			nfcs_ce_isodep_sent(stack->ce.profile);
+		}
 		break;
 	case NFCS_CE_ISODEP_SEND_SLEEP:
 		/*
@@ -500,7 +505,8 @@ static int isodep_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 		ret = skip(stack, NFCS_RF_LISTEN_KEEP);
 		break;
 	}
-	if ((ret == 0) && out.written) {
+	/* The event once the write's answer has gone out, not before (ce.h, Type 4 tag). */
+	if ((ret == 0) && sent && out.written) {
 		LOG_DBG("t4t: NDEF file written");
 		return WRITTEN;
 	}

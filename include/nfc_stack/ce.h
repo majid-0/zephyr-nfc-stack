@@ -13,8 +13,8 @@
  *          (Tables 114, 116: RATS, ATS, ISO-DEP and its listen-side values);
  *          NFC Forum Type 4 Tag Operation 3.0 (2014-01-23) sections 4.2, 5.1, 5.1.2.1, 5.2 and
  *          5.5 (Tables 4, 8, 10 to 25, 28); ISO/IEC 14443-4:2018 sections 5.4, 5.5, 5.7.2,
- *          7.2.2 and 7.6 (PPS, PCB checks, CID, block rules); ISO/IEC 7816-4:2020 sections 5.6
- *          and 11.3.2 (Tables 6 and 7, status bytes);
+ *          7.2.2 and 7.6 (PPS, PCB checks, CID, block rules); ISO/IEC 7816-4:2020 sections 5
+ *          (command-response pairs), 5.6 and 11.3.2 (Tables 6 and 7, status bytes);
  *          NFC Forum Digital Protocol 2.3 sections 6.3.2 and 6.3.3 (Short and Standard Frames,
  *          parity bits); NFC Forum NCI 2.0 section 8.3.3 (the ISO-DEP RF Interface in
  *          Listen Mode);
@@ -339,9 +339,25 @@
  * - UpdateBinary (D6h, offset P1-P2, Lc 01h to FFh, data, no Le) of the NDEF
  *   file: 9000h. Bytes it writes at offsets 0 and 1 change NLEN; an NLEN
  *   above @p _cap is refused (T4TOP section 5.5.1 item 7). An UpdateBinary
- *   that writes NLEN and leaves it above 0 reports
- *   @ref NFCS_EVT_CE_NDEF_WRITTEN once its answer is sent: the last step of
- *   the update procedure (T4TOP section 5.5.7).
+ *   that writes NLEN and leaves it above 0, the last step of the update
+ *   procedure (T4TOP section 5.5.7), reports @ref NFCS_EVT_CE_NDEF_WRITTEN.
+ * - When an UpdateBinary takes effect, one rule on a radio and on a
+ *   controller: its bytes are in the buffer, and NLEN in the length, as soon
+ *   as the command has arrived, before its answer is built (the card carries
+ *   a command out, then answers it: ISO/IEC 7816-4 section 5, command-response
+ *   pairs; a lost answer is sent again on R(NAK) and the command is not
+ *   carried out again: ISO/IEC 14443-4 section 7.6.5.3 rule 11, Digital 2.3
+ *   Req 16.2.5.9). @ref NFCS_EVT_CE_NDEF_WRITTEN
+ *   comes once its 9000h has gone out, and only then: on a radio when the
+ *   radio sent it, the first time or as the block sent again on the
+ *   reader's R(NAK) (once, however often it is sent again); on a controller
+ *   when the backend's send of it succeeded. An answer that never goes out
+ *   (the reader leaves first, @ref NFCS_EVT_CE_DEACTIVATED, or a send
+ *   fails) leaves the buffer and the length changed with no
+ *   @ref NFCS_EVT_CE_NDEF_WRITTEN; read the length after the deactivation to
+ *   see it. A Type 2 tag differs because its reader repeats a WRITE whose
+ *   ACK did not arrive, while ISO-DEP repeats the answer: a Type 2 WRITE
+ *   changes the image only once its ACK has gone out.
  * Refusals, status words of ISO/IEC 7816-4 section 5.6 Tables 6 and 7 where
  * T4TOP names none (chosen), each changing nothing: CLA not 00h 6E00h; INS
  * not A4h, B0h or D6h 6D00h; a command whose length does not match its
@@ -744,6 +760,8 @@ struct nfcs_ce_isodep_data {
 	bool rx_chain;
 	bool tx_chain;
 	bool overflow;
+	/* The last block sent answers an NDEF write and has not gone out (ce.h, Type 4 tag). */
+	bool last_written;
 	uint16_t fsd;
 	/* Bytes of the last block sent, in the stack's tx buffer; 0 for none. */
 	size_t last_len;

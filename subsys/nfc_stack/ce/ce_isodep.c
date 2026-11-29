@@ -233,6 +233,11 @@ void nfcs_ce_isodep_activated(const struct nfcs_ce_profile *p)
 #endif
 }
 
+void nfcs_ce_isodep_sent(const struct nfcs_ce_profile *p)
+{
+	iso_of(p)->last_written = false;
+}
+
 /* RATS in ACTIVE_A: the ATS, and CARD_EMULATOR_4A. Digital 2.3 section 14.6. */
 static enum nfcs_ce_isodep_result rats(const struct nfcs_ce_profile *p, uint8_t param, uint8_t *tx,
 				       struct nfcs_ce_isodep_out *out)
@@ -311,6 +316,7 @@ static enum nfcs_ce_isodep_result send_block(struct nfcs_ce_isodep_data *d, size
 					     struct nfcs_ce_isodep_out *out)
 {
 	d->last_len = len;
+	d->last_written = out->written;
 	out->len = len;
 	out->fdt_us = fwt_us(d->fwi);
 	return NFCS_CE_ISODEP_SEND;
@@ -468,6 +474,7 @@ static enum nfcs_ce_isodep_result r_block(struct nfcs_ce_isodep_data *d, uint8_t
 		}
 		LOG_DBG("isodep: last block again");
 		out->len = d->last_len;
+		out->written = d->last_written;
 		out->fdt_us = fwt_us(d->fwi);
 		return NFCS_CE_ISODEP_SEND;
 	}

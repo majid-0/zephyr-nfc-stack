@@ -164,6 +164,11 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Fixed
 
+- Emulated Type 4 tag on a radio: `NFCS_EVT_CE_NDEF_WRITTEN` was reported for an
+  UpdateBinary whose answer the stack could not send in time. It now comes once the 9000h
+  has gone out, also when that is the block sent again on the reader's R(NAK), once per
+  write, as on a controller. `ce.h` states the one rule of both paths: the data are in the
+  buffer when the command arrives, the event only once its answer has gone out.
 - Card emulation on a radio (ISO-DEP): an S(DESELECT) answer that the stack could no
   longer start in time put the card to sleep, so the reader's repeated S(DESELECT) went
   unanswered. The card now stays activated and answers it, as `ce.h` states (Digital 2.3

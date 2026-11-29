@@ -58,7 +58,10 @@ struct nfcs_ce_isodep_out {
 	size_t len;
 	/** Latest start of the answer after the frame, in microseconds. */
 	uint32_t fdt_us;
-	/** The command was an UpdateBinary that wrote NLEN and left it above 0. */
+	/**
+	 * The answer is that of an UpdateBinary that wrote NLEN and left it above 0, and it
+	 * has not gone out yet: the command's own answer, or its block sent again on R(NAK).
+	 */
 	bool written;
 };
 
@@ -88,6 +91,15 @@ int nfcs_ce_isodep_start(const struct nfcs_ce_profile *p, size_t frame_max, uint
  * @param p A profile given to nfcs_ce_isodep_start().
  */
 void nfcs_ce_isodep_activated(const struct nfcs_ce_profile *p);
+
+/**
+ * @brief The answer of the last nfcs_ce_isodep_frame() went out.
+ *
+ * After it, a block sent again on R(NAK) no longer has @c written set.
+ *
+ * @param p A profile given to nfcs_ce_isodep_start().
+ */
+void nfcs_ce_isodep_sent(const struct nfcs_ce_profile *p);
 
 /**
  * @brief Take one frame of the reader and say what to answer.

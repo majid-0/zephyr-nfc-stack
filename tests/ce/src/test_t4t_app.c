@@ -329,6 +329,44 @@ ZTEST(ce_t4t_app, test_the_update_procedure_reports_the_write_once)
 	zassert_mem_equal(msg, body, sizeof(body));
 }
 
+/*
+ * ce.h: the write is carried out when the command arrives, and NFCS_EVT_CE_NDEF_WRITTEN follows
+ * only once its 9000h has gone out; an answer not sent in time goes out on the reader's R(NAK)
+ * (ISO/IEC 14443-4 rule 11), and the event with it, once.
+ */
+ZTEST(ce_t4t_app, test_the_written_event_waits_for_the_answer_to_go_out)
+{
+	const uint8_t nlen[2] = {0x00, 0x03};
+	uint8_t blk[1 + 5 + sizeof(nlen)];
+	uint8_t r_nak[1];
+	const struct fake_rf_sent *s;
+
+	start(&app_tag);
+	t4p_select(&rd, NDEF_FID);
+	blk[0] = T4P_I | rd.bn;
+	blk[1] = 0x00;
+	blk[2] = 0xD6;
+	blk[3] = 0x00;
+	blk[4] = 0x00;
+	blk[5] = sizeof(nlen);
+	memcpy(&blk[6], nlen, sizeof(nlen));
+	fake_rf_fail_next(&ce_fake, FAKE_RF_OP_LISTEN_SEND, -ETIMEDOUT);
+	zassert_is_null(t4p_frame(&rd, blk, sizeof(blk)));
+	zassert_equal(msg_len, 3U, "the write is carried out on receipt");
+	zassert_equal(rd.written, 0U, "an event for an answer that did not go out");
+	/* The reader's R(NAK) of its own number gets the 9000h, and the event comes. */
+	r_nak[0] = T4P_R_NAK | rd.bn;
+	s = t4p_frame(&rd, r_nak, sizeof(r_nak));
+	zassert_not_null(s);
+	zassert_equal(s->tx[1], 0x90U);
+	zassert_equal(s->tx[2], 0x00U);
+	zassert_equal(rd.written, 1U);
+	/* The answer lost on air and asked for again: no second event. */
+	s = t4p_frame(&rd, r_nak, sizeof(r_nak));
+	zassert_not_null(s);
+	zassert_equal(rd.written, 1U, "a second event for one write");
+}
+
 ZTEST(ce_t4t_app, test_one_byte_of_nlen_and_a_write_across_nlen_and_the_message)
 {
 	const uint8_t low = 0x07;
