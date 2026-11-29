@@ -101,6 +101,7 @@ static struct {
 	/* Collision resolution as taken at ACTIVATE (8.13.14.71), off from ACTIVE_A (8.13.8). */
 	bool autocol;
 	void (*tx_started_hook)(void);
+	void (*shorts_hook)(uint32_t val);
 	unsigned int clock_refs;
 	bool stuck;
 	uint8_t level;
@@ -658,12 +659,17 @@ static void write_locked(uint32_t off, uint32_t val)
 void nfct_hw_write(const struct nfct_hw *hw, uint32_t off, uint32_t val)
 {
 	k_spinlock_key_t key = k_spin_lock(&m.lock);
+	void (*shorts_hook)(uint32_t val);
 
 	m.irq = hw->irq;
 	m.irq_known = true;
 	m.accesses++;
 	write_locked(off, val);
+	shorts_hook = (off == NFCT_SHORTS) ? m.shorts_hook : NULL;
 	k_spin_unlock(&m.lock, key);
+	if (shorts_hook != NULL) {
+		shorts_hook(val);
+	}
 }
 
 bool nfct_hw_clock_ready(const struct nfct_hw *hw)
@@ -1242,6 +1248,14 @@ void nfct_model_tx_started_hook(void (*hook)(void))
 	k_spinlock_key_t key = k_spin_lock(&m.lock);
 
 	m.tx_started_hook = hook;
+	k_spin_unlock(&m.lock, key);
+}
+
+void nfct_model_shorts_hook(void (*hook)(uint32_t val))
+{
+	k_spinlock_key_t key = k_spin_lock(&m.lock);
+
+	m.shorts_hook = hook;
 	k_spin_unlock(&m.lock, key);
 }
 

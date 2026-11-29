@@ -38,10 +38,20 @@
  *   restarts collision resolution from ACTIVE_A, during which no unwanted
  *   shortcut may be on (section 8.13.8); with caller parity it also puts
  *   both frame configurations back to their reset values.
- * Each is enabled by the owner thread through data->isr. SELECTED comes only
- * during collision resolution, when the owner thread writes none of those
- * registers, and the STARTED of a transmission only while the owner thread
- * waits for it. Everything else
+ * - With the field shortcut in use (data->act_short, see Field below), at
+ *   every FIELDDETECTED and FIELDLOST it arms or clears the
+ *   FIELDDETECTED_ACTIVATE shortcut (act_short_regs()), and when it arms it,
+ *   it also sets collision resolution on, its frame delay window and, with
+ *   caller parity, the frame configurations. That bit of SHORTS is the
+ *   handler's: the owner thread keeps it as it is when it writes SHORTS while
+ *   listening (go()), and decides it again itself only with the interrupts
+ *   locked.
+ * - With an activation delay, at a FIELDDETECTED in the sense mode it notes
+ *   the cycle count and starts the delay timer.
+ * Each is enabled by the owner thread through data->isr or its settings.
+ * SELECTED comes only during collision resolution, when the owner thread
+ * writes none of those registers, and the STARTED of a transmission only
+ * while the owner thread waits for it. Everything else
  * happens in the owner thread, inside nfct_wait(), nfct_send() and the other
  * calls.
  *
@@ -100,8 +110,8 @@
  * activated and triggers TASKS_ACTIVATE itself only on the way back of the
  * alternative CONFIG_NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON=n without caller parity
  * (see Collision resolution above; without the shortcut, "Otherwise" below, with
- * caller parity too). go() makes
- * the handler's decision on the shortcut again after its own SHORTS write, and a
+ * caller parity too). go() keeps the shortcut as the handler left it in its own
+ * SHORTS write and makes the handler's decision again at its end, and a
  * field loss that the owner thread sees after a new selection keeps that
  * selection (selected_again()). A field that comes back
  * before the shortcut is armed again (within the handler's microseconds after a
@@ -826,10 +836,21 @@ static void go(const struct device *dev, uint32_t task)
 {
 	struct nfct_data *data = dev->data;
 	bool present = true;
+	unsigned int key;
 
 	(void)atomic_clear_bit(&data->isr, ISR_SELECT);
-	/* No shortcut during collision resolution (8.13.8); FIELDLOST_SENSE stays. */
-	wr(dev, NFCT_SHORTS, NFCT_SHORTS_FIELDLOST_SENSE);
+	/*
+	 * No shortcut during collision resolution (8.13.8); FIELDLOST_SENSE stays. The field
+	 * shortcut is the handler's (act_short_regs()): kept as it set it, with its interrupt held
+	 * off between the read and the write. Armed, the field went before this way back and the
+	 * peripheral is in the sense mode, where the shortcut belongs: a field that comes back
+	 * while the way back runs is activated by it.
+	 */
+	key = irq_lock();
+	wr(dev, NFCT_SHORTS,
+	   NFCT_SHORTS_FIELDLOST_SENSE |
+		   (rd(dev, NFCT_SHORTS) & NFCT_SHORTS_FIELDDETECTED_ACTIVATE));
+	irq_unlock(key);
 	/* No transmission runs here: the window of collision resolution (8.13.7). */
 	colres_window(dev);
 	/* Standard frames again before collision resolution can run (both branches). */
@@ -904,13 +925,11 @@ static void go(const struct device *dev, uint32_t task)
 	data->frame_pending = false;
 	if (data->act_short) {
 		/*
-		 * The SHORTS write above clears the shortcut, which the handler armed if the field
-		 * went before this way back, and the way back without a field ends in the sense
-		 * mode: the handler's decision again, with its interrupt held off so that no field
-		 * event comes between the read and the write.
+		 * The way back without a field ends in the sense mode (TASKS_SENSE above): the
+		 * handler's decision again, with its interrupt held off so that no field event
+		 * comes between the read and the write.
 		 */
-		unsigned int key = irq_lock();
-
+		key = irq_lock();
 		act_short_regs(dev);
 		irq_unlock(key);
 	}

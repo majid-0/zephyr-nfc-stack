@@ -233,6 +233,18 @@ unsigned int nfct_model_frames_lost(void);
 void nfct_model_tx_started_hook(void (*hook)(void));
 
 /**
+ * @brief Call @p hook after every write of SHORTS, with the value written.
+ *
+ * It runs in the writer's context (the driver's thread or its interrupt
+ * handler), after the write and without the model's lock, so it may change
+ * the field with nfct_model_field(). NULL removes it. nfct_model_reset()
+ * removes it.
+ *
+ * @param hook The function, or NULL.
+ */
+void nfct_model_shorts_hook(void (*hook)(uint32_t val));
+
+/**
  * @brief Test option: ignore a TASKS_ACTIVATE that comes less than @p us after the field came on.
  *
  * An ignored one changes nothing and is counted by

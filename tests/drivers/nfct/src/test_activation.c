@@ -141,6 +141,42 @@ ZTEST(nfct, test_shortcut_armed_after_a_way_back_without_the_field)
 	zassert_equal(nfct_listen_stop(t_dev), 0);
 }
 
+/* The reader's field comes back right after the driver's first SHORTS write. */
+static void field_back_at_shorts(uint32_t val)
+{
+	ARG_UNUSED(val);
+	nfct_model_shorts_hook(NULL);
+	nfct_model_field(true);
+}
+
+/*
+ * As above, but the next field comes while the way back runs, right after its first SHORTS
+ * write: the shortcut the handler armed at the field loss is the handler's, and the way back
+ * leaves it armed, so that field activates the peripheral (8.13.1) and the listener is selected
+ * in it, without the field going and coming again.
+ */
+ZTEST(nfct, test_field_back_during_a_way_back_activates)
+{
+	uint8_t sel_res = 0xFF;
+
+	if (IS_ENABLED(CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD)) {
+		/* No shortcut without the crystal running in the sense mode (8.13.1). */
+		ztest_test_skip();
+	}
+	t_selected(&t_id4);
+	t_frame(act_cmd, sizeof(act_cmd));
+	nfct_model_field(false);
+	nfct_model_shorts_hook(field_back_at_shorts);
+	zassert_equal(nfct_skip(t_dev, NFCT_NEXT_IDLE), 0);
+	nfct_model_shorts_hook(NULL);
+	zassert_not_equal(nfct_model_state(), NFCT_MODEL_SENSE, "the field was not activated");
+	zassert_equal(nfct_model_reader_activate(&sel_res), 0);
+	t_expect(NFCT_EVT_FIELD_OFF);
+	t_expect(NFCT_EVT_FIELD_ON);
+	t_expect(NFCT_EVT_SELECTED);
+	zassert_equal(nfct_listen_stop(t_dev), 0);
+}
+
 /*
  * The field goes, comes back and the listener is selected again, all before the owner thread
  * waits: the shortcut activated the peripheral without it. The new selection is not dropped
