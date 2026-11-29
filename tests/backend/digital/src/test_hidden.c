@@ -54,26 +54,26 @@ ZTEST_SUITE(digital_hidden, NULL, NULL, test_before, test_after, NULL);
 #define DOC_SEL_PAR_MAX 0x60
 
 /*
- * The two tags of the bench run of 2026-11-17 (st25r3916_emul.c,
- * Assumptions, "Capture"): A the stronger one. CL1 of A is 00 00 00 00, 00C
- * 1e; of B 00 00 00 00, 00C cb (BCC: exclusive-or of the four CLn bytes,
+ * Two tags with made-up NFCID1s (st25r3916_emul.c, Assumptions,
+ * "Capture"): A the stronger one. CL1 of A is 88 04 3d 95, BCC 24; of B
+ * 88 02 05 4a, BCC c5 (BCC: exclusive-or of the four CLn bytes,
  * Digital 2.3 Req 6.7.2.11). They first differ at CL1 bit 9 (frame byte 3,
  * bit 1 of SDD_REQ 93 20), where A sends 0 and B 1.
  */
-static const uint8_t id_a[7] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static const uint8_t id_b[7] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static const uint8_t cl1_a[5] = {DOC_CT, 0x00, 0x00, 0x00, 0x00};
-static const uint8_t cl2_a[5] = {0x00, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t id_a[7] = {0x04, 0x3d, 0x95, 0xc3, 0xd4, 0xe5, 0xf6};
+static const uint8_t id_b[7] = {0x02, 0x05, 0x4a, 0x5d, 0x0e, 0x91, 0x00};
+static const uint8_t cl1_a[5] = {DOC_CT, 0x04, 0x3d, 0x95, 0x24};
+static const uint8_t cl2_a[5] = {0xc3, 0xd4, 0xe5, 0xf6, 0x04};
 
 /*
  * Frame bits as the chip's Collision display counts them, from the first bit
  * of SDD_REQ 93 20 (two bytes sent): bit 0 of the BCC is frame bit 48 (byte
  * 6, bit 0, seen on the bench); frame byte 5 bit 1 is CL1 bit 25, where A
- * sends 0 (B8h) and B 1 (42h).
+ * sends 0 (95h) and B 1 (4Ah).
  */
 #define FRAME_BIT_BCC0 48
 #define FRAME_BIT_5_1  41
-/* The parity bit after frame byte 4 (CL1 byte 2: A 2Ah parity 0, B 03h parity 1). */
+/* The parity bit after frame byte 4 (CL1 byte 2: A 3Dh parity 0, B 05h parity 1). */
 #define FRAME_PAR_4    40
 
 /* Many polls where the tick is short; fewer at 100 Hz, where each frame takes ticks. */
@@ -520,8 +520,8 @@ DTEST(digital_hidden, test_bcc_collision_bytes_match_nobody)
 
 		if (ev.kind == ST25R3916_EMUL_AIR_FRAME && test_cmd_of(&ev) == SEL) {
 			const uint8_t want[] = {
-				DOC_SEL_CMD_CL1,          DOC_SEL_PAR_SEL, 0x00, 0x00, 0x00, 0x00,
-				0x98 ^ 0x04 ^ 0x2a ^ 0xb8};
+				DOC_SEL_CMD_CL1,          DOC_SEL_PAR_SEL, 0x98, 0x04, 0x3d, 0x95,
+				0x98 ^ 0x04 ^ 0x3d ^ 0x95};
 
 			expect_bytes(i, want, sizeof(want));
 			zassert_equal(ev.outcome, ST25R3916_EMUL_AIR_NRE, "answered");
@@ -1365,7 +1365,7 @@ DTEST(digital_hidden, test_short_nfcid1_prefix_of_long_one)
 /*
  * Device Activation from SLEEP_A with another device asleep in the field
  * (activity_nfca.h, nfcs_act_nfca_activate()): two new double-size tags with
- * the same CL1 (00 00 00 00) and different CL2. Both are resolved and put to
+ * the same CL1 (88 04 3d 95) and different CL2. Both are resolved and put to
  * sleep; index 0 is activated with ALL_REQ, which wakes both (Activity 2.3
  * Req 6.7.1.1), and SEL_REQ CL1, which both answer alike, and SEL_REQ CL2,
  * which only index 0 matches: the other goes from READY_A'* back to SLEEP_A
@@ -1374,7 +1374,7 @@ DTEST(digital_hidden, test_short_nfcid1_prefix_of_long_one)
  */
 DTEST(digital_hidden, test_activation_other_back_to_sleep_cl2)
 {
-	static const uint8_t e7[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+	static const uint8_t e7[] = {0x04, 0x3d, 0x95, 0xc3, 0xd4, 0xe5, 0xf7};
 	struct nfcs_backend_event evt;
 	int other;
 

@@ -290,7 +290,8 @@
  *   per contested answer, in order; answers that are not contested, and frames
  *   that are not anticollision frames, are superposed as above and take no step.
  *   Seen on the bench, on an ST25R3916B with two Type 2 tags side by
- *   side, NFCID1 04 2a b8 aa 28 63 80 (A) and 00 00 00 00 00 00 00 (B), SDD_REQ
+ *   side (their NFCID1s are not given here; tests use made-up ones, for example
+ *   04 3d 95 c3 d4 e5 f6 (A) and 02 05 4a 5d 0e 91 00 (B)), SDD_REQ
  *   93 20: at the chip's reset collision level A's CL1 answer came back clean
  *   with no collision in 6 of 10 exchanges, with a collision at c_byte 6, c_bit
  *   0 (bit 0 of the BCC) and exactly A's four CLn bytes in the FIFO (rx_len 4)

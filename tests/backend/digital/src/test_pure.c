@@ -345,7 +345,7 @@ DTEST(digital_pure, test_sdd_res_collision)
 
 	/* In the BCC, four bytes received, frame byte 6 bit 0. */
 	{
-		static const uint8_t four[4] = {0x00, 0x00, 0x00, 0x00};
+		static const uint8_t four[4] = {0x88, 0x04, 0x3D, 0x95};
 
 		f = answer_frame(four, 4, 0);
 		f.collision = true;
@@ -355,7 +355,7 @@ DTEST(digital_pure, test_sdd_res_collision)
 		known = 0;
 		zassert_ok(test_sdd_res_chip(sdd, 0, &f, &known));
 		zassert_equal(known, 32);
-		zassert_mem_equal(sdd, ((uint8_t[]){0x00, 0x00, 0x00, 0x00, 0}), 5);
+		zassert_mem_equal(sdd, ((uint8_t[]){0x88, 0x04, 0x3D, 0x95, 0}), 5);
 	}
 	/*
 	 * In the BCC, but fewer than the 32 CLn bits received: the bits before
@@ -365,7 +365,7 @@ DTEST(digital_pure, test_sdd_res_collision)
 	 * pass. Catches CLn bytes taken that were never received.
 	 */
 	{
-		static const uint8_t four[4] = {0x00, 0x00, 0x00, 0x00};
+		static const uint8_t four[4] = {0x88, 0x04, 0x3D, 0x95};
 
 		f = answer_frame(four, 3, 0);
 		f.collision = true;
@@ -386,7 +386,7 @@ DTEST(digital_pure, test_sdd_res_collision)
 		known = 0;
 		zassert_ok(test_sdd_res_chip(sdd, 8, &f, &known));
 		zassert_equal(known, 32);
-		zassert_mem_equal(sdd, ((uint8_t[]){0x00, 0x00, 0x00, 0x00, 0}), 5);
+		zassert_mem_equal(sdd, ((uint8_t[]){0x88, 0x04, 0x3D, 0x95, 0}), 5);
 	}
 	/* In the BCC, five bytes received, frame byte 6 bit 2. */
 	f = answer_frame(rx, 5, 0);
