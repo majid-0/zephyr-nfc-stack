@@ -163,4 +163,39 @@ ZTEST(nci_mutate, test_rf_intf_activated_ntf_gives_an_event_or_a_code)
 	zassert_true(event, "no variant gave an event");
 }
 
+/*
+ * Well-formed notifications of an NFC-A target whose NFCID1 is 5 octets, a length Digital 2.3
+ * section 6.7.2 does not give (4, 7 or 10): the backend cannot describe it, so it is not
+ * reported, and it is no fault either (NCI 2.0 Tables 66, 68, 78). The activation is ended with
+ * RF_DEACTIVATE_CMD; after the series the discovery goes on.
+ */
+static const uint8_t discover_odd_seed[] = {0x01, 0x02, 0x00, 0x0A, 0x44, 0x00, 0x05, 0x10,
+					    0x20, 0x30, 0x40, 0x50, 0x01, 0x00, 0x00};
+static const uint8_t activated_odd_seed[] = {0x01, 0x01, 0x02, 0x00, 0xFF, 0x01, 0x0A,
+					     0x44, 0x00, 0x05, 0x10, 0x20, 0x30, 0x40,
+					     0x50, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+ZTEST(nci_mutate, test_nfcid1_of_another_length_not_reported_no_fault)
+{
+	struct nfcs_backend_event evt = {0};
+	uint32_t deacts;
+
+	start_all();
+	deacts = nfcs_nci_emul_cmd_count_of(fx_nci(), 0x1U, 0x06U);
+	zassert_ok(nfcs_nci_emul_queue_activated(fx_nci(), activated_odd_seed,
+						 sizeof(activated_odd_seed), 0U));
+	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_MSEC(20)), -EAGAIN,
+		      "an activation of a 5-octet NFCID1 reported or a fault");
+	zassert_equal(nfcs_nci_emul_cmd_count_of(fx_nci(), 0x1U, 0x06U), deacts + 1U,
+		      "the activation was not ended");
+	zassert_ok(fx_be->api->stop(fx_be));
+
+	start_all();
+	zassert_ok(nfcs_nci_emul_queue_ntf(fx_nci(), 0x1U, OID_DISCOVER, discover_odd_seed,
+					   sizeof(discover_odd_seed), 0U));
+	zassert_equal(fx_be->api->wait_event(fx_be, &evt, K_MSEC(20)), -EAGAIN,
+		      "a discovery of a 5-octet NFCID1 reported or a fault");
+	zassert_ok(fx_be->api->stop(fx_be));
+}
+
 ZTEST_SUITE(nci_mutate, NULL, NULL, conf_before, conf_after, NULL);

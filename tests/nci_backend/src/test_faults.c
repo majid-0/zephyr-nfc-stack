@@ -509,10 +509,11 @@ ZTEST(nci_faults, test_malformed_notifications)
 	/* Technology length 13, but fewer octets follow. */
 	static const uint8_t act_tl[] = {0x01U, 0x01U, 0x02U, 0x00U, 0xFFU,
 					 0x01U, 13U,   0x44U, 0x00U, 0x04U};
-	/* NFCID1 Length 5, not 4, 7 or 10. */
-	static const uint8_t act_id[] = {0x01U, 0x01U, 0x02U, 0x00U, 0xFFU, 0x01U, 0x09U,
-					 0x44U, 0x00U, 0x05U, 1,     2,     3,     4,
-					 5,     0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+	/*
+	 * A whole NFC-A one with an NFCID1 Length other than 4, 7 or 10 is not malformed: such a
+	 * target is not reported (test_mutate.c,
+	 * test_nfcid1_of_another_length_not_reported_no_fault).
+	 */
 	static const uint8_t disc_short[] = {0x01U, 0x02U};
 	static const uint8_t disc_tl[] = {0x01U, 0x02U, 0x00U, 0x09U, 0x44U};
 	/* NFC-B ISO-DEP: SENSB_RES Response Length 11, but 5 octets follow (Table 70). */
@@ -541,7 +542,6 @@ ZTEST(nci_faults, test_malformed_notifications)
 	} cases[] = {
 		{OID_ACTIVATED, act_short, sizeof(act_short)},
 		{OID_ACTIVATED, act_tl, sizeof(act_tl)},
-		{OID_ACTIVATED, act_id, sizeof(act_id)},
 		{OID_DISCOVER, disc_short, sizeof(disc_short)},
 		{OID_DISCOVER, disc_tl, sizeof(disc_tl)},
 		{OID_DISCOVER, disc_b, sizeof(disc_b)},

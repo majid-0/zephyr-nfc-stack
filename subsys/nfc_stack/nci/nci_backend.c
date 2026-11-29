@@ -949,9 +949,20 @@ static int parse_tech_a(const uint8_t *t, size_t tl, struct nfcs_nci_backend_can
 		return -EIO;
 	}
 	n = t[TECH_A_NFCID1_LEN];
-	if (((n != 4U) && (n != 7U) && (n != 10U)) || (tl < (size_t)TECH_A_NFCID1 + n)) {
+	if (tl < (size_t)TECH_A_NFCID1 + n) {
 		LOG_DBG("NFC-A parameters: NFCID1 of %u bytes in %zu", n, tl);
 		return -EIO;
+	}
+	if ((n != 4U) && (n != 7U) && (n != 10U)) {
+		/*
+		 * Whole, but an NFCID1 length that Digital 2.3 section 6.7.2 does not give: a
+		 * target the backend cannot describe, as one of a mode it does not poll (out of
+		 * range, not reportable()), not a fault.
+		 */
+		LOG_DBG("NFC-A target with an NFCID1 of %u bytes: not reported", n);
+		c->tech = NFCS_TECH_COUNT;
+		c->nfcid1_len = 0U;
+		return 0;
 	}
 	memcpy(c->nfcid1, &t[TECH_A_NFCID1], n);
 	c->nfcid1_len = n;
