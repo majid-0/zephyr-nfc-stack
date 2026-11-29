@@ -913,7 +913,11 @@ static int check_frame_format(const struct nfcs_rf *rf, const struct nfcs_rf_fra
 			LOG_DBG("transceive: special frame with NO_RX");
 			return -EINVAL;
 		}
-		__fallthrough;
+		if (!whole_bytes(frame->tx_bits)) {
+			LOG_DBG("transceive: %zu bits, not whole bytes", frame->tx_bits);
+			return -EINVAL;
+		}
+		break;
 	default:
 		if (!whole_bytes(frame->tx_bits)) {
 			LOG_DBG("transceive: %zu bits, not whole bytes", frame->tx_bits);
