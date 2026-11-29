@@ -436,6 +436,11 @@ static void reader_end_locked(struct nfcs_nci_emul_rf *rf)
 		(void)nfcs_nci_emul_deactivate(rf->emul, DEACT_DISCOVERY, REASON_LINK, 0U);
 		rf->state = NFCS_NCI_EMUL_RFST_DISCOVERY;
 		break;
+	case NFCS_NCI_EMUL_RF_READER_IDLE:
+		/* Not NCI 2.0 section 5.2.6: RFST_IDLE until the next RF_DISCOVER_CMD. */
+		(void)nfcs_nci_emul_deactivate(rf->emul, DEACT_IDLE, REASON_LINK, 0U);
+		rf->state = NFCS_NCI_EMUL_RFST_IDLE;
+		break;
 	default:
 		break;
 	}

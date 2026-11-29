@@ -447,6 +447,71 @@ ZTEST(nci_listen, test_field_off_then_next_reader)
 	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
 }
 
+/*
+ * A controller that deactivates to RFST_IDLE on its own in listen, against NCI 2.0 section 5.2.6:
+ * the backend reports the deactivation and starts discovery again with RF_DISCOVER_CMD (section
+ * 5.2.1), so the next reader is served. Sleep and Discovery types need no command (sections
+ * 5.2.6, 5.2.7).
+ */
+ZTEST(nci_listen, test_idle_deactivation_restarts_listen)
+{
+	static const uint8_t rsp0[] = {0x90U, 0x00U};
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt;
+	uint32_t discovers;
+
+	listen_start();
+	discovers = nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_RF, OID_DISCOVER);
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_IDLE);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_DEACTIVATED);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_RF, OID_DISCOVER),
+		      discovers + 1U, "no RF_DISCOVER_CMD after the Idle deactivation");
+
+	reader(0x00U, two, 1U, NFCS_NCI_EMUL_RF_READER_FIELD_OFF);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_ACTIVATED);
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_LISTEN_DATA);
+	zassert_ok(api()->send(fx_be, rsp0, sizeof(rsp0), WAIT));
+	evt = wait_evt(rx, sizeof(rx));
+	expect_type(&evt, NFCS_BE_EVT_DEACTIVATED);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_RF, OID_DISCOVER),
+		      discovers + 1U, "RF_DISCOVER_CMD after a Discovery deactivation");
+}
+
+/*
+ * An Idle Mode notification with reason DH_Request in listen is the answer to a command of the
+ * host's (NCI 2.0 section 5.2.6), not one of this run: the controller is still discovering, so
+ * no RF_DISCOVER_CMD follows and the stop still sends RF_DEACTIVATE_CMD (Idle Mode), which leaves
+ * it in RFST_IDLE (section 5.2.2).
+ */
+ZTEST(nci_listen, test_idle_deactivation_of_the_host_not_restarted)
+{
+	uint8_t rx[CONFIG_NFC_STACK_CE_T4T_APDU_MAX];
+	struct nfcs_backend_event evt = {.rx = rx, .rx_cap = sizeof(rx)};
+	uint32_t discovers;
+	uint32_t deacts;
+
+	listen_start();
+	discovers = nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_RF, OID_DISCOVER);
+	deacts = nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_RF, OID_DEACTIVATE);
+	/* Idle Mode, DH_Request; the emulated controller's RF state stays RFST_DISCOVERY. */
+	zassert_ok(nfcs_nci_emul_deactivate(fx_nci(), 0x00U, 0x00U, 0U));
+	zassert_equal(api()->wait_event(fx_be, &evt, K_MSEC(20)), -EAGAIN);
+	zassert_equal(nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_RF, OID_DISCOVER),
+		      discovers, "RF_DISCOVER_CMD after a deactivation of the host's");
+	zassert_ok(api()->stop(fx_be));
+	zassert_equal(nfcs_nci_emul_cmd_count_of(fx_nci(), NFCS_NCI_EMUL_GID_RF, OID_DEACTIVATE),
+		      deacts + 1U, "no RF_DEACTIVATE_CMD at the stop");
+	zassert_equal(nfcs_nci_emul_rf_state(fx_nci()), NFCS_NCI_EMUL_RFST_IDLE);
+}
+
 /* The reader leaves after its command: send() is -ENOTCONN, and listening goes on. */
 ZTEST(nci_listen, test_reader_leaves_before_answer)
 {

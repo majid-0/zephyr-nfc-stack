@@ -464,6 +464,8 @@ struct nfcs_nci_backend_data {
 	bool isodep_intf;
 	/** The active target is on the ISO-DEP RF Interface. */
 	bool isodep;
+	/** Listening on NFC-B alone, not NFC-A; set by a listen start. */
+	bool listen_b;
 	/** Technologies discovery_start() was asked to poll: NFCS_TECH_BIT() values. */
 	uint8_t poll_techs;
 	/**
@@ -748,8 +750,14 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   longer than evt->rx_cap or than the backend holds (it is dropped and
  *   still wants its answer); RF_DEACTIVATE_NTF (the reader deselected the
  *   card or left, NCI 2.0 sections 5.2.6, 8.3.3.3): DEACTIVATED, -> LISTEN.
- *   Other messages, CORE_INTERFACE_ERROR_NTF included (the reader's protocol
- *   error, section 8.3.3.4; the reader recovers or leaves), are dropped.
+ *   One of Idle Mode in LISTEN or LISTEN_ACTIVE, with a reason that is not
+ *   the host's (DH_Request, or DH request failed; Table 81), which section
+ *   5.2.6 does not give a controller in Listen Mode: RF_DISCOVER_CMD as at
+ *   the start, so that the card is heard again (section 5.2.1); its failure
+ *   is the error returned. One with the host's reason answers a command of
+ *   before: nothing is sent. Other messages, CORE_INTERFACE_ERROR_NTF included
+ *   (the reader's protocol error, section 8.3.3.4; the reader recovers or
+ *   leaves), are dropped.
  *   0          @p evt holds the event.
  *   -EAGAIN    @p timeout ended with nothing to report.
  *   -EBUSY     IDLE or ACTIVE.

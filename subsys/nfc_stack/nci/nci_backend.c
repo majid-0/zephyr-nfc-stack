@@ -2097,6 +2097,7 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 		ret = listen_route(be, &d->info, b_only);
 	}
 	if (ret == 0) {
+		d->listen_b = b_only;
 		ret = listen_discover(be, b_only);
 	}
 	if (ret < 0) {
@@ -2155,11 +2156,30 @@ static int listen_on_msg(const struct nfcs_backend *be, const struct nfcs_nci_ms
 	}
 	if (is_ntf(m, GID_RF, OID_RF_DEACTIVATE)) {
 		bool was_active = d->state == NFCS_NCI_BE_LISTEN_ACTIVE;
+		uint8_t type = (m->len >= 1U) ? p[0] : DEACT_DISCOVERY;
+		uint8_t reason = (m->len >= DEACT_NTF_LEN) ? p[1] : 0xFFU;
 
-		LOG_DBG("listen: deactivated, type %u", (m->len >= 1U) ? p[0] : 0xFFU);
-		nfcs_nci_tracef("backend: listen: deactivated, type %u reason %u",
-				(m->len >= 1U) ? p[0] : 0xFFU, (m->len >= 2U) ? p[1] : 0xFFU);
+		LOG_DBG("listen: deactivated, type %u", type);
+		nfcs_nci_tracef("backend: listen: deactivated, type %u reason %u", type, reason);
 		set_state(d, NFCS_NCI_BE_LISTEN);
+		/*
+		 * In Listen Mode the controller goes on its own only to RFST_LISTEN_SLEEP or
+		 * RFST_DISCOVERY, where it listens on (NCI 2.0 sections 5.2.6, 5.2.7); to RFST_IDLE
+		 * only at the host's RF_DEACTIVATE_CMD. One that went there of its own all the same
+		 * listens again only after RF_DISCOVER_CMD (section 5.2.1): sent here. One with the
+		 * host's reason answers a command of before, not of this run: the controller is
+		 * still discovering, and nothing is sent.
+		 */
+		if ((type == DEACT_IDLE) && (reason != REASON_DH) && (reason != REASON_DH_FAILED)) {
+			int ret;
+
+			LOG_DBG("listen: the controller went to RFST_IDLE: discovery again");
+			d->rf_idle = true;
+			ret = listen_discover(be, d->listen_b);
+			if (ret < 0) {
+				return ret;
+			}
+		}
 		if (was_active) {
 			evt->type = NFCS_BE_EVT_DEACTIVATED;
 			return 1;

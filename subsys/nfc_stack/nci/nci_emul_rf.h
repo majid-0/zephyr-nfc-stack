@@ -332,6 +332,12 @@ enum nfcs_nci_emul_rf_reader_end {
 	NFCS_NCI_EMUL_RF_READER_FIELD_OFF,
 	/** As FIELD_OFF, but right after its last command, before the host answers it. */
 	NFCS_NCI_EMUL_RF_READER_LEAVE,
+	/**
+	 * The controller deactivates on its own to RFST_IDLE: RF_DEACTIVATE_NTF, Idle Mode,
+	 * RF_Link_Loss. Outside NCI 2.0 section 5.2.6, which gives a controller in Listen Mode
+	 * only Sleep and Discovery of its own: a controller that does not keep to it.
+	 */
+	NFCS_NCI_EMUL_RF_READER_IDLE,
 };
 
 /** One command of a reader, an APDU. */
