@@ -23,6 +23,8 @@ config NFC_STACK_NFCT
 	depends on SOC_FAMILY_NORDIC_NRF || NFC_STACK_NFCT_MODEL
 	select NFC_STACK_RF
 	select CLOCK_CONTROL if SOC_FAMILY_NORDIC_NRF
+	# Collision resolution off at selection: experimental (NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON).
+	select EXPERIMENTAL if !NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	help
 	  Chip layer and radio of <nfc_stack/rf.h> for the NFCT peripheral:
 	  an NFC-A listener at 106 kbit/s that answers collision resolution
@@ -70,6 +72,8 @@ config NFC_STACK_NFCT_AUTOCOLRES_ALWAYS_ON
 	  found and read the emulated tag, as a Type 2 and as a Type 4 tag,
 	  with the crystal oscillator requested per field and no activation
 	  delay (doc/status.md).
+	  Off is experimental (it selects EXPERIMENTAL): no passing hardware
+	  run yet.
 	  Off: it is switched off at SELECTED, which the datasheet allows in
 	  ACTIVE_A (section 8.13.8), so that a damaged frame is dropped and
 	  the listener stays selected; every way back to idle or sleep then

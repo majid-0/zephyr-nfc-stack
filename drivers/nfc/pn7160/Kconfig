@@ -30,9 +30,11 @@ config NFC_STACK_PN7160_SPI
 	default y
 	depends on $(dt_compat_on_bus,$(DT_COMPAT_NXP_PN7160),spi)
 	select SPI
+	select EXPERIMENTAL
 	help
-	  SPI transport, built when a PN7160 node sits on an SPI bus. It has
-	  run only against the emulated chip, not on a PN7160.
+	  SPI transport, built when a PN7160 node sits on an SPI bus.
+	  Experimental: no passing hardware run yet; it has run only against
+	  the emulated chip, not on a PN7160.
 
 config NFC_STACK_PN7160_INIT_PRIORITY
 	int "Init priority"
