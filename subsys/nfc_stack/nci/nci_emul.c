@@ -195,14 +195,12 @@ static int q_ctrl_locked(struct nfcs_nci_emul *e, uint8_t mt, uint8_t gid, uint8
 	uint8_t pkt[NFCS_NCI_EMUL_PKT_MAX];
 	size_t off = 0U;
 	size_t step = (seg == 0U) ? 255U : seg;
+	size_t total = MIN(len, 255U);
 	int ret;
 
-	if (len > 255U) {
-		len = 255U;
-	}
 	do {
-		size_t n = MIN(step, len - off);
-		bool last = (off + n) == len;
+		size_t n = MIN(step, total - off);
+		bool last = (off + n) == total;
 
 		pkt[0] = (uint8_t)((mt << HDR_MT_SHIFT) | (last ? 0U : HDR_PBF) |
 				   (gid & HDR_LOW_MASK));
@@ -217,7 +215,7 @@ static int q_ctrl_locked(struct nfcs_nci_emul *e, uint8_t mt, uint8_t gid, uint8
 			return ret;
 		}
 		off += n;
-	} while (off < len);
+	} while (off < total);
 
 	return 0;
 }

@@ -302,9 +302,10 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 	 * so a finite wait gets one tick more and never ends early.
 	 */
 	if (!K_TIMEOUT_EQ(timeout, K_NO_WAIT) && !K_TIMEOUT_EQ(timeout, K_FOREVER)) {
-		timeout = K_TICKS(timeout.ticks + 1);
+		end = sys_timepoint_calc(K_TICKS(timeout.ticks + 1));
+	} else {
+		end = sys_timepoint_calc(timeout);
 	}
-	end = sys_timepoint_calc(timeout);
 
 	for (;;) {
 		if (abortable && st25r3916_abort_marked(dev)) {

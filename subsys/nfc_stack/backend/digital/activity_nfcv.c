@@ -61,6 +61,7 @@ int nfcs_dig_nfcv_inventory_req(uint8_t *buf, bool one_slot, uint8_t mask_len, u
 {
 	uint8_t max = one_slot ? NFCS_DIG_NFCV_MASK_LEN_MAX_1 : NFCS_DIG_NFCV_MASK_LEN_MAX_16;
 	size_t n = DIV_ROUND_UP((size_t)mask_len, 8U);
+	uint64_t bits = mask;
 
 	if ((buf == NULL) || (mask_len > max)) {
 		return -EINVAL;
@@ -70,10 +71,10 @@ int nfcs_dig_nfcv_inventory_req(uint8_t *buf, bool one_slot, uint8_t mask_len, u
 	buf[1] = NFCS_DIG_NFCV_CMD_INVENTORY;
 	buf[2] = mask_len;
 	if (mask_len < 64U) {
-		mask &= (BIT64(mask_len) - 1U);
+		bits &= (BIT64(mask_len) - 1U);
 	}
 	for (size_t i = 0; i < n; i++) {
-		buf[3U + i] = (uint8_t)(mask >> (8U * i));
+		buf[3U + i] = (uint8_t)(bits >> (8U * i));
 	}
 
 	return (int)(3U + n);

@@ -50,10 +50,12 @@ static uint8_t bit_of(const uint8_t *d, size_t i)
 /* Odd parity: the bit that makes the ones of the byte and it odd. */
 static uint8_t parity_of(uint8_t b)
 {
-	b ^= (uint8_t)(b >> 4);
-	b ^= (uint8_t)(b >> 2);
-	b ^= (uint8_t)(b >> 1);
-	return (uint8_t)((b & 1U) ^ 1U);
+	uint8_t x = b;
+
+	x ^= (uint8_t)(x >> 4);
+	x ^= (uint8_t)(x >> 2);
+	x ^= (uint8_t)(x >> 1);
+	return (uint8_t)((x & 1U) ^ 1U);
 }
 
 static void slot_put(struct st25r3916_emul_listen_frame *ans, uint8_t v)

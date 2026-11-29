@@ -494,6 +494,7 @@ int st25r3916_emul_reader_send(const struct emul *target, const uint8_t *data, s
 	uint8_t f[ST25R3916_EMUL_READER_FRAME_MAX + CRC_LEN];
 	size_t got = 0U;
 	size_t len;
+	size_t nbits = bits;
 	k_spinlock_key_t key;
 	int ret;
 
@@ -511,11 +512,12 @@ int st25r3916_emul_reader_send(const struct emul *target, const uint8_t *data, s
 		}
 		f[len] = (uint8_t)crc;
 		f[len + 1U] = (uint8_t)(crc >> 8);
-		bits += 8U * CRC_LEN;
+		nbits += 8U * CRC_LEN;
 	}
 
 	key = st25r3916_emul_lt_lock(target);
-	ret = send_locked(in, st25r3916_emul_lt_regs(target), f, bits, flags, resp, resp_cap, &got);
+	ret = send_locked(in, st25r3916_emul_lt_regs(target), f, nbits, flags, resp, resp_cap,
+			  &got);
 	st25r3916_emul_lt_unlock(target, key);
 	if (resp_bits != NULL) {
 		*resp_bits = got;
@@ -597,6 +599,7 @@ int st25r3916_emul_reader_send_f(const struct emul *target, const uint8_t *data,
 {
 	struct lt_inst *in = inst_get(target);
 	uint8_t f[ST25R3916_EMUL_READER_FRAME_MAX + 2U];
+	size_t flen = len;
 	size_t got = 0U;
 	k_spinlock_key_t key;
 	uint8_t *regs;
@@ -614,12 +617,12 @@ int st25r3916_emul_reader_send_f(const struct emul *target, const uint8_t *data,
 		}
 		f[len] = (uint8_t)(crc >> 8);
 		f[len + 1U] = (uint8_t)crc;
-		len += 2U;
+		flen += 2U;
 	}
 	key = st25r3916_emul_lt_lock(target);
 	regs = st25r3916_emul_lt_regs(target);
 	if (in->ext_field && in->listening && tech_of(regs) == LT_TECH_F) {
-		ret = f_frame(in, regs, f, len, flags, resp, resp_cap, &got);
+		ret = f_frame(in, regs, f, flen, flags, resp, resp_cap, &got);
 	}
 	st25r3916_emul_lt_unlock(target, key);
 	if (resp_len != NULL) {
