@@ -6,11 +6,13 @@
 # under `manifest:`, then run `west update`.
 #
 # The module is `nfc_stack`; its zephyr/module.yml is picked up from the
-# project path. Pin `revision` to a release tag. The versions of Zephyr that
-# were run are listed in doc/status.md.
+# project path. Pin `revision` to a release tag; the tag v1.0.0 is created
+# when the first release is published, so until then pin a commit of the
+# `main` branch instead. The versions of Zephyr that were run are listed in
+# doc/status.md.
 #
-# The host in `url-base` and the project name must be checked against the
-# published repository before a release (doc/release.md, "For the owner").
+# The host in `url-base` and the project name are those of the published
+# repository.
 
 manifest:
   remotes:

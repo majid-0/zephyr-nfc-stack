@@ -143,6 +143,32 @@ ST25R3916.
 
 ## Use it in a project
 
+### From a fresh clone
+
+The module is built and tested against upstream Zephyr v4.5.0-rc2, the
+version the workflow in `.github/workflows/verify.yml` uses. Make a Zephyr
+workspace, clone the module beside it and name it as an extra module:
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate && pip install west
+west init -m https://github.com/zephyrproject-rtos/zephyr --mr v4.5.0-rc2 ws
+cd ws
+west update --narrow -o=--depth=1
+west zephyr-export
+pip install -r zephyr/scripts/requirements-base.txt
+west sdk install --toolchains arm-zephyr-eabi
+git clone https://github.com/majid-0/zephyr-nfc-stack.git nfc_stack
+
+west build -p always -b mps2/an385 nfc_stack/samples/tag_scan \
+  -- -DZEPHYR_EXTRA_MODULES=$PWD/nfc_stack
+west build -t run
+```
+
+`ZEPHYR_EXTRA_MODULES` (a CMake argument, or an environment variable) is
+all an application needs to find the module.
+
+### In your own west workspace
+
 Add the module to your `west.yml` with the snippet in
 [doc/west-snippet.yml](doc/west-snippet.yml), run `west update`, and enable
 `CONFIG_NFC_STACK=y` and the parts you need (`menuconfig` lists every
@@ -157,7 +183,7 @@ this one must be left out of the build.
 
 ## Build and run a sample
 
-Two samples use the public API only; each has its own README with the build
+Six samples use the public API only; each has its own README with the build
 commands, the options and what each line it prints means:
 
 - [samples/tag_scan](samples/tag_scan/README.md): finds NFC-A tags, prints each
@@ -166,8 +192,16 @@ commands, the options and what each line it prints means:
 - [samples/ndef_rw](samples/ndef_rw/README.md): reads the NDEF message of a
   Type 2 or Type 4 tag, prints it as bytes and record by record, and with
   `CONFIG_NDEF_RW_WRITE=y` writes a three-record message and reads it back.
+- [samples/select_target](samples/select_target/README.md): several cards in
+  the field; lists them, chooses one and reads it.
+- [samples/pump_thread](samples/pump_thread/README.md): runs the stack's pump
+  in a thread of its own and hands the events to the main thread.
+- [samples/low_power](samples/low_power/README.md): sleeps between polls with
+  runtime power management and low-power card detection, and wakes on a card.
+- [samples/ce_t4t](samples/ce_t4t/README.md): the board is a Type 4 tag that a
+  phone or a reader reads.
 
-Both run in QEMU on `mps2/an385` against the emulated chip (no card is in its
+The samples build for `mps2/an385` and run in QEMU there against the emulated chip (no card is in its
 field, so only start-up and empty polls run there):
 
 ```bash
@@ -198,8 +232,7 @@ against emulated chips written from the datasheets. Each `testcase.yaml` and
 west twister -T tests -T samples -p qemu_cortex_m3 -p mps2/an385
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) names the wrappers that run the checks of a
-change, and [doc/testing.md](doc/testing.md) says where a test goes and how
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to run the checks of a change, and [doc/testing.md](doc/testing.md) says where a test goes and how
 the suites are built.
 
 ## Where things are
