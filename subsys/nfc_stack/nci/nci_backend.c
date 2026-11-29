@@ -1597,21 +1597,32 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 #define NFC_BIT_RATE_848 0x03U
 
 /* Status and Number of Parameters of CORE_GET_CONFIG_RSP. NCI 2.0 Table 12. */
-#define CFG_RSP_HDR    2U
+#define CFG_RSP_HDR      2U
 /*
  * The listen parameters, at most: those of an NFC-A card, four of Listen A, six of Listen B and
- * three of Listen ISO-DEP (LI_A_RATS_TC1, LI_A_HIST_BY, LI_A_BIT_RATE); an NFC-B card has the six
- * of Listen B only.
+ * four of Listen ISO-DEP (LI_A_RATS_TC1, LI_A_RATS_TB1, LI_A_HIST_BY, LI_A_BIT_RATE); an NFC-B
+ * card has the six of Listen B only.
  */
-#define LISTEN_PARAMS  14U
+#define LISTEN_PARAMS_LA 4U
+#define LISTEN_PARAMS_LB 6U
+#define LISTEN_PARAMS_LI 4U
+#define LISTEN_PARAMS    (LISTEN_PARAMS_LA + LISTEN_PARAMS_LB + LISTEN_PARAMS_LI)
 /* The longest value: the historical bytes (15, Digital 2.3 section 14.6.2), then an NFCID1 (10). */
-#define LISTEN_VAL_MAX MAX(NFCS_CE_HIST_MAX, NFCS_NCI_BACKEND_NFCID1_MAX)
+#define LISTEN_VAL_MAX   MAX(NFCS_CE_HIST_MAX, NFCS_NCI_BACKEND_NFCID1_MAX)
 /*
- * Their values together, at most: LA 1 + 1 + 1 + 10, LB 1 + 4 + 4 + 1 + 1 + 1, TC1 1, the
- * historical bytes 15 and LI_A_BIT_RATE 1 octets.
+ * Their values together, at most, the worst case listen_params_of() can give: LA_BIT_FRAME_SDD,
+ * LA_PLATFORM_CONFIG and LA_SEL_INFO 1 octet each and LA_NFCID1 10; LB_SENSB_INFO, LB_SFGI,
+ * LB_FWI_ADC_FO and LB_BIT_RATE 1 each, LB_NFCID0 and LB_APPLICATION_DATA 4 each; LI_A_RATS_TC1,
+ * LI_A_RATS_TB1 and LI_A_BIT_RATE 1 each and LI_A_HIST_BY 15 (NCI 2.0 Tables 33 to 37, 42, 43).
  */
-#define LISTEN_VALS                                                                                \
-	(3U + NFCS_NCI_BACKEND_NFCID1_MAX + 4U + 2U * LB_ID_LEN + 1U + NFCS_CE_HIST_MAX + 1U)
+#define LISTEN_VALS_LA   ((LISTEN_PARAMS_LA - 1U) + NFCS_NCI_BACKEND_NFCID1_MAX)
+#define LISTEN_VALS_LB   ((LISTEN_PARAMS_LB - 2U) + 2U * LB_ID_LEN)
+#define LISTEN_VALS_LI   ((LISTEN_PARAMS_LI - 1U) + NFCS_CE_HIST_MAX)
+#define LISTEN_VALS      (LISTEN_VALS_LA + LISTEN_VALS_LB + LISTEN_VALS_LI)
+BUILD_ASSERT(LISTEN_VAL_MAX >= LB_ID_LEN, "a Listen B identifier must fit a listen value");
+/* Count, then each parameter's ID, Len and value (NCI 2.0 Table 11), in one control packet. */
+BUILD_ASSERT((1U + LISTEN_PARAMS * 2U + LISTEN_VALS) <= NFCS_NCI_CTRL_PAYLOAD_MAX,
+	     "the listen CORE_SET_CONFIG_CMD must fit one control packet");
 
 /*
  * One listen parameter: what the host wants in the bits of @c mask; for an NFCID1 or the

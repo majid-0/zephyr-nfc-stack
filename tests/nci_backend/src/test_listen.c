@@ -2,11 +2,11 @@
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
  * Sources: NFC Forum NCI 2.0 sections 4.1, 4.3, 5.2.6, 5.2.7, 6.1.8, 6.1.9, 6.2, 6.3.2, 7.1,
- *          8.3.3, Tables 10, 33-37, 43, 48-55, 59, 66, 78-81, 98, 130-134, 138;
- *          NFC Forum Digital Protocol 2.3 (2021-08-03) section 7.6.2, Tables 30, 31 (Protocol
- *          Info), Table 10 (SENS_RES byte 1); NXP UM11495 Rev 1.8 section 5.3.5, Table 14
- *          (the Listen B defaults); NXP UM11495 Rev 1.8 section 6.1, Table 34 (Keep
- *          Configuration) and chapter 11
+ *          8.3.3, Tables 10, 11, 33-37, 42, 43, 48-55, 59, 66, 78-81, 98, 130-134, 138;
+ *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 7.6.2, 14.6.2, Tables 30,
+ *          31 (Protocol Info), Table 10 (SENS_RES byte 1); NXP UM11495 Rev 1.8 section
+ *          5.3.5, Table 14 (the Listen B defaults); NXP UM11495 Rev 1.8 section 6.1, Table 34
+ *          (Keep Configuration) and chapter 11
  *          (every CORE_SET_CONFIG_CMD is an EEPROM write); subsys/nfc_stack/backend/backend.h
  *          and nci_backend.h (the contract under test); NXP UM11495 Rev 1.8 section 10.6.1,
  *          Table 93 (Standby mode)
@@ -1287,6 +1287,51 @@ ZTEST(nci_listen, test_listen_param_not_reported_is_written)
 	zassert_ok(nfcs_nci_emul_script(fx_nci(), &raw));
 	zassert_ok(api()->discovery_start(fx_be, &cfg));
 	zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), LI_A_HIST_BY), 1U);
+}
+
+/*
+ * nci_backend.h, Listen: the longest CORE_SET_CONFIG_CMD of a listen start (NCI 2.0 Table 11), an
+ * NFC-A card with a 10-byte NFCID1, an ATS with TB(1) and 15 historical bytes (Digital 2.3 section
+ * 14.6.2), against a controller whose every listen parameter differs: all fourteen written in one
+ * command, 43 value octets.
+ */
+static const uint8_t hist15[NFCS_CE_HIST_MAX] = {0x80U, 0x01U, 0x02U, 0x03U, 0x04U,
+						 0x05U, 0x06U, 0x07U, 0x08U, 0x09U,
+						 0x0AU, 0x0BU, 0x0CU, 0x0DU, 0x0EU};
+static const struct nfcs_ce_ats ats_longest = {
+	.ta1 = 0x91U, .tb1 = 0x81U, .hist = hist15, .hist_len = sizeof(hist15)};
+
+NFCS_CE_APDU_A_ATS_DEFINE(listen_card_longest, &id_triple, &ats_longest, no_apdu, NULL);
+
+ZTEST(nci_listen, test_listen_longest_config_written)
+{
+	static const uint8_t tags[] = {
+		LA_BIT_FRAME_SDD, LA_PLATFORM_CONFIG, LA_SEL_INFO,  LA_NFCID1,     LB_SENSB_INFO,
+		LB_NFCID0,        LB_APP_DATA,        LB_SFGI,      LB_FWI_ADC_FO, LB_BIT_RATE,
+		LI_A_RATS_TC1,    LI_A_RATS_TB1,      LI_A_HIST_BY, LI_A_BIT_RATE};
+	const struct nfcs_discovery_cfg cfg = {.listen = &listen_card_longest};
+	const uint8_t tc1_no_did = 0x00U;
+
+	/* Every value the controller holds turned into another one of the same length. */
+	ARRAY_FOR_EACH(tags, i) {
+		uint8_t v[NFCS_NCI_EMUL_CFG_VAL_MAX];
+		size_t n = 0U;
+
+		zassert_ok(nfcs_nci_emul_cfg_get(fx_nci(), tags[i], v, sizeof(v), &n));
+		for (size_t k = 0U; k < n; k++) {
+			v[k] = (uint8_t)~v[k];
+		}
+		zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), tags[i], v, (uint8_t)n));
+	}
+	/* The host's bit of LI_A_RATS_TC1, b1 (DID), clear: the complement may have set it. */
+	zassert_ok(nfcs_nci_emul_cfg_set(fx_nci(), LI_A_RATS_TC1, &tc1_no_did, 1U));
+	zassert_ok(api()->discovery_start(fx_be, &cfg));
+	ARRAY_FOR_EACH(tags, i) {
+		zassert_equal(nfcs_nci_emul_cfg_writes(fx_nci(), tags[i]), 1U,
+			      "parameter 0x%02x not written", tags[i]);
+	}
+	cfg_expect(LA_NFCID1, id_triple.nfcid1, id_triple.nfcid1_len);
+	cfg_expect(LI_A_HIST_BY, hist15, sizeof(hist15));
 }
 
 static void before(void *f)
