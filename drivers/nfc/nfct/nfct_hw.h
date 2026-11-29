@@ -195,9 +195,9 @@ extern "C" {
 #define NFCT_SENSRES_NFCIDSIZE_SINGLE  0U
 #define NFCT_SENSRES_NFCIDSIZE_DOUBLE  1U
 #define NFCT_SENSRES_NFCIDSIZE_TRIPLE  2U
-#define NFCT_SENSRES_PLATFCONFIG_MASK  (0xFU << 8)
+#define NFCT_SENSRES_PLATFCONFIG_MASK  0xF00U
 /** RFU74, shall be 0. */
-#define NFCT_SENSRES_RFU74_MASK        (0xFU << 12)
+#define NFCT_SENSRES_RFU74_MASK        0xF000U
 #define NFCT_SELRES                    0x5A4U
 /** RFU10, RFU43 and RFU7, shall be 0. */
 #define NFCT_SELRES_RFU_MASK           (0x3U | (0x3U << 3) | BIT(7))
