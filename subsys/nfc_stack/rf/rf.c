@@ -249,9 +249,9 @@ static int check_abort(const struct nfcs_rf *rf, const char *call)
 }
 
 /* The in-call and claim bits as masks of the flags word, unsigned. */
-#define RF_IN_CALL_MASK  BIT(RF_IN_CALL)
-#define RF_CLAIMED_MASK  BIT(RF_CLAIMED)
-#define RF_ATTACHED_MASK BIT(RF_ATTACHED)
+#define RF_IN_CALL_MASK  BIT((uint32_t)RF_IN_CALL)
+#define RF_CLAIMED_MASK  BIT((uint32_t)RF_CLAIMED)
+#define RF_ATTACHED_MASK BIT((uint32_t)RF_ATTACHED)
 
 /*
  * The flags word with @p set set and @p clear cleared. The bits are worked

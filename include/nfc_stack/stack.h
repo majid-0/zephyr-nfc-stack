@@ -151,7 +151,7 @@ enum nfcs_release {
  * Longest target identifier, in bytes: a triple-size NFCID1 (NFC Forum
  * Digital Protocol 1.0, section 4.7.2).
  */
-#define NFCS_TARGET_ID_MAX 10
+#define NFCS_TARGET_ID_MAX 10U
 
 /**
  * @brief An activated target.

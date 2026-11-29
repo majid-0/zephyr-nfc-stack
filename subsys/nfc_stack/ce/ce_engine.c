@@ -82,7 +82,7 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= 16, "a Type 2 READ Response is 16 
 #define SLP_REQ_BITS 16U
 
 /* SEL_RES b7 and b6 are 00b for a Type 2 tag. Digital 2.3 Req 6.8.2.3 (Table 20). */
-#define SEL_RES_PROTOCOL GENMASK(6, 5)
+#define SEL_RES_PROTOCOL (0x3U << 5)
 /* SEL_RES b7 and b6 are 01b for a Type 4A tag. Digital 2.3 Table 20. */
 #define SEL_RES_T4AT     BIT(5)
 

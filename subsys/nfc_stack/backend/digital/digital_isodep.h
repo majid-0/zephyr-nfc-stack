@@ -251,7 +251,7 @@ extern "C" {
 #define NFCS_DIG_ISODEP_T0_TA   BIT(4)
 #define NFCS_DIG_ISODEP_T0_TB   BIT(5)
 #define NFCS_DIG_ISODEP_T0_TC   BIT(6)
-#define NFCS_DIG_ISODEP_T0_FSCI GENMASK(3, 0)
+#define NFCS_DIG_ISODEP_T0_FSCI 0xFU
 
 /**
  * TA(1) b4, RFU: when set, TA(1) is read as 106 kbit/s only. Digital 2.3
@@ -261,8 +261,8 @@ extern "C" {
 #define NFCS_DIG_ISODEP_TA_RFU BIT(3)
 
 /** TB(1): FWI in b8 to b5, SFGI in b4 to b1. Digital 2.3 Table 62. */
-#define NFCS_DIG_ISODEP_TB_FWI  GENMASK(7, 4)
-#define NFCS_DIG_ISODEP_TB_SFGI GENMASK(3, 0)
+#define NFCS_DIG_ISODEP_TB_FWI  (0xFU << 4)
+#define NFCS_DIG_ISODEP_TB_SFGI 0xFU
 
 /** FSCI when T0 is absent: 2, FSC = 32. Digital 2.3 section 14.6.2 (text before Table 60). */
 #define NFCS_DIG_ISODEP_FSCI_DEFAULT 2U
@@ -369,7 +369,7 @@ extern "C" {
  * PCB b8 b7, the block type: 00b I, 10b R, 11b S; 01b Not Allowed. Digital
  * 2.3 Tables 74 to 77.
  */
-#define NFCS_DIG_ISODEP_PCB_TYPE    GENMASK(7, 6)
+#define NFCS_DIG_ISODEP_PCB_TYPE    (0x3U << 6)
 #define NFCS_DIG_ISODEP_PCB_TYPE_I  0x00U
 #define NFCS_DIG_ISODEP_PCB_TYPE_R  0x80U
 #define NFCS_DIG_ISODEP_PCB_TYPE_S  0xC0U
@@ -410,7 +410,7 @@ extern "C" {
  * S-block PCB b6 b5: 00b DESELECT, 11b WTX; 01b and 10b Not Allowed. Digital
  * 2.3 Table 77.
  */
-#define NFCS_DIG_ISODEP_PCB_S_KIND     GENMASK(5, 4)
+#define NFCS_DIG_ISODEP_PCB_S_KIND     (0x3U << 4)
 #define NFCS_DIG_ISODEP_PCB_S_DESELECT 0x00U
 #define NFCS_DIG_ISODEP_PCB_S_WTX      0x30U
 
@@ -419,8 +419,8 @@ extern "C" {
  * 16.1.2.15), a Fixed Value 00b in b6 b5, DID in b4 to b1. Digital 2.3
  * Table 78.
  */
-#define NFCS_DIG_ISODEP_DID_FIXED GENMASK(5, 4)
-#define NFCS_DIG_ISODEP_DID_DID   GENMASK(3, 0)
+#define NFCS_DIG_ISODEP_DID_FIXED (0x3U << 4)
+#define NFCS_DIG_ISODEP_DID_DID   0xFU
 
 /** S(DESELECT), request and response, no DID: C2h. Digital 2.3 Table 77, Req 16.2.7.1. */
 #define NFCS_DIG_ISODEP_DESELECT 0xC2U
@@ -435,8 +435,8 @@ extern "C" {
  * Req 16.2.2.12. NFCS_DIG_ISODEP_WTX_POWER's user is the tests, which pin
  * the document's value; the code keeps only WTXM and sends 00b.
  */
-#define NFCS_DIG_ISODEP_WTX_POWER GENMASK(7, 6)
-#define NFCS_DIG_ISODEP_WTX_WTXM  GENMASK(5, 0)
+#define NFCS_DIG_ISODEP_WTX_POWER (0x3U << 6)
+#define NFCS_DIG_ISODEP_WTX_WTXM  0x3FU
 
 /**
  * Valid WTXM: 1 to 59; 0 and 60 to 63 are a Syntax Error, so a Protocol

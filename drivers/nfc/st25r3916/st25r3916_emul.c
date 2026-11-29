@@ -407,7 +407,7 @@
 LOG_MODULE_REGISTER(nfcs_l0_st25r3916_emul, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 
 /* Top two bits of the first byte: the SPI operation mode. DS12484 Table 11; DS13541 Table 12. */
-#define EMUL_MODE_MASK GENMASK(7, 6)
+#define EMUL_MODE_MASK (0x3U << 6)
 
 /* The four interrupt status registers clear when read. DS12484 Tables 62-65; DS13541 Tables 62-65.
  */

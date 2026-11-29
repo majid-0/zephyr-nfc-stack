@@ -219,7 +219,7 @@ void st25r3916_irq_post(const struct device *dev, uint32_t irqs);
  * at the slower rate of ST25R3916_IRQ_REREAD_US. A chosen bound, not a chip
  * value.
  */
-#define ST25R3916_IRQ_MAX_READS 8
+#define ST25R3916_IRQ_MAX_READS 8U
 
 /**
  * Time between two reads of a wait once the pin stayed high for

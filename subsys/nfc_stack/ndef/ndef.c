@@ -41,7 +41,7 @@ LOG_MODULE_REGISTER(nfcs_l4_ndef, CONFIG_NFC_STACK_NDEF_LOG_LEVEL);
 #define FLAG_CF  BIT(5)        /* NDEF 3.2.3 */
 #define FLAG_SR  BIT(4)        /* NDEF 3.2.4 */
 #define FLAG_IL  BIT(3)        /* NDEF 3.2.5 */
-#define FLAG_TNF GENMASK(2, 0) /* NDEF 3.2.6 */
+#define FLAG_TNF 0x7U /* NDEF 3.2.6 */
 
 /* Octets of a record header: NDEF 3.2, Figures 3 and 4. */
 #define HDR_FIXED   2U /* flags octet and TYPE_LENGTH */

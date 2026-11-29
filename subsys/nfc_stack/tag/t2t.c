@@ -31,19 +31,19 @@
 LOG_MODULE_REGISTER(nfcs_l4_t2t, CONFIG_NFC_STACK_TAG_T2T_LOG_LEVEL);
 
 /* CC1: major version, bits 7..4; minor version, bits 3..0. T2TOP section 6.1 item 2. */
-#define CC1_MAJOR GENMASK(7, 4)
+#define CC1_MAJOR (0xFU << 4)
 
 /* CC3: read access, bits 7..4; write access, bits 3..0. T2TOP section 6.1 item 4. */
-#define CC3_READ GENMASK(7, 4)
+#define CC3_READ (0xFU << 4)
 
 /*
  * Lock and Memory Control TLV value: V0 bits 7..4 PageAddr and bits 3..0
  * ByteOffset; V2 bits 3..0 BytesPerPage, as an exponent of 2. T2TOP
  * RQ_T2T_MEM_022, RQ_T2T_MEM_023, RQ_T2T_MEM_027, RQ_T2T_MEM_028.
  */
-#define CTL_V0_PAGE   GENMASK(7, 4)
-#define CTL_V0_OFFSET GENMASK(3, 0)
-#define CTL_V2_PAGE   GENMASK(3, 0)
+#define CTL_V0_PAGE   (0xFU << 4)
+#define CTL_V0_OFFSET 0xFU
+#define CTL_V2_PAGE   0xFU
 
 /*
  * The 4 bits of an ACK or NACK; the WRITE answer byte holds them in bits
@@ -53,7 +53,7 @@ LOG_MODULE_REGISTER(nfcs_l4_t2t, CONFIG_NFC_STACK_TAG_T2T_LOG_LEVEL);
  * so the ACK and NACK values and the Type 2 waits keep their citation of
  * Digital Protocol 1.0 section 9 and Table 118.
  */
-#define ACK_MASK GENMASK(3, 0)
+#define ACK_MASK 0xFU
 
 #ifdef CONFIG_NFC_STACK_TAG_T2T_DYNAMIC
 /*

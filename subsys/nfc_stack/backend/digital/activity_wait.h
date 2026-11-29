@@ -27,7 +27,7 @@
  * flag is looked at again; well inside the 30 ms abort bound, and shorter
  * than FDTB,PP (5.1 ms), the shortest wait it cuts.
  */
-#define NFCS_ACT_WAIT_SLICE_MS 1
+#define NFCS_ACT_WAIT_SLICE_MS 1U
 
 /**
  * @brief Sleep until @p until, or until an abort is pending on @p rf.

@@ -30,7 +30,7 @@
 LOG_MODULE_REGISTER(nfcs_l4_t4t, CONFIG_NFC_STACK_TAG_T4T_LOG_LEVEL);
 
 /* Mapping Version: major in bits 7..4, minor in bits 3..0. T4TOP section 5.1.1, Table 4. */
-#define CC_VERSION_MAJOR GENMASK(7, 4)
+#define CC_VERSION_MAJOR (0xFU << 4)
 
 /*
  * The only file identifiers refused for the NDEF file: 0000h, E102h, E103h,

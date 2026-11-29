@@ -114,7 +114,7 @@ BUILD_ASSERT(ST25R3916_NFCA_MASK_RX_FC_MAX == MRT_COUNT_MAX * MRT_STEP_FC);
  * Values the ntx bits in Number of transmitted bytes register 2 can hold;
  * the higher ntx bits go to register 1. DS12484 and DS13541 Tables 70 and 71.
  */
-#define NTX_REG2_SPAN (FIELD_GET(ST25R3916_FIELD_NTX, ST25R3916_FIELD_NTX) + 1U)
+#define NTX_REG2_SPAN ((ST25R3916_FIELD_NTX >> 3) + 1U)
 
 /*
  * Software bounds on the waits for the end of transmission and the end of

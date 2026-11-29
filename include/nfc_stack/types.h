@@ -79,10 +79,10 @@ enum nfcs_tech {
 };
 
 /** Bit for @p tech in a technology mask. */
-#define NFCS_TECH_BIT(tech) BIT(tech)
+#define NFCS_TECH_BIT(tech) BIT((unsigned int)(tech))
 
 /** Every technology bit. */
-#define NFCS_TECH_MASK (BIT(NFCS_TECH_COUNT) - 1U)
+#define NFCS_TECH_MASK (BIT((unsigned int)NFCS_TECH_COUNT) - 1U)
 
 /** Protocol spoken with an activated target. */
 enum nfcs_protocol {

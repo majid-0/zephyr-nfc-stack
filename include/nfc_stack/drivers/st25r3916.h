@@ -94,7 +94,7 @@
  */
 
 /** FIFO depth in bytes. DS12484 section 4.3.1; DS13541 section 4.3.1. */
-#define ST25R3916_FIFO_SIZE 512
+#define ST25R3916_FIFO_SIZE 512U
 
 /**
  * Size of the chip layer's frame image, in bytes: the one buffer that holds

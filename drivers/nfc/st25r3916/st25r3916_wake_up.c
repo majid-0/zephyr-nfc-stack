@@ -36,8 +36,7 @@ BUILD_ASSERT(ST25R3916_WAKE_UP_DELTA <= 15U, "am_d and pm_d are 4 bits (Tables 1
  * 100 ms (Table 104), with the amplitude and the phase measurement; no IRQ at
  * every timeout (wto 0).
  */
-#define WU_TIMER_CONTROL                                                                           \
-	(FIELD_PREP(ST25R3916_FIELD_WUT, 0U) | ST25R3916_BIT_WAM | ST25R3916_BIT_WPH)
+#define WU_TIMER_CONTROL (ST25R3916_BIT_WAM | ST25R3916_BIT_WPH)
 
 /*
  * Amplitude and phase measurement configuration (Tables 105 and 109): the
@@ -46,9 +45,9 @@ BUILD_ASSERT(ST25R3916_WAKE_UP_DELTA <= 15U, "am_d and pm_d are 4 bits (Tables 1
  * the average (aam 0).
  */
 #define WU_AM_CONFIGURATION                                                                        \
-	(FIELD_PREP(ST25R3916_FIELD_AM_D, ST25R3916_WAKE_UP_DELTA) | ST25R3916_BIT_AM_AE)
+	((ST25R3916_WAKE_UP_DELTA << 4) | ST25R3916_BIT_AM_AE)
 #define WU_PM_CONFIGURATION                                                                        \
-	(FIELD_PREP(ST25R3916_FIELD_PM_D, ST25R3916_WAKE_UP_DELTA) | ST25R3916_BIT_PM_AE)
+	((ST25R3916_WAKE_UP_DELTA << 4) | ST25R3916_BIT_PM_AE)
 
 /* The interrupts of the two measurements (Table 64). */
 #define WU_IRQS (ST25R3916_IRQ_WAM | ST25R3916_IRQ_WPH)

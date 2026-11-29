@@ -59,10 +59,10 @@ enum st25r3916_emul_pta {
 /** @} */
 
 /** Bytes of a frame the reader model keeps. */
-#define ST25R3916_EMUL_READER_FRAME_MAX 64
+#define ST25R3916_EMUL_READER_FRAME_MAX 64U
 
 /** Frames of the chip the reader model remembers; older ones are overwritten. */
-#define ST25R3916_EMUL_READER_LOG_DEPTH 8
+#define ST25R3916_EMUL_READER_LOG_DEPTH 8U
 
 /** One frame the host sent in target mode, as the reader received it. */
 struct st25r3916_emul_reader_frame {

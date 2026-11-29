@@ -149,7 +149,7 @@ LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
  * same with it off (d_106_ac_a), for ACTIVE and ACTIVE*. Table 32, B 33.
  */
 #define PT_DEF_A                                                                                   \
-	(FIELD_PREP(ST25R3916_FIELD_FDEL, FDEL_CHOSEN) | ST25R3916_BIT_D_AC_AP2P |                 \
+	((FDEL_CHOSEN << 4) | ST25R3916_BIT_D_AC_AP2P |                 \
 	 ST25R3916_BIT_D_212_424_1R)
 #define PT_DEF_A_HOST (PT_DEF_A | ST25R3916_BIT_D_106_AC_A)
 
@@ -162,7 +162,7 @@ LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
 #define SEL_RES_CASCADE BIT(2)
 
 /* The ntx bits in register 2. DS12484 and DS13541 Tables 70 and 71. */
-#define NTX_REG2_SPAN (FIELD_GET(ST25R3916_FIELD_NTX, ST25R3916_FIELD_NTX) + 1U)
+#define NTX_REG2_SPAN ((ST25R3916_FIELD_NTX >> 3) + 1U)
 
 /*
  * Bound on the wait for I_txe: 2048/fc a byte with room for a CRC, and 10 ms
@@ -246,7 +246,7 @@ static const uint8_t tsn_fill[ST25R3916_PT_MEMORY_TSN_LEN] = {0x10, 0x32, 0x54, 
 #endif /* CONFIG_NFC_STACK_ST25R3916_LISTEN_F */
 
 /* CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE: the registers again after this long without an event. */
-#define TRACE_SLICE_MS 1000
+#define TRACE_SLICE_MS 1000U
 
 /*
  * CONFIG_NFC_STACK_ST25R3916_LISTEN_TRACE: the registers that decide what the

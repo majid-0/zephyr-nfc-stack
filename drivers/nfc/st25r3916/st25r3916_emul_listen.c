@@ -147,7 +147,7 @@
 #define CRC_A_PRESET 0x6363U
 #define CRC_A_POLY_R 0x8408U
 
-#define LT_INSTANCES 8
+#define LT_INSTANCES 8U
 
 struct lt_inst {
 	const struct emul *target;

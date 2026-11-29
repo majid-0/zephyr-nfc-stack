@@ -40,10 +40,10 @@
 #include <zephyr/drivers/emul.h>
 
 /** Cards the emulator holds at once. */
-#define ST25R3916_EMUL_CARDS_MAX 6
+#define ST25R3916_EMUL_CARDS_MAX 6U
 
 /** Bytes a card's answer may hold, EoD not counted. */
-#define ST25R3916_EMUL_CARD_ANSWER_MAX 256
+#define ST25R3916_EMUL_CARD_ANSWER_MAX 256U
 
 /** Technologies of a card. */
 enum st25r3916_emul_card_tech {

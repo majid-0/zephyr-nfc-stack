@@ -150,10 +150,10 @@ extern "C" {
 #define NFCS_DIG_NFCA_SENS_RES_LEN 2U
 
 /** SENS_RES byte 1, b5 to b1: the bit frame SDD code. Digital 2.3 Table 10. */
-#define NFCS_DIG_NFCA_SENS_RES_SDD GENMASK(4, 0)
+#define NFCS_DIG_NFCA_SENS_RES_SDD 0x1FU
 
 /** SENS_RES byte 2, b4 to b1: the platform information. Digital 2.3 Table 11. */
-#define NFCS_DIG_NFCA_SENS_RES_CONF GENMASK(3, 0)
+#define NFCS_DIG_NFCA_SENS_RES_CONF 0xFU
 
 /**
  * SENS_RES byte 2, b4 to b1 = 1100b, the only value Req 6.6.3.9 allows with a
@@ -210,7 +210,7 @@ extern "C" {
  * Low nibble of nfcid1_0 of a single-size NFCID1 that is a fixed number, not
  * unique: xFh, so nfcid1_0 has b4 to b1 all set. Digital 2.3 Table 17.
  */
-#define NFCS_DIG_NFCA_NFCID1_NONUNIQUE GENMASK(3, 0)
+#define NFCS_DIG_NFCA_NFCID1_NONUNIQUE 0xFU
 
 /** Bytes of a single-size NFCID1. Digital 2.3 Table 10. */
 #define NFCS_DIG_NFCA_NFCID1_SINGLE 4U
@@ -228,7 +228,7 @@ extern "C" {
  * SEL_RES b7 and b6, valid when b3 is 0: 00b Type 2 Tag platform, 01b Type 4A,
  * 10b NFC-DEP, 11b both. Digital 2.3 Table 20, Reqs 6.8.2.3 to 6.8.2.8.
  */
-#define NFCS_DIG_NFCA_SEL_RES_PLATFORM GENMASK(6, 5)
+#define NFCS_DIG_NFCA_SEL_RES_PLATFORM (0x3U << 5)
 
 /** SLP_REQ, bytes 1 and 2; CRC_A follows. Digital 2.3 Table 21, Table 5. */
 #define NFCS_DIG_NFCA_SLP_REQ_0 0x50U

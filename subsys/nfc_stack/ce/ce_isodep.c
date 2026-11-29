@@ -64,7 +64,7 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= NFCS_CE_ISODEP_FRAME_MIN,
 #define US_PER_MS   1000U
 
 /* PCB. Digital 2.3 Tables 74 to 77; ISO/IEC 14443-4 section 7.2.2.1. */
-#define PCB_TYPE         GENMASK(7, 6)
+#define PCB_TYPE         (0x3U << 6)
 #define PCB_I            0x00U
 #define PCB_R            0x80U
 #define PCB_S            0xC0U
@@ -81,13 +81,13 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= NFCS_CE_ISODEP_FRAME_MIN,
 #define R_FIXED          (BIT(5) | PCB_B2)
 #define S_FIXED_MASK     (PCB_NAD | PCB_B2 | PCB_BN)
 #define S_FIXED          PCB_B2
-#define S_KIND           GENMASK(5, 4)
+#define S_KIND           (0x3U << 4)
 #define S_DESELECT       0x00U
 #define I_BLOCK          (PCB_I | PCB_B2)
 #define R_ACK            (PCB_R | BIT(5) | PCB_B2)
 #define S_DESELECT_BLOCK (PCB_S | PCB_B2)
 /* DID byte: power level b8 b7 and b6 b5 must be 0. Digital 2.3 Table 78, Req 16.1.2.14. */
-#define DID_FIXED        GENMASK(7, 4)
+#define DID_FIXED        (0xFU << 4)
 
 /* PPS (ISO/IEC 14443-4 sections 5.4, 5.5): PPSS Dh|CID, PPS0 01h or 11h, PPS1 00h for D = 1. */
 #define PPSS_HI      0xD0U

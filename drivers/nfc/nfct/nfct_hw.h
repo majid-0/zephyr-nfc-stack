@@ -121,7 +121,7 @@ extern "C" {
 	(NFCT_FRAMESTATUS_RX_CRCERROR | NFCT_FRAMESTATUS_RX_PARITYSTATUS |                         \
 	 NFCT_FRAMESTATUS_RX_OVERRUN)
 #define NFCT_NFCTAGSTATE               0x410U
-#define NFCT_NFCTAGSTATE_MASK          GENMASK(2, 0)
+#define NFCT_NFCTAGSTATE_MASK          0x7U
 /** Disabled or sense. */
 #define NFCT_NFCTAGSTATE_DISABLED      0U
 #define NFCT_NFCTAGSTATE_RAMPUP        2U
@@ -164,9 +164,9 @@ extern "C" {
 /** Reset value of TXD.FRAMECONFIG: parity, discard at start, SoF, CRC16TX. */
 #define NFCT_TXD_FRAMECONFIG_RESET        0x17U
 #define NFCT_TXD_AMOUNT                   0x51CU
-#define NFCT_AMOUNT_DATABITS_MASK         GENMASK(2, 0)
+#define NFCT_AMOUNT_DATABITS_MASK         0x7U
 #define NFCT_AMOUNT_DATABYTES_SHIFT       3U
-#define NFCT_AMOUNT_DATABYTES_MASK        GENMASK(11, 3)
+#define NFCT_AMOUNT_DATABYTES_MASK        (0x1FFU << 3)
 #define NFCT_RXD_FRAMECONFIG              0x520U
 #define NFCT_RXD_FRAMECONFIG_PARITY       BIT(0)
 #define NFCT_RXD_FRAMECONFIG_SOF          BIT(2)
@@ -187,20 +187,20 @@ extern "C" {
 /** Bit 1 must be written as 1 whenever the register is written. */
 #define NFCT_AUTOCOLRESCONFIG_BIT1     BIT(1)
 #define NFCT_SENSRES                   0x5A0U
-#define NFCT_SENSRES_BITFRAMESDD_MASK  GENMASK(4, 0)
+#define NFCT_SENSRES_BITFRAMESDD_MASK  0x1FU
 /** RFU5, shall be 0. */
 #define NFCT_SENSRES_RFU5              BIT(5)
 #define NFCT_SENSRES_NFCIDSIZE_SHIFT   6U
-#define NFCT_SENSRES_NFCIDSIZE_MASK    GENMASK(7, 6)
+#define NFCT_SENSRES_NFCIDSIZE_MASK    (0x3U << 6)
 #define NFCT_SENSRES_NFCIDSIZE_SINGLE  0U
 #define NFCT_SENSRES_NFCIDSIZE_DOUBLE  1U
 #define NFCT_SENSRES_NFCIDSIZE_TRIPLE  2U
-#define NFCT_SENSRES_PLATFCONFIG_MASK  GENMASK(11, 8)
+#define NFCT_SENSRES_PLATFCONFIG_MASK  (0xFU << 8)
 /** RFU74, shall be 0. */
-#define NFCT_SENSRES_RFU74_MASK        GENMASK(15, 12)
+#define NFCT_SENSRES_RFU74_MASK        (0xFU << 12)
 #define NFCT_SELRES                    0x5A4U
 /** RFU10, RFU43 and RFU7, shall be 0. */
-#define NFCT_SELRES_RFU_MASK           (GENMASK(1, 0) | GENMASK(4, 3) | BIT(7))
+#define NFCT_SELRES_RFU_MASK           (0x3U | (0x3U << 3) | BIT(7))
 /**
  * The RFU bits CONFIG_NFC_STACK_NFCT_SELRES_RFU lets a SEL_RES carry: bits 0, 3 and 4
  * (in RFU10 and RFU43), the ones the bench run presented on air (doc/status.md).
@@ -208,7 +208,7 @@ extern "C" {
 #define NFCT_SELRES_RFU_BENCH_MASK     (BIT(0) | BIT(3) | BIT(4))
 /** CASCADE, controlled by the peripheral; shall be written 0. */
 #define NFCT_SELRES_CASCADE            BIT(2)
-#define NFCT_SELRES_PROTOCOL_MASK      GENMASK(6, 5)
+#define NFCT_SELRES_PROTOCOL_MASK      (0x3U << 5)
 #define NFCT_MODULATIONCTRL            0x52CU
 #define NFCT_MODULATIONPSEL            0x538U
 #define NFCT_PADCONFIG                 0x6D4U

@@ -50,7 +50,7 @@
 LOG_MODULE_REGISTER(nfcs_l4_ce, CONFIG_NFC_STACK_CE_LOG_LEVEL);
 
 /* SEL_RES b7 and b6: 01b for a Type 4A tag. Digital 2.3 Table 20. */
-#define SEL_RES_PROTOCOL GENMASK(6, 5)
+#define SEL_RES_PROTOCOL (0x3U << 5)
 #define SEL_RES_T4AT     BIT(5)
 
 int nfcs_listen_be_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
