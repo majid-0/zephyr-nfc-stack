@@ -172,14 +172,18 @@ int nfcs_t5t_build_read(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T5
 			/* T5T Table 27; BNo low byte first, Digital 2.3 section 9.3.1. */
 			put_header(cmd, NFCS_T5T_CMD_EXT_READ_SINGLE, uid);
 			sys_put_le16((uint16_t)block, p);
-			return (int)(CMD_PARAM + 2U);
+			size_t n = CMD_PARAM + 2U;
+
+			return (int)n;
 		}
 
 		/* T5T Table 33; ISO/IEC 15693-3:2019 clause 10.4.18: NB has 2 bytes. */
 		put_header(cmd, NFCS_T5T_CMD_EXT_READ_MULTI, uid);
 		sys_put_le16((uint16_t)block, p);
 		sys_put_le16((uint16_t)(count - 1U), &p[2]);
-		return (int)(CMD_PARAM + 4U);
+		size_t n = CMD_PARAM + 4U;
+
+		return (int)n;
 	}
 #endif
 
@@ -192,13 +196,17 @@ int nfcs_t5t_build_read(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T5
 		/* T5T Table 19. */
 		put_header(cmd, NFCS_T5T_CMD_READ_SINGLE, uid);
 		p[0] = (uint8_t)block;
-		return (int)(CMD_PARAM + 1U);
+		size_t n = CMD_PARAM + 1U;
+
+		return (int)n;
 	}
 	/* T5T Table 25: NB is the number of blocks less one. */
 	put_header(cmd, NFCS_T5T_CMD_READ_MULTI, uid);
 	p[0] = (uint8_t)block;
 	p[1] = (uint8_t)(count - 1U);
-	return (int)(CMD_PARAM + 2U);
+	size_t n = CMD_PARAM + 2U;
+
+	return (int)n;
 }
 
 #ifdef CONFIG_NFC_STACK_TAG_T5T_WRITE
@@ -221,7 +229,9 @@ int nfcs_t5t_build_write(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T
 		put_header(cmd, NFCS_T5T_CMD_EXT_WRITE_SINGLE, uid);
 		sys_put_le16((uint16_t)block, p);
 		(void)memcpy(&p[2], data, blen);
-		return (int)(CMD_PARAM + 2U + blen);
+		size_t n = CMD_PARAM + 2U + (size_t)blen;
+
+		return (int)n;
 	}
 #endif
 
@@ -229,7 +239,9 @@ int nfcs_t5t_build_write(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T
 	put_header(cmd, NFCS_T5T_CMD_WRITE_SINGLE, uid);
 	p[0] = (uint8_t)block;
 	(void)memcpy(&p[1], data, blen);
-	return (int)(CMD_PARAM + 1U + blen);
+	size_t n = CMD_PARAM + 1U + (size_t)blen;
+
+	return (int)n;
 }
 #endif /* CONFIG_NFC_STACK_TAG_T5T_WRITE */
 

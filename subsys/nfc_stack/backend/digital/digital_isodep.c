@@ -1024,7 +1024,7 @@ static __noinline int xchg_check(const atomic_t *cancel, const struct nfcs_dig_i
 #endif
 	if (buf_size < NFCS_DIG_ISODEP_BUF_SIZE) {
 		LOG_DBG("isodep: buffer of %zu bytes, %u needed", buf_size,
-			(unsigned int)NFCS_DIG_ISODEP_BUF_SIZE);
+			NFCS_DIG_ISODEP_BUF_SIZE);
 		return -EINVAL;
 	}
 	if (atomic_get(cancel) != 0) {
@@ -1125,7 +1125,7 @@ int nfcs_dig_isodep_deselect(const struct nfcs_rf *rf, const atomic_t *cancel, u
 
 	if (buf_size < NFCS_DIG_ISODEP_BUF_SIZE) {
 		LOG_DBG("DESELECT: buffer of %zu bytes, %u needed", buf_size,
-			(unsigned int)NFCS_DIG_ISODEP_BUF_SIZE);
+			NFCS_DIG_ISODEP_BUF_SIZE);
 		return -EINVAL;
 	}
 

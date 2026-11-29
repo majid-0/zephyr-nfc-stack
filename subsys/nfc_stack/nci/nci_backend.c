@@ -1364,7 +1364,7 @@ static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend
 		/* The Frame RF Interface carries the request as it is (nci_backend.h, Scope). */
 		d->target.max_xfer = MIN((uint16_t)max_payload, (uint16_t)NFCV_MAX_XFER);
 	} else if (vnd != NULL) {
-		d->target.max_xfer = (uint16_t)(max_payload - overhead);
+		d->target.max_xfer = (uint16_t)max_payload - (uint16_t)overhead;
 	} else {
 		d->target.max_xfer = d->isodep ? NFCS_NCI_BACKEND_APDU_MAX : max_payload;
 	}
@@ -2651,7 +2651,7 @@ static void tap_frame_answer(const struct nfcs_nci_backend_data *d, const struct
 	}
 	st = m->payload[m->len - 1U];
 	if ((st >= ST_OK_1_BIT) && (st <= ST_OK_7_BIT)) {
-		d->tap(d->tap_user, false, m->payload, (size_t)(st - ST_OK_1_BIT + 1U), 0U);
+		d->tap(d->tap_user, false, m->payload, ((size_t)st - ST_OK_1_BIT + 1U), 0U);
 	} else if ((st == ST_OK) || (st == ST_FRAME_CORRUPTED)) {
 		d->tap(d->tap_user, false, m->payload, (m->len - 1U) * 8U,
 		       (st == ST_OK) ? 0U : NFCS_RF_RX_CRC_ERR);

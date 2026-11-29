@@ -74,10 +74,10 @@ int nfcs_dig_nfcv_inventory_req(uint8_t *buf, bool one_slot, uint8_t mask_len, u
 		bits &= (BIT64(mask_len) - 1U);
 	}
 	for (size_t i = 0; i < n; i++) {
-		buf[3U + i] = (uint8_t)(bits >> (8U * i));
+		buf[3U + i] = (uint8_t)(bits >> ((uint64_t)8U * i));
 	}
 
-	return (int)(3U + n);
+	return 3 + (int)n;
 }
 
 int nfcs_dig_nfcv_inventory_res(const uint8_t *res, size_t len, struct nfcs_act_nfcv_device *dev)

@@ -395,7 +395,8 @@ static void config_compare(const struct pn7160_config *cfg, struct cfg_now *now,
 
 	/* The declared poll settings: the octets as the chip takes them, compared with its own. */
 	for (unsigned int i = 0U; i < (unsigned int)PN7160_DET_COUNT; i++) {
-		enum cfg_param param = (enum cfg_param)PARAM_DET(i);
+		unsigned int index = PARAM_DET(i);
+		enum cfg_param param = (enum cfg_param)index;
 		uint8_t *want = param_value(&diff->want, param);
 
 		if ((cfg->det_declared & BIT(i)) == 0U) {
@@ -1165,7 +1166,8 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		LOG_INF("%s: stored TO_BEFORE_STDBY_CFG %u ms, wanted %u ms", dev->name,
 			(unsigned int)sys_get_le16(now.stby), (unsigned int)cfg->standby_ms);
 		for (unsigned int i = 0U; i < (unsigned int)PN7160_DET_COUNT; i++) {
-			enum cfg_param param = (enum cfg_param)PARAM_DET(i);
+			unsigned int index = PARAM_DET(i);
+			enum cfg_param param = (enum cfg_param)index;
 
 			if ((cfg->det_declared & BIT(i)) != 0U) {
 				LOG_INF("%s: stored %s 0x%02x, wanted 0x%02x", dev->name,

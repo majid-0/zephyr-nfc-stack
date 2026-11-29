@@ -47,7 +47,8 @@ static uint32_t timeout_left_fc(k_timeout_t timeout, uint32_t max)
 	int64_t before = k_uptime_ticks();
 	k_timeout_t left = sys_timepoint_timeout(sys_timepoint_calc(timeout));
 	int64_t after = k_uptime_ticks();
-	uint64_t ticks = (uint64_t)left.ticks + (uint64_t)(after - before);
+	int64_t spent = after - before;
+	uint64_t ticks = (uint64_t)left.ticks + (uint64_t)spent;
 	uint64_t fc;
 
 	if (ticks > (UINT64_MAX / NFCS_DIG_NFCA_FC_HZ)) {

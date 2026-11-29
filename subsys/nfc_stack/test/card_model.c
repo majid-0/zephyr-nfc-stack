@@ -1042,8 +1042,11 @@ static bool f_sensf(struct nfcs_card_model *card, const uint8_t *rx, uint8_t *tx
 	 */
 	const uint8_t slots = (uint8_t)((rx[5] & F_TSN_MASK) + 1U);
 	/* RD only for RC 01h (Req 8.6.2.17); none for 02h (Req 8.6.2.19, chosen) or RFU. */
-	const size_t len = F_RES_LEN + ((rx[4] == F_RC_SC) ? F_RD_LEN : 0U);
+	size_t len = F_RES_LEN;
 
+	if (rx[4] == F_RC_SC) {
+		len += F_RD_LEN;
+	}
 	if ((!all && !own) || (len > cap)) {
 		/* Req 8.6.1.6: no SENSF_RES for another SC. */
 		return false;

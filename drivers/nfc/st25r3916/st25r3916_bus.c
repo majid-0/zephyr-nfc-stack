@@ -102,7 +102,7 @@ static int reg_header(uint16_t reg, size_t len, uint8_t mode, uint8_t hdr[HDR_MA
 		return -EINVAL;
 	}
 
-	if ((len == 0U) || (len > (size_t)(ST25R3916_REG_COUNT - addr))) {
+	if ((len == 0U) || (len > ((size_t)ST25R3916_REG_COUNT - (size_t)addr))) {
 		return -EINVAL;
 	}
 

@@ -626,7 +626,7 @@ static int v_decode(const uint8_t *fifo, size_t bits, uint8_t *out, size_t cap, 
 		return -EBADMSG;
 	}
 
-	return (int)(nbits / 8U);
+	return (int)nbits / 8;
 }
 
 static int timers_choose(uint32_t fc, uint32_t detect_fc, uint32_t mask_fc, struct poll_timers *t)

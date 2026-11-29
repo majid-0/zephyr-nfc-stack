@@ -85,7 +85,9 @@ enum {
 
 static bool cyc_reached(uint32_t now, uint32_t t)
 {
-	return (int32_t)(now - t) >= 0;
+	uint32_t ahead = now - t;
+
+	return (int32_t)ahead >= 0;
 }
 
 static uint32_t cyc_later(uint32_t a, uint32_t b)

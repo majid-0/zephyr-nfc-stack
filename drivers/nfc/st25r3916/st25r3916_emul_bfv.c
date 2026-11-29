@@ -348,7 +348,7 @@ static int v_read(const uint8_t *fifo, size_t bits, uint8_t *out, size_t cap, bo
 		if ((pauses(fifo, bits, pos, BFV_V_EOF_STEPS, &where) == 1U) && (where == 2U) &&
 		    (pauses(fifo, bits, pos + BFV_V_EOF_STEPS, bits, &where) == 0U) &&
 		    ((couples % 4U) == 0U) && (couples > 0U)) {
-			return (int)(couples / 4U);
+			return (int)couples / 4;
 		}
 		return -1;
 	}

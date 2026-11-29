@@ -189,7 +189,7 @@ static bool t5t_fits(struct nfcs_stack *stack, const char *what)
 	}
 	if (stack->target.max_xfer < NFCS_T5T_CMD_MAX) {
 		LOG_DBG("%s NDEF: NFC-V target takes commands of %u bytes, Type 5 needs %u", what,
-			stack->target.max_xfer, (unsigned int)NFCS_T5T_CMD_MAX);
+			stack->target.max_xfer, NFCS_T5T_CMD_MAX);
 		return false;
 	}
 

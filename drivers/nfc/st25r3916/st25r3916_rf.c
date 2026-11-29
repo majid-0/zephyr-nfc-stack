@@ -95,7 +95,7 @@ BUILD_ASSERT(ST25R3916_NFCA_NO_RESPONSE_FC_MAX == NRT_COUNT_MAX * ST25R3916_NRT_
 #define NRT_RX_START_DETECT_FC ST25R3916_NFCA_RX_START_DETECT_FC
 
 /* The longest wait plus the delay still fits the 32 bits it is computed in. */
-BUILD_ASSERT((uint64_t)ST25R3916_NFCA_NO_RESPONSE_FC_MAX + NRT_RX_START_DETECT_FC <= UINT32_MAX);
+BUILD_ASSERT(NRT_RX_START_DETECT_FC <= (UINT32_MAX - ST25R3916_NFCA_NO_RESPONSE_FC_MAX));
 
 /*
  * Carrier periods per step of the Mask receive timer with mrt_step = 0 (the
@@ -647,7 +647,7 @@ static int tx_wait(const struct device *dev, const struct st25r3916_nfca_frame *
 
 	ret = st25r3916_irq_wait_abortable(
 		dev, ST25R3916_IRQ_TXE,
-		fc_bound((uint64_t)(bytes + NFCA_CRC_LEN) * RF_BYTE_BOUND_FC), &seen);
+		fc_bound(((uint64_t)bytes + NFCA_CRC_LEN) * RF_BYTE_BOUND_FC), &seen);
 	if (ret == -EAGAIN) {
 		LOG_ERR("%s: no end of transmission in time", dev->name);
 		return -EIO;

@@ -715,7 +715,7 @@ static void cmd_routing_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, si
 			rf->pend_bad = true;
 			break;
 		}
-		rf->pend_size += (uint16_t)(2U + l);
+		rf->pend_size += (uint16_t)2U + (uint16_t)l;
 		if (((type == ROUTE_TECH) && ((ii.features[1] & FEAT_ROUTE_TECH) == 0U)) ||
 		    ((type == ROUTE_PROTO) && ((ii.features[1] & FEAT_ROUTE_PROTO) == 0U)) ||
 		    ((type == ROUTE_AID) && ((ii.features[1] & FEAT_ROUTE_AID) == 0U)) ||

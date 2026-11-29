@@ -1289,6 +1289,7 @@ int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_in
 	struct nfcs_nci_info found = {0};
 	unsigned int pass = 0U;
 	int64_t t0 = k_uptime_get();
+	int64_t elapsed;
 	int ret;
 
 	if (info == NULL) {
@@ -1331,8 +1332,9 @@ int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_in
 	if (ret < 0) {
 		goto fail;
 	}
+	elapsed = k_uptime_get() - t0;
 	nfcs_nci_tracef("%s: init: boot over, offered packets dropped, after %u ms", dev->name,
-			(unsigned int)(k_uptime_get() - t0));
+			(unsigned int)elapsed);
 
 	for (;;) {
 		ret = reset_and_init(dev, keep_config, &found);
@@ -1367,13 +1369,14 @@ int nfcs_nci_init(const struct device *dev, bool keep_config, struct nfcs_nci_in
 
 	d->state = STATE_READY;
 	*info = found;
-	nfcs_nci_tracef("%s: init: ready after %u ms, %u passes", dev->name,
-			(unsigned int)(k_uptime_get() - t0), pass + 1U);
+	elapsed = k_uptime_get() - t0;
+	nfcs_nci_tracef("%s: init: ready after %u ms, %u passes", dev->name, (unsigned int)elapsed,
+			pass + 1U);
 	return 0;
 
 fail:
-	nfcs_nci_tracef("%s: init: failed (%d) after %u ms", dev->name, ret,
-			(unsigned int)(k_uptime_get() - t0));
+	elapsed = k_uptime_get() - t0;
+	nfcs_nci_tracef("%s: init: failed (%d) after %u ms", dev->name, ret, (unsigned int)elapsed);
 	d->state = STATE_NOT_INIT;
 	d->init_filter = false;
 	d->want_rsp = false;

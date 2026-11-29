@@ -259,7 +259,9 @@ static int check_abort(const struct nfcs_rf *rf, const char *call)
  */
 static atomic_val_t flags_with(atomic_val_t word, unsigned long set, unsigned long clear)
 {
-	return (atomic_val_t)((((unsigned long)word) | set) & ~clear);
+	unsigned long bits = ((unsigned long)word | set) & ~clear;
+
+	return (atomic_val_t)bits;
 }
 
 /* Whether @p bits of the flags word @p word are set. */

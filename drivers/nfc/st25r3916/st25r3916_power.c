@@ -306,11 +306,13 @@ static uint32_t us_since(uint32_t start)
 static void log_waits(const struct device *dev, int ret, uint32_t osc_us, uint32_t adjust_us,
 		      uint32_t rc_us)
 {
+	uint32_t osc_max = k_ticks_to_us_floor32(ST25R3916_OSC_START_TIMEOUT.ticks);
+	uint32_t adjust_max = k_ticks_to_us_floor32(ST25R3916_ADJUST_REGULATORS_TIMEOUT.ticks);
+	uint32_t rc_max = k_ticks_to_us_floor32(ST25R3916_RC_CALIBRATION_TIMEOUT.ticks);
+
 	LOG_DBG("%s: resume %d: oscillator %u us (timeout %u us), Adjust regulators %u us "
 		"(timeout %u us), RC calibration %u us (timeout %u us)",
-		dev->name, ret, osc_us, k_ticks_to_us_floor32(ST25R3916_OSC_START_TIMEOUT.ticks),
-		adjust_us, k_ticks_to_us_floor32(ST25R3916_ADJUST_REGULATORS_TIMEOUT.ticks), rc_us,
-		k_ticks_to_us_floor32(ST25R3916_RC_CALIBRATION_TIMEOUT.ticks));
+		dev->name, ret, osc_us, osc_max, adjust_us, adjust_max, rc_us, rc_max);
 }
 
 /* RESUME: Power-down to Ready mode. */
