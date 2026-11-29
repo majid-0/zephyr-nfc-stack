@@ -9,6 +9,7 @@
 #include <zephyr/logging/log.h>
 
 #include "digital_trace.h"
+#include "rf_provider.h"
 
 /* Always at debug level: the option is the switch (digital_trace.h). */
 LOG_MODULE_REGISTER(nfcs_l2_digital_trace, LOG_LEVEL_DBG);
