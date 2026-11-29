@@ -22,13 +22,13 @@
  * from the stack's own directories. Applications do not include it; no file
  * outside include/nfc_stack, subsys/nfc_stack, drivers/nfc and tests does
  * (scripts/check_gates.sh). It is left out of the generated documentation
- * (@cond INTERNAL_HIDDEN below) and of the API snapshot.
+ * (the INTERNAL_HIDDEN condition below) and of the API snapshot.
  */
-
-/** @cond INTERNAL_HIDDEN */
 
 #ifndef NFC_STACK_COMPAT_H_
 #define NFC_STACK_COMPAT_H_
+
+/** @cond INTERNAL_HIDDEN */
 
 /*
  * SPI controller mode. Zephyr 4.5 renamed SPI_OP_MODE_MASTER to

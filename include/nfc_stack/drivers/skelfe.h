@@ -83,9 +83,13 @@ extern "C" {
  * @name Damage bits of skelfe_frame.rx_status.
  * @{
  */
+/** A parity error. */
 #define SKELFE_RX_PARITY  BIT(0)
+/** A CRC error. */
 #define SKELFE_RX_CRC_ERR BIT(1)
+/** A framing error. */
 #define SKELFE_RX_FRAMING BIT(2)
+/** A collision. */
 #define SKELFE_RX_COLL    BIT(3)
 /** @} */
 
