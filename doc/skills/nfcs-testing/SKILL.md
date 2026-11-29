@@ -35,8 +35,8 @@ tables; this page is the short form of its decision steps.
 5. **Shared helpers.** Reuse `tests/support`, `tests/rf/conformance/lib` and
    `tests/nci/src`. Before you change one of those files, look it up in the
    guide's helper tables: several suites compile it, so run all of them.
-6. **Run.** Only what the change touches: `nfcs gate` (changed files and the
-   suites they map to) and `nfcs verify --scope <dirs>`. A full
+6. **Run.** Only what the change touches: `scripts/verify.sh --scope <dirs>` for the
+   suites of the directories you changed, and `scripts/check_gates.sh`. A full
    `scripts/verify.sh` with no scope runs once, at a release verification,
    never for an ordinary change.
 
@@ -44,12 +44,12 @@ tables; this page is the short form of its decision steps.
 
 | Source directory | Suite to extend | Command |
 |---|---|---|
-| `subsys/nfc_stack/core` | `tests/core`, `tests/ce` | `nfcs verify --scope tests/core --scope tests/ce` |
-| `subsys/nfc_stack/ndef` | `tests/ndef`, `tests/ndef_wkt` | `nfcs verify --scope tests/ndef --scope tests/ndef_wkt` |
-| `subsys/nfc_stack/rf` | `tests/rf/conformance` and a provider | `nfcs verify --scope tests/rf` |
-| `subsys/nfc_stack/nci` | `tests/nci`, `tests/nci_backend` | `nfcs verify --scope tests/nci --scope tests/nci_backend` |
-| `subsys/nfc_stack/tag` | `tests/tag/t2t`, `t4t`, `t5t` | `nfcs verify --scope tests/tag` |
-| `drivers/nfc/nfct` | `tests/drivers/nfct` | `nfcs verify --scope tests/drivers/nfct` |
+| `subsys/nfc_stack/core` | `tests/core`, `tests/ce` | `scripts/verify.sh --scope tests/core --scope tests/ce` |
+| `subsys/nfc_stack/ndef` | `tests/ndef`, `tests/ndef_wkt` | `scripts/verify.sh --scope tests/ndef --scope tests/ndef_wkt` |
+| `subsys/nfc_stack/rf` | `tests/rf/conformance` and a provider | `scripts/verify.sh --scope tests/rf` |
+| `subsys/nfc_stack/nci` | `tests/nci`, `tests/nci_backend` | `scripts/verify.sh --scope tests/nci --scope tests/nci_backend` |
+| `subsys/nfc_stack/tag` | `tests/tag/t2t`, `t4t`, `t5t` | `scripts/verify.sh --scope tests/tag` |
+| `drivers/nfc/nfct` | `tests/drivers/nfct` | `scripts/verify.sh --scope tests/drivers/nfct` |
 
 A change that crosses layers also extends the integration suite of its path
 (`tests/integration/...`) and adds it to `--scope`.

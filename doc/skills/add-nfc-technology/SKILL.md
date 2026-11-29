@@ -142,10 +142,10 @@ set that fails without the change; no whole suite again for a variant.
   a person (`nfc_stack.hw.three_radios.nfcv`), and a line in `doc/status.md`
   once it has run, with the board and the date.
 
-Then run `nfcs gate` (layers, heap, citations, the `=n` scenario),
-`nfcs headers`, `python3 scripts/check_api.py` and the suites you added or
-changed with `nfcs verify --scope tests/backend/<tech>` and the other
-`--scope` directories above. Format with `nfcs format <files>`.
+Then run `scripts/check_gates.sh` (layers, heap, citations, the `=n` scenario),
+`scripts/check_headers.sh`, `python3 scripts/check_api.py` and the suites you added or
+changed with `scripts/verify.sh --scope tests/backend/<tech>` and the other
+`--scope` directories above. Format with `clang-format -i --style=file:$ZEPHYR_BASE/.clang-format <files>`.
 
 ## Rules
 

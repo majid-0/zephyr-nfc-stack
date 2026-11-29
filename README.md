@@ -218,7 +218,7 @@ the suites are built.
 | `drivers/nfc/` | Chip layers: `st25r3916/`, `pn7160/`, `nfct/`, and the skeletons `skelfe/` and `skelnci/` |
 | `dts/bindings/nfc/` | Devicetree bindings |
 | `samples/`, `tests/` | The samples, and the suites with the applications for a real board in `tests/hw/` |
-| `scripts/` | The checks `nfcs` runs |
+| `scripts/` | The checks (`verify.sh`, `check_gates.sh`, `check_headers.sh`, ...) |
 | `doc/` | Documents, below |
 
 | Document | Contents |

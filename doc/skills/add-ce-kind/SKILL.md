@@ -120,9 +120,9 @@ change, in the suite of the area.
   scenario in `testcase.yaml` when it needs a setting. Then a line in
   `doc/status.md` once it has run, with the board and the date.
 
-Then run `nfcs gate`, `nfcs headers`, `python3 scripts/check_api.py`, and
-`nfcs verify --scope tests/ce` (and the other `--scope` directories you
-touched). Format with `nfcs format <files>`.
+Then run `scripts/check_gates.sh`, `scripts/check_headers.sh`, `python3 scripts/check_api.py`, and
+`scripts/verify.sh --scope tests/ce` (and the other `--scope` directories you
+touched). Format with `clang-format -i --style=file:$ZEPHYR_BASE/.clang-format <files>`.
 
 ## Rules
 

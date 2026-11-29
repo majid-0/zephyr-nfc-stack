@@ -42,31 +42,29 @@ and run the command in the last column while you work. The commands are
 scoped: they build and run only the suites under the directories you name,
 then the header, gate, format and style checks.
 
-`nfcs` is not in this repository: it is a contributor's shell wrapper that
-sets the build environment (`ZEPHYR_BASE`, the Zephyr SDK's QEMU, the
-workspace's Python) and runs from the top of the checkout. `nfcs verify` is
-`scripts/verify.sh` with those arguments, `nfcs gates` and `nfcs headers` are
-`scripts/check_gates.sh` and `scripts/check_headers.sh`, `nfcs build` is
-`west build` with this repository as an extra Zephyr module, and `nfcs gate`
-is the merge gate, kept outside the repository. Without the wrapper, set the
-environment yourself and run the script it names.
+Run the commands from the top of the checkout, with `ZEPHYR_BASE` set to a
+Zephyr tree, the Zephyr SDK installed (it provides QEMU) and the Python
+environment of the Zephyr workspace active. `scripts/verify.sh` is the
+check, `scripts/check_gates.sh` and `scripts/check_headers.sh` are the gate
+and header scripts, and an application is built with `west build` with this
+repository as an extra Zephyr module (`-DZEPHYR_EXTRA_MODULES=<path>`).
 
 | Source directory | Suite to extend | Command |
 |---|---|---|
-| `subsys/nfc_stack/core` | `tests/core`; `tests/ce` for `ce/ce_engine.c` and `core/listen_be.c` | `nfcs verify --scope tests/core --scope tests/ce` |
-| `subsys/nfc_stack/test` | `tests/card_model` | `nfcs verify --scope tests/card_model` |
-| `subsys/nfc_stack/ndef` | `tests/ndef` for `ndef.c`; `tests/ndef_wkt` for `wkt.c` | `nfcs verify --scope tests/ndef --scope tests/ndef_wkt` |
-| `subsys/nfc_stack/backend` | `tests/backend/digital` for `digital_dt.c`; `tests/nci_backend` for `nci_dt.c` | `nfcs verify --scope tests/backend/digital --scope tests/nci_backend` |
-| `subsys/nfc_stack/backend/digital` | `tests/backend/digital`; `tests/backend/nfcbf` for the B and F cases; `tests/backend/nfcv` for the V cases; `tests/backend/direct_digital` for the direct-use calls | `nfcs verify --scope tests/backend` |
-| `subsys/nfc_stack/rf` | `tests/rf/conformance` (and its library) for the contract; `tests/rf/st25r3916`, `tests/rf/nfct` or `tests/rf/skelfe` for one provider | `nfcs verify --scope tests/rf` |
-| `subsys/nfc_stack/nci` | `tests/nci` for the core and the emulated controller; `tests/nci_backend` for `nci_backend.c` and `nci_trace.c`; `tests/backend/direct_nci` for the direct-use calls | `nfcs verify --scope tests/nci --scope tests/nci_backend` |
-| `subsys/nfc_stack/ce` | `tests/ce` | `nfcs verify --scope tests/ce` |
-| `subsys/nfc_stack/tag` | `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t`, one per layer | `nfcs verify --scope tests/tag` |
-| `drivers/nfc/pn7160` | `tests/drivers/pn7160`; `tests/build/pn7160` for the build-only scenarios | `nfcs verify --scope tests/drivers/pn7160 --scope tests/build/pn7160` |
-| `drivers/nfc/skelnci` | `tests/drivers/skelnci` | `nfcs verify --scope tests/drivers/skelnci` |
-| `drivers/nfc/st25r3916` | `tests/drivers/st25r3916` | `nfcs verify --scope tests/drivers/st25r3916` |
-| `drivers/nfc/nfct` | `tests/drivers/nfct` | `nfcs verify --scope tests/drivers/nfct` |
-| `drivers/nfc/skelfe` | `tests/rf/skelfe`; there is no `tests/drivers/skelfe` | `nfcs verify --scope tests/rf/skelfe` |
+| `subsys/nfc_stack/core` | `tests/core`; `tests/ce` for `ce/ce_engine.c` and `core/listen_be.c` | `scripts/verify.sh --scope tests/core --scope tests/ce` |
+| `subsys/nfc_stack/test` | `tests/card_model` | `scripts/verify.sh --scope tests/card_model` |
+| `subsys/nfc_stack/ndef` | `tests/ndef` for `ndef.c`; `tests/ndef_wkt` for `wkt.c` | `scripts/verify.sh --scope tests/ndef --scope tests/ndef_wkt` |
+| `subsys/nfc_stack/backend` | `tests/backend/digital` for `digital_dt.c`; `tests/nci_backend` for `nci_dt.c` | `scripts/verify.sh --scope tests/backend/digital --scope tests/nci_backend` |
+| `subsys/nfc_stack/backend/digital` | `tests/backend/digital`; `tests/backend/nfcbf` for the B and F cases; `tests/backend/nfcv` for the V cases; `tests/backend/direct_digital` for the direct-use calls | `scripts/verify.sh --scope tests/backend` |
+| `subsys/nfc_stack/rf` | `tests/rf/conformance` (and its library) for the contract; `tests/rf/st25r3916`, `tests/rf/nfct` or `tests/rf/skelfe` for one provider | `scripts/verify.sh --scope tests/rf` |
+| `subsys/nfc_stack/nci` | `tests/nci` for the core and the emulated controller; `tests/nci_backend` for `nci_backend.c` and `nci_trace.c`; `tests/backend/direct_nci` for the direct-use calls | `scripts/verify.sh --scope tests/nci --scope tests/nci_backend` |
+| `subsys/nfc_stack/ce` | `tests/ce` | `scripts/verify.sh --scope tests/ce` |
+| `subsys/nfc_stack/tag` | `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t`, one per layer | `scripts/verify.sh --scope tests/tag` |
+| `drivers/nfc/pn7160` | `tests/drivers/pn7160`; `tests/build/pn7160` for the build-only scenarios | `scripts/verify.sh --scope tests/drivers/pn7160 --scope tests/build/pn7160` |
+| `drivers/nfc/skelnci` | `tests/drivers/skelnci` | `scripts/verify.sh --scope tests/drivers/skelnci` |
+| `drivers/nfc/st25r3916` | `tests/drivers/st25r3916` | `scripts/verify.sh --scope tests/drivers/st25r3916` |
+| `drivers/nfc/nfct` | `tests/drivers/nfct` | `scripts/verify.sh --scope tests/drivers/nfct` |
+| `drivers/nfc/skelfe` | `tests/rf/skelfe`; there is no `tests/drivers/skelfe` | `scripts/verify.sh --scope tests/rf/skelfe` |
 
 Gaps, as directories with no suite: none. One file has no running suite:
 `drivers/nfc/nfct/nfct_hw_soc.c`, the register access for the real
@@ -99,14 +97,12 @@ These rules say how much to test and where.
    suite, in that suite's `test_mutate.c` (helpers in `tests/support/mutate.c`).
 7. Hardware has one suite, `tests/hw/three_radios`, where each radio is the
    other's card. Do not add a second hardware suite.
-8. Build everything, run what the change touches. `nfcs gate` builds every
-   scenario of every `testcase.yaml` and `sample.yaml` without running it, so
-   no merge leaves a suite that does not build, and it runs the suites the
-   changed files map to. `nfcs verify --build-only` is the same build by
-   hand: Twister with `--build-only` over `tests` and `samples` on the three
+8. Build everything, run what the change touches. `scripts/verify.sh --build-only`
+   builds every scenario of every `testcase.yaml` and `sample.yaml` without
+   running it, so no merge leaves a suite that does not build: Twister with `--build-only` over `tests` and `samples` on the three
    boards, one line `builds` that says how many of the named scenarios were
    built (a scenario built on no board fails it). A build does not show a red
-   case; the run of the mapped suites does, and `nfcs verify --scope <dirs>`
+   case; the run of the mapped suites does, and `scripts/verify.sh --scope <dirs>`
    runs the ones you work in. A full `scripts/verify.sh` with no scope runs
    once, at a release verification, never for an ordinary change.
 

@@ -9,7 +9,7 @@ Sources: none
 The stack is written to MISRA C:2012 and every change is checked with
 `scripts/misra_changed.py`, which runs cppcheck's MISRA addon on the `.c` and `.h` files the
 change touches, with the include paths and defines of a Zephyr build (`--compile-commands`, a
-`compile_commands.json` of an `nfcs build`). The stack is also a Zephyr module, so it uses
+`compile_commands.json` of a `west build`). The stack is also a Zephyr module, so it uses
 Zephyr's own macros: they are not written for MISRA and no module can replace them.
 
 Each macro that the tree really uses, and that the tool reports, has one record below and one

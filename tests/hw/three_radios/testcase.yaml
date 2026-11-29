@@ -3,8 +3,8 @@
 # Sources: none
 
 # The three radios stacked on one nRF54LM20 DK test each other with nobody at the
-# bench: one polls while another presents a card. Run on the bench with `nfcbench`;
-# Twister only builds it (the tag "hw").
+# bench: one polls while another presents a card. Run on the bench: build it with
+# `west build` for the board and flash it; Twister only builds it (the tag "hw").
 common:
   tags:
     - nfc_stack

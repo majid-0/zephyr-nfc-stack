@@ -24,7 +24,7 @@ step.
   chip part under the NCI core. Start from `skelnci`.
 
 Pick the chip name first: lower case letters and digits, no underscore.
-`git grep -i <name>` must find nothing, or `nfcs gates` will confuse it with
+`git grep -i <name>` must find nothing, or `scripts/check_gates.sh` will confuse it with
 another chip, a header or a word of the NCI core.
 
 ## Front-end path
@@ -51,11 +51,11 @@ another chip, a header or a word of the NCI core.
    `scripts/check_gates.sh`, with the reason, or give each a scenario that
    builds with it off. Add the chip's rows to `README.md` and
    `PROVENANCE.md`.
-7. Format the copied files with `nfcs format <files>`.
+7. Format the copied files with `clang-format -i --style=file:$ZEPHYR_BASE/.clang-format <files>`.
 8. Run the copied suite before you change anything else. It must give the
    skeleton's counts (63 cases run, 57 skip, in three scenarios):
-   `nfcs verify --scope tests/rf/<chip>`. Then run `nfcs gate` and
-   `nfcs headers`.
+   `scripts/verify.sh --scope tests/rf/<chip>`. Then run `scripts/check_gates.sh` and
+   `scripts/check_headers.sh`.
 9. Replace `skelfe_reg.h` with the chip's own register map. Rewrite every
    `PORT` comment in the chip layer and in the emulator from the data sheet,
    with the suite green after each change. The bus, the IRQ pin and the
@@ -68,10 +68,10 @@ another chip, a header or a word of the NCI core.
 11. Update `tests/rf/<chip>/src/target.c` (`rf_conf_target`, peer hooks) so
     every skip is something the chip cannot do. Keep the three scenarios:
     without PM, with PM, with runtime PM (skill: power-performance). Run
-    `nfcs verify --scope tests/rf/<chip>` again.
+    `scripts/verify.sh --scope tests/rf/<chip>` again.
 12. Bench: write the board overlay and the first run (skill: board-bringup,
     skill: devicetree). Keep the log. Finish with the checklist, section 9
-    of the guide, and `nfcs gates`.
+    of the guide, and `scripts/check_gates.sh`.
 
 ## NCI path
 
@@ -93,11 +93,11 @@ another chip, a header or a word of the NCI core.
    `scripts/check_gates.sh`, with the reason, or give each a scenario that
    builds with it off. Add the chip's rows to `README.md` and
    `PROVENANCE.md`.
-7. Format the copied files with `nfcs format <files>`.
+7. Format the copied files with `clang-format -i --style=file:$ZEPHYR_BASE/.clang-format <files>`.
 8. Run the copied suites before you change anything else (`nci_core`: 63
    cases, `conformance`: 18 cases, in three scenarios):
-   `nfcs verify --scope tests/drivers/<chip>`. Then run `nfcs gate` and
-   `nfcs headers`.
+   `scripts/verify.sh --scope tests/drivers/<chip>`. Then run `scripts/check_gates.sh` and
+   `scripts/check_headers.sh`.
 9. Replace `skelnci.h` with the chip's own facts. Chip description: fill
    `struct nfcs_nci_chip_desc` (`boot_time_us`, `rsp_timeout_ms`,
    `credit_timeout_ms`, `write_retries` and the rest), and cite the chip's
@@ -113,10 +113,10 @@ another chip, a header or a word of the NCI core.
     through `subsys/nfc_stack/core/power.h`.
 11. Rewrite the emulated personality `<chip>_emul.c` from the user manual and
     fill `src/fixture.c` of `tests/drivers/<chip>`. Keep the suites green in
-    all three scenarios: `nfcs verify --scope tests/drivers/<chip>`.
+    all three scenarios: `scripts/verify.sh --scope tests/drivers/<chip>`.
 12. Bench: write the board overlay and the first run (skill: board-bringup,
     skill: devicetree). Keep the log. Finish with the checklist, section 9
-    of the guide, and `nfcs gates`.
+    of the guide, and `scripts/check_gates.sh`.
 
 ## Rules
 
