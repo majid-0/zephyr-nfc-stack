@@ -191,7 +191,9 @@ static k_timepoint_t deadline_ms(uint32_t ms)
 
 static k_timepoint_t deadline_timeout(k_timeout_t timeout)
 {
-	if (K_TIMEOUT_EQ(timeout, K_NO_WAIT) || K_TIMEOUT_EQ(timeout, K_FOREVER)) {
+	/* An absolute timeout names its tick itself; one more tick only for a relative one. */
+	if (K_TIMEOUT_EQ(timeout, K_NO_WAIT) || K_TIMEOUT_EQ(timeout, K_FOREVER) ||
+	    !Z_IS_TIMEOUT_RELATIVE(timeout)) {
 		return sys_timepoint_calc(timeout);
 	}
 
