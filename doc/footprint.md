@@ -60,20 +60,20 @@ devicetree overlay that turns off the radios it does not use,
 
 ## Measured
 
-Zephyr v4.5.0-rc2, GCC of Zephyr SDK 1.0.1, `-Os`, 2026-11-25.
+Zephyr v4.5.0-rc2, GCC of Zephyr SDK 1.0.1, `-Os`, 2026-11-29.
 
 | Profile | flash_img | flash_stk | flash_stk_x | ram_img | ram_stk | ram_stk_x | frame |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `all` | 120,788 | 91,610 | 64,785 | 140,580 | 131,575 | 5,099 | 408 |
-| `ce_only` | 35,468 | 15,164 | 12,564 | 14,328 | 7,439 | 435 | 192 |
-| `ce_t4t` | 37,564 | 17,225 | 14,625 | 14,644 | 7,439 | 435 | 192 |
-| `nci_reader` | 60,020 | 36,648 | 24,150 | 40,459 | 32,594 | 2,974 | 400 |
-| `reader_ndef` | 66,504 | 42,642 | 30,915 | 98,191 | 91,534 | 1,682 | 408 |
-| `reader_ro` | 55,444 | 32,620 | 20,893 | 97,695 | 91,038 | 1,186 | 200 |
-| `reader_t2t` | 59,164 | 35,812 | 24,085 | 97,695 | 91,038 | 1,186 | 200 |
-| `single_target` | 58,836 | 35,532 | 23,805 | 97,463 | 90,806 | 954 | 200 |
+| `all` | 126,232 | 96,639 | 69,163 | 145,857 | 136,852 | 5,300 | 680 |
+| `ce_only` | 36,120 | 15,806 | 13,242 | 14,333 | 7,444 | 436 | 192 |
+| `ce_t4t` | 38,356 | 18,009 | 15,445 | 14,649 | 7,444 | 436 | 192 |
+| `nci_reader` | 63,112 | 39,497 | 26,446 | 45,659 | 37,794 | 3,126 | 680 |
+| `reader_ndef` | 67,532 | 43,614 | 31,753 | 98,260 | 91,603 | 1,727 | 408 |
+| `reader_ro` | 56,392 | 33,512 | 21,651 | 97,764 | 91,107 | 1,231 | 200 |
+| `reader_t2t` | 60,116 | 36,704 | 24,843 | 97,764 | 91,107 | 1,231 | 200 |
+| `single_target` | 59,784 | 36,422 | 24,561 | 97,540 | 90,883 | 1,007 | 200 |
 
-`all` has three radios, so its 5,099 bytes of static RAM are the sum of three
+`all` has three radios, so its 5,300 bytes of static RAM are the sum of three
 chip layers and three backends, mostly the PN7160's 1,884 and its backend's
 1,088, the digital backend's 952 and the ST25R3916's 684. The profiles of a
 product, one radio each, are well below 5,000.
