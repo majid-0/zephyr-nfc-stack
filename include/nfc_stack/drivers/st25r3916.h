@@ -145,6 +145,7 @@
  * 4.2.6).
  */
 #define ST25R3916_NFCA_MASK_RX_FC_MIN (4U * ST25R3916_NFCA_MASK_RX_STEP_FC)
+/** Longest mask receive time, in carrier periods; see ST25R3916_NFCA_MASK_RX_FC_MIN. */
 #define ST25R3916_NFCA_MASK_RX_FC_MAX (255U * ST25R3916_NFCA_MASK_RX_STEP_FC)
 
 /**
@@ -825,6 +826,9 @@ int st25r3916_poll_setup(const struct device *dev, enum st25r3916_poll_tech tech
  * As st25r3916_nfca_transceive(): same use of the abort mark, same returns.
  * Valid only after st25r3916_poll_setup() and with the field on.
  *
+ * @param dev   Chip device.
+ * @param frame The frame and, on return, its answer (its rx, rx_len and damage).
+ *
  * @retval 0 on success; the answer is at @p rx.
  * @retval -EINVAL for a frame the flags or lengths rule out, or when no
  *         technology was set up with st25r3916_poll_setup() since the last
@@ -916,6 +920,8 @@ enum st25r3916_listen_next {
  * listen interrupts enabled, all others masked. The Passive target
  * modulation register keeps the value it has (see st25r3916_listen.c).
  *
+ * @param dev Chip device.
+ *
  * @retval 0 on success.
  * @retval -EIO on a bus error.
  */
@@ -923,6 +929,9 @@ int st25r3916_listen_setup_a(const struct device *dev);
 
 /**
  * @brief Start presenting @p id. After st25r3916_listen_setup_a().
+ *
+ * @param dev Chip device.
+ * @param id  The NFC-A identity.
  *
  * @retval 0 on success.
  * @retval -EINVAL if @p id is NULL or its NFCID1 is not 4 or 7 bytes.
@@ -959,13 +968,23 @@ int st25r3916_listen_setup_f(const struct device *dev, bool rate_424);
 /**
  * @brief Start presenting @p id. After st25r3916_listen_setup_f().
  *
+ * @param dev Chip device.
+ * @param id  The NFC-F identity.
+ *
  * @retval 0 on success.
  * @retval -EINVAL if @p id is NULL.
  * @retval -EIO on a bus error.
  */
 int st25r3916_listen_start_f(const struct device *dev, const struct st25r3916_listen_f *id);
 
-/** @brief Load the time slot numbers again, after ST25R3916_LISTEN_SLOTS_LOW. */
+/**
+ * @brief Load the time slot numbers again, after ST25R3916_LISTEN_SLOTS_LOW.
+ *
+ * @param dev Chip device.
+ *
+ * @retval 0 on success.
+ * @retval -EIO on a bus error.
+ */
 int st25r3916_listen_tsn_refill(const struct device *dev);
 
 /**
@@ -973,16 +992,30 @@ int st25r3916_listen_tsn_refill(const struct device *dev);
  *
  * The guards of st25r3916_listen_send() but the reply window, which is NFC-A's.
  *
+ * @param dev    Chip device.
+ * @param tx     LEN and the payload.
+ * @param tx_len Bytes at @p tx.
+ * @param crc    CRC_F is added.
+ *
  * @retval 0 once sent; otherwise as st25r3916_listen_send().
  */
 int st25r3916_listen_send_f(const struct device *dev, const uint8_t *tx, size_t tx_len, bool crc);
 
-/** @brief CRC_F of @p len bytes (Digital 2.3 Req 8.4.1.7). */
+/**
+ * @brief CRC_F of @p len bytes (Digital 2.3 Req 8.4.1.7).
+ *
+ * @param buf The bytes.
+ * @param len Bytes at @p buf.
+ *
+ * @return The CRC_F, most significant byte first on air.
+ */
 uint16_t st25r3916_listen_crc_f(const uint8_t *buf, size_t len);
 
 /**
  * @brief Stop presenting: receiver, transmitter and field detector off.
  * The passive target mode stays set.
+ *
+ * @param dev Chip device.
  *
  * @retval 0 on success.
  * @retval -EIO on a bus error.
@@ -991,6 +1024,9 @@ int st25r3916_listen_off(const struct device *dev);
 
 /**
  * @brief Whether the external field detector sees a field now (efd_o, Auxiliary display).
+ *
+ * @param dev     Chip device.
+ * @param present Out: a field is seen.
  *
  * @retval 0 on success, @p present written.
  * @retval -EIO on a bus error.
@@ -1077,6 +1113,9 @@ int st25r3916_listen_send(const struct device *dev, const uint8_t *tx, size_t tx
 
 /**
  * @brief Move the passive target, or arm its receiver again.
+ *
+ * @param dev  Chip device.
+ * @param next Where it goes.
  *
  * @retval 0 on success.
  * @retval -EINVAL for an unknown @p next.
