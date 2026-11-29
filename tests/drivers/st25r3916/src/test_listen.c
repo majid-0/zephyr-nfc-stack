@@ -348,7 +348,7 @@ TEST_BUS(st25r3916_listen, test_damaged_frame_and_rearm)
  * Damage read in the same status read as another event, before the end of its
  * frame (DS13541 section 4.2.13: an error interrupt is sent during reception;
  * Table 64): the other event is returned first, and the damage still marks the
- * frame that ends next (finding 2).
+ * frame that ends next.
  */
 TEST_BUS(st25r3916_listen, test_damage_read_with_another_event_marks_the_next_frame)
 {
@@ -376,8 +376,8 @@ TEST_BUS(st25r3916_listen, test_damage_read_with_another_event_marks_the_next_fr
 
 /*
  * Damage read alone, then an event in a later read: the damage came before
- * that event, so it is no part of the frame after it (finding 2: only damage
- * read together with an event is carried past it).
+ * that event, so it is no part of the frame after it (only damage read together
+ * with an event is carried past it).
  */
 TEST_BUS(st25r3916_listen, test_damage_before_an_event_does_not_mark_a_later_frame)
 {

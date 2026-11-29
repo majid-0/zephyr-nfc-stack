@@ -100,8 +100,7 @@
  * 0x03 STATUS_FAILED once the card has gone). UM11495 section 7.3.3, Table 73
  * gives a Presence octet instead (0x01 still in the field, 0x00 gone); the
  * chip on firmware 12.50.11 sends the NCI Status: 0x00 with the card there
- * and 0x03 once it had gone (doc/status.md, finding 2, run
- * 133543-pair-b-ncitrace).
+ * and 0x03 once it had gone (doc/status.md, finding 2).
  */
 #define PN7160_NAK_PRESENCE_OK 0x00U
 

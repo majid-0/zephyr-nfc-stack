@@ -78,7 +78,7 @@
 /*
  * RF_ISO_DEP_NAK_PRESENCE_NTF: a Status, 0x00 STATUS_OK when the card answered the R(NAK), 0x03
  * STATUS_FAILED once it has gone (NCI 2.0 section 8.3.2.5, Table 129), as the PN7160 sends it on
- * firmware 12.50.11 (doc/status.md, finding 2, run 133543-pair-b-ncitrace), not the Presence
+ * firmware 12.50.11 (doc/status.md, finding 2), not the Presence
  * octet of UM11495 Table 73.
  */
 #define EMUL_PRESENCE_OK       0x00U

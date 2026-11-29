@@ -743,7 +743,7 @@ TEST_BUS(st25r3916_irq, test_wait_past_a_source_that_sets_again_at_every_read)
  * nothing does not follow the chip: the pin goes low once the bits that raised
  * it are read (DS13541 section 4.3.1). After ST25R3916_IRQ_STUCK_MS of that
  * the wait reports -EIO, also when the time is spread over many short waits,
- * as a listen loop makes them (finding 16).
+ * as a listen loop makes them.
  */
 TEST_BUS(st25r3916_irq, test_wait_fails_on_a_pin_high_with_nothing_read)
 {

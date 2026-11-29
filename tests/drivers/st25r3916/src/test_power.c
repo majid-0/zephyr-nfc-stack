@@ -242,7 +242,7 @@ TEST_BUS(st25r3916_power, test_turn_on_leaves_power_down_set_up_from_devicetree)
  * The RF settings the node declares (st,receiver-configuration,
  * st,tx-driver, st,field-detector-thresholds) are read after Set default and
  * written only where they differ; a node that declares none gets no extra
- * frame and keeps the reset values (finding 15). In the overlay the ST25R3916B
+ * frame and keeps the reset values. In the overlay the ST25R3916B
  * declares its Receiver configuration reset values, a TX driver and field
  * detector thresholds that differ; the ST25R3916 declares nothing.
  */

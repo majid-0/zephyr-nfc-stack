@@ -470,7 +470,7 @@ ZTEST(rf_st25r3916, test_release_after_listen_leaves_a_reader)
 /*
  * rf.h: only a change of role or technology stops a listener. The same listen
  * mode set again while listening leaves the listener as it is, as rf.c records
- * it: the reader's field is still seen (finding 27).
+ * it: the reader's field is still seen.
  */
 ZTEST(rf_st25r3916, test_same_listen_mode_again_keeps_the_listener)
 {
@@ -971,7 +971,7 @@ static bool adjusted_in_last(uint32_t n)
  * The mild steps of the chip reset failing (here the field-off write) do not
  * stop it: the chip goes through Power-down and Ready mode again, with or
  * without device PM, and answers its identity (rf.h: the reset steps are tried
- * until one brings the chip back; finding 6).
+ * until one brings the chip back).
  */
 ZTEST(rf_st25r3916, test_chip_reset_power_cycles_past_a_failed_field_off)
 {
@@ -1246,7 +1246,7 @@ ZTEST(rf_st25r3916, test_transport_bound_holds_when_the_chip_stops_reporting)
 /*
  * rf.h: on return from lpcd_wait the radio is in the poll mode set before.
  * After NFC-B, NFC-F at 424 kbit/s or NFC-V the chip is in that mode again,
- * not in NFC-A (finding 27).
+ * not in NFC-A.
  */
 ZTEST(rf_st25r3916, test_lpcd_wait_restores_the_poll_mode_set)
 {
