@@ -24,9 +24,10 @@ config NFC_STACK_RF_ST25R3916
 	select CRC
 	help
 	  Radio provider for the ST25R3916 and ST25R3916B: one radio per
-	  enabled st,st25r3916 or st,st25r3916b node, poll NFC-A at
-	  106 kbit/s at the RF tier, listen NFC-A at 106 kbit/s, and
-	  low-power card detection in the chip's Wake-up mode, through the
+	  enabled st,st25r3916 or st,st25r3916b node, poll NFC-A and NFC-B
+	  at 106 kbit/s, NFC-F at 212 and 424 kbit/s and NFC-V at
+	  26 kbit/s at the RF tier, listen NFC-A at 106 kbit/s and NFC-F
+	  at 212 and 424 kbit/s, and low-power card detection in the chip's Wake-up mode, through the
 	  chip layer's calls. On whenever
 	  the radio interface and the chip layer are both on. CRC for CRC_A
 	  on a frame whose answer alone is to be checked. The digital backend
