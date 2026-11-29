@@ -1002,7 +1002,18 @@ static int ctrl_exchange(const struct device *dev, uint8_t gid, uint8_t oid, con
 	ret = wait_until(dev, WAIT_RSP, deadline_ms(rsp_timeout_ms(dev, gid, oid)), fail_on_reset);
 	if (ret < 0) {
 		d->want_rsp = false;
-		if (!d->chip_reset || !fail_on_reset) {
+		if (d->rsp_ready) {
+			/*
+			 * The response came, but the wait ended first (an abort seen after the
+			 * packet was stored): nothing is owed, and the record is dropped so that
+			 * no later command takes it for its own.
+			 */
+			d->rsp_ready = false;
+			o = rec_find_complete(d, MT_RSP);
+			if (o >= 0) {
+				rec_remove(d, (size_t)o);
+			}
+		} else if (!d->chip_reset || !fail_on_reset) {
 			/* NCI 2.0 section 3.2.1: no new command before this response. */
 			d->rsp_owed = true;
 			d->owed_gid = gid;

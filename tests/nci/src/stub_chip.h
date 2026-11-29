@@ -69,6 +69,8 @@ struct stub_vendor_ctl {
 	/** Calls of stub_vendor's session_end(), and whether the core held it initialised. */
 	unsigned int end_calls;
 	unsigned int end_calls_ready;
+	/** Called by every stub's read() after a packet was read; NULL: nothing. */
+	void (*read_hook)(const struct device *dev, const uint8_t *pkt, size_t len);
 };
 
 extern struct stub_vendor_ctl stub_vendor_ctl;

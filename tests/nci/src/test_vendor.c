@@ -412,4 +412,36 @@ ZTEST(nci_vendor, test_vendor_session_end_called_always)
 	zassert_equal(stub_vendor_ctl.end_calls_ready, 1U);
 }
 
+/* Abort the core from inside the transport's read of the response to nci_test_cmd(). */
+static void abort_at_any_rsp(const struct device *dev, const uint8_t *pkt, size_t len)
+{
+	/* MT 010b (RSP), GID and OID of nci_test_cmd(). NCI 2.0 section 3.4, Table 2. */
+	if ((len >= 2U) && ((pkt[0] >> 5) == 0x2U) && ((pkt[0] & 0x0FU) == T_GID_ANY) &&
+	    ((pkt[1] & 0x3FU) == T_OID_ANY)) {
+		stub_vendor_ctl.read_hook = NULL;
+		nfcs_nci_abort(dev);
+	}
+}
+
+/*
+ * An abort that comes after the response was read and stored, before the wait saw it: the
+ * command ends with -ECANCELED (nci.h, abort) and nothing is owed, so the next command after
+ * nfcs_nci_abort_clear() gets its own response (NCI 2.0 section 3.2.1).
+ */
+ZTEST(nci_vendor, test_vendor_abort_after_response_read_owes_nothing)
+{
+	const struct nci_target *t = &stub_target;
+	uint8_t rsp[4];
+	size_t len = 0U;
+
+	nci_test_init(t, NULL);
+	stub_vendor_ctl.read_hook = abort_at_any_rsp;
+	zassert_equal(nci_test_cmd(t, rsp, sizeof(rsp), &len), -ECANCELED);
+	zassert_is_null(stub_vendor_ctl.read_hook, "the response was not read");
+	nfcs_nci_abort_clear(t->dev);
+	zassert_ok(nci_test_cmd(t, rsp, sizeof(rsp), &len));
+	zassert_equal(nfcs_nci_emul_cmd_count_of(t->emul, T_GID_ANY, T_OID_ANY), 2U);
+	nci_test_assert_clean(t);
+}
+
 ZTEST_SUITE(nci_vendor, NULL, NULL, vendor_before, NULL, NULL);

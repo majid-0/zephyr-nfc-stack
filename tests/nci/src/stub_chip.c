@@ -92,6 +92,9 @@ static int stub_read(const struct device *dev, uint8_t *pkt, size_t *len)
 {
 	int ret = nfcs_nci_emul_host_read(cfg_of(dev)->emul, pkt, NFCS_NCI_PKT_MAX, len);
 
+	if ((ret == 0) && (stub_vendor_ctl.read_hook != NULL)) {
+		stub_vendor_ctl.read_hook(dev, pkt, *len);
+	}
 	return (ret == 0) ? 0 : -EIO;
 }
 
