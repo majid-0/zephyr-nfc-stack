@@ -235,6 +235,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 - Digital backend: a stop no longer keeps the technology of the run's last target. A
   start that then selected by hand on NFC-A reported, and judged `nfcs_select()` by, the
   NFC-B, NFC-F or NFC-V device of the run before instead of the NFC-A cards found.
+- Digital backend: `nfcs_stop()` during an NFC-B, NFC-F or NFC-V poll ends it at its next
+  frame or wait. The abort reached only the NFC-A activities, so the stop waited until an
+  NFC-B resolution (up to 31 slots) or an NFC-V inventory (up to 32 rounds) ended by itself.
 
 ## [1.0.0] - 2026-11-25
 

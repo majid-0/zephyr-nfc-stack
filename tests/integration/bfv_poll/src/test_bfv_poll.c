@@ -50,6 +50,11 @@ struct bridge {
 static struct bridge bridges[2];
 static size_t nbridges;
 
+/* Frames on air the cards received; at frame @c stop_at the stopper thread is woken. */
+static atomic_t frames;
+static atomic_t stop_at;
+static K_SEM_DEFINE(stop_go, 0, 1);
+
 static void bridge_field(void *ctx, bool on)
 {
 	struct bridge *b = ctx;
@@ -69,6 +74,10 @@ static bool bridge_frame(void *ctx, const struct st25r3916_emul_card_rx *rx,
 
 	if ((rx->data == NULL) || !rx->eod_ok) {
 		return false;
+	}
+	/* Every card gets every frame: the first bridge counts them. */
+	if ((b == &bridges[0]) && (atomic_inc(&frames) + 1 == atomic_get(&stop_at))) {
+		k_sem_give(&stop_go);
 	}
 	n = b->card->frame(b->card, b->tech, b->rate, rx->data, rx->len, ans, &start_fc);
 	if ((n == 0U) || (n > sizeof(tx->data))) {
@@ -103,6 +112,9 @@ static void before(void *f)
 	st25r3916_emul_cards_clear(chip);
 	st25r3916_emul_listeners_clear(chip);
 	nbridges = 0U;
+	(void)atomic_set(&frames, 0);
+	(void)atomic_set(&stop_at, 0);
+	k_sem_reset(&stop_go);
 }
 
 ZTEST_SUITE(bfv_poll, NULL, NULL, before, before, NULL);
@@ -539,4 +551,54 @@ ZTEST(bfv_poll, test_unknown_technology_refused)
 	const struct nfcs_discovery_cfg cfg = {.poll_techs = BIT(NFCS_TECH_COUNT)};
 
 	zassert_equal(nfcs_start(&bfv_stack, &cfg), -EINVAL);
+}
+
+/* Above the ztest thread, so it runs as soon as the bridge wakes it. */
+#define STOPPER_PRIO (CONFIG_ZTEST_THREAD_PRIORITY - 1)
+
+static K_THREAD_STACK_DEFINE(stopper_stack, 2048);
+static struct k_thread stopper_thread;
+static int stopper_ret;
+
+static void stopper(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	(void)k_sem_take(&stop_go, K_FOREVER);
+	stopper_ret = nfcs_stop(&bfv_stack);
+}
+
+/*
+ * nfcs_stop() from another thread while the NFC-B poll runs, woken by the
+ * card's first frame (ALLB_REQ of Technology Detection): the poll ends at its
+ * next frame or wait, -ECANCELED, and no frame follows (digital_backend.h,
+ * Cancel). Findings item 4: the activity read only the radio's abort, which
+ * the backend did not set, and ran the resolution and ATTRIB to their end.
+ */
+ZTEST(bfv_poll, test_stop_during_nfcb_poll)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_B)};
+	const struct nfcs_target *t;
+	struct nfcs_event ev;
+	int ret;
+
+	two_type_4b_cards();
+	(void)atomic_set(&stop_at, 1);
+	stopper_ret = 1;
+	k_thread_create(&stopper_thread, stopper_stack, K_THREAD_STACK_SIZEOF(stopper_stack),
+			stopper, NULL, NULL, NULL, STOPPER_PRIO, 0, K_NO_WAIT);
+	zassert_ok(nfcs_start(&bfv_stack, &cfg));
+	ret = nfcs_process(&bfv_stack, &ev, K_MSEC(500));
+	zassert_ok(k_thread_join(&stopper_thread, K_SECONDS(1)));
+	zassert_equal(ret, -ECANCELED, "nfcs_process() returned %d", ret);
+	zassert_ok(stopper_ret);
+	zassert_equal(atomic_get(&frames), 1, "%d frames after the stop",
+		      (int)atomic_get(&frames) - 1);
+	zassert_equal(bcard.attribs + bcard2.attribs, 0U);
+
+	/* The radio was cut, not broken: the next run finds a card. */
+	t = first_target(NFCS_TECH_BIT(NFCS_TECH_B));
+	zassert_equal(t->tech, NFCS_TECH_B);
+	zassert_ok(nfcs_stop(&bfv_stack));
 }

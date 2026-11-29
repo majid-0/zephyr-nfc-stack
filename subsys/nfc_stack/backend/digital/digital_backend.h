@@ -52,7 +52,14 @@
  * CONFIG_NFC_STACK_POLL_LPCD is set and the radio has NFCS_RF_FEAT_LPCD:
  * then abort() also calls it on the attached radio (a frame in flight is cut
  * short, -ECANCELED), since the wait between polls is blocked in the chip and
- * only that call ends it (rf.h, Abort: within 30 ms). The radio's abort is
+ * only that call ends it (rf.h, Abort: within 30 ms). The activities of
+ * NFC-B, NFC-F and NFC-V (a poll, the ATTRIB of a chosen NFC-B device,
+ * t3t_poll()) read the radio's abort, not the flag (activity_wait.h): an
+ * abort() while one runs also calls nfcs_rf_abort() on the attached radio,
+ * so the activity ends at its next frame or wait, its frame in flight cut
+ * short. The exchanges of these technologies are not activities: an NFC-V
+ * exchange reads the flag only before its first frame, and runs at most its
+ * resends, each bounded by its FWT (activity_nfcv.h). The radio's abort is
  * sticky until a claim or a release; stop() gives the radio back, and a
  * call that finds it pending returns -ECANCELED, never -EIO. Until
  * stop(), every op but get_caps(), presence(), send(), abort() and stop()
@@ -294,6 +301,11 @@ struct nfcs_digital_slept {
 struct nfcs_digital_data {
 	/** Non-zero from abort() until stop(). */
 	atomic_t cancelled;
+	/**
+	 * Non-zero while an NFC-B, NFC-F or NFC-V activity runs, which reads
+	 * the radio's abort only: abort() then aborts the radio too (Cancel).
+	 */
+	atomic_t in_other;
 	/** An enum nfcs_digital_state. */
 	uint8_t state;
 	/** The backend has attached to the radio (discovery_start() to stop()). */
@@ -885,11 +897,11 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *
  * abort(be)
  *   Any thread or an interrupt; does not block; does not log. Sets
- *   @c cancelled and gives @c wake; with CONFIG_NFC_STACK_POLL_LPCD, on an
- *   attached radio with NFCS_RF_FEAT_LPCD, it also calls nfcs_rf_abort()
- *   (Cancel). An abort() that arrives while stop() runs may stay pending
- *   after it (stop() clears the flag at one point in its run); the core does
- *   not abort during stop().
+ *   @c cancelled and gives @c wake; on an attached radio it also calls
+ *   nfcs_rf_abort() while an NFC-B, NFC-F or NFC-V activity runs, and with
+ *   CONFIG_NFC_STACK_POLL_LPCD on a radio with NFCS_RF_FEAT_LPCD (Cancel). An abort() that arrives
+ * while stop() runs may stay pending after it (stop() clears the flag at one point in its run); the
+ * core does not abort during stop().
  *
  * stop(be)
  *   Any state, also IDLE; any thread (rf.h lets another thread give the

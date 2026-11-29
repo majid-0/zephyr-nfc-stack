@@ -230,6 +230,30 @@ static void to_polling(struct nfcs_digital_data *data, const char *why, uint64_t
 }
 
 /*
+ * The NFC-B, NFC-F and NFC-V activities read the radio's abort, not
+ * @c cancelled (activity_wait.h): while one runs, abort() aborts the radio
+ * too (digital_backend.h, Cancel). The flag is set before @c cancelled is
+ * read here, and abort() sets @c cancelled before it reads the flag, so one
+ * of the two sees the other. -ECANCELED, and the flag clear, when cancelled.
+ */
+static int other_enter(struct nfcs_digital_data *data)
+{
+	(void)atomic_set(&data->in_other, 1);
+	if (atomic_get(&data->cancelled) != 0) {
+		(void)atomic_set(&data->in_other, 0);
+		return -ECANCELED;
+	}
+
+	return 0;
+}
+
+/* The end of the activity other_enter() began. */
+static void other_leave(struct nfcs_digital_data *data)
+{
+	(void)atomic_set(&data->in_other, 0);
+}
+
+/*
  * The gap after a poll that found nothing: the period, or in the start window
  * the start period (digital_backend.h). A card that is not yet listening at
  * the first SENS_REQ, such as one started together with the reader, is then
@@ -986,6 +1010,10 @@ static int poll_one_tech(const struct nfcs_digital_config *cfg, struct nfcs_digi
 		return ret;
 	}
 
+	ret = other_enter(data);
+	if (ret != 0) {
+		return ret;
+	}
 	ret = -ENOTSUP;
 #if defined(CONFIG_NFC_STACK_POLL_B)
 	if (tech == NFCS_TECH_B) {
@@ -1002,6 +1030,7 @@ static int poll_one_tech(const struct nfcs_digital_config *cfg, struct nfcs_digi
 		ret = poll_v(cfg, data, evt);
 	}
 #endif
+	other_leave(data);
 	if (ret == 0) {
 		data->active_tech = (uint8_t)tech;
 		data->index = 0U;
@@ -1151,8 +1180,13 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 		break;
 	case NFCS_DIGITAL_SELECTED:
 		if (data->active_tech == NFCS_TECH_B) {
+			ret = other_enter(data);
+			if (ret != 0) {
+				return ret;
+			}
 			ret = activate_b(cfg, data, data->index, (enum nfcs_protocol)data->proto,
 					 evt);
+			other_leave(data);
 			if ((ret == -EIO) || (ret == -ECANCELED)) {
 				return ret;
 			}
@@ -1956,7 +1990,12 @@ static int dig_t3t_poll(const struct nfcs_backend *be, uint16_t sc, uint8_t rc, 
 	if (data->active_tech != NFCS_TECH_F) {
 		return -ENOTSUP;
 	}
+	ret = other_enter(data);
+	if (ret != 0) {
+		return ret;
+	}
 	ret = nfcs_act_nfcf_poll(cfg->rf, NFCS_BITRATE_212, sc, rc, tsn, &r, &valid);
+	other_leave(data);
 	if ((ret == -EIO) || (ret == -ECANCELED) || (ret == -EINVAL)) {
 		return ret;
 	}
@@ -1988,12 +2027,15 @@ static void dig_abort(const struct nfcs_backend *be)
 	k_sem_give(cfg->wake);
 	/*
 	 * The wait between polls may be the radio's low-power card detection,
-	 * which only nfcs_rf_abort() ends (rf.h, Abort). After the flag above,
-	 * so that a claim that clears the radio's abort sees the flag. Only an
-	 * attached radio is the backend's to abort, and only one that waits so.
+	 * which only nfcs_rf_abort() ends (rf.h, Abort), and an NFC-B, NFC-F or
+	 * NFC-V activity reads only the radio's abort (other_enter()). After the
+	 * flag above, so that a claim that clears the radio's abort, or an
+	 * activity about to start, sees the flag. Only an attached radio is the
+	 * backend's to abort.
 	 */
-	if (IS_ENABLED(CONFIG_NFC_STACK_POLL_LPCD) && data->attached &&
-	    nfcs_rf_has(cfg->rf, NFCS_RF_FEAT_LPCD)) {
+	if (data->attached &&
+	    ((atomic_get(&data->in_other) != 0) ||
+	     (IS_ENABLED(CONFIG_NFC_STACK_POLL_LPCD) && nfcs_rf_has(cfg->rf, NFCS_RF_FEAT_LPCD)))) {
 		nfcs_rf_abort(cfg->rf);
 	}
 }
