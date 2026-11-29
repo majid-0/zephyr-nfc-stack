@@ -48,19 +48,7 @@ Items are ranked by impact inside each group.
   stops in an NFC-B session and restarts into an NFC-A collision.
 - **Confidence**: shown, checked.
 
-### 2. Type 2 NDEF write can overwrite TLVs that follow the NDEF TLV
-
-- **Where**: `subsys/nfc_stack/tag/t2t.c:1096-1099`; compare
-  `subsys/nfc_stack/tag/t5t.c:762-774`.
-- **Evidence**: on Type 2 the room for the new message is everything from the NDEF TLV to the end
-  of the data area. On Type 5 the room ends at the next TLV.
-- **Impact**: writing a longer message to a Type 2 tag that carries a proprietary TLV after its
-  NDEF TLV destroys that TLV without any error.
-- **Direction**: decide whether Type 2 should stop at a following TLV as Type 5 does, or state the
-  behaviour in `rw.h`.
-- **Confidence**: shown, checked. The impact on real tags is inferred.
-
-### 3. A damaged listen frame can be delivered as good (ST25R3916)
+### 2. A damaged listen frame can be delivered as good (ST25R3916)
 
 - **Where**: `drivers/nfc/st25r3916/st25r3916_listen.c:788-805`,
   `drivers/nfc/st25r3916/st25r3916_listen.c:727-758`.
@@ -76,6 +64,18 @@ Items are ranked by impact inside each group.
   error bits apart from end-of-receive in practice was not established.
 
 ## Medium
+
+### 3. Type 2 NDEF write can overwrite TLVs that follow the NDEF TLV
+
+- **Where**: `subsys/nfc_stack/tag/t2t.c:1096-1099`; compare
+  `subsys/nfc_stack/tag/t5t.c:762-774`.
+- **Evidence**: on Type 2 the room for the new message is everything from the NDEF TLV to the end
+  of the data area. On Type 5 the room ends at the next TLV.
+- **Impact**: writing a longer message to a Type 2 tag that carries a proprietary TLV after its
+  NDEF TLV destroys that TLV without any error.
+- **Direction**: decide whether Type 2 should stop at a following TLV as Type 5 does, or state the
+  behaviour in `rw.h`, which states the rule for Type 5 only (`include/nfc_stack/rw.h:87-88`).
+- **Confidence**: shown, checked. The impact on real tags is inferred.
 
 ### 4. An abort is not seen during NFC-B, NFC-F and NFC-V activities
 
@@ -198,17 +198,17 @@ Items are ranked by impact inside each group.
 - **Direction**: compare the three bytes as one version number.
 - **Confidence**: shown, checked.
 
-### 14. Functions that have never run on hardware
+### 14. Selectable paths with no passing hardware run
 
-- **Where**: `drivers/nfc/pn7160/pn7160_bus_spi.c:15`; `include/nfc_stack/drivers/st25r3916.h`
-  (NFC-V reader, "not run on a chip"); `drivers/nfc/st25r3916/Kconfig:36-47` (NFC-F listen);
-  `tests/hw/nfct_check` (build only; its README says nothing in it has run on hardware);
-  `drivers/nfc/nfct/Kconfig:57-79` (the collision-resolution-off path "did not work on the
-  bench").
-- **Impact**: these are in the tree and selectable, and are proven only against emulators written
-  by the same hands as the drivers.
-- **Direction**: mark them experimental in Kconfig, or run them.
-- **Confidence**: shown, from the code's own statements.
+- **Where**: `drivers/nfc/pn7160/pn7160_bus_spi.c:15` (the SPI transport ran on the emulated chip
+  only); NFC-V polling on the ST25R3916 (`doc/status.md:90`: no radio on the kit presents NFC-V);
+  NFC-F listen on the ST25R3916 (`doc/status.md:84`: the PN7160 saw a target and its activation
+  failed); `drivers/nfc/nfct/Kconfig:57-79` (the collision-resolution-off path "did not work on
+  the bench"); `tests/hw/nfct_check` (build only).
+- **Impact**: these are in the tree and selectable. Their only passing evidence is against
+  emulators written by the same hands as the drivers, and two of them failed when tried.
+- **Direction**: mark them experimental in Kconfig, or run and fix them.
+- **Confidence**: shown, from the repository's own statements.
 
 ### 15. ST25R3916: RF-shaping registers are left at reset values; no declared settings
 
@@ -429,6 +429,13 @@ documented rules; neither is enforced.
 - Code comments cite "Architecture section 9" of the old `doc/architecture.md`
   (for example `subsys/nfc_stack/ce/ce_engine.c:610`), and `doc/Doxyfile:16-20` uses that file as
   its main page. The file is kept as a pointer with a section table so these still resolve.
+- Two contributor guides (`doc/skills/add-ce-kind/SKILL.md:23`,
+  `doc/skills/add-nfc-technology/SKILL.md:21`) cite section 14 of that file for one statement:
+  a card-emulation kind or a technology has no single place where it plugs in. That is still
+  true: a new kind touches `ce.h`, both card-emulation paths and the start checks.
+- The generated API documentation does not build with the Doxygen found on this machine: it
+  stops at `include/nfc_stack/drivers/nfct.h:189` ("unbalanced grouping commands", warnings
+  are errors). This is in the tree as it was, not caused by this set.
 
 ## Not determined
 

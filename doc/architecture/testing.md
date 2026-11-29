@@ -181,6 +181,8 @@ kept outside it. From the repository alone, `scripts/verify.sh` and
   behaves that way on a bench.
 - **Hardware evidence is narrow.** It is three radios talking to each other on one board, run by
   hand. Phones and commercial readers are outside the tree.
-- **Never run on hardware at all**, by the code's own statements: the NFCT register access file
-  as built for the SoC in any suite that runs, the PN7160 SPI transport, NFC-V polling on the
-  ST25R3916, NFC-F listen on the ST25R3916.
+- **No passing hardware run**, by the repository's own statements: the PN7160 SPI transport
+  (emulated chip only), NFC-V polling on the ST25R3916 (no radio on the kit presents NFC-V), and
+  NFC-F listen on the ST25R3916 (the one recorded bench attempt, a PN7160 as reader, failed;
+  `doc/status.md:84`). The NFCT driver, by contrast, has run on the kit many times in
+  `tests/hw/three_radios`; `doc/status.md` holds the record. No automated run covers any of it.

@@ -63,7 +63,8 @@ help text gives the reason; "inferred" means this document concluded it from the
   (`ce_engine.c` and `listen_be.c`) that must be kept in step by hand.
 - **Alternatives.** Emulate NCI on top of the front end: one path, but a large layer whose only
   purpose is to hide capability.
-- Reason: stated (`subsys/nfc_stack/backend/backend.h:10-15`).
+- Reason: stated (`subsys/nfc_stack/backend/backend.h:10-15`). `CHANGELOG.md` records the later
+  step that a stack with the digital backend can also emulate on its node's radio.
 
 ## 5. Layering is enforced by a script, card families stay out
 
@@ -204,7 +205,8 @@ help text gives the reason; "inferred" means this document concluded it from the
 - **Decision.** An NFC-A profile makes the controller listen on NFC-A only; an NFC-B profile on
   NFC-B only (`subsys/nfc_stack/nci/nci_backend.h:183-185`).
 - **Context and reason.** Listening on both, the controller answered a reader's NFC-B poll for an
-  NFC-A card and the reader's NFC-A session then failed. Reason: stated.
+  NFC-A card and the reader's NFC-A session then failed. `CHANGELOG.md` records the bench case:
+  read right after a reset, such a card failed 5 of 6 times. Reason: stated.
 - **Consequences.** A card is visible on one technology. Listen parameters of the other
   technology are still written back to chip defaults.
 
@@ -220,7 +222,7 @@ help text gives the reason; "inferred" means this document concluded it from the
 
 - **Decision.** The build refuses more than 10 MHz. The condition "above 5 MHz only with an I/O
   supply of 3.0 V or more" is carried in a header comment and the binding text
-  (`drivers/nfc/st25r3916/st25r3916_reg.h:55-59`, `dts/bindings/nfc/st,st25r3916.yaml:11-13`). The hardware test board runs at 2 MHz.
+  (`drivers/nfc/st25r3916/st25r3916_reg.h:55-59`, `dts/bindings/nfc/st,st25r3916.yaml:11-13`). The bench runs recorded in `CHANGELOG.md` and the hardware test overlay use 2 MHz.
 - **Consequences.** The condition is not enforced; a board at 8 MHz and 1.8 V I/O builds.
 - Reason: stated.
 

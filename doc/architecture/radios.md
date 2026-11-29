@@ -201,8 +201,8 @@ Other listen facts:
   command. A refused answer is not sent late; the receiver is re-armed.
 - The field detector is automatic; field-on and field-off arrive as interrupts and become FIELD
   events.
-- NFC-F listen exists behind `CONFIG_NFC_STACK_ST25R3916_LISTEN_F` (off by default) and has run
-  on the emulated chip only.
+- NFC-F listen exists behind `CONFIG_NFC_STACK_ST25R3916_LISTEN_F` (off by default). It works
+  on the emulated chip; the one recorded bench attempt failed (`doc/status.md:84`).
 
 ### Wake-up (LPCD)
 
