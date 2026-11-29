@@ -358,16 +358,21 @@ static uint32_t pmu_derive(uint32_t vdd_up_uv, uint8_t *pmu)
 }
 
 /* ENABLE_OTHER_NTF_CFG: 0x01 reports a retried crystal start-up kick. UM11495 Table 98. */
-#define OTHER_NTF_TAG   0x6FU
-#define OTHER_NTF_XTAL  0x01U
-/* First firmware with ENABLE_OTHER_NTF_CFG and CLOCK_SEL_CFG b4: 12.50.11. UM11495 Table 98. */
-#define XTAL_CFG_FW_MIN 0x11U
+#define OTHER_NTF_TAG  0x6FU
+#define OTHER_NTF_XTAL 0x01U
+/*
+ * First firmware with ENABLE_OTHER_NTF_CFG and CLOCK_SEL_CFG b4: 12.50.11 (UM11495 Table 98), as
+ * ROM code, FLASH major and FLASH minor version (UM11495 Table 35).
+ */
+static const uint8_t xtal_cfg_fw_min[3] = {0x12U, 0x50U, 0x11U};
 
-/* Whether the firmware has the crystal start-up settings, 12.50.11 or later. */
+/*
+ * Whether the firmware has the crystal start-up settings, 12.50.11 or later: the three bytes
+ * compared as one version number, the ROM code version first.
+ */
 static bool fw_has_xtal_cfg(const struct pn7160_data *data)
 {
-	return (data->version.fw[0] == 0x12U) && (data->version.fw[1] == 0x50U) &&
-	       (data->version.fw[2] >= XTAL_CFG_FW_MIN);
+	return memcmp(data->version.fw, xtal_cfg_fw_min, sizeof(xtal_cfg_fw_min)) >= 0;
 }
 
 /*

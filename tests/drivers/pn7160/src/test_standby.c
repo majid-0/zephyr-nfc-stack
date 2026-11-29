@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: NXP UM11495 Rev 1.8 sections 4.2.3, 6.1, Table 34, section 10.6.1, Tables 92 to 95,
+ * Sources: NXP UM11495 Rev 1.8 sections 4.2.3, 6.1, Tables 34, 35, section 10.6.1, Tables 92 to 95,
  *          Table 98;
  *          NXP PN7160/PN7161 data sheet Rev 4.2 sections 6.3, 11.1.2
  */
@@ -18,6 +18,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/pm/device_runtime.h>
@@ -404,5 +405,45 @@ ZTEST(pn7160_chip, test_chip_cold_start_target_found)
 		zassert_equal(msg.oid, T_OID_RF_INTF_ACT, "%s: oid 0x%02x", c->t.name, msg.oid);
 		zassert_not_equal(clock_sel(c) & PN7160_CLOCK_SEL_KICK_BOOST, 0U, "%s: b4 clear",
 				  c->t.name);
+	}
+}
+
+/*
+ * The crystal start-up settings go to firmware 12.50.11 and every later one (UM11495 Table 98),
+ * read as ROM code, FLASH major, FLASH minor version (UM11495 Table 35): CLOCK_SEL_CFG b4 is set
+ * at initialisation from 12.50.11 on, a later major or ROM code version included, and never
+ * before it.
+ */
+ZTEST(pn7160_chip, test_chip_xtal_cfg_by_firmware_version)
+{
+	static const struct {
+		uint8_t fw[3];
+		bool applied;
+	} cases[] = {
+		{{0x11U, 0xFFU, 0xFFU}, false}, {{0x12U, 0x4FU, 0xFFU}, false},
+		{{0x12U, 0x50U, 0x05U}, false}, {{0x12U, 0x50U, 0x10U}, false},
+		{{0x12U, 0x50U, 0x11U}, true},  {{0x12U, 0x50U, 0x12U}, true},
+		{{0x12U, 0x51U, 0x00U}, true},  {{0x13U, 0x00U, 0x00U}, true},
+	};
+
+	if (!IS_ENABLED(CONFIG_NFC_STACK_PN7160_XTAL_KICK_BOOST)) {
+		ztest_test_skip();
+	}
+	ARRAY_FOR_EACH(main_chips, _k) {
+		struct chip *c = main_chips[_k];
+
+		ARRAY_FOR_EACH(cases, _i) {
+			struct nfcs_nci_emul_reset_info ri;
+
+			pn7160_emul_restart(c->emul);
+			nfcs_nci_emul_reset_info_get(chip_nci(c), &ri);
+			memcpy(&ri.mfr[1], cases[_i].fw, sizeof(cases[_i].fw));
+			nfcs_nci_emul_reset_info_set(chip_nci(c), &ri);
+			zassert_equal(clock_sel(c) & PN7160_CLOCK_SEL_KICK_BOOST, 0U);
+			nci_test_init(&c->t, NULL);
+			zassert_equal((clock_sel(c) & PN7160_CLOCK_SEL_KICK_BOOST) != 0U,
+				      cases[_i].applied, "%s: firmware %02x.%02x.%02x", c->t.name,
+				      cases[_i].fw[0], cases[_i].fw[1], cases[_i].fw[2]);
+		}
 	}
 }
