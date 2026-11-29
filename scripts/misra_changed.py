@@ -43,6 +43,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -55,6 +56,7 @@ FINDING = re.compile(r"^(.+?):(\d+): ([^:]+): (.*)$")
 PRELUDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "misra_prelude.h")
 IMACROS_OPTION = re.compile(r"-imacros\s+(\S+)")
 IMACROS = {}
+SYSTEM_DIRS = {}
 LOCATION = re.compile(r"^(.+?):\d+")
 CERT_LINE = re.compile(r"(?i)(cert[-_ ]?c[-_ ]?2016|CERT C|[A-Z]{3}[0-9]{2}-C)")
 
@@ -135,6 +137,66 @@ def plan_runs(files, databases):
     return runs
 
 
+def compiler_dirs(arguments):
+    """The directories a build's compiler searches for <...> headers, without its own.
+
+    The C library's headers (errno.h, string.h) come from the compiler's default search
+    list and from -specs, which cppcheck does not read. GCC's own headers (stddef.h,
+    stdint.h) are left out: they are written on compiler builtins that cppcheck lacks,
+    and cppcheck's standard library configuration knows the names they declare.
+    """
+    flags = [arg for arg in arguments[1:]
+             if arg.startswith(("-specs=", "-mcpu=", "-mthumb", "-mfloat-abi=", "-mfpu=",
+                                "--sysroot="))]
+    key = (arguments[0],) + tuple(flags)
+    if key not in SYSTEM_DIRS:
+        try:
+            run = subprocess.run([arguments[0]] + flags + ["-E", "-v", "-x", "c", os.devnull],
+                                 capture_output=True, text=True)
+            lines = run.stderr.splitlines()
+        except OSError:
+            lines = []
+        dirs, inside = [], False
+        for line in lines:
+            if line.startswith("#include <...> search starts here:"):
+                inside = True
+            elif line.startswith("End of search list."):
+                inside = False
+            elif inside:
+                name = os.path.normpath(line.strip())
+                if "/lib/gcc/" not in name:
+                    dirs.append(name)
+        SYSTEM_DIRS[key] = dirs
+    return SYSTEM_DIRS[key]
+
+
+def project_file(database):
+    """A copy of a compile database in which the system include directories are -I options.
+
+    Cppcheck's project import reads -I and -D but neither -isystem nor the compiler's
+    default search list, so a C library name (EAGAIN) would be unknown to it.
+    """
+    path = os.path.join(os.path.dirname(database), "misra_compile_commands.json")
+    with open(database, encoding="utf-8") as handle:
+        entries = json.load(handle)
+    for entry in entries:
+        arguments = entry.get("arguments") or shlex.split(entry.get("command", ""))
+        if not arguments:
+            continue
+        extra = [arguments[k + 1] for k in range(len(arguments) - 1)
+                 if arguments[k] == "-isystem"]
+        extra += compiler_dirs(arguments)
+        arguments = arguments + ["-I" + name for name in extra]
+        entry.pop("arguments", None)
+        entry["command"] = shlex.join(arguments)
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(entries, handle)
+    except OSError as problem:
+        raise SystemExit(error("cannot write %s: %s" % (path, problem)))
+    return path
+
+
 def forced_include(database):
     """The one file cppcheck includes before each source of a build, kept in the build directory.
 
@@ -166,7 +228,7 @@ def cppcheck_command(extra, database, files, jobs):
     # not: misra_prelude.h gives the macros Zephyr's headers need, and the build's own
     # -imacros files (autoconf.h) follow it.
     return command + ["--platform=unix32", "--include=" + forced_include(database),
-                      "--project=" + database] + \
+                      "--project=" + project_file(database)] + \
         ["--file-filter=" + os.path.join(REAL_ROOT, name) for name in files]
 
 
