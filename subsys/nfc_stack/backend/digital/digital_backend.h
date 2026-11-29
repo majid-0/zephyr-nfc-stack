@@ -494,7 +494,9 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  * abort().
  *
  * get_caps(be, caps)
- *   Writes poll_techs = NFCS_TECH_BIT(NFCS_TECH_A), listen_techs = 0,
+ *   Writes poll_techs = the technologies this build polls (NFC-A, and
+ *   NFC-B, NFC-F and NFC-V with CONFIG_NFC_STACK_POLL_B, _F and _V),
+ *   listen_techs = 0,
  *   max_xfer = NFCS_DIGITAL_MAX_XFER, max_targets =
  *   NFCS_ACT_NFCA_DEVICES_LIMIT. Does not touch the radio, does not block.
  *   Returns 0.
@@ -508,9 +510,10 @@ extern const struct nfcs_backend_api nfcs_digital_api;
  *   list is empty (stop() emptied it, or it never had an entry).
  *   0         started.
  *   -EINVAL   @p cfg is NULL.
- *   -ENOTSUP  cfg->poll_techs is not exactly NFCS_TECH_BIT(NFCS_TECH_A)
- *             (struct nfcs_discovery_cfg has no listen request to refuse),
- *             or the radio has no RF tier for poll NFC-A or no direct claim.
+ *   -ENOTSUP  cfg->poll_techs is 0 or names a technology this build does
+ *             not poll (struct nfcs_discovery_cfg has no listen request to
+ *             refuse), or the radio has no RF tier for a poll technology
+ *             asked for, or no direct claim.
  *   -ENODEV   the radio's chip device is not ready (nfcs_rf_attach()).
  *   -EBUSY    not IDLE, or the radio has another user: claimed directly
  *             (nfcs_rf_claim()), or another stack attached. From a
