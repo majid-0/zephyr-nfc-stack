@@ -707,15 +707,15 @@ static int crc_strip(struct nfcs_rf_frame *frame, size_t *len)
 		return -EBADMSG;
 	}
 	crc = crc16_ccitt(RF_ST_CRC_PRESET, frame->rx, *len - RF_ST_CRC_LEN);
-	if (crc != sys_get_le16(&frame->rx[*len - RF_ST_CRC_LEN])) {
+	*len -= RF_ST_CRC_LEN;
+	frame->rx_bits -= 8U * RF_ST_CRC_LEN;
+	if (crc != sys_get_le16(&frame->rx[*len])) {
+		/* rf.h: the answer stays at rx, rx_bits long, its EoD not counted. */
 		LOG_DBG("transceive: CRC_A %04xh, received %04xh", crc,
-			sys_get_le16(&frame->rx[*len - RF_ST_CRC_LEN]));
-		frame->rx_bits = 0U;
+			sys_get_le16(&frame->rx[*len]));
 		frame->rx_status = NFCS_RF_RX_CRC_ERR;
 		return -EBADMSG;
 	}
-	*len -= RF_ST_CRC_LEN;
-	frame->rx_bits -= 8U * RF_ST_CRC_LEN;
 	return 0;
 }
 

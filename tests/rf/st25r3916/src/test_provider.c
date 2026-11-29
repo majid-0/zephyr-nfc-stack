@@ -793,8 +793,12 @@ ZTEST(rf_st25r3916, test_rx_crc_without_tx_crc)
 	ans[3] ^= 0x01U;
 	f = frame_of(NFCS_RF_RX_CRC, tx, 16U);
 	scripted(ans, sizeof(ans), 0);
+	memset(rx, 0, 2);
 	zassert_equal(xfer(&f), -EBADMSG);
 	zassert_equal(f.rx_status, NFCS_RF_RX_CRC_ERR);
+	/* rf.h: rx_bits says how much of the damaged answer is at rx, the EoD not counted. */
+	zassert_equal(f.rx_bits, 16U);
+	zassert_mem_equal(rx, ans, 2);
 
 	f = frame_of(NFCS_RF_RX_CRC, tx, 16U);
 	scripted(ack, sizeof(ack), 4);
