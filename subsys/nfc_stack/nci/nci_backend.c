@@ -1866,7 +1866,7 @@ static int listen_cfg_get(const struct nfcs_backend *be, struct listen_param *p,
 			p[i].cur_len = p[i].cur_long ? 0U : n;
 			(void)memcpy(p[i].cur, &d->rsp[at + 2U], p[i].cur_len);
 		}
-		at += 2U + n;
+		at += 2U + (size_t)n;
 	}
 
 	return ST_OK;
@@ -1947,9 +1947,10 @@ static int listen_cfg(const struct nfcs_backend *be, const struct nfcs_ce_profil
 		} else {
 			/* The controller's own bits as it reported them. NCI 2.0 Tables 34, 36, 43.
 			 */
-			cmd[n] =
-				(uint8_t)(((p[i].cur_len == 1U) ? (p[i].cur[0] & ~p[i].mask) : 0U) |
-					  p[i].val[0]);
+			cmd[n] = (uint8_t)(((p[i].cur_len == 1U)
+						    ? (uint8_t)(p[i].cur[0] & (uint8_t)~p[i].mask)
+						    : 0U) |
+					   p[i].val[0]);
 		}
 		n += p[i].len;
 		count++;
@@ -3514,7 +3515,7 @@ static int t3t_poll_ntf(struct nfcs_nci_backend_data *d, const struct nfcs_nci_m
 			tap_sensf_res(d, &p[at + 1U], len);
 			(*res_count)++;
 		}
-		at += 1U + len;
+		at += 1U + (size_t)len;
 	}
 
 	return 0;

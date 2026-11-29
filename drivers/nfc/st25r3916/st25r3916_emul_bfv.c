@@ -564,9 +564,9 @@ bool st25r3916_emul_bfv_frame(const struct emul *target, const uint8_t *regs, ui
 		answer->air_fc = (uint32_t)(periods * BFV_V_PERIOD_FC);
 	} else {
 		size_t n = MIN(in->tx[first_idx].len, (size_t)ST25R3916_FIFO_SIZE - BFV_EOD_LEN);
-		uint32_t bit_fc = (tech == ST25R3916_EMUL_CARD_B) ? BFV_B_ETU_FC
-				  : (rate == BFV_RATE_64)         ? 64U
-								  : 32U;
+		uint32_t bit_fc = (tech == ST25R3916_EMUL_CARD_B) ? (uint32_t)BFV_B_ETU_FC
+				  : (rate == BFV_RATE_64)         ? (uint32_t)64U
+								  : (uint32_t)32U;
 
 		in->tx[first_idx].len = n;
 		answer->len = (uint16_t)bf_answer(tech, &in->tx[first_idx], answer->data);

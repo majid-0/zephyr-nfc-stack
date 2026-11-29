@@ -100,7 +100,7 @@ static bool on_frame(void *ctx, const struct st25r3916_emul_poll_frame *frame,
 	} else {
 		last = bit_of(frame->data, (size_t)frame->bits - 1U);
 	}
-	answer->delay_fc = (FDT_N_MIN * BIT_FC) + ((last != 0U) ? FDT_ADD_1 : FDT_ADD_0);
+	answer->delay_fc = ((uint32_t)FDT_N_MIN * BIT_FC) + ((last != 0U) ? FDT_ADD_1 : FDT_ADD_0);
 	answer->slots = 0U;
 	if ((end < 8U) && (first == 0U)) {
 		/* A short frame: no parity bit (Digital 2.3 section 6.3.2). */

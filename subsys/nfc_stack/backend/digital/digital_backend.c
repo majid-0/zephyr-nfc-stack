@@ -1370,7 +1370,7 @@ static int dig_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_pr
 				(int)data->other.protocol, (int)protocol);
 			return -EINVAL;
 		}
-	} else if (((unsigned int)protocol >= BITS_PER_BYTE) ||
+	} else if (((unsigned int)protocol >= (unsigned int)BITS_PER_BYTE) ||
 		   ((protocols_of(&data->devs[index]) & BIT(protocol)) == 0U)) {
 		LOG_DBG("select: candidate %u does not offer protocol %d", index, (int)protocol);
 		return -EINVAL;

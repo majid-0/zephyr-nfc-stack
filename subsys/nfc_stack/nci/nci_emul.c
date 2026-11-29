@@ -196,7 +196,7 @@ static int q_ctrl_locked(struct nfcs_nci_emul *e, uint8_t mt, uint8_t gid, uint8
 {
 	uint8_t pkt[NFCS_NCI_EMUL_PKT_MAX];
 	size_t off = 0U;
-	size_t step = (seg == 0U) ? 255U : seg;
+	size_t step = (seg == 0U) ? (size_t)255U : (size_t)seg;
 	size_t total = MIN(len, 255U);
 	int ret;
 

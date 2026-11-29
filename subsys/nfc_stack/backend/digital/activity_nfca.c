@@ -117,7 +117,7 @@ static int resolve_one(const struct nfcs_rf *rf, const atomic_t *cancel,
 			/* Symbol 11: the collided bit set to 1 (Req 9.3.4.12). */
 			LOG_DBG("resolve: CL%u collision at CLn bit %u, sent as 1 next", level,
 				bits);
-			cln[bits / 8U] |= (uint8_t)BIT(bits % 8U);
+			cln[bits / 8U] |= (uint8_t)BIT((uint32_t)bits % 8U);
 			bits++;
 		}
 

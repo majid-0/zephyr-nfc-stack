@@ -60,7 +60,7 @@ BUILD_ASSERT((ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES + 1U) * PAR_BYTE_BITS > PAR
 #define NFCA_LAST_BITS_MAX 7U
 
 /* The No-response timer holds 16 bits, nrt15 to nrt0. DS12484 and DS13541 Tables 49 and 50. */
-#define NRT_COUNT_MAX UINT16_MAX
+#define NRT_COUNT_MAX ((uint32_t)UINT16_MAX)
 
 /* The public limit on a no-response time is that count in the 4096/fc step. */
 BUILD_ASSERT(ST25R3916_NFCA_NO_RESPONSE_FC_MAX == NRT_COUNT_MAX * ST25R3916_NRT_STEP_LONG_FC);

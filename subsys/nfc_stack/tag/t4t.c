@@ -301,7 +301,7 @@ int nfcs_t4t_range_pieces(size_t offset, size_t n, uint16_t ml, uint8_t *piece, 
 		return -EINVAL;
 	}
 
-	p = MIN(ml, NFCS_T4T_PIECE_MAX);
+	p = MIN((size_t)ml, NFCS_T4T_PIECE_MAX);
 	/* ceil(n / p) without forming n + p - 1, which wraps for n near SIZE_MAX. */
 	c = (n / p) + (((n % p) != 0U) ? 1U : 0U);
 	*piece = (uint8_t)p;

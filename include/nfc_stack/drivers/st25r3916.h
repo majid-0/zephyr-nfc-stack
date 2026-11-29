@@ -109,8 +109,8 @@
  */
 #ifdef CONFIG_NFC_STACK_RF_FRAME_MAX
 #define ST25R3916_FRAME_IMAGE_SIZE                                                                 \
-	(((CONFIG_NFC_STACK_RF_FRAME_MAX + 2) < ST25R3916_FIFO_SIZE)                               \
-		 ? (CONFIG_NFC_STACK_RF_FRAME_MAX + 2)                                             \
+	((((uint32_t)CONFIG_NFC_STACK_RF_FRAME_MAX + 2U) < ST25R3916_FIFO_SIZE)                    \
+		 ? ((uint32_t)CONFIG_NFC_STACK_RF_FRAME_MAX + 2U)                                  \
 		 : ST25R3916_FIFO_SIZE)
 #else
 #define ST25R3916_FRAME_IMAGE_SIZE ST25R3916_FIFO_SIZE
@@ -185,7 +185,7 @@
  * FIFO holds 512 bytes, 4096 bits (DS12484 and DS13541 section 4.3.1), so 455
  * bytes, 4095 bits.
  */
-#define ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES ((ST25R3916_FIFO_SIZE * 8) / 9)
+#define ST25R3916_NFCA_CALLER_PARITY_MAX_BYTES ((ST25R3916_FIFO_SIZE * 8U) / 9U)
 
 /** What a frame sends. */
 enum st25r3916_nfca_tx {

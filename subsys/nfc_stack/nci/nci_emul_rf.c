@@ -735,7 +735,7 @@ static void cmd_routing_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, si
 		} else {
 			/* Another route or power state: not to the DH when switched on. */
 		}
-		off += 2U + l;
+		off += 2U + (size_t)l;
 	}
 	if (p[0] == 1U && !rf->pend_bad) {
 		/* More to follow: effective after the last. */

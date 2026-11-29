@@ -1276,14 +1276,16 @@ size_t nfcs_card_model_poll_res(const struct nfcs_card_model *card, uint8_t *res
 static int init(struct nfcs_card_model *card, const struct nfcs_card_model_a *a,
 		enum nfcs_card_model_kind kind)
 {
+	bool apdu = kind == NFCS_CARD_MODEL_APDU;
+	bool iso_dep = (a != NULL) && ((a->sel_res & SAK_ISO_DEP) != 0U);
+
 	if ((card == NULL) || (a == NULL) ||
 	    ((a->nfcid1_len != 4U) && (a->nfcid1_len != 7U) && (a->nfcid1_len != 10U)) ||
 	    ((a->sel_res & SAK_CASCADE) != 0U)) {
 		return -EINVAL;
 	}
-	if (((kind == NFCS_CARD_MODEL_APDU) != ((a->sel_res & SAK_ISO_DEP) != 0U)) ||
-	    ((kind == NFCS_CARD_MODEL_APDU) &&
-	     ((a->fsci > 8U) || (a->fwi > 14U) || (a->hist_len > NFCS_CARD_MODEL_HIST_MAX)))) {
+	if ((apdu != iso_dep) || (apdu && ((a->fsci > 8U) || (a->fwi > 14U) ||
+					   (a->hist_len > NFCS_CARD_MODEL_HIST_MAX)))) {
 		return -EINVAL;
 	}
 	(void)memset(card, 0, sizeof(*card));

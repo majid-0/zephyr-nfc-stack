@@ -2550,7 +2550,7 @@ static void frame_end(const struct st25r3916_emul_cfg *cfg, struct st25r3916_emu
 
 	switch (f->cmd) {
 	case ST25R3916_CMD_SET_DEFAULT:
-	case ST25R3916_CMD_SET_DEFAULT + 1: {
+	case ST25R3916_CMD_SET_DEFAULT + 1U: {
 		/*
 		 * Section 4.4.1 of both datasheets says Set default resets all
 		 * registers, but footnote 1 of the Operation control register

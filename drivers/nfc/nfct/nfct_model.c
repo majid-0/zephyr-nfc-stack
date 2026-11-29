@@ -595,12 +595,14 @@ static void write_locked(uint32_t off, uint32_t val)
 	case NFCT_RXD_AMOUNT:
 		violation("write to a read-only register");
 		break;
-	case NFCT_AUTOCOLRESCONFIG:
+	case NFCT_AUTOCOLRESCONFIG: {
+		bool enable = (val & NFCT_AUTOCOLRESCONFIG_DISABLED) == 0U;
+
 		if ((val & NFCT_AUTOCOLRESCONFIG_BIT1) == 0U) {
 			violation("AUTOCOLRESCONFIG written without bit 1 (8.13.14.71)");
 		}
 		*reg(off) = val;
-		if (activated() && (m.autocol != ((val & NFCT_AUTOCOLRESCONFIG_DISABLED) == 0U))) {
+		if (activated() && (m.autocol != enable)) {
 			if ((m.state == NFCT_MODEL_ACTIVE) && m.autocol) {
 				/* Section 8.13.8: it can be disabled while in ACTIVE_A. */
 				m.autocol = false;
@@ -610,6 +612,7 @@ static void write_locked(uint32_t off, uint32_t val)
 			}
 		}
 		break;
+	}
 	case NFCT_SENSRES:
 		if ((val & (NFCT_SENSRES_RFU5 | NFCT_SENSRES_RFU74_MASK)) != 0U) {
 			violation("SENSRES RFU bits set (8.13.14.72)");
@@ -728,10 +731,10 @@ static size_t cascade_bytes(uint8_t level, uint8_t out[5])
 {
 	uint32_t size = FIELD_GET(NFCT_SENSRES_NFCIDSIZE_MASK, *reg(NFCT_SENSRES));
 	uint8_t id[10];
-	size_t len = (size == NFCT_SENSRES_NFCIDSIZE_TRIPLE)   ? 10U
-		     : (size == NFCT_SENSRES_NFCIDSIZE_DOUBLE) ? 7U
-							       : 4U;
-	size_t levels = (len == 10U) ? 3U : ((len == 7U) ? 2U : 1U);
+	size_t len = (size == NFCT_SENSRES_NFCIDSIZE_TRIPLE)   ? (size_t)10U
+		     : (size == NFCT_SENSRES_NFCIDSIZE_DOUBLE) ? (size_t)7U
+							       : (size_t)4U;
+	size_t levels = (len == 10U) ? (size_t)3U : ((len == 7U) ? (size_t)2U : (size_t)1U);
 	uint32_t w[3] = {*reg(NFCT_NFCID1_THIRDLAST), *reg(NFCT_NFCID1_SECONDLAST),
 			 *reg(NFCT_NFCID1_LAST)};
 	size_t first;
@@ -739,7 +742,7 @@ static size_t cascade_bytes(uint8_t level, uint8_t out[5])
 	/* Table 43: THIRDLAST holds Q R S, SECONDLAST T U V, LAST W X Y Z; Z in bits 7:0. */
 	for (size_t i = 0; i < len; i++) {
 		size_t pos = (10U - len) + i;
-		size_t r = (pos < 3U) ? 0U : ((pos < 6U) ? 1U : 2U);
+		size_t r = (pos < 3U) ? (size_t)0U : ((pos < 6U) ? (size_t)1U : (size_t)2U);
 		size_t nb = (r == 2U) ? 4U : 3U;
 		size_t k = (r == 0U) ? pos : ((r == 1U) ? pos - 3U : pos - 6U);
 
@@ -749,11 +752,11 @@ static size_t cascade_bytes(uint8_t level, uint8_t out[5])
 		return 0U;
 	}
 	if (level + 1U < levels) {
-		first = 3U * level;
+		first = 3U * (size_t)level;
 		out[0] = CASCADE_TAG;
 		(void)memcpy(&out[1], &id[first], 3U);
 	} else {
-		first = 3U * level;
+		first = 3U * (size_t)level;
 		(void)memcpy(out, &id[first], 4U);
 	}
 	out[4] = out[0] ^ out[1] ^ out[2] ^ out[3];

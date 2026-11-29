@@ -210,7 +210,7 @@ static const uint8_t v_rx_eof[ST_V_RX_EOF_LEN] = {1, 0, 1, 1, 1, 0, 0, 0};
 #define ST_BF_MASK_RX_FC ST25R3916_NFCA_MASK_RX_FC_MIN
 
 /* No-response timer: 16 bits (Tables 49, 50) in the 64/fc or 4096/fc step (Table 51). */
-#define NRT_COUNT_MAX UINT16_MAX
+#define NRT_COUNT_MAX ((uint32_t)UINT16_MAX)
 
 /*
  * Software bounds: as st25r3916_rf.c, 2048/fc per FIFO byte, which is above
@@ -271,7 +271,7 @@ struct poll_timers {
 static void setup_log(const struct device *dev, const char *tech)
 {
 	const struct st25r3916_config *cfg = dev->config;
-	uint8_t a[SETUP_LOG_REG_LAST - SETUP_LOG_REG_FIRST + 1];
+	uint8_t a[SETUP_LOG_REG_LAST - SETUP_LOG_REG_FIRST + 1U];
 	static const uint16_t b_regs[] = {
 		ST25R3916_REG_TX_DRIVER,
 		ST25R3916_REG_SUBCARRIER_START_TIMER,

@@ -564,7 +564,7 @@ static int f_frame(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size_t l
 	if (sensf && (regs[ST25R3916_REG_NFCIP_1_PASSIVE_TARGET_DEFINITION] &
 		      ST25R3916_BIT_D_212_424_1R) == 0U) {
 		bool any = (f[2] == 0xFFU) && (f[3] == 0xFFU);
-		size_t n = F_RES_LEN + ((f[4] != 0U) ? F_RD_LEN : 0U);
+		size_t n = (size_t)F_RES_LEN + ((f[4] != 0U) ? F_RD_LEN : 0U);
 
 		regs[ST25R3916_REG_PASSIVE_TARGET_INTERRUPT] |= ST25R3916_BIT_I_RXE_PTA;
 		if (!any && ((f[2] != pt[PT_F_SC]) || (f[3] != pt[PT_F_SC + 1U]))) {
@@ -816,7 +816,7 @@ void st25r3916_emul_lt_cmd(const struct emul *target, uint8_t cmd)
 		in->rx_armed = selected(in);
 		break;
 	case ST25R3916_CMD_SET_DEFAULT:
-	case ST25R3916_CMD_SET_DEFAULT + 1:
+	case ST25R3916_CMD_SET_DEFAULT + 1U:
 		in->tx_pending = false;
 		sync(in, regs);
 		break;

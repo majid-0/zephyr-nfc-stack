@@ -130,7 +130,7 @@ static size_t sw_only(uint8_t *apdu, uint16_t sw)
 
 static size_t file_size(const struct nfcs_ce_profile *p, uint8_t file)
 {
-	return (file == FILE_CC) ? NFCS_CE_T4T_CC_LEN : (p->mem_len + NLEN_LEN);
+	return (file == (uint8_t)FILE_CC) ? NFCS_CE_T4T_CC_LEN : (p->mem_len + NLEN_LEN);
 }
 
 /* Bytes @p off to @p off + @p n of the NDEF file: NLEN, then the message. */

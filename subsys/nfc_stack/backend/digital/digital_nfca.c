@@ -246,7 +246,7 @@ int nfcs_dig_nfca_sdd_collision(uint8_t sent, uint8_t collision_bytes, uint8_t c
 	}
 
 	/* The first collided bit, counted from the first bit of the frame sent. */
-	pos = (8U * collision_bytes) + collision_bits;
+	pos = (8U * (uint32_t)collision_bytes) + collision_bits;
 
 	/*
 	 * A radio need not promise a valid position, and damage can be reported
@@ -317,7 +317,7 @@ int nfcs_dig_nfca_sdd_res(uint8_t sdd_res[NFCS_DIG_NFCA_SDD_RES_LEN], uint8_t se
 	} else {
 		/* The collided bit as a frame bit: SEL_CMD, SEL_PAR and the bits sent first. */
 		pos = NFCS_DIG_NFCA_SDD_HDR_BITS + sent + frame->coll_bit;
-		if ((pos / 8U) > UINT8_MAX) {
+		if ((pos / 8U) > (uint32_t)UINT8_MAX) {
 			LOG_DBG("collision at frame bit %u (Transmission Error)", pos);
 			return -EBADMSG;
 		}
@@ -376,9 +376,9 @@ int nfcs_dig_nfca_sdd_req(const struct nfcs_rf *rf, const atomic_t *cancel, uint
 	tx[1] = NFCS_DIG_NFCA_SEL_PAR(NFCS_DIG_NFCA_SDD_HDR_BITS + n);
 	(void)memcpy(&tx[2], cln, DIV_ROUND_UP(n, 8U));
 	if ((n % 8U) != 0U) {
-		tx[2U + (n / 8U)] &= (uint8_t)BIT_MASK(n % 8U);
+		tx[2U + (n / 8U)] &= (uint8_t)BIT_MASK((uint32_t)n % 8U);
 	}
-	frame.tx_bits = NFCS_DIG_NFCA_SDD_HDR_BITS + n;
+	frame.tx_bits = NFCS_DIG_NFCA_SDD_HDR_BITS + (size_t)n;
 
 	command_times(&frame);
 	LOG_HEXDUMP_DBG(tx, DIV_ROUND_UP(frame.tx_bits, 8U), "tx SDD_REQ");

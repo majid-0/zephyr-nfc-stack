@@ -93,7 +93,7 @@ static int raw_read(const uint8_t *msg, size_t len, size_t pos, struct raw *r)
 
 	r->flags = msg[pos];
 	r->type_len = msg[pos + 1U];
-	hdr = HDR_FIXED + (((r->flags & FLAG_SR) != 0U) ? PLEN_SHORT : PLEN_NORMAL) +
+	hdr = (size_t)HDR_FIXED + (((r->flags & FLAG_SR) != 0U) ? PLEN_SHORT : PLEN_NORMAL) +
 	      (((r->flags & FLAG_IL) != 0U) ? IDLEN_SIZE : 0U);
 	if (left < hdr) {
 		return -EPROTO;
@@ -454,7 +454,9 @@ static bool ext_name_ok(const char *name, size_t n)
 /* A to Z as a to z, every other octet as it is: CHOSEN (ndef.h, nfcs_ndef_is_ext()). */
 static uint8_t fold(uint8_t c)
 {
-	return ((c >= 'A') && (c <= 'Z')) ? (uint8_t)(c - 'A' + 'a') : c;
+	return ((c >= (uint8_t)'A') && (c <= (uint8_t)'Z'))
+		       ? (uint8_t)(c + ((uint8_t)'a' - (uint8_t)'A'))
+		       : c;
 }
 
 bool nfcs_ndef_is_wkt(const struct nfcs_ndef_record *rec, const char *name)
@@ -605,8 +607,8 @@ int nfcs_ndef_append(uint8_t *buf, size_t cap, size_t *len, const struct nfcs_nd
 
 	/* Check 5: the record's size against what is left, never as a sum that can wrap. */
 	sr = rec->payload_len <= SHORT_PAYLOAD_MAX;
-	fixed = HDR_FIXED + (sr ? PLEN_SHORT : PLEN_NORMAL) + ((id_len != 0U) ? IDLEN_SIZE : 0U) +
-		type_len + id_len;
+	fixed = (size_t)HDR_FIXED + (sr ? PLEN_SHORT : PLEN_NORMAL) +
+		((id_len != 0U) ? IDLEN_SIZE : 0U) + type_len + id_len;
 	if ((fixed > cap - *len) || (rec->payload_len > cap - *len - fixed)) {
 		LOG_DBG("append: record of %zu + %" PRIu32 " octets does not fit the %zu left",
 			fixed, rec->payload_len, cap - *len);

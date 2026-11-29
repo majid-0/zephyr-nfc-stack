@@ -118,7 +118,7 @@ int nfcs_dig_isodep_ats_parse(const uint8_t *ats, size_t len, struct nfcs_dig_is
 	/* Step 3: T0 and the interface bytes it flags, in the order of Table 58. */
 	if (len >= 2U) {
 		t0 = ats[1];
-		need = 2U + (((t0 & NFCS_DIG_ISODEP_T0_TA) != 0U) ? 1U : 0U) +
+		need = (size_t)2U + (((t0 & NFCS_DIG_ISODEP_T0_TA) != 0U) ? 1U : 0U) +
 		       (((t0 & NFCS_DIG_ISODEP_T0_TB) != 0U) ? 1U : 0U) +
 		       (((t0 & NFCS_DIG_ISODEP_T0_TC) != 0U) ? 1U : 0U);
 		if (len < need) {
@@ -475,8 +475,7 @@ int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, s
 	int ret;
 
 	if (buf_size < NFCS_DIG_ISODEP_BUF_SIZE) {
-		LOG_DBG("RATS: buffer of %zu bytes, %u needed", buf_size,
-			(unsigned int)NFCS_DIG_ISODEP_BUF_SIZE);
+		LOG_DBG("RATS: buffer of %zu bytes, %u needed", buf_size, NFCS_DIG_ISODEP_BUF_SIZE);
 		return -EINVAL;
 	}
 
@@ -665,7 +664,7 @@ static void build_wtx(struct xchg *x)
 {
 	uint32_t temp = nfcs_dig_isodep_fwt_temp_fc(x->s->fwt_fc, x->blk.wtxm);
 
-	x->wtx_owed = (x->last != LAST_WTX);
+	x->wtx_owed = (x->last != (uint8_t)LAST_WTX);
 
 	x->buf[0] = NFCS_DIG_ISODEP_WTX;
 	x->buf[1] = FIELD_PREP(NFCS_DIG_ISODEP_WTX_WTXM, x->blk.wtxm);
@@ -1055,7 +1054,7 @@ static int xchg_run(struct xchg *x)
 		x->ev_last = x->last;
 
 		/* TO after an S(WTX) response: Req 16.2.6.5, nISODEP,RETRY,WTX resent responses. */
-		if ((ev == EV_TO) && (x->last == LAST_WTX)) {
+		if ((ev == EV_TO) && (x->last == (uint8_t)LAST_WTX)) {
 			x->k_wtx++;
 			if (x->k_wtx >= NFCS_DIG_ISODEP_N_RETRY_WTX + 1U) {
 				row(x, ev,

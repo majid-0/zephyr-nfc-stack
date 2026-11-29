@@ -60,7 +60,7 @@ LOG_MODULE_REGISTER(nfcs_l4_t2t, CONFIG_NFC_STACK_TAG_T2T_LOG_LEVEL);
  * S unknown (t2t.h, "Sectors"). Not a SecNo the layer ever selects: those are
  * 0 to NFCS_T2T_SECTORS - 1.
  */
-#define SECTOR_UNKNOWN UINT8_MAX
+#define SECTOR_UNKNOWN ((uint8_t)UINT8_MAX)
 BUILD_ASSERT(NFCS_T2T_SECTORS < SECTOR_UNKNOWN, "S unknown must differ from every sector");
 #endif
 
@@ -172,7 +172,7 @@ static bool in_area(const struct nfcs_t2t_tag *tag, uint32_t addr)
 
 uint32_t nfcs_t2t_phys_addr(const struct nfcs_t2t_tag *tag, uint16_t index)
 {
-	uint32_t addr = NFCS_T2T_DATA_START + index;
+	uint32_t addr = NFCS_T2T_DATA_START + (uint32_t)index;
 	uint32_t next;
 
 	/*

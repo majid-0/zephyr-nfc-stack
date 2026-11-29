@@ -159,7 +159,7 @@ int st25r3916_reg_update(const struct device *dev, uint16_t reg, uint8_t mask, u
 		return ret;
 	}
 
-	new = (old & ~mask) | (val & mask);
+	new = (uint8_t)((old & (uint8_t)~mask) | (val & mask));
 	if (new == old) {
 		return 0;
 	}

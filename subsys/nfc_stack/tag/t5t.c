@@ -283,7 +283,8 @@ int nfcs_t5t_resp_check(enum nfcs_t5t_cmd cmd, int ret, const struct nfcs_xfer *
 	}
 
 	if (cmd == NFCS_T5T_READ) {
-		if ((data_len == 0U) ? !blen_ok(rx_len - 1U) : (rx_len != 1U + data_len)) {
+		if (((data_len == 0U) && !blen_ok(rx_len - 1U)) ||
+		    ((data_len != 0U) && (rx_len != (1U + data_len)))) {
 			LOG_DBG("READ: answer of %zu bytes, %zu data bytes expected (0: BLEN)",
 				rx_len, data_len);
 			return -EPROTO;

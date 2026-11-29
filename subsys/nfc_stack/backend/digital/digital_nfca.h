@@ -80,7 +80,7 @@ extern "C" {
 
 /** FDT_A,LISTEN,MIN after a frame whose last bit before EoF is @p last (0 or 1). */
 #define NFCS_DIG_NFCA_FDT_LISTEN_FC(last)                                                          \
-	((last) ? NFCS_DIG_NFCA_FDT_LISTEN_1_FC : NFCS_DIG_NFCA_FDT_LISTEN_0_FC)
+	((last) ? (uint32_t)NFCS_DIG_NFCA_FDT_LISTEN_1_FC : (uint32_t)NFCS_DIG_NFCA_FDT_LISTEN_0_FC)
 
 /**
  * The time Digital 2.3 Req 6.10.1.5 has the poller ignore any answer, counted
