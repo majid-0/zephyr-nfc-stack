@@ -829,7 +829,7 @@ static int field_call(const struct nfcs_rf *rf, bool on)
 
 	ret = rf->api->field(rf, on);
 	if (ret != 0) {
-		LOG_DBG("field %d: provider %d", (int)on, ret);
+		LOG_DBG("field %d: provider %d", on ? 1 : 0, ret);
 		return ret;
 	}
 	if (on) {
