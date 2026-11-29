@@ -405,7 +405,7 @@ static int rf_cmd(const struct nfcs_backend *be, uint8_t oid, const uint8_t *p, 
 	if (st < 0) {
 		return st;
 	}
-	if (st != ST_OK) {
+	if (st != (int)ST_OK) {
 		LOG_DBG("RF command 0x%02x: Status 0x%02x", oid, st);
 		return status_fail(be->data, (uint8_t)st);
 	}
@@ -457,7 +457,7 @@ static int discover(const struct nfcs_backend *be)
 	if (st < 0) {
 		return st;
 	}
-	if ((st != ST_OK) && (st != ST_ALREADY_STARTED)) {
+	if ((st != (int)ST_OK) && (st != (int)ST_ALREADY_STARTED)) {
 		LOG_DBG("RF_DISCOVER_RSP Status 0x%02x", st);
 		return status_fail(d, (uint8_t)st);
 	}
@@ -851,7 +851,7 @@ static int to_discovery(const struct nfcs_backend *be)
 	if (ret < 0) {
 		return ret;
 	}
-	d->rf_idle = (ret == DEACT_IDLE);
+	d->rf_idle = (ret == (int)DEACT_IDLE);
 	set_state(d, NFCS_NCI_BE_DISCOVERY);
 	if (d->rf_idle) {
 		return discover(be);
@@ -908,7 +908,7 @@ static bool slept_hides(const struct nfcs_backend *be, const struct nfcs_nci_bac
 	uint32_t forget =
 		desc_of(dev_of(be))->discovery_period_ms * NFCS_NCI_BACKEND_SLEPT_FORGET_PERIODS;
 
-	if (c->tech != NFCS_TECH_A) {
+	if (c->tech != (uint8_t)NFCS_TECH_A) {
 		/* The sleep list holds NFCID1s of NFC-A; another technology's id is not one. */
 		return false;
 	}
@@ -1195,7 +1195,7 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 				m->len, al);
 			return -EIO;
 		}
-		if (c->tech == NFCS_TECH_B) {
+		if (c->tech == (uint8_t)NFCS_TECH_B) {
 			if (parse_attrib(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, c) < 0) {
 				return -EIO;
 			}
@@ -1237,7 +1237,7 @@ static bool reportable(const struct nfcs_backend *be, const struct nfcs_nci_back
 	const struct nfcs_nci_backend_data *d = be->data;
 	bool polled;
 
-	if ((c->tech >= NFCS_TECH_COUNT) || c->foreign) {
+	if ((c->tech >= (uint8_t)NFCS_TECH_COUNT) || c->foreign) {
 		/* A mode this backend does not poll: no target, whatever its protocol. */
 		return false;
 	}
@@ -1280,17 +1280,17 @@ static uint8_t intf_for(const struct nfcs_backend *be, uint8_t proto)
 static enum nfcs_protocol proto_of(const struct nfcs_backend *be,
 				   const struct nfcs_nci_backend_cand *c)
 {
-	if (c->tech == NFCS_TECH_F) {
+	if (c->tech == (uint8_t)NFCS_TECH_F) {
 		return NFCS_PROTO_T3T;
 	}
-	if (c->tech == NFCS_TECH_V) {
+	if (c->tech == (uint8_t)NFCS_TECH_V) {
 		return NFCS_PROTO_T5T;
 	}
 	if (vendor_of(be, c->protocol) != NULL) {
 		return NFCS_PROTO_VENDOR;
 	}
 
-	if ((c->tech == NFCS_TECH_B) && (c->protocol == PROTO_UNDETERMINED)) {
+	if ((c->tech == (uint8_t)NFCS_TECH_B) && (c->protocol == PROTO_UNDETERMINED)) {
 		/* No protocol above the technology: its frames go as they are. */
 		return NFCS_PROTO_NONE;
 	}
@@ -1356,10 +1356,10 @@ static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend
 	(void)memset(&d->target, 0, sizeof(d->target));
 	d->target.tech = (enum nfcs_tech)c.tech;
 	d->target.protocol = proto_of(be, &c);
-	if (c.tech == NFCS_TECH_F) {
+	if (c.tech == (uint8_t)NFCS_TECH_F) {
 		/* The data messages carry LEN, which an exchange does not (header, Scope). */
 		d->target.max_xfer = (uint16_t)(MIN(max_payload, NFCF_LEN_MAX) - 1U);
-	} else if (c.tech == NFCS_TECH_V) {
+	} else if (c.tech == (uint8_t)NFCS_TECH_V) {
 		/* The Frame RF Interface carries the request as it is (nci_backend.h, Scope). */
 		d->target.max_xfer = MIN((uint16_t)max_payload, (uint16_t)NFCV_MAX_XFER);
 	} else if (vnd != NULL) {
@@ -1373,11 +1373,11 @@ static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend
 	evt->target = d->target;
 	(void)memcpy(evt->nfca.sens_res, c.sens_res, sizeof(evt->nfca.sens_res));
 	evt->nfca.sel_res = c.sel_res;
-	if (c.tech != NFCS_TECH_A) {
+	if (c.tech != (uint8_t)NFCS_TECH_A) {
 		evt->nfca = (struct nfcs_nfca_params){0};
 	}
 	evt->nfcb = (struct nfcs_nfcb_params){0};
-	if (c.tech == NFCS_TECH_B) {
+	if (c.tech == (uint8_t)NFCS_TECH_B) {
 		(void)memcpy(evt->nfcb.sensb_res, c.sensb_res, c.sensb_res_len);
 		evt->nfcb.sensb_res_len = c.sensb_res_len;
 		(void)memcpy(evt->nfcb.attrib_res, c.attrib_res, c.attrib_res_len);
@@ -1444,7 +1444,7 @@ static int on_activated(const struct nfcs_backend *be, const struct nfcs_nci_msg
 	set_state(d, NFCS_NCI_BE_ACTIVE);
 	vnd = vendor_of(be, c.protocol);
 	overhead = (vnd != NULL) ? vnd->xchg_overhead : 0U;
-	if (!reportable(be, &c) || (intf != intf_for(be, c.protocol)) ||
+	if (!reportable(be, &c) || (intf != (int)intf_for(be, c.protocol)) ||
 	    (max_payload <= overhead) || (!selected && slept_hides(be, &c))) {
 		LOG_DBG("activation of protocol 0x%02x on interface 0x%02x not reported",
 			c.protocol, intf);
@@ -1471,9 +1471,9 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 	int type;
 
 	if (is_ntf(m, GID_RF, OID_RF_INTF_ACTIVATED)) {
-		return on_activated(be, m, evt, d->state == NFCS_NCI_BE_SELECTING);
+		return on_activated(be, m, evt, d->state == (uint8_t)NFCS_NCI_BE_SELECTING);
 	}
-	if ((d->state == NFCS_NCI_BE_DISCOVERY) && is_ntf(m, GID_RF, OID_RF_DISCOVER)) {
+	if ((d->state == (uint8_t)NFCS_NCI_BE_DISCOVERY) && is_ntf(m, GID_RF, OID_RF_DISCOVER)) {
 		type = parse_discover(m, &c);
 		if (type < 0) {
 			LOG_DBG("RF_DISCOVER_NTF of %zu bytes", m->len);
@@ -1485,7 +1485,7 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 		} else {
 			LOG_DBG("candidate %u dropped: list full", c.disc_id);
 		}
-		if (type == NTF_TYPE_MORE) {
+		if (type == (int)NTF_TYPE_MORE) {
 			return 0;
 		}
 		/* The last of the series: RFST_W4_HOST_SELECT. NCI 2.0 section 5.2.3. */
@@ -1494,14 +1494,16 @@ static int on_msg(const struct nfcs_backend *be, const struct nfcs_nci_msg *m,
 		}
 		return restart(be, "no candidate of the series to report");
 	}
-	if ((d->state == NFCS_NCI_BE_SELECTING) && is_ntf(m, GID_CORE, OID_CORE_GENERIC_ERROR) &&
-	    (m->len >= 1U) && (m->payload[0] == ST_ACTIVATION_FAILED)) {
+	if ((d->state == (uint8_t)NFCS_NCI_BE_SELECTING) &&
+	    is_ntf(m, GID_CORE, OID_CORE_GENERIC_ERROR) && (m->len >= 1U) &&
+	    (m->payload[0] == ST_ACTIVATION_FAILED)) {
 		/* Still RFST_W4_HOST_SELECT. NCI 2.0 section 5.2.4. */
 		LOG_DBG("activation of the selected target failed");
 		return restart(be, "activation of the selected target failed");
 	}
-	if ((d->state == NFCS_NCI_BE_DISCOVERY) && is_ntf(m, GID_CORE, OID_CORE_GENERIC_ERROR) &&
-	    (m->len >= 1U) && (m->payload[0] == ST_ACTIVATION_FAILED)) {
+	if ((d->state == (uint8_t)NFCS_NCI_BE_DISCOVERY) &&
+	    is_ntf(m, GID_CORE, OID_CORE_GENERIC_ERROR) && (m->len >= 1U) &&
+	    (m->payload[0] == ST_ACTIVATION_FAILED)) {
 		/* Still RFST_DISCOVERY, nothing to report. NCI 2.0 section 5.2.2. */
 		LOG_WRN("a target answered and its activation failed; discovery goes on");
 	}
@@ -1667,7 +1669,8 @@ static bool ats_ok(const struct nfcs_ce_profile *prof)
 
 static bool listening(const struct nfcs_nci_backend_data *d)
 {
-	return (d->state == NFCS_NCI_BE_LISTEN) || (d->state == NFCS_NCI_BE_LISTEN_ACTIVE);
+	return (d->state == (uint8_t)NFCS_NCI_BE_LISTEN) ||
+	       (d->state == (uint8_t)NFCS_NCI_BE_LISTEN_ACTIVE);
 }
 
 /* Parameter @p id with @p len octets from @p v, compared and written in the bits of @p mask. */
@@ -1878,11 +1881,11 @@ static int listen_cfg_read(const struct nfcs_backend *be, struct listen_param *p
 {
 	int st = listen_cfg_get(be, p, count);
 
-	if (st == ST_INVALID_PARAM) {
+	if (st == (int)ST_INVALID_PARAM) {
 		LOG_DBG("listen: a parameter is not available: read one by one");
 		for (uint8_t i = 0U; i < count; i++) {
 			st = listen_cfg_get(be, &p[i], 1U);
-			if (st == ST_INVALID_PARAM) {
+			if (st == (int)ST_INVALID_PARAM) {
 				LOG_DBG("listen: parameter 0x%02x not available: left out",
 					p[i].id);
 				nfcs_nci_tracef("backend: listen: parameter 0x%02x not available",
@@ -1890,7 +1893,7 @@ static int listen_cfg_read(const struct nfcs_backend *be, struct listen_param *p
 				p[i].absent = true;
 				st = ST_OK;
 			}
-			if (st != ST_OK) {
+			if (st != (int)ST_OK) {
 				break;
 			}
 		}
@@ -1898,7 +1901,7 @@ static int listen_cfg_read(const struct nfcs_backend *be, struct listen_param *p
 	if (st < 0) {
 		return st;
 	}
-	if (st != ST_OK) {
+	if (st != (int)ST_OK) {
 		LOG_DBG("listen: CORE_GET_CONFIG_RSP Status 0x%02x", st);
 		return status_fail(be->data, (uint8_t)st);
 	}
@@ -2062,7 +2065,7 @@ static int listen_start(const struct nfcs_backend *be, const struct nfcs_discove
 		      (a->nfcid1_len > NFCS_NCI_BACKEND_NFCID1_MAX) || !ats_ok(prof))) {
 		return -EINVAL;
 	}
-	if (d->state != NFCS_NCI_BE_IDLE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_IDLE) {
 		return -EBUSY;
 	}
 	if (!device_is_ready(dev)) {
@@ -2155,7 +2158,7 @@ static int listen_on_msg(const struct nfcs_backend *be, const struct nfcs_nci_ms
 		nfcs_nci_tracef("backend: listen: activation not served");
 		return 0;
 	}
-	if ((m->mt == NFCS_NCI_MT_DATA) && (d->state == NFCS_NCI_BE_LISTEN_ACTIVE)) {
+	if ((m->mt == NFCS_NCI_MT_DATA) && (d->state == (uint8_t)NFCS_NCI_BE_LISTEN_ACTIVE)) {
 		evt->type = NFCS_BE_EVT_LISTEN_DATA;
 		evt->rx_len = m->len;
 		evt->rx_overflow = (evt->rx == NULL) || (m->len > evt->rx_cap);
@@ -2166,7 +2169,7 @@ static int listen_on_msg(const struct nfcs_backend *be, const struct nfcs_nci_ms
 		return 1;
 	}
 	if (is_ntf(m, GID_RF, OID_RF_DEACTIVATE)) {
-		bool was_active = d->state == NFCS_NCI_BE_LISTEN_ACTIVE;
+		bool was_active = d->state == (uint8_t)NFCS_NCI_BE_LISTEN_ACTIVE;
 		uint8_t type = (m->len >= 1U) ? p[0] : DEACT_DISCOVERY;
 		uint8_t reason = (m->len >= DEACT_NTF_LEN) ? p[1] : 0xFFU;
 
@@ -2217,7 +2220,7 @@ static int listen_wait(const struct nfcs_backend *be, struct nfcs_backend_event 
 	for (;;) {
 		ret = next_msg_until(be, &m, end, &again);
 		if ((ret == -EMSGSIZE) && (m.mt == NFCS_NCI_MT_DATA) &&
-		    (d->state == NFCS_NCI_BE_LISTEN_ACTIVE)) {
+		    (d->state == (uint8_t)NFCS_NCI_BE_LISTEN_ACTIVE)) {
 			LOG_DBG("listen: command of %zu bytes or more dropped: too long", m.len);
 			evt->type = NFCS_BE_EVT_LISTEN_DATA;
 			evt->rx_len = m.len;
@@ -2242,7 +2245,7 @@ static int listen_send(const struct nfcs_backend *be, const uint8_t *tx, size_t 
 	struct nfcs_nci_backend_data *d = be->data;
 	int ret;
 
-	if (d->state != NFCS_NCI_BE_LISTEN_ACTIVE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_LISTEN_ACTIVE) {
 		return -ENOTCONN;
 	}
 	LOG_HEXDUMP_DBG(tx, tx_len, "listen: response");
@@ -2328,7 +2331,7 @@ static int nci_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		LOG_DBG("start: poll techs 0x%x not supported", cfg->poll_techs);
 		return -ENOTSUP;
 	}
-	if (d->state != NFCS_NCI_BE_IDLE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_IDLE) {
 		return -EBUSY;
 	}
 	if (!device_is_ready(dev)) {
@@ -2439,10 +2442,10 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 	if (listening(d)) {
 		return listen_wait(be, evt, timeout);
 	}
-	if ((d->state == NFCS_NCI_BE_IDLE) || (d->state == NFCS_NCI_BE_ACTIVE)) {
+	if ((d->state == (uint8_t)NFCS_NCI_BE_IDLE) || (d->state == (uint8_t)NFCS_NCI_BE_ACTIVE)) {
 		return -EBUSY;
 	}
-	if (d->state == NFCS_NCI_BE_SLEPT) {
+	if (d->state == (uint8_t)NFCS_NCI_BE_SLEPT) {
 		if (report_open(be, evt) > 0) {
 			return 0;
 		}
@@ -2451,14 +2454,14 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 			return ret;
 		}
 	}
-	if ((d->state == NFCS_NCI_BE_SELECTING) && d->held_valid) {
+	if ((d->state == (uint8_t)NFCS_NCI_BE_SELECTING) && d->held_valid) {
 		/* The controller activated it already: select() sent nothing. */
 		d->held_valid = false;
 		set_state(d, NFCS_NCI_BE_ACTIVE);
 		(void)hand_out(be, &d->cands[0], d->held.max_payload, &d->held.ats, evt);
 		return 0;
 	}
-	if (d->state == NFCS_NCI_BE_CANDIDATES) {
+	if (d->state == (uint8_t)NFCS_NCI_BE_CANDIDATES) {
 		/* select() was not called: the candidates are no longer valid (backend.h). */
 		if (d->held_valid) {
 			/* RFST_POLL_ACTIVE: back to RFST_DISCOVERY. NCI 2.0 section 5.2.5. */
@@ -2472,7 +2475,7 @@ static int nci_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 	}
 
 	for (;;) {
-		bool discovering = d->state == NFCS_NCI_BE_DISCOVERY;
+		bool discovering = d->state == (uint8_t)NFCS_NCI_BE_DISCOVERY;
 		int64_t t0 = k_uptime_get();
 
 		ret = next_msg_until(be, &m, end, &again);
@@ -2500,7 +2503,7 @@ static int nci_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 {
 	const struct nfcs_nci_backend_data *d = be->data;
 
-	if (d->state != NFCS_NCI_BE_CANDIDATES) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_CANDIDATES) {
 		LOG_DBG("candidates: state %d is not CANDIDATES", d->state);
 		return -EBUSY;
 	}
@@ -2513,11 +2516,11 @@ static int nci_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 			.protocols = (uint8_t)BIT(proto_of(be, c)),
 		};
 		(void)memcpy(out[i].id, c->nfcid1, c->nfcid1_len);
-		if (c->tech == NFCS_TECH_A) {
+		if (c->tech == (uint8_t)NFCS_TECH_A) {
 			(void)memcpy(out[i].nfca.sens_res, c->sens_res,
 				     sizeof(out[i].nfca.sens_res));
 			out[i].nfca.sel_res = c->sel_res;
-		} else if (c->tech == NFCS_TECH_B) {
+		} else if (c->tech == (uint8_t)NFCS_TECH_B) {
 			(void)memcpy(out[i].nfcb.sensb_res, c->sensb_res, c->sensb_res_len);
 			out[i].nfcb.sensb_res_len = c->sensb_res_len;
 		}
@@ -2534,7 +2537,7 @@ static int nci_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_pr
 	uint8_t cmd[3];
 	int ret;
 
-	if (d->state != NFCS_NCI_BE_CANDIDATES) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_CANDIDATES) {
 		LOG_DBG("select: state %d is not CANDIDATES", d->state);
 		return -EBUSY;
 	}
@@ -2960,7 +2963,7 @@ static int nci_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	if (K_TIMEOUT_EQ(xfer->timeout, K_FOREVER) || K_TIMEOUT_EQ(xfer->timeout, K_NO_WAIT)) {
 		return -EINVAL;
 	}
-	if (d->state != NFCS_NCI_BE_ACTIVE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_ACTIVE) {
 		return -ENOTCONN;
 	}
 	if (xfer->tx_len > d->target.max_xfer) {
@@ -3009,7 +3012,7 @@ static int nci_vendor(const struct nfcs_backend *be, uint32_t op, const void *in
 	size_t len = 0U;
 	int ret;
 
-	if (d->state != NFCS_NCI_BE_ACTIVE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_ACTIVE) {
 		return -ENOTCONN;
 	}
 	if (d->vnd == NULL) {
@@ -3091,17 +3094,17 @@ static int sleep_active(const struct nfcs_backend *be)
 	if (ret < 0) {
 		return ret;
 	}
-	if ((ret == DEACT_SLEEP) && (reason == REASON_DH)) {
+	if ((ret == (int)DEACT_SLEEP) && (reason == REASON_DH)) {
 		set_state(d, NFCS_NCI_BE_SLEPT);
 		return 0;
 	}
-	if (ret == DEACT_SLEEP) {
+	if (ret == (int)DEACT_SLEEP) {
 		/* Failed: the interface stays active. NCI 2.0 section 5.2.5. */
 		LOG_DBG("Sleep Mode failed, reason %u; Discovery instead", reason);
 		return to_discovery(be);
 	}
 	set_state(d, NFCS_NCI_BE_DISCOVERY);
-	if (ret == DEACT_IDLE) {
+	if (ret == (int)DEACT_IDLE) {
 		return discover(be);
 	}
 
@@ -3148,18 +3151,18 @@ static int nci_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 		/* No polled target. */
 		return -ENOTCONN;
 	}
-	if (d->state == NFCS_NCI_BE_ACTIVE) {
+	if (d->state == (uint8_t)NFCS_NCI_BE_ACTIVE) {
 		ret = drain(be);
 		if ((ret < 0) && (ret != -ENOTCONN)) {
 			return ret;
 		}
 	}
-	if (d->state != NFCS_NCI_BE_ACTIVE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_ACTIVE) {
 		/* The controller has deactivated it already. */
-		if ((mode == NFCS_RELEASE_SLEEP) && (d->active.tech == NFCS_TECH_A)) {
+		if ((mode == NFCS_RELEASE_SLEEP) && (d->active.tech == (uint8_t)NFCS_TECH_A)) {
 			slept_add(d, &d->active);
 		}
-		if ((d->state == NFCS_NCI_BE_DISCOVERY) && d->rf_idle) {
+		if ((d->state == (uint8_t)NFCS_NCI_BE_DISCOVERY) && d->rf_idle) {
 			return discover(be);
 		}
 		return 0;
@@ -3208,13 +3211,13 @@ static int nci_reactivate(const struct nfcs_backend *be, struct nfcs_backend_eve
 	if (listening(d)) {
 		return -ENOTCONN;
 	}
-	if (d->state == NFCS_NCI_BE_ACTIVE) {
+	if (d->state == (uint8_t)NFCS_NCI_BE_ACTIVE) {
 		ret = drain(be);
 		if ((ret < 0) && (ret != -ENOTCONN)) {
 			return ret;
 		}
 	}
-	if (d->state != NFCS_NCI_BE_ACTIVE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_ACTIVE) {
 		/* The controller let it go already: released, discovery on. */
 		if (d->rf_idle) {
 			ret = discover(be);
@@ -3233,7 +3236,7 @@ static int nci_reactivate(const struct nfcs_backend *be, struct nfcs_backend_eve
 	if (ret < 0) {
 		return ret;
 	}
-	if (d->state != NFCS_NCI_BE_SLEPT) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_SLEPT) {
 		LOG_DBG("reactivate: Sleep Mode failed, released");
 		return -ENOTCONN;
 	}
@@ -3246,7 +3249,7 @@ static int nci_reactivate(const struct nfcs_backend *be, struct nfcs_backend_eve
 	if (ret < 0) {
 		return ret;
 	}
-	if (ret != ST_OK) {
+	if (ret != (int)ST_OK) {
 		LOG_DBG("reactivate: RF_DISCOVER_SELECT_RSP Status 0x%02x, released", ret);
 		ret = restart(be, "reactivation refused");
 		return (ret < 0) ? ret : -ENOTCONN;
@@ -3279,7 +3282,7 @@ static int nci_reactivate(const struct nfcs_backend *be, struct nfcs_backend_eve
 			LOG_DBG("reactivate: active again");
 			return 0;
 		}
-		if (d->state != NFCS_NCI_BE_SELECTING) {
+		if (d->state != (uint8_t)NFCS_NCI_BE_SELECTING) {
 			/* Activation failed: discovery started again (on_msg()). */
 			LOG_DBG("reactivate: the target did not come back, released");
 			return -ENOTCONN;
@@ -3295,7 +3298,7 @@ static int nci_presence(const struct nfcs_backend *be)
 	bool again = false;
 	int ret;
 
-	if (d->state != NFCS_NCI_BE_ACTIVE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_ACTIVE) {
 		return -ENOTCONN;
 	}
 	if (!d->isodep) {
@@ -3385,7 +3388,7 @@ static int nci_stop(const struct nfcs_backend *be)
 	struct nfcs_nci_backend_data *d = be->data;
 	const struct device *dev = dev_of(be);
 	uint8_t reason = 0U;
-	bool was_idle = d->state == NFCS_NCI_BE_IDLE;
+	bool was_idle = d->state == (uint8_t)NFCS_NCI_BE_IDLE;
 	bool reset_done = false;
 	bool confirmed = true;
 	int ret = 0;
@@ -3395,10 +3398,11 @@ static int nci_stop(const struct nfcs_backend *be)
 	/* A note no fault() took is not this stop's: only the stop's own failures count. */
 	d->fault = (struct nfcs_fault){.layer = NFCS_FAULT_NONE};
 	/* After a fault the controller is not asked to deactivate: it is reset. */
-	if ((d->state != NFCS_NCI_BE_IDLE) && !d->rf_idle && !d->reset_owed) {
+	if ((d->state != (uint8_t)NFCS_NCI_BE_IDLE) && !d->rf_idle && !d->reset_owed) {
 		r = rf_cmd(be, OID_RF_DEACTIVATE, idle, sizeof(idle));
-		if ((r == 0) && ((d->state == NFCS_NCI_BE_ACTIVE) ||
-				 (d->state == NFCS_NCI_BE_LISTEN_ACTIVE) || d->held_valid)) {
+		if ((r == 0) &&
+		    ((d->state == (uint8_t)NFCS_NCI_BE_ACTIVE) ||
+		     (d->state == (uint8_t)NFCS_NCI_BE_LISTEN_ACTIVE) || d->held_valid)) {
 			r = wait_deactivate_ntf(be, &reason);
 			if (r == -EAGAIN) {
 				/* The stop goes on, but RFST_IDLE is not confirmed. */
@@ -3523,7 +3527,7 @@ static int nci_t3t_poll(const struct nfcs_backend *be, uint16_t sc, uint8_t rc, 
 	int ret;
 
 	*res_count = 0U;
-	if (d->state != NFCS_NCI_BE_ACTIVE) {
+	if (d->state != (uint8_t)NFCS_NCI_BE_ACTIVE) {
 		return -ENOTCONN;
 	}
 	if (d->target.tech != NFCS_TECH_F) {

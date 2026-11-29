@@ -158,13 +158,13 @@ static void tiers_str(uint8_t mask, char *out, size_t cap)
 
 	out[0] = '\0';
 	if ((mask & NFCS_TIER_RF) != 0U) {
-		len += snprintk(&out[len], cap - len, "rf");
+		len += (size_t)snprintk(&out[len], cap - len, "rf");
 	}
 	if ((mask & NFCS_TIER_FRAME) != 0U) {
-		len += snprintk(&out[len], cap - len, "%sframe", (len != 0U) ? "+" : "");
+		len += (size_t)snprintk(&out[len], cap - len, "%sframe", (len != 0U) ? "+" : "");
 	}
 	if ((mask & NFCS_TIER_ISO_DEP) != 0U) {
-		len += snprintk(&out[len], cap - len, "%siso-dep", (len != 0U) ? "+" : "");
+		len += (size_t)snprintk(&out[len], cap - len, "%siso-dep", (len != 0U) ? "+" : "");
 	}
 	if (len == 0U) {
 		(void)snprintk(out, cap, "-");
@@ -193,7 +193,7 @@ static void print_rf(const struct shell *sh, const struct nfcs_rf *rf)
 	size_t len = 0U;
 
 	for (size_t role = 0U; role < ARRAY_SIZE(roles); role++) {
-		for (size_t t = 0U; t < NFCS_TECH_COUNT; t++) {
+		for (size_t t = 0U; t < (size_t)NFCS_TECH_COUNT; t++) {
 			tiers_str(nfcs_rf_tiers(rf, (enum nfcs_rf_role)role, (enum nfcs_tech)t),
 				  tiers[t], sizeof(tiers[t]));
 		}
@@ -204,8 +204,8 @@ static void print_rf(const struct shell *sh, const struct nfcs_rf *rf)
 	list[0] = '\0';
 	for (size_t i = 0U; i < ARRAY_SIZE(features); i++) {
 		if (nfcs_rf_has(rf, features[i].feature) && (len < (sizeof(list) - 1U))) {
-			len += snprintk(&list[len], sizeof(list) - len, "%s%s",
-					(len != 0U) ? " " : "", features[i].name);
+			len += (size_t)snprintk(&list[len], sizeof(list) - len, "%s%s",
+						(len != 0U) ? " " : "", features[i].name);
 		}
 	}
 	shell_print(sh, "    features: %s", (len != 0U) ? list : "-");

@@ -286,7 +286,7 @@ extern "C" {
  * (Type 4 Tag Operation 3.0 section 4.2.2, Table 3, a short Le of 00h). A
  * longer message is dropped and reported as too long.
  */
-#define NFCS_NCI_BACKEND_RX_MAX CONFIG_NFC_STACK_NCI_BACKEND_RX_BUF_SIZE
+#define NFCS_NCI_BACKEND_RX_MAX ((size_t)CONFIG_NFC_STACK_NCI_BACKEND_RX_BUF_SIZE)
 
 /**
  * Candidates one discovery holds: CONFIG_NFC_STACK_TARGETS_MAX (1 to 4, 4 by

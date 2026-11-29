@@ -79,7 +79,7 @@ BUILD_ASSERT(NFCS_T4T_READ_CMD_LEN <= NFCS_T4T_SELECT_APP_LEN, "a ReadBinary mus
  * Names of the commands, for the log. Every caller passes an enum nfcs_t4t_cmd
  * value: nfcs_t4t_resp_check() refuses any other before it names one.
  */
-static const char *const cmd_names[NFCS_T4T_CMD_UPDATE + 1U] = {
+static const char *const cmd_names[(size_t)NFCS_T4T_CMD_UPDATE + 1U] = {
 	[NFCS_T4T_CMD_SELECT_APP] = "SELECT APP",
 	[NFCS_T4T_CMD_SELECT_FILE] = "SELECT FILE",
 	[NFCS_T4T_CMD_READ] = "READ",

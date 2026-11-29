@@ -77,7 +77,7 @@ enum nfcs_dig_t2t_cmd nfcs_dig_t2t_command(const struct nfcs_xfer *xfer)
 	return NFCS_DIG_T2T_CMD_OTHER;
 }
 
-static const char *const cmd_name[NFCS_DIG_T2T_CMD_SECTOR_SELECT_1 + 1U] = {
+static const char *const cmd_name[(size_t)NFCS_DIG_T2T_CMD_SECTOR_SELECT_1 + 1U] = {
 	[NFCS_DIG_T2T_CMD_OTHER] = "command",
 	[NFCS_DIG_T2T_CMD_READ] = "READ",
 	[NFCS_DIG_T2T_CMD_WRITE] = "WRITE",

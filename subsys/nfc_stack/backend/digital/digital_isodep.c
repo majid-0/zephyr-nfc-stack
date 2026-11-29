@@ -205,12 +205,14 @@ static int pcb_fixed(uint8_t pcb)
 		break;
 	case NFCS_DIG_ISODEP_PCB_TYPE_R:
 		/* Table 76: b6 1, b3 0, b2 1. */
-		mask = (uint8_t)(NFCS_DIG_ISODEP_PCB_R_B6 | NFCS_DIG_ISODEP_PCB_NAD | NFCS_DIG_ISODEP_PCB_B2);
+		mask = (uint8_t)(NFCS_DIG_ISODEP_PCB_R_B6 | NFCS_DIG_ISODEP_PCB_NAD |
+				 NFCS_DIG_ISODEP_PCB_B2);
 		want = (uint8_t)(NFCS_DIG_ISODEP_PCB_R_B6 | NFCS_DIG_ISODEP_PCB_B2);
 		break;
 	default:
 		/* Table 77: b3 0, b2 1, b1 0. */
-		mask = (uint8_t)(NFCS_DIG_ISODEP_PCB_NAD | NFCS_DIG_ISODEP_PCB_B2 | NFCS_DIG_ISODEP_PCB_S_B1);
+		mask = (uint8_t)(NFCS_DIG_ISODEP_PCB_NAD | NFCS_DIG_ISODEP_PCB_B2 |
+				 NFCS_DIG_ISODEP_PCB_S_B1);
 		want = (uint8_t)NFCS_DIG_ISODEP_PCB_B2;
 		break;
 	}
@@ -451,7 +453,7 @@ static int sleep_fc(const atomic_t *cancel, struct k_sem *wake, uint32_t fc)
 		return 0;
 	}
 
-	until = sys_timepoint_calc(K_TICKS(k_us_to_ticks_ceil64(us) + 1));
+	until = sys_timepoint_calc(K_TICKS(k_us_to_ticks_ceil64(us) + 1U));
 	while (atomic_get(cancel) == 0) {
 		if (sys_timepoint_expired(until)) {
 			return 0;
@@ -556,19 +558,19 @@ enum xchg_event {
 	EV_TO,
 };
 
-static const char *const phase_name[PH_RECV + 1U] = {
+static const char *const phase_name[(size_t)PH_RECV + 1U] = {
 	[PH_SEND] = "SEND",
 	[PH_RECV] = "RECV",
 };
 
-static const char *const last_name[LAST_WTX + 1U] = {
+static const char *const last_name[(size_t)LAST_WTX + 1U] = {
 	[LAST_I] = "I",
 	[LAST_NAK] = "NAK",
 	[LAST_ACK] = "ACK",
 	[LAST_WTX] = "WTX",
 };
 
-static const char *const event_name[EV_TO + 1U] = {
+static const char *const event_name[(size_t)EV_TO + 1U] = {
 	[EV_IV0] = "IV0", [EV_IV1] = "IV1", [EV_IVX] = "IVX", [EV_AKE] = "AK=",
 	[EV_AKX] = "AKX", [EV_NAK] = "NAK", [EV_WTX] = "WTX", [EV_DSL] = "DSL",
 	[EV_PE] = "PE",   [EV_TE] = "TE",   [EV_TO] = "TO",
@@ -964,7 +966,7 @@ static int recv_row(struct xchg *x, enum xchg_event ev)
 	 * after an S(WTX) response (the last block received, the S(WTX) request,
 	 * does not indicate chaining), the R(NAK) rows: Reqs 16.2.6.3 and 16.2.6.5.
 	 */
-	if ((x->ev_last == LAST_NAK) || (x->ev_last == LAST_WTX)) {
+	if ((x->ev_last == (uint8_t)LAST_NAK) || (x->ev_last == (uint8_t)LAST_WTX)) {
 		if (x->k_nak >= NFCS_DIG_ISODEP_N_RETRY_NAK + 1U) {
 			row(x, ev, "error after the R(NAK)s: -EBADMSG for TE, -ETIMEDOUT for TO");
 			return (ev == EV_TE) ? -EBADMSG : -ETIMEDOUT;
@@ -1062,7 +1064,7 @@ static int xchg_run(struct xchg *x)
 			}
 		}
 
-		ret = (x->phase == PH_SEND) ? send_row(x, ev) : recv_row(x, ev);
+		ret = (x->phase == (uint8_t)PH_SEND) ? send_row(x, ev) : recv_row(x, ev);
 		if (ret != XCHG_MORE) {
 			return ret;
 		}

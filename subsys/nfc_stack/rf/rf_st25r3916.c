@@ -179,7 +179,7 @@ LOG_MODULE_REGISTER(nfcs_l1_st25r3916, CONFIG_NFC_STACK_RF_ST25R3916_LOG_LEVEL);
  * same image; the two uses never overlap, because a poll mode set ends the
  * listen mode first (listen_end()) and the chip has one holder at a time.
  */
-#define RF_ST_MAX_FRAME CONFIG_NFC_STACK_RF_FRAME_MAX
+#define RF_ST_MAX_FRAME ((uint32_t)CONFIG_NFC_STACK_RF_FRAME_MAX)
 BUILD_ASSERT(RF_ST_MAX_FRAME <= ST25R3916_FIFO_SIZE);
 
 /* The caller-parity limit (the FIFO holds 9 bits per byte), below the frame limit. */
@@ -1385,7 +1385,7 @@ static int rf_st_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_fram
 
 static int rf_st_listen_skip(const struct nfcs_rf *rf, enum nfcs_rf_listen_next next)
 {
-	static const enum st25r3916_listen_next map[NFCS_RF_LISTEN_GO_SLEEP + 1U] = {
+	static const enum st25r3916_listen_next map[(size_t)NFCS_RF_LISTEN_GO_SLEEP + 1U] = {
 		[NFCS_RF_LISTEN_KEEP] = ST25R3916_LISTEN_RX_AGAIN,
 		[NFCS_RF_LISTEN_GO_IDLE] = ST25R3916_LISTEN_SENSE,
 		[NFCS_RF_LISTEN_GO_SLEEP] = ST25R3916_LISTEN_SLEEP,

@@ -68,7 +68,7 @@ LOG_MODULE_DECLARE(nfcs_l0_pn7160, CONFIG_NFC_STACK_PN7160_LOG_LEVEL);
  * Most parameters read or written at once: CLOCK_SEL_CFG, PMU_CFG, PLL_SETTING,
  * DPLL_SETTING, TO_BEFORE_STDBY_CFG, and the poll settings of enum pn7160_det.
  */
-#define CFG_PARAMS_MAX (5U + PN7160_DET_COUNT)
+#define CFG_PARAMS_MAX (5U + (unsigned int)PN7160_DET_COUNT)
 
 /*
  * PLL_SETTING and DPLL_SETTING for each PLL input of nxp,clock, in its enum
@@ -120,6 +120,9 @@ enum cfg_param {
 	PARAM_DET_FIRST,
 };
 
+/* The index of poll setting @p det of enum pn7160_det among the parameters. */
+#define PARAM_DET(det) ((unsigned int)PARAM_DET_FIRST + (unsigned int)(det))
+
 BUILD_ASSERT((PARAM_DET_FIRST + PN7160_DET_COUNT) == CFG_PARAMS_MAX);
 BUILD_ASSERT(CFG_PARAMS_MAX <= 16U, "the masks of parameters are 16 bits");
 
@@ -129,12 +132,12 @@ static const uint8_t param_tag[CFG_PARAMS_MAX] = {
 	[PARAM_PLL] = PN7160_CFG_PLL_SETTING,
 	[PARAM_DPLL] = PN7160_CFG_DPLL_SETTING,
 	[PARAM_STBY] = PN7160_CFG_TO_BEFORE_STDBY,
-	[PARAM_DET_FIRST + PN7160_DET_TAG_DETECTOR] = PN7160_CFG_TAG_DETECTOR,
-	[PARAM_DET_FIRST + PN7160_DET_THRESHOLD] = PN7160_CFG_TD_THRESHOLD,
-	[PARAM_DET_FIRST + PN7160_DET_FALLBACK] = PN7160_CFG_TD_FALLBACK,
-	[PARAM_DET_FIRST + PN7160_DET_TECHDET] = PN7160_CFG_TECHDET_AFTER_LPCD,
-	[PARAM_DET_FIRST + PN7160_DET_PROFILE] = PN7160_CFG_POLL_PROFILE,
-	[PARAM_DET_FIRST + PN7160_DET_GUARD_TIME] = PN7160_CFG_GT_NFCA,
+	[PARAM_DET(PN7160_DET_TAG_DETECTOR)] = PN7160_CFG_TAG_DETECTOR,
+	[PARAM_DET(PN7160_DET_THRESHOLD)] = PN7160_CFG_TD_THRESHOLD,
+	[PARAM_DET(PN7160_DET_FALLBACK)] = PN7160_CFG_TD_FALLBACK,
+	[PARAM_DET(PN7160_DET_TECHDET)] = PN7160_CFG_TECHDET_AFTER_LPCD,
+	[PARAM_DET(PN7160_DET_PROFILE)] = PN7160_CFG_POLL_PROFILE,
+	[PARAM_DET(PN7160_DET_GUARD_TIME)] = PN7160_CFG_GT_NFCA,
 };
 
 static const uint8_t param_len[CFG_PARAMS_MAX] = {
@@ -143,12 +146,12 @@ static const uint8_t param_len[CFG_PARAMS_MAX] = {
 	[PARAM_PLL] = PLL_LEN,
 	[PARAM_DPLL] = PLL_LEN,
 	[PARAM_STBY] = STBY_LEN,
-	[PARAM_DET_FIRST + PN7160_DET_TAG_DETECTOR] = 1U,
-	[PARAM_DET_FIRST + PN7160_DET_THRESHOLD] = 1U,
-	[PARAM_DET_FIRST + PN7160_DET_FALLBACK] = 1U,
-	[PARAM_DET_FIRST + PN7160_DET_TECHDET] = 1U,
-	[PARAM_DET_FIRST + PN7160_DET_PROFILE] = 1U,
-	[PARAM_DET_FIRST + PN7160_DET_GUARD_TIME] = 2U,
+	[PARAM_DET(PN7160_DET_TAG_DETECTOR)] = 1U,
+	[PARAM_DET(PN7160_DET_THRESHOLD)] = 1U,
+	[PARAM_DET(PN7160_DET_FALLBACK)] = 1U,
+	[PARAM_DET(PN7160_DET_TECHDET)] = 1U,
+	[PARAM_DET(PN7160_DET_PROFILE)] = 1U,
+	[PARAM_DET(PN7160_DET_GUARD_TIME)] = 2U,
 };
 
 static const char *const param_name[CFG_PARAMS_MAX] = {
@@ -157,12 +160,12 @@ static const char *const param_name[CFG_PARAMS_MAX] = {
 	[PARAM_PLL] = "PLL_SETTING",
 	[PARAM_DPLL] = "DPLL_SETTING",
 	[PARAM_STBY] = "TO_BEFORE_STDBY_CFG",
-	[PARAM_DET_FIRST + PN7160_DET_TAG_DETECTOR] = "TAG_DETECTOR_CFG",
-	[PARAM_DET_FIRST + PN7160_DET_THRESHOLD] = "TAG_DETECTOR_THRESHOLD_CFG",
-	[PARAM_DET_FIRST + PN7160_DET_FALLBACK] = "TAG_DETECTOR_FALLBACK_CNT_CFG",
-	[PARAM_DET_FIRST + PN7160_DET_TECHDET] = "TechDet_AFTER_LPCD_CFG",
-	[PARAM_DET_FIRST + PN7160_DET_PROFILE] = "POLL_PROFILE_SEL_CFG",
-	[PARAM_DET_FIRST + PN7160_DET_GUARD_TIME] = "GT_NFC-AP_CFG",
+	[PARAM_DET(PN7160_DET_TAG_DETECTOR)] = "TAG_DETECTOR_CFG",
+	[PARAM_DET(PN7160_DET_THRESHOLD)] = "TAG_DETECTOR_THRESHOLD_CFG",
+	[PARAM_DET(PN7160_DET_FALLBACK)] = "TAG_DETECTOR_FALLBACK_CNT_CFG",
+	[PARAM_DET(PN7160_DET_TECHDET)] = "TechDet_AFTER_LPCD_CFG",
+	[PARAM_DET(PN7160_DET_PROFILE)] = "POLL_PROFILE_SEL_CFG",
+	[PARAM_DET(PN7160_DET_GUARD_TIME)] = "GT_NFC-AP_CFG",
 };
 
 static uint8_t *param_value(struct cfg_now *now, enum cfg_param param)
@@ -391,8 +394,8 @@ static void config_compare(const struct pn7160_config *cfg, struct cfg_now *now,
 	diff->tx_uv = 0U;
 
 	/* The declared poll settings: the octets as the chip takes them, compared with its own. */
-	for (unsigned int i = 0U; i < PN7160_DET_COUNT; i++) {
-		enum cfg_param param = (enum cfg_param)(PARAM_DET_FIRST + i);
+	for (unsigned int i = 0U; i < (unsigned int)PN7160_DET_COUNT; i++) {
+		enum cfg_param param = (enum cfg_param)PARAM_DET(i);
 		uint8_t *want = param_value(&diff->want, param);
 
 		if ((cfg->det_declared & BIT(i)) == 0U) {
@@ -471,7 +474,7 @@ static int config_write(const struct device *dev, uint16_t which, struct cfg_now
 {
 	struct pn7160_data *data = dev->data;
 	uint8_t cmd[1U + (CFG_PARAMS_MAX * TLV_HDR_LEN) + CLOCK_SEL_LEN + PMU_LEN + (2U * PLL_LEN) +
-		    STBY_LEN + (PN7160_DET_COUNT * DET_LEN_MAX)];
+		    STBY_LEN + ((unsigned int)PN7160_DET_COUNT * DET_LEN_MAX)];
 	size_t cmd_len = 1U;
 	size_t len = 0U;
 	int ret;
@@ -922,7 +925,7 @@ static int rf_cfg_apply(const struct device *dev, unsigned int pass)
 	bool declared = false;
 	bool written = false;
 
-	for (unsigned int i = 0U; i < PN7160_RF_BLOCKS; i++) {
+	for (unsigned int i = 0U; i < (unsigned int)PN7160_RF_BLOCKS; i++) {
 		const struct pn7160_rf_decl *want = &cfg->rf[i];
 		const uint8_t *now = NULL;
 		int ret = rf_block_read(dev, i, &now);
@@ -1145,7 +1148,7 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 	}
 
 	/* The declared poll settings follow the others in enum cfg_param. */
-	want |= (uint16_t)((unsigned int)cfg->det_declared << PARAM_DET_FIRST);
+	want |= (uint16_t)((unsigned int)cfg->det_declared << (unsigned int)PARAM_DET_FIRST);
 
 	ret = config_read(dev, want, &now);
 	if (ret < 0) {
@@ -1157,8 +1160,8 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 	if (pass == 0U) {
 		LOG_INF("%s: stored TO_BEFORE_STDBY_CFG %u ms, wanted %u ms", dev->name,
 			(unsigned int)sys_get_le16(now.stby), (unsigned int)cfg->standby_ms);
-		for (unsigned int i = 0U; i < PN7160_DET_COUNT; i++) {
-			enum cfg_param param = (enum cfg_param)(PARAM_DET_FIRST + i);
+		for (unsigned int i = 0U; i < (unsigned int)PN7160_DET_COUNT; i++) {
+			enum cfg_param param = (enum cfg_param)PARAM_DET(i);
 
 			if ((cfg->det_declared & BIT(i)) != 0U) {
 				LOG_INF("%s: stored %s 0x%02x, wanted 0x%02x", dev->name,

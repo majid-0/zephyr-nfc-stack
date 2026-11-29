@@ -61,8 +61,8 @@ static const uint8_t app_name[] = {0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01};
 #define CC_ACCESS_NONE  0xFFU
 /* Command with the response's header room: SW1 SW2. T4TOP Table 3. */
 #define SW_LEN          2U
-#define MLE             MIN(CONFIG_NFC_STACK_CE_T4T_APDU_MAX - SW_LEN, SHORT_MAX)
-#define MLC             MIN(CONFIG_NFC_STACK_CE_T4T_APDU_MAX - DATA_OFF, SHORT_MAX)
+#define MLE             MIN((uint32_t)CONFIG_NFC_STACK_CE_T4T_APDU_MAX - SW_LEN, SHORT_MAX)
+#define MLC             MIN((uint32_t)CONFIG_NFC_STACK_CE_T4T_APDU_MAX - DATA_OFF, SHORT_MAX)
 
 BUILD_ASSERT(MLE >= 0x0FU, "MLe is at least 000Fh (T4TOP Table 4)");
 BUILD_ASSERT(CONFIG_NFC_STACK_CE_T4T_APDU_MAX >= DATA_OFF + sizeof(app_name) + 1U,
@@ -193,7 +193,7 @@ static size_t do_select(const struct nfcs_ce_profile *p, uint8_t *apdu, size_t l
 /* Check the offset of ReadBinary or UpdateBinary; 0 when it is in the selected file. */
 static uint16_t check_offset(const struct nfcs_ce_profile *p, const uint8_t *apdu, size_t *off)
 {
-	if (p->t4t->file == FILE_NONE) {
+	if (p->t4t->file == (uint8_t)FILE_NONE) {
 		return SW_NO_CUREF;
 	}
 	if ((apdu[2] & P1_SFI) != 0U) {
@@ -223,7 +223,7 @@ static size_t do_read(const struct nfcs_ce_profile *p, uint8_t *apdu, size_t len
 	n = (apdu[LC_OFF] == 0U) ? LE_ZERO_NE : apdu[LC_OFF];
 	/* At most what the file holds and MLe (T4TOP section 4.2.2 NOTE; chosen for MLe). */
 	n = MIN(MIN(n, (size_t)MLE), file_size(p, p->t4t->file) - off);
-	if (p->t4t->file == FILE_CC) {
+	if (p->t4t->file == (uint8_t)FILE_CC) {
 		(void)memcpy(apdu, &p->t4t->cc[off], n);
 	} else {
 		read_ndef(p, off, n, apdu);
@@ -253,7 +253,7 @@ static size_t do_update(const struct nfcs_ce_profile *p, uint8_t *apdu, size_t l
 	if (sw != 0U) {
 		return sw_only(apdu, sw);
 	}
-	if ((p->t4t->file == FILE_CC) || p->read_only) {
+	if ((p->t4t->file == (uint8_t)FILE_CC) || p->read_only) {
 		/* The CC is a read-only file (T4TOP section 5.1); write access FFh. */
 		return sw_only(apdu, SW_SECURITY);
 	}

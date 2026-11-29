@@ -159,7 +159,7 @@ extern "C" {
  * value: a controller whose request stays active longer misbehaves, and the
  * call returns -EIO.
  */
-#define NFCS_NCI_DRAIN_PKTS_MAX (CONFIG_NFC_STACK_NCI_RX_BUF_SIZE / NFCS_NCI_HDR_LEN)
+#define NFCS_NCI_DRAIN_PKTS_MAX ((size_t)CONFIG_NFC_STACK_NCI_RX_BUF_SIZE / NFCS_NCI_HDR_LEN)
 
 /**
  * Longest Control Message payload, in bytes, either way. NCI 2.0 section

@@ -36,12 +36,12 @@
 LOG_MODULE_REGISTER(nfcs_l4_ndef, CONFIG_NFC_STACK_NDEF_LOG_LEVEL);
 
 /* The flags octet of a record: NDEF 3.2, Figure 3. */
-#define FLAG_MB  BIT(7)        /* NDEF 3.2.1 */
-#define FLAG_ME  BIT(6)        /* NDEF 3.2.2 */
-#define FLAG_CF  BIT(5)        /* NDEF 3.2.3 */
-#define FLAG_SR  BIT(4)        /* NDEF 3.2.4 */
-#define FLAG_IL  BIT(3)        /* NDEF 3.2.5 */
-#define FLAG_TNF 0x7U /* NDEF 3.2.6 */
+#define FLAG_MB  BIT(7) /* NDEF 3.2.1 */
+#define FLAG_ME  BIT(6) /* NDEF 3.2.2 */
+#define FLAG_CF  BIT(5) /* NDEF 3.2.3 */
+#define FLAG_SR  BIT(4) /* NDEF 3.2.4 */
+#define FLAG_IL  BIT(3) /* NDEF 3.2.5 */
+#define FLAG_TNF 0x7U   /* NDEF 3.2.6 */
 
 /* Octets of a record header: NDEF 3.2, Figures 3 and 4. */
 #define HDR_FIXED   2U /* flags octet and TYPE_LENGTH */
@@ -155,20 +155,21 @@ static bool raw_fault(const struct raw *r, bool first, bool in_chunk, enum nfcs_
 	} else if (!first && ((r->flags & FLAG_MB) != 0U)) {
 		/* NDEF 2.3.1 */
 		*fault = NFCS_NDEF_FAULT_MB_INSIDE;
-	} else if (in_chunk && (tnf != NFCS_NDEF_TNF_UNCHANGED)) {
+	} else if (in_chunk && (tnf != (uint8_t)NFCS_NDEF_TNF_UNCHANGED)) {
 		/* NDEF 2.3.3, 3.2.6 */
 		*fault = NFCS_NDEF_FAULT_CHUNK_NOT_UNCHANGED;
 	} else if (in_chunk && ((r->flags & FLAG_IL) != 0U)) {
 		/* NDEF 2.3.3, 3.2.11 */
 		*fault = NFCS_NDEF_FAULT_CHUNK_ID;
-	} else if (!in_chunk && (tnf == NFCS_NDEF_TNF_UNCHANGED)) {
+	} else if (!in_chunk && (tnf == (uint8_t)NFCS_NDEF_TNF_UNCHANGED)) {
 		/* NDEF 3.2.6 */
 		*fault = NFCS_NDEF_FAULT_UNCHANGED_OUTSIDE_CHUNK;
-	} else if ((tnf == NFCS_NDEF_TNF_EMPTY) &&
+	} else if ((tnf == (uint8_t)NFCS_NDEF_TNF_EMPTY) &&
 		   ((r->type_len != 0U) || (r->id_len != 0U) || (r->payload_len != 0U) || cf)) {
 		/* NDEF 3.2.6; with CF set, CHOSEN (ndef.h) */
 		*fault = NFCS_NDEF_FAULT_EMPTY_NOT_EMPTY;
-	} else if (((tnf == NFCS_NDEF_TNF_UNKNOWN) || (tnf == NFCS_NDEF_TNF_UNCHANGED)) &&
+	} else if (((tnf == (uint8_t)NFCS_NDEF_TNF_UNKNOWN) ||
+		    (tnf == (uint8_t)NFCS_NDEF_TNF_UNCHANGED)) &&
 		   (r->type_len != 0U)) {
 		/* NDEF 3.2.6 */
 		*fault = NFCS_NDEF_FAULT_TYPE_NOT_ALLOWED;

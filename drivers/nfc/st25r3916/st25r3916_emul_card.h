@@ -63,7 +63,7 @@ struct st25r3916_emul_antenna {
 	size_t bv_count;
 	/* Under the emulator's lock. */
 	bool field;
-	uint8_t tx[CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX + 2U];
+	uint8_t tx[(size_t)CONFIG_NFC_STACK_TEST_CARD_MODEL_FRAME_MAX + 2U];
 };
 
 /** Register the antenna of @p emul; once, at boot (st25r3916_emul_card.c does it for every

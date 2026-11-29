@@ -67,7 +67,7 @@ BUILD_ASSERT(NFCS_DIGITAL_MAX_XFER == NFCS_DIG_ISODEP_MAX_XFER,
 	MAX((uint64_t)CONFIG_NFC_STACK_DIGITAL_POLL_START_PERIOD_MS * 1000U,                       \
 	    (uint64_t)NFCS_ACT_FIELD_OFF_US)
 
-static const char *const state_name[NFCS_DIGITAL_ACTIVE + 1U] = {
+static const char *const state_name[(size_t)NFCS_DIGITAL_ACTIVE + 1U] = {
 	[NFCS_DIGITAL_IDLE] = "IDLE",
 	[NFCS_DIGITAL_POLLING] = "POLLING",
 	[NFCS_DIGITAL_CANDIDATES] = "CANDIDATES",
@@ -135,7 +135,7 @@ static int radio_to_errno(struct nfcs_digital_data *data, int err)
  */
 static k_timepoint_t after_us(uint64_t us)
 {
-	return sys_timepoint_calc(K_TICKS(k_us_to_ticks_ceil64(us) + 1));
+	return sys_timepoint_calc(K_TICKS(k_us_to_ticks_ceil64(us) + 1U));
 }
 
 /* Sleep on @c wake until @p until. 0 at @p until, -ECANCELED on a cancel. */
@@ -1140,7 +1140,7 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		return -ENOTSUP;
 	}
 
-	for (int t = 0; t < NFCS_TECH_COUNT; t++) {
+	for (int t = 0; t < (int)NFCS_TECH_COUNT; t++) {
 		if (((cfg->poll_techs & NFCS_TECH_BIT(t)) != 0U) &&
 		    ((nfcs_rf_tiers(config->rf, NFCS_RF_ROLE_POLL, t) & NFCS_TIER_RF) == 0U)) {
 			LOG_DBG("discovery_start: the radio has no RF tier for poll technology %d",
@@ -1149,7 +1149,7 @@ static int dig_discovery_start(const struct nfcs_backend *be, const struct nfcs_
 		}
 	}
 
-	if (data->state != NFCS_DIGITAL_IDLE) {
+	if (data->state != (uint8_t)NFCS_DIGITAL_IDLE) {
 		LOG_DBG("discovery_start: in %s", state_name[data->state]);
 		return -EBUSY;
 	}
@@ -1195,7 +1195,7 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 		}
 		break;
 	case NFCS_DIGITAL_SELECTED:
-		if (data->active_tech == NFCS_TECH_B) {
+		if (data->active_tech == (uint8_t)NFCS_TECH_B) {
 			ret = other_enter(data);
 			if (ret != 0) {
 				return ret;
@@ -1218,7 +1218,7 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 			set_state(data, NFCS_DIGITAL_ACTIVE, "chosen device activated");
 			return 0;
 		}
-		if (data->active_tech == NFCS_TECH_V) {
+		if (data->active_tech == (uint8_t)NFCS_TECH_V) {
 			/* A Type 5 device is activated by its UID in every command: nothing on air.
 			 */
 			fill_other(evt, NFCS_TECH_V, NFCS_PROTO_T5T, BACKEND_NFCV_MAX_XFER,
@@ -1226,7 +1226,7 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 			set_state(data, NFCS_DIGITAL_ACTIVE, "chosen device reported");
 			return 0;
 		}
-		if (data->active_tech != NFCS_TECH_A) {
+		if (data->active_tech != (uint8_t)NFCS_TECH_A) {
 			/* Activated by the poll; nothing goes on air. */
 			evt->type = NFCS_BE_EVT_ACTIVATED;
 			evt->target = data->other;
@@ -1279,13 +1279,13 @@ static int dig_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 	const struct nfcs_digital_data *data = be->data;
 	uint8_t n;
 
-	if (data->state != NFCS_DIGITAL_CANDIDATES) {
+	if (data->state != (uint8_t)NFCS_DIGITAL_CANDIDATES) {
 		LOG_DBG("candidates: in %s", state_name[data->state]);
 		return -EBUSY;
 	}
 
 	n = MIN(cap, data->count);
-	if (data->active_tech == NFCS_TECH_B) {
+	if (data->active_tech == (uint8_t)NFCS_TECH_B) {
 		for (uint8_t i = 0U; i < n; i++) {
 			const struct nfcs_act_nfcb_dev *dev = &data->bdevs[i];
 
@@ -1298,7 +1298,7 @@ static int dig_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 			out[i].protocols = (uint8_t)BIT(protocol_of_b(dev));
 		}
 		n = 0U;
-	} else if (data->active_tech == NFCS_TECH_V) {
+	} else if (data->active_tech == (uint8_t)NFCS_TECH_V) {
 		for (uint8_t i = 0U; i < n; i++) {
 			(void)memset(&out[i], 0, sizeof(out[i]));
 			out[i].tech = NFCS_TECH_V;
@@ -1307,7 +1307,7 @@ static int dig_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 			out[i].protocols = (uint8_t)BIT(NFCS_PROTO_T5T);
 		}
 		n = 0U;
-	} else if ((data->active_tech != NFCS_TECH_A) && (n > 0U)) {
+	} else if ((data->active_tech != (uint8_t)NFCS_TECH_A) && (n > 0U)) {
 		(void)memset(&out[0], 0, sizeof(out[0]));
 		out[0].tech = data->other.tech;
 		(void)memcpy(out[0].id, data->other.id, data->other.id_len);
@@ -1340,7 +1340,7 @@ static int dig_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_pr
 		return -ECANCELED;
 	}
 
-	if (data->state != NFCS_DIGITAL_CANDIDATES) {
+	if (data->state != (uint8_t)NFCS_DIGITAL_CANDIDATES) {
 		LOG_DBG("select: in %s", state_name[data->state]);
 		return -EBUSY;
 	}
@@ -1350,19 +1350,19 @@ static int dig_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_pr
 		return -EINVAL;
 	}
 
-	if (data->active_tech == NFCS_TECH_B) {
+	if (data->active_tech == (uint8_t)NFCS_TECH_B) {
 		if (protocol != protocol_of_b(&data->bdevs[index])) {
 			LOG_DBG("select: candidate %u does not offer protocol %d", index,
 				(int)protocol);
 			return -EINVAL;
 		}
-	} else if (data->active_tech == NFCS_TECH_V) {
+	} else if (data->active_tech == (uint8_t)NFCS_TECH_V) {
 		if (protocol != NFCS_PROTO_T5T) {
 			LOG_DBG("select: candidate %u does not offer protocol %d", index,
 				(int)protocol);
 			return -EINVAL;
 		}
-	} else if (data->active_tech != NFCS_TECH_A) {
+	} else if (data->active_tech != (uint8_t)NFCS_TECH_A) {
 		if (protocol != data->other.protocol) {
 			LOG_DBG("select: the device offers protocol %d, not %d",
 				(int)data->other.protocol, (int)protocol);
@@ -1752,19 +1752,21 @@ static int dig_exchange(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 		return -ECANCELED;
 	}
 
-	if (data->state != NFCS_DIGITAL_ACTIVE) {
+	if (data->state != (uint8_t)NFCS_DIGITAL_ACTIVE) {
 		LOG_DBG("exchange: in %s, no active target", state_name[data->state]);
 		return -ENOTCONN;
 	}
 
-	if (data->active_tech == NFCS_TECH_V) {
+	if (data->active_tech == (uint8_t)NFCS_TECH_V) {
 		ret = IS_ENABLED(CONFIG_NFC_STACK_POLL_V) ? nfcv_exchange(cfg, xfer) : -ENOTSUP;
-	} else if (data->active_tech == NFCS_TECH_F) {
+	} else if (data->active_tech == (uint8_t)NFCS_TECH_F) {
 		ret = nfcf_exchange(cfg, data, xfer);
-	} else if ((data->active_tech == NFCS_TECH_B) && (data->proto == NFCS_PROTO_NONE)) {
+	} else if ((data->active_tech == (uint8_t)NFCS_TECH_B) &&
+		   (data->proto == (uint8_t)NFCS_PROTO_NONE)) {
 		ret = nfcb_exchange(cfg, xfer);
 	} else if (IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP) &&
-		   ((data->active_tech == NFCS_TECH_B) || IS_ISODEP(&data->devs[data->index]))) {
+		   ((data->active_tech == (uint8_t)NFCS_TECH_B) ||
+		    IS_ISODEP(&data->devs[data->index]))) {
 		ret = nfcs_dig_isodep_exchange(cfg->rf, &data->cancelled, &data->isodep, xfer,
 					       data->buf, sizeof(data->buf));
 	} else {
@@ -1820,19 +1822,20 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 		return -EINVAL;
 	}
 
-	if (data->state != NFCS_DIGITAL_ACTIVE) {
+	if (data->state != (uint8_t)NFCS_DIGITAL_ACTIVE) {
 		LOG_DBG("deactivate: in %s, no active target", state_name[data->state]);
 		return -ENOTCONN;
 	}
 
-	if (data->active_tech != NFCS_TECH_A) {
+	if (data->active_tech != (uint8_t)NFCS_TECH_A) {
 		/*
 		 * CHOSEN: NFC-B, NFC-F and NFC-V targets are released as with DROP
 		 * (the field goes off); an ISO-DEP target of NFC-B gets its
 		 * S(DESELECT) first with SLEEP, as on NFC-A.
 		 */
-		if ((data->active_tech == NFCS_TECH_B) && (data->proto == NFCS_PROTO_ISO_DEP) &&
-		    (mode == NFCS_RELEASE_SLEEP) && IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP)) {
+		if ((data->active_tech == (uint8_t)NFCS_TECH_B) &&
+		    (data->proto == (uint8_t)NFCS_PROTO_ISO_DEP) && (mode == NFCS_RELEASE_SLEEP) &&
+		    IS_ENABLED(CONFIG_NFC_STACK_DIGITAL_ISODEP)) {
 			ret = nfcs_dig_isodep_deselect(cfg->rf, &data->cancelled, data->buf,
 						       sizeof(data->buf));
 			LOG_DBG("deactivate: S(DESELECT) on NFC-B (%d)", ret);
@@ -1931,11 +1934,11 @@ static int dig_reactivate(const struct nfcs_backend *be, struct nfcs_backend_eve
 		LOG_DBG("reactivate: cancelled");
 		return -ECANCELED;
 	}
-	if (data->state != NFCS_DIGITAL_ACTIVE) {
+	if (data->state != (uint8_t)NFCS_DIGITAL_ACTIVE) {
 		LOG_DBG("reactivate: in %s, no active target", state_name[data->state]);
 		return -ENOTCONN;
 	}
-	if (data->active_tech != NFCS_TECH_A) {
+	if (data->active_tech != (uint8_t)NFCS_TECH_A) {
 		LOG_DBG("reactivate: technology %u", data->active_tech);
 		return -ENOTSUP;
 	}
@@ -1989,7 +1992,7 @@ static int dig_presence(const struct nfcs_backend *be)
 {
 	struct nfcs_digital_data *data = be->data;
 
-	if (data->state == NFCS_DIGITAL_ACTIVE) {
+	if (data->state == (uint8_t)NFCS_DIGITAL_ACTIVE) {
 		LOG_DBG("presence: cannot tell without a tag command");
 		return -EAGAIN;
 	}

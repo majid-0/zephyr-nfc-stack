@@ -532,11 +532,11 @@ static void poll_work_fn(struct k_work *work)
 	struct nfcs_nci_emul_rf *rf = CONTAINER_OF(dw, struct nfcs_nci_emul_rf, poll_work);
 	k_spinlock_key_t key = k_spin_lock(&rf->lock);
 
-	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) ||
-	    (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
+	if ((rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_DISCOVERY) ||
+	    (rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
 		reader_try_locked(rf);
 	}
-	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) &&
+	if ((rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_DISCOVERY) &&
 	    (rf->poll_a || rf->poll_b || rf->poll_f || rf->poll_v) && !rf->no_polling) {
 		poll_locked(rf);
 	}
@@ -551,7 +551,7 @@ static void reply_status(struct nfcs_nci_emul_rf *rf, uint8_t oid, uint8_t statu
 static void cmd_map_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, size_t len)
 {
 	rf->stats.map_cmds++;
-	if (rf->state != NFCS_NCI_EMUL_RFST_IDLE) {
+	if (rf->state != (uint8_t)NFCS_NCI_EMUL_RFST_IDLE) {
 		/* Only in RFST_IDLE. NCI 2.0 section 5.2.1. */
 		reply_status(rf, OID_DISCOVER_MAP, ST_SEMANTIC_ERROR);
 		return;
@@ -593,7 +593,7 @@ static void cmd_discover_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 	uint8_t listen = 0U;
 
 	rf->stats.discover_cmds++;
-	if (rf->state != NFCS_NCI_EMUL_RFST_IDLE) {
+	if (rf->state != (uint8_t)NFCS_NCI_EMUL_RFST_IDLE) {
 		reply_status(rf, OID_DISCOVER, ST_ALREADY_STARTED);
 		return;
 	}
@@ -640,7 +640,7 @@ static void cmd_select_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, siz
 	uint8_t slot;
 
 	rf->stats.select_cmds++;
-	if (rf->state != NFCS_NCI_EMUL_RFST_W4_HOST_SELECT) {
+	if (rf->state != (uint8_t)NFCS_NCI_EMUL_RFST_W4_HOST_SELECT) {
 		reply_status(rf, OID_DISCOVER_SELECT, ST_SEMANTIC_ERROR);
 		return;
 	}
@@ -690,7 +690,7 @@ static void cmd_routing_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, si
 	size_t off = 2U;
 
 	rf->stats.routing_cmds++;
-	if (rf->state != NFCS_NCI_EMUL_RFST_IDLE) {
+	if (rf->state != (uint8_t)NFCS_NCI_EMUL_RFST_IDLE) {
 		reply_status(rf, OID_SET_ROUTING, ST_SEMANTIC_ERROR);
 		return;
 	}
@@ -778,7 +778,7 @@ static void cmd_deactivate_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p,
 			k_uptime_ticks() + k_ms_to_ticks_ceil64(rf->discover_floor_ms);
 	}
 	rf->no_polling = false;
-	if (rf->loss_before_deact && (rf->state == NFCS_NCI_EMUL_RFST_POLL_ACTIVE)) {
+	if (rf->loss_before_deact && (rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_POLL_ACTIVE)) {
 		/* nfcs_nci_emul_rf_link_loss_before_deactivate(): lost first. */
 		rf->loss_before_deact = false;
 		(void)nfcs_nci_emul_deactivate(rf->emul, DEACT_DISCOVERY, REASON_LINK, 0U);
@@ -848,7 +848,8 @@ static void cmd_presence_locked(struct nfcs_nci_emul_rf *rf)
 	uint8_t v;
 
 	rf->stats.presence_cmds++;
-	if (rf->state != NFCS_NCI_EMUL_RFST_POLL_ACTIVE || rf->active_intf != INTF_ISO_DEP) {
+	if (rf->state != (uint8_t)NFCS_NCI_EMUL_RFST_POLL_ACTIVE ||
+	    rf->active_intf != INTF_ISO_DEP) {
 		/* NCI 2.0 section 8.3.2.5. */
 		reply_status(rf, OID_NAK_PRESENCE, ST_SEMANTIC_ERROR);
 		return;
@@ -867,8 +868,8 @@ static void cmd_t3t_poll_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, s
 	uint8_t count = 0U;
 
 	rf->stats.t3t_poll_cmds++;
-	if ((rf->state != NFCS_NCI_EMUL_RFST_POLL_ACTIVE) || (rf->active_intf != INTF_FRAME) ||
-	    !is_f(&rf->targets[rf->active])) {
+	if ((rf->state != (uint8_t)NFCS_NCI_EMUL_RFST_POLL_ACTIVE) ||
+	    (rf->active_intf != INTF_FRAME) || !is_f(&rf->targets[rf->active])) {
 		reply_status(rf, OID_T3T_POLLING, ST_SEMANTIC_ERROR);
 		return;
 	}
@@ -1074,12 +1075,12 @@ void nfcs_nci_emul_rf_data(struct nfcs_nci_emul *emul, const uint8_t *payload, s
 	uint8_t slot = rf->active;
 	enum nfcs_nci_emul_rf_fault f;
 
-	if (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_ACTIVE) {
+	if (rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_LISTEN_ACTIVE) {
 		reader_answer_locked(rf, payload, len);
 		k_spin_unlock(&rf->lock, key);
 		return;
 	}
-	if (rf->state != NFCS_NCI_EMUL_RFST_POLL_ACTIVE) {
+	if (rf->state != (uint8_t)NFCS_NCI_EMUL_RFST_POLL_ACTIVE) {
 		/* Not an activation of this model: the core's own tests. */
 		k_spin_unlock(&rf->lock, key);
 		return;
@@ -1159,8 +1160,8 @@ int nfcs_nci_emul_rf_reader_start(struct nfcs_nci_emul *emul,
 	rf->reader_next = 0U;
 	rf->reader_st = (struct nfcs_nci_emul_rf_reader_state){0};
 	(void)memset(rf->reader_len, 0, sizeof(rf->reader_len));
-	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) ||
-	    (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
+	if ((rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_DISCOVERY) ||
+	    (rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
 		schedule_poll_locked(rf);
 	}
 	k_spin_unlock(&rf->lock, key);
@@ -1278,7 +1279,7 @@ int nfcs_nci_emul_rf_add(struct nfcs_nci_emul *emul, uint8_t slot,
 	rf->present[slot] = true;
 	rf->fault[slot] = NFCS_NCI_EMUL_RF_FAULT_NONE;
 	rf->leave_armed[slot] = false;
-	if (rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) {
+	if (rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_DISCOVERY) {
 		schedule_poll_locked(rf);
 	}
 	k_spin_unlock(&rf->lock, key);
@@ -1304,7 +1305,7 @@ void nfcs_nci_emul_rf_return(struct nfcs_nci_emul *emul, uint8_t slot)
 
 	if (slot < NFCS_NCI_EMUL_RF_TARGETS_MAX && rf->targets[slot].frame != NULL) {
 		rf->present[slot] = true;
-		if (rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) {
+		if (rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_DISCOVERY) {
 			schedule_poll_locked(rf);
 		}
 	}
@@ -1350,7 +1351,7 @@ int nfcs_nci_emul_rf_link_loss(struct nfcs_nci_emul *emul)
 	k_spinlock_key_t key = k_spin_lock(&rf->lock);
 	int ret = -ENOTCONN;
 
-	if (rf->state == NFCS_NCI_EMUL_RFST_POLL_ACTIVE) {
+	if (rf->state == (uint8_t)NFCS_NCI_EMUL_RFST_POLL_ACTIVE) {
 		/* NCI 2.0 section 5.2, Figure 10: RF_DEACTIVATE_NTF (Discovery, Link_Loss). */
 		ret = nfcs_nci_emul_deactivate(emul, DEACT_DISCOVERY, REASON_LINK, 0U);
 		target_event(rf, rf->active, NFCS_NCI_EMUL_RF_EV_DEACTIVATED);

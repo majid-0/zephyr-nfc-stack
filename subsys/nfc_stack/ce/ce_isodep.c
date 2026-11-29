@@ -561,7 +561,7 @@ enum nfcs_ce_isodep_result nfcs_ce_isodep_frame(const struct nfcs_ce_profile *p,
 	bool pps_first;
 
 	out->written = false;
-	if (d->state == ST_ACTIVE_A) {
+	if (d->state == (uint8_t)ST_ACTIVE_A) {
 		if ((rx_bits == RATS_LEN * 8U) && (rx[0] == SLP_REQ_0) && (rx[1] == SLP_REQ_1)) {
 			/* Activity 2.3 Req 6.6.1.1; Digital 2.3 Req 6.9.2.2: no answer. */
 			LOG_DBG("isodep: SLP_REQ");
