@@ -467,6 +467,37 @@ ZTEST(rf_st25r3916, test_release_after_listen_leaves_a_reader)
 }
 
 #ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN
+/*
+ * rf.h: only a change of role or technology stops a listener. The same listen
+ * mode set again while listening leaves the listener as it is, as rf.c records
+ * it: the reader's field is still seen (finding 27).
+ */
+ZTEST(rf_st25r3916, test_same_listen_mode_again_keeps_the_listener)
+{
+	static const struct nfcs_listen_a id = {
+		.sens_res = {0x04, 0x00},
+		.sel_res = 0x00,
+		.nfcid1_len = 4U,
+		.nfcid1 = {0x01, 0x02, 0x03, 0x04},
+	};
+	uint8_t rx[16];
+	struct nfcs_rf_listen_evt evt = {.rx = rx, .rx_cap = sizeof(rx)};
+
+	zassert_ok(nfcs_rf_claim(rf));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	zassert_ok(nfcs_rf_listen_start_a(rf, &id, 0U));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_LISTEN, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+	st25r3916_emul_reader_field(target_emul, true);
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_equal(evt.type, NFCS_RF_LISTEN_FIELD);
+	zassert_ok(st25r3916_emul_reader_activate(target_emul, false, NULL, NULL, NULL));
+	zassert_ok(nfcs_rf_listen_wait(rf, &evt, K_MSEC(200)));
+	zassert_equal(evt.type, NFCS_RF_LISTEN_ACTIVATED);
+	st25r3916_emul_reader_field(target_emul, false);
+}
+
 /* Listening on NFC-A, activated, with a frame for the caller (READ 04h). */
 static void listen_a_with_a_frame(struct nfcs_rf_listen_evt *evt)
 {

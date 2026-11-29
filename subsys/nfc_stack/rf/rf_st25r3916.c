@@ -256,6 +256,8 @@ struct rf_st_data {
 #ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
 	/* Its technology, NFC-A or NFC-F (listen section). */
 	enum nfcs_tech listen_tech;
+	/* NFC-F: at 424 kbit/s, else 212. */
+	bool listen_424;
 #endif
 	/* An identity is presented. */
 	bool listening;
@@ -965,7 +967,8 @@ static int rf_st_lpcd_wait(const struct nfcs_rf *rf, k_timeout_t timeout)
 /*
  * Listen, NFC-A at 106 kbit/s, over the chip layer's listen calls
  * (<nfc_stack/drivers/st25r3916.h>, "Listen"):
- * - set_mode(listen): field off, then st25r3916_listen_setup_a(). A poll
+ * - set_mode(listen): field off, then st25r3916_listen_setup_a(); the same
+ *   mode and rate again while listening changes nothing. A poll
  *   set_mode, release, reset and chip_reset after it stop the listener and
  *   set the chip up as a reader again (st25r3916_nfca_setup()), so that the
  *   passive target mode never outlives the listen mode.
@@ -1031,14 +1034,27 @@ static int listen_mode_set(const struct nfcs_rf *rf, enum nfcs_tech tech, enum n
 	struct rf_st_data *data = data_of(rf);
 	const struct device *chip = chip_of(rf);
 	bool changed = !data->listen_mode;
+	bool same_rate = true;
 	int ret;
 
 #ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
 	changed = changed || (data->listen_tech != tech);
+	same_rate = (tech != NFCS_TECH_F) || (data->listen_424 == (rate == NFCS_BITRATE_424));
 #else
 	/* Only NFC-A is offered: the dispatch layer refuses another technology. */
 	ARG_UNUSED(rate);
 #endif
+	if (!changed && same_rate && data->listening) {
+		/*
+		 * The mode as it is: the listener is left alone, as rf.h has it for
+		 * anything but a change of role or technology, and as the dispatch
+		 * layer records it. A rate change of NFC-F while listening still
+		 * sets the chip up again, which stops the listener (KNOWN DEPARTURE).
+		 */
+		st25r3916_abort_clear(chip, rf->data);
+		LOG_DBG("set_mode: listen, technology %d, as it is", (int)tech);
+		return 0;
+	}
 	data->mode_set = false;
 	data->listening = false;
 	data->pending = 0U;
@@ -1048,6 +1064,7 @@ static int listen_mode_set(const struct nfcs_rf *rf, enum nfcs_tech tech, enum n
 	data->listen_mode = true;
 #ifdef CONFIG_NFC_STACK_ST25R3916_LISTEN_F
 	data->listen_tech = tech;
+	data->listen_424 = (rate == NFCS_BITRATE_424);
 	ret = (tech == NFCS_TECH_F) ? st25r3916_listen_setup_f(chip, rate == NFCS_BITRATE_424)
 				    : st25r3916_listen_setup_a(chip);
 #else
