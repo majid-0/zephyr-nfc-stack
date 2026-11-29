@@ -16,10 +16,6 @@
  * used, so no sum of a position and a length read from the message can wrap.
  */
 
-/* For strnlen(), a POSIX function, as Zephyr's own sources declare it. */
-#undef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200809L
-
 #include <errno.h>
 #include <inttypes.h>
 #include <stdbool.h>
@@ -381,7 +377,15 @@ int nfcs_ndef_payload_copy(const struct nfcs_ndef_record *rec, size_t offset, ui
 /* Length of @p s, NULL being "", counted up to FIELD_MAX + 1 at most. */
 static size_t bounded_len(const char *s)
 {
-	return (s == NULL) ? 0U : strnlen(s, FIELD_MAX + 1U);
+	size_t n = 0U;
+
+	if (s != NULL) {
+		while ((n <= FIELD_MAX) && (s[n] != '\0')) {
+			n++;
+		}
+	}
+
+	return n;
 }
 
 /* upper, lower and number of RTD 3, in US-ASCII (RTD 3.1). */
