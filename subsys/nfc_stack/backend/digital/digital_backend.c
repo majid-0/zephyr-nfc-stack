@@ -1487,7 +1487,7 @@ static int t2t_reselect(const struct nfcs_digital_config *cfg, struct nfcs_digit
 			k_timeout_t timeout, uint8_t s)
 {
 	uint8_t tx[NFCS_DIG_T2T_SECTOR_SELECT_P2_LEN] = {NFCS_DIG_T2T_SECTOR_SELECT,
-							 NFCS_DIG_T2T_SECTOR_SELECT_2};
+							 NFCS_DIG_T2T_SECTOR_SELECT_2, 0U, 0U};
 	uint8_t rx;
 	struct nfcs_xfer sel = {
 		.tx = tx,

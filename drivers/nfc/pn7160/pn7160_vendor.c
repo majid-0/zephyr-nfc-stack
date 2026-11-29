@@ -888,10 +888,14 @@ static int rf_block_read(const struct device *dev, unsigned int i, const uint8_t
 static int rf_block_write(const struct device *dev, unsigned int i, const uint8_t *val)
 {
 	struct pn7160_data *data = dev->data;
-	uint8_t cmd[1U + TLV_HDR_LEN + PN7160_RF_BLOCK_MAX] = {1U, PN7160_CFG_TAG_PREFIX,
-							       rf_block[i].tag, rf_block[i].len};
+	uint8_t cmd[1U + TLV_HDR_LEN + PN7160_RF_BLOCK_MAX] = {0};
 	size_t len = 0U;
 	int ret;
+
+	cmd[0] = 1U;
+	cmd[1] = PN7160_CFG_TAG_PREFIX;
+	cmd[2] = rf_block[i].tag;
+	cmd[3] = rf_block[i].len;
 
 	(void)memcpy(&cmd[1U + TLV_HDR_LEN], val, rf_block[i].len);
 	LOG_WRN("%s: writing %s to the chip's EEPROM", dev->name, rf_block[i].name);
