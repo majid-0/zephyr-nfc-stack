@@ -135,7 +135,6 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 	const struct nfcs_ce_t2t_data *dl = p->t2t;
 
 	if (p->read_only || (bno < FIRST_WRITABLE_BLOCK)) {
-		LOG_DBG("t2t: WRITE %zu refused (read only or internal)", bno);
 		return false;
 	}
 	if (bno == LOCK_BLOCK) {
@@ -147,7 +146,6 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 		return true;
 	}
 	if ((bno <= LAST_STATIC_BLOCK) && static_locked(p)) {
-		LOG_DBG("t2t: WRITE %zu refused (static lock)", bno);
 		return false;
 	}
 	if (bno == CC_BLOCK) {
@@ -159,7 +157,6 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 	}
 	for (size_t i = 0U; i < BLOCK; i++) {
 		if (!in_lock_bytes(dl, base + i) && dyn_locked(p, dl, base + i)) {
-			LOG_DBG("t2t: WRITE %zu refused (dynamic lock, byte %zu)", bno, base + i);
 			return false;
 		}
 	}
@@ -177,6 +174,10 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 	return true;
 }
 
+/*
+ * Nothing is logged before a NACK: it goes out within the reply time, and the
+ * engine dumps the frame after it (Architecture section 9).
+ */
 static enum nfcs_ce_t2t_result nack(uint8_t *rsp, size_t *rsp_bits)
 {
 	rsp[0] = NFCS_CE_T2T_NACK;
@@ -193,7 +194,6 @@ enum nfcs_ce_t2t_result nfcs_ce_t2t_command(const struct nfcs_ce_profile *p, con
 	if ((cmd_bits == READ_CMD_BITS) && (cmd[0] == CMD_READ)) {
 		bno = cmd[1];
 		if (bno >= blocks) {
-			LOG_DBG("t2t: READ %zu past block %zu: NACK", bno, blocks - 1U);
 			return nack(rsp, rsp_bits);
 		}
 		/* Bytes past the end of the image come from its start (chosen). */
@@ -215,7 +215,6 @@ enum nfcs_ce_t2t_result nfcs_ce_t2t_command(const struct nfcs_ce_profile *p, con
 	if ((cmd_bits == SEL1_CMD_BITS) && (cmd[0] == CMD_SECTOR_SELECT) &&
 	    (cmd[1] == SEL1_PARAM)) {
 		/* At most 1 KB: NACK. T2TOP RQ_T2T_CSE_015. */
-		LOG_DBG("t2t: SECTOR SELECT on a one-sector tag: NACK");
 		return nack(rsp, rsp_bits);
 	}
 	LOG_DBG("t2t: OTHER, %zu bits, first byte %02x", cmd_bits, (cmd_bits >= 8U) ? cmd[0] : 0U);
