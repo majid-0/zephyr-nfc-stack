@@ -164,6 +164,10 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ### Fixed
 
+- Card emulation on a radio (ISO-DEP): an S(DESELECT) answer that the stack could no
+  longer start in time put the card to sleep, so the reader's repeated S(DESELECT) went
+  unanswered. The card now stays activated and answers it, as `ce.h` states (Digital 2.3
+  Req 16.2.7.7).
 - An NCI controller emulating an NFC-A ISO-DEP card (the PN7160) presents the NFCID1 size
   bits of SENS_RES byte 1: the backend writes them to LA_BIT_FRAME_SDD from the NFCID1
   length (a 7-byte NFCID1 read as single size before). LI_A_RATS_TC1 offers DID, as the

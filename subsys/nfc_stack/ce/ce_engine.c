@@ -372,12 +372,13 @@ static enum nfcs_rf_listen_next next_of(const struct nfcs_stack *stack,
 /*
  * Send @p bits of the answer at the stack's tx buffer, then go to @p next.
  * An answer that can no longer start within the radio's reply time is not
- * sent. LEFT when the card left the activated state. @p sent, when not
- * NULL, says whether the answer went out (0 is returned also when it did
- * not: reply time passed, too long, or refused by the radio).
+ * sent; the frame is left unanswered and the card goes to @p late. LEFT when
+ * the card left the activated state. @p sent, when not NULL, says whether
+ * the answer went out (0 is returned also when it did not: reply time
+ * passed, too long, or refused by the radio).
  */
 static int answer_out(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next,
-		      uint32_t t0, uint32_t fdt_us, bool *sent)
+		      enum nfcs_rf_listen_next late, uint32_t t0, uint32_t fdt_us, bool *sent)
 {
 	const struct nfcs_rf *rf = stack->rf;
 	const enum nfcs_tech tech = (enum nfcs_tech)stack->ce.profile->tech;
@@ -407,7 +408,7 @@ static int answer_out(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen
 	if ((reply_us != 0U) && (us > reply_us)) {
 		LOG_DBG("past the reply time of %u us, not sent", reply_us);
 		nfcs_listen_latency_missed(stack);
-		return skip(stack, next);
+		return skip(stack, late);
 	}
 	if (next == NFCS_RF_LISTEN_GO_SLEEP) {
 		frame.flags |= NFCS_RF_THEN_SLEEP;
@@ -457,7 +458,7 @@ static int answer_out(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen
 static int answer_by(struct nfcs_stack *stack, size_t bits, enum nfcs_rf_listen_next next,
 		     uint32_t t0, uint32_t fdt_us)
 {
-	return answer_out(stack, bits, next, t0, fdt_us, NULL);
+	return answer_out(stack, bits, next, next, t0, fdt_us, NULL);
 }
 
 /* answer_by() with the radio's reply time only. */
@@ -478,7 +479,12 @@ static int isodep_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 		ret = answer_by(stack, out.len * 8U, NFCS_RF_LISTEN_KEEP, t0, out.fdt_us);
 		break;
 	case NFCS_CE_ISODEP_SEND_SLEEP:
-		ret = answer_by(stack, out.len * 8U, NFCS_RF_LISTEN_GO_SLEEP, t0, out.fdt_us);
+		/*
+		 * The S(DESELECT) answer. Not sent in time: the card stays, so the
+		 * reader's next S(DESELECT) is answered (ce.h; Digital 2.3 Req 16.2.7.7).
+		 */
+		ret = answer_out(stack, out.len * 8U, NFCS_RF_LISTEN_GO_SLEEP, NFCS_RF_LISTEN_KEEP,
+				 t0, out.fdt_us, NULL);
 		break;
 	case NFCS_CE_ISODEP_SLEEP:
 		ret = skip(stack, NFCS_RF_LISTEN_GO_SLEEP);
@@ -516,7 +522,8 @@ static int t2t_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 		return answer(stack, bits, NFCS_RF_LISTEN_KEEP, t0);
 	case NFCS_CE_T2T_ANSWER_WRITE:
 		/* The WRITE lands only once its ACK is sent (ce_t2t.h). */
-		ret = answer_out(stack, bits, NFCS_RF_LISTEN_KEEP, t0, 0U, &sent);
+		ret = answer_out(stack, bits, NFCS_RF_LISTEN_KEEP, NFCS_RF_LISTEN_KEEP, t0, 0U,
+				 &sent);
 		if (sent) {
 			nfcs_ce_t2t_write(stack->ce.profile, stack->ce.rx);
 		}
