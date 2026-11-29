@@ -263,7 +263,7 @@ static int exchange_once(const struct nfcs_rf *rf, const atomic_t *cancel, struc
 		return -EMSGSIZE;
 	}
 
-	memcpy(xfer->rx, buf, payload);
+	(void)memcpy(xfer->rx, buf, payload);
 	xfer->rx_len = payload;
 	xfer->rx_last_bits = 0U;
 

@@ -429,7 +429,7 @@ static int discover(const struct nfcs_backend *be)
 		/* A discovery started too soon after a deactivation may not poll (nci.h). */
 		LOG_DBG("discovery waits out the floor after the deactivation");
 		nfcs_nci_tracef("backend: discovery waits out the floor after the deactivation");
-		k_sleep(floor_left);
+		(void)k_sleep(floor_left);
 	}
 	if (d->poll_techs == 0U) {
 		/* NFC-A, for a backend started before it knew any other. */
@@ -869,8 +869,8 @@ static bool nfcid1_eq(const uint8_t *a, uint8_t alen, const uint8_t *b, uint8_t 
 
 static void slept_remove(struct nfcs_nci_backend_data *d, uint8_t i)
 {
-	memmove(&d->slept[i], &d->slept[i + 1U],
-		(size_t)(d->slept_count - i - 1U) * sizeof(d->slept[0]));
+	(void)memmove(&d->slept[i], &d->slept[i + 1U],
+		      (size_t)(d->slept_count - i - 1U) * sizeof(d->slept[0]));
 	d->slept_count--;
 }
 
@@ -895,7 +895,7 @@ static void slept_add(struct nfcs_nci_backend_data *d, const struct nfcs_nci_bac
 		slept_remove(d, 0U);
 	}
 	s = &d->slept[d->slept_count++];
-	memcpy(s->nfcid1, c->nfcid1, c->nfcid1_len);
+	(void)memcpy(s->nfcid1, c->nfcid1, c->nfcid1_len);
 	s->nfcid1_len = c->nfcid1_len;
 	s->absent_ms = 0U;
 	LOG_DBG("remembered NFCID1 %02x..., %u in the list", c->nfcid1[0], d->slept_count);
@@ -964,9 +964,9 @@ static int parse_tech_a(const uint8_t *t, size_t tl, struct nfcs_nci_backend_can
 		c->nfcid1_len = 0U;
 		return 0;
 	}
-	memcpy(c->nfcid1, &t[TECH_A_NFCID1], n);
+	(void)memcpy(c->nfcid1, &t[TECH_A_NFCID1], n);
 	c->nfcid1_len = n;
-	memcpy(c->sens_res, &t[TECH_A_SENS_RES], sizeof(c->sens_res));
+	(void)memcpy(c->sens_res, &t[TECH_A_SENS_RES], sizeof(c->sens_res));
 	/* SEL_RES Response Length 1 and its octet; 0 for a Type 1 Tag (Table 68). */
 	c->sel_res = 0U;
 	if ((tl >= (size_t)TECH_A_NFCID1 + n + 2U) && (t[TECH_A_NFCID1 + n] == 1U)) {
@@ -987,9 +987,9 @@ static int parse_tech_f(const uint8_t *t, size_t tl, struct nfcs_nci_backend_can
 		LOG_DBG("NFC-F parameters of %zu bytes", tl);
 		return -EIO;
 	}
-	memcpy(c->nfcid1, &t[2], NFCF_NFCID2_LEN);
+	(void)memcpy(c->nfcid1, &t[2], NFCF_NFCID2_LEN);
 	c->nfcid1_len = NFCF_NFCID2_LEN;
-	memset(c->sens_res, 0, sizeof(c->sens_res));
+	(void)memset(c->sens_res, 0, sizeof(c->sens_res));
 	c->sel_res = 0U;
 
 	return 0;
@@ -1005,9 +1005,9 @@ static int parse_tech_b(const uint8_t *t, size_t tl, struct nfcs_nci_backend_can
 		LOG_DBG("NFC-B parameters of %zu bytes", tl);
 		return -EIO;
 	}
-	memcpy(c->sensb_res, &t[1], t[0]);
+	(void)memcpy(c->sensb_res, &t[1], t[0]);
 	c->sensb_res_len = t[0];
-	memcpy(c->nfcid1, c->sensb_res, NFCB_NFCID0_LEN);
+	(void)memcpy(c->nfcid1, c->sensb_res, NFCB_NFCID0_LEN);
 	c->nfcid1_len = NFCB_NFCID0_LEN;
 
 	return 0;
@@ -1020,7 +1020,7 @@ static int parse_tech_v(const uint8_t *t, size_t tl, struct nfcs_nci_backend_can
 		LOG_DBG("NFC-V parameters of %zu bytes", tl);
 		return -EIO;
 	}
-	memcpy(c->nfcid1, &t[NFCV_UID_AT], NFCV_UID_LEN);
+	(void)memcpy(c->nfcid1, &t[NFCV_UID_AT], NFCV_UID_LEN);
 	c->nfcid1_len = NFCV_UID_LEN;
 
 	return 0;
@@ -1039,7 +1039,7 @@ static int parse_tech(uint8_t mode, const uint8_t *t, size_t tl, struct nfcs_nci
 	/* A mode this backend does not poll leaves the technology out of range: no target. */
 	c->tech = NFCS_TECH_COUNT;
 	/* What a technology does not give is zero, not what the candidate held before. */
-	memset(c->sens_res, 0, sizeof(c->sens_res));
+	(void)memset(c->sens_res, 0, sizeof(c->sens_res));
 	c->sel_res = 0U;
 	c->sensb_res_len = 0U;
 	c->attrib_res_len = 0U;
@@ -1109,7 +1109,7 @@ static int parse_rats(const uint8_t *a, size_t al, struct nfcs_iso_dep_params *o
 		return -EIO;
 	}
 	out->ats_len = (uint8_t)MIN(n, (size_t)NFCS_ISO_DEP_ATS_MAX);
-	memcpy(out->ats, &a[ACT_PARAM_RATS], out->ats_len);
+	(void)memcpy(out->ats, &a[ACT_PARAM_RATS], out->ats_len);
 
 	return 0;
 }
@@ -1133,7 +1133,7 @@ static int parse_attrib(const uint8_t *a, size_t al, struct nfcs_nci_backend_can
 		return -EIO;
 	}
 	c->attrib_res_len = (uint8_t)MIN(n, (size_t)NFCS_NFCB_ATTRIB_RES_MAX);
-	memcpy(c->attrib_res, &a[ACT_PARAM_ATTRIB], c->attrib_res_len);
+	(void)memcpy(c->attrib_res, &a[ACT_PARAM_ATTRIB], c->attrib_res_len);
 
 	return 0;
 }
@@ -1186,7 +1186,7 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 	}
 	/* A technology and protocol this backend does not report: not a target of it. */
 	c->foreign = !proto_fits_tech(c);
-	memset(ats, 0, sizeof(*ats));
+	(void)memset(ats, 0, sizeof(*ats));
 	if ((c->protocol == PROTO_ISO_DEP) && (p[ACT_INTF] == NFCS_NCI_RF_INTF_ISO_DEP)) {
 		/* Data Exchange Mode and two Bit Rates, then the Activation Parameters Length. */
 		al = p[ACT_TECH + tl + ACT_TAIL_LEN - 1U];
@@ -1353,7 +1353,7 @@ static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend
 	d->t2t_ss_started = false;
 	d->vnd = vnd;
 	d->vnd_owed = false;
-	memset(&d->target, 0, sizeof(d->target));
+	(void)memset(&d->target, 0, sizeof(d->target));
 	d->target.tech = (enum nfcs_tech)c.tech;
 	d->target.protocol = proto_of(be, &c);
 	if (c.tech == NFCS_TECH_F) {
@@ -1367,20 +1367,20 @@ static int hand_out(const struct nfcs_backend *be, const struct nfcs_nci_backend
 	} else {
 		d->target.max_xfer = d->isodep ? NFCS_NCI_BACKEND_APDU_MAX : max_payload;
 	}
-	memcpy(d->target.id, c.nfcid1, c.nfcid1_len);
+	(void)memcpy(d->target.id, c.nfcid1, c.nfcid1_len);
 	d->target.id_len = c.nfcid1_len;
 	evt->type = NFCS_BE_EVT_ACTIVATED;
 	evt->target = d->target;
-	memcpy(evt->nfca.sens_res, c.sens_res, sizeof(evt->nfca.sens_res));
+	(void)memcpy(evt->nfca.sens_res, c.sens_res, sizeof(evt->nfca.sens_res));
 	evt->nfca.sel_res = c.sel_res;
 	if (c.tech != NFCS_TECH_A) {
 		evt->nfca = (struct nfcs_nfca_params){0};
 	}
 	evt->nfcb = (struct nfcs_nfcb_params){0};
 	if (c.tech == NFCS_TECH_B) {
-		memcpy(evt->nfcb.sensb_res, c.sensb_res, c.sensb_res_len);
+		(void)memcpy(evt->nfcb.sensb_res, c.sensb_res, c.sensb_res_len);
 		evt->nfcb.sensb_res_len = c.sensb_res_len;
-		memcpy(evt->nfcb.attrib_res, c.attrib_res, c.attrib_res_len);
+		(void)memcpy(evt->nfcb.attrib_res, c.attrib_res, c.attrib_res_len);
 		evt->nfcb.attrib_res_len = c.attrib_res_len;
 	}
 	evt->iso_dep = d->isodep ? *ats : (struct nfcs_iso_dep_params){0};
@@ -1676,7 +1676,7 @@ static void param_of(struct listen_param *p, uint8_t id, uint8_t mask, const uin
 {
 	*p = (struct listen_param){.id = id, .mask = mask, .len = len};
 	if (len != 0U) {
-		memcpy(p->val, v, MIN(len, sizeof(p->val)));
+		(void)memcpy(p->val, v, MIN(len, sizeof(p->val)));
 	}
 }
 
@@ -1733,7 +1733,7 @@ static uint8_t listen_params_of(const struct nfcs_ce_profile *prof,
 	uint8_t v;
 	uint8_t n = 0U;
 
-	memset(p, 0, LISTEN_PARAMS * sizeof(*p));
+	(void)memset(p, 0, LISTEN_PARAMS * sizeof(*p));
 	if (b == NULL) {
 		const struct nfcs_listen_a *a = prof->listen_a;
 
@@ -1860,7 +1860,7 @@ static int listen_cfg_get(const struct nfcs_backend *be, struct listen_param *p,
 			p[i].seen = true;
 			p[i].cur_long = n > sizeof(p[i].cur);
 			p[i].cur_len = p[i].cur_long ? 0U : n;
-			memcpy(p[i].cur, &d->rsp[at + 2U], p[i].cur_len);
+			(void)memcpy(p[i].cur, &d->rsp[at + 2U], p[i].cur_len);
 		}
 		at += 2U + n;
 	}
@@ -1939,7 +1939,7 @@ static int listen_cfg(const struct nfcs_backend *be, const struct nfcs_ce_profil
 		cmd[n++] = p[i].id;
 		cmd[n++] = p[i].len;
 		if (p[i].mask == 0U) {
-			memcpy(&cmd[n], p[i].val, p[i].len);
+			(void)memcpy(&cmd[n], p[i].val, p[i].len);
 		} else {
 			/* The controller's own bits as it reported them. NCI 2.0 Tables 34, 36, 43.
 			 */
@@ -1992,14 +1992,14 @@ static int listen_route(const struct nfcs_backend *be, const struct nfcs_nci_inf
 		const uint8_t e[] = {ROUTE_PROTO, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
 				     PROTO_ISO_DEP};
 
-		memcpy(&cmd[n], e, sizeof(e));
+		(void)memcpy(&cmd[n], e, sizeof(e));
 		n += sizeof(e);
 	} else if ((feat & FEAT_ROUTE_TECH) != 0U) {
 		/* The card's technology alone to the DH. NCI 2.0 Table 54. */
 		const uint8_t e[] = {ROUTE_TECH, ROUTE_VALUE_LEN, NFCEE_DH, POWER_SWITCHED_ON,
 				     b_only ? TECH_B : TECH_A};
 
-		memcpy(&cmd[n], e, sizeof(e));
+		(void)memcpy(&cmd[n], e, sizeof(e));
 		n += sizeof(e);
 	} else {
 		LOG_DBG("listen: the controller announces no routing; none sent");
@@ -2160,7 +2160,7 @@ static int listen_on_msg(const struct nfcs_backend *be, const struct nfcs_nci_ms
 		evt->rx_len = m->len;
 		evt->rx_overflow = (evt->rx == NULL) || (m->len > evt->rx_cap);
 		if (!evt->rx_overflow) {
-			memcpy(evt->rx, m->payload, m->len);
+			(void)memcpy(evt->rx, m->payload, m->len);
 		}
 		LOG_HEXDUMP_DBG(m->payload, MIN(m->len, evt->rx_cap), "listen: command");
 		return 1;
@@ -2512,12 +2512,13 @@ static int nci_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 			.id_len = c->nfcid1_len,
 			.protocols = (uint8_t)BIT(proto_of(be, c)),
 		};
-		memcpy(out[i].id, c->nfcid1, c->nfcid1_len);
+		(void)memcpy(out[i].id, c->nfcid1, c->nfcid1_len);
 		if (c->tech == NFCS_TECH_A) {
-			memcpy(out[i].nfca.sens_res, c->sens_res, sizeof(out[i].nfca.sens_res));
+			(void)memcpy(out[i].nfca.sens_res, c->sens_res,
+				     sizeof(out[i].nfca.sens_res));
 			out[i].nfca.sel_res = c->sel_res;
 		} else if (c->tech == NFCS_TECH_B) {
-			memcpy(out[i].nfcb.sensb_res, c->sensb_res, c->sensb_res_len);
+			(void)memcpy(out[i].nfcb.sensb_res, c->sensb_res, c->sensb_res_len);
 			out[i].nfcb.sensb_res_len = c->sensb_res_len;
 		}
 	}
@@ -2608,7 +2609,7 @@ static int frame_answer(struct nfcs_nci_backend_data *d, const struct nfcs_nci_m
 		LOG_DBG("answer of %zu bytes, room for %zu", n, xfer->rx_cap);
 		return -EMSGSIZE;
 	}
-	memcpy(xfer->rx, m->payload, n);
+	(void)memcpy(xfer->rx, m->payload, n);
 	xfer->rx_len = n;
 	xfer->rx_last_bits = 0U;
 
@@ -2757,7 +2758,7 @@ static int xfer_run_f(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 		return -EMSGSIZE;
 	}
 	d->vtx[0] = (uint8_t)(xfer->tx_len + 1U);
-	memcpy(&d->vtx[1], xfer->tx, xfer->tx_len);
+	(void)memcpy(&d->vtx[1], xfer->tx, xfer->tx_len);
 	ret = roundtrip(be, d->vtx, xfer->tx_len + 1U, no_rx, xfer->timeout, &m, NULL);
 	if ((ret < 0) || no_rx) {
 		return ret;
@@ -2777,7 +2778,7 @@ static int xfer_run_f(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	if (inner.rx_len - 1U > xfer->rx_cap) {
 		return -EMSGSIZE;
 	}
-	memcpy(xfer->rx, &ans[1], inner.rx_len - 1U);
+	(void)memcpy(xfer->rx, &ans[1], inner.rx_len - 1U);
 	xfer->rx_len = inner.rx_len - 1U;
 	xfer->rx_last_bits = 0U;
 
@@ -2805,7 +2806,7 @@ static int xfer_run(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 		return -EMSGSIZE;
 	}
 	LOG_HEXDUMP_DBG(m.payload, m.len, "APDU answer");
-	memcpy(xfer->rx, m.payload, m.len);
+	(void)memcpy(xfer->rx, m.payload, m.len);
 	xfer->rx_len = m.len;
 	xfer->rx_last_bits = 0U;
 
@@ -2826,7 +2827,7 @@ static int xfer_run_v(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 	if ((xfer->tx_len == 0U) || (xfer->tx_len > sizeof(d->vtx))) {
 		return -EINVAL;
 	}
-	memcpy(d->vtx, xfer->tx, xfer->tx_len);
+	(void)memcpy(d->vtx, xfer->tx, xfer->tx_len);
 	d->vtx[0] = (uint8_t)((d->vtx[0] | NFCV_REQ_HIGH_RATE) & ~NFCV_REQ_SUBCARRIER);
 	inner.tx = d->vtx;
 	ret = xfer_run(be, &inner);
@@ -3129,7 +3130,7 @@ static int field_reset(const struct nfcs_backend *be)
 	/* RFST_IDLE either way: after the notification, or without one from RFST_DISCOVERY. */
 	d->rf_idle = true;
 	set_state(d, NFCS_NCI_BE_DISCOVERY);
-	k_sleep(K_USEC(NFCS_NCI_BACKEND_FIELD_RESET_US));
+	(void)k_sleep(K_USEC(NFCS_NCI_BACKEND_FIELD_RESET_US));
 
 	return discover(be);
 }
@@ -3461,7 +3462,7 @@ static void tap_sensf_res(const struct nfcs_nci_backend_data *d, const uint8_t *
 	}
 	f[0] = (uint8_t)(m + 2U);
 	f[1] = SENSF_RES_CODE;
-	memcpy(&f[2], r, m);
+	(void)memcpy(&f[2], r, m);
 	d->tap(d->tap_user, false, f, (m + 2U) * 8U, 0U);
 }
 
@@ -3494,7 +3495,7 @@ static int t3t_poll_ntf(struct nfcs_nci_backend_data *d, const struct nfcs_nci_m
 		if (((len == 16U) || (len == 18U)) && (*res_count < res_cap)) {
 			uint8_t *r = &res[*res_count * NFCS_T3T_POLL_RES_LEN];
 
-			memcpy(r, &p[at + 1U], len);
+			(void)memcpy(r, &p[at + 1U], len);
 			if (len == 16U) {
 				r[NFCS_T3T_POLL_RD] = 0xFFU;
 				r[NFCS_T3T_POLL_RD + 1U] = 0xFFU;

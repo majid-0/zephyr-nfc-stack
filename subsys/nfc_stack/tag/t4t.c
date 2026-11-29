@@ -175,7 +175,7 @@ int nfcs_t4t_build_select_app(uint8_t cmd[NFCS_T4T_SELECT_APP_LEN])
 	cmd[CMD_P1] = NFCS_T4T_P1_BY_NAME;
 	cmd[CMD_P2] = NFCS_T4T_P2_APP;
 	cmd[CMD_P3] = NFCS_T4T_APP_NAME_LEN;
-	memcpy(&cmd[CMD_DATA], name, sizeof(name));
+	(void)memcpy(&cmd[CMD_DATA], name, sizeof(name));
 	cmd[CMD_DATA + NFCS_T4T_APP_NAME_LEN] = NFCS_T4T_LE_APP;
 
 	return NFCS_T4T_SELECT_APP_LEN;
@@ -230,7 +230,7 @@ int nfcs_t4t_build_update(uint8_t *cmd, size_t cap, uint16_t offset, const uint8
 	cmd[CMD_INS] = NFCS_T4T_INS_UPDATE;
 	sys_put_be16(offset, &cmd[CMD_P1]);
 	cmd[CMD_P3] = lc;
-	memcpy(&cmd[CMD_DATA], data, lc);
+	(void)memcpy(&cmd[CMD_DATA], data, lc);
 
 	return NFCS_T4T_UPDATE_HDR_LEN + lc;
 }
@@ -495,7 +495,7 @@ static int read_pieces(struct t4t_io *io, size_t offset, size_t m, uint8_t pr, s
 			LOG_DBG("read: piece %zu of %zu failed, %d", k, count, ret);
 			return ret;
 		}
-		memcpy(&buf[at], io->buf, size);
+		(void)memcpy(&buf[at], io->buf, size);
 	}
 
 	return 0;

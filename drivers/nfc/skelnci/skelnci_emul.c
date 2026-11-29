@@ -178,7 +178,7 @@ static int skelnci_emul_transfer(const struct emul *target, struct i2c_msg *msgs
 
 	if (head == NULL) {
 		nfcs_nci_emul_read_idle(&data->nci);
-		memset(msgs[0].buf, 0, msgs[0].len);
+		(void)memset(msgs[0].buf, 0, msgs[0].len);
 		return 0;
 	}
 	if (!data->header_read) {
@@ -186,7 +186,7 @@ static int skelnci_emul_transfer(const struct emul *target, struct i2c_msg *msgs
 		if (msgs[0].len != NFCS_NCI_EMUL_HDR_LEN) {
 			nfcs_nci_emul_violate(&data->nci, "header read not of 3 bytes");
 		}
-		memcpy(msgs[0].buf, head, MIN(msgs[0].len, NFCS_NCI_EMUL_HDR_LEN));
+		(void)memcpy(msgs[0].buf, head, MIN(msgs[0].len, NFCS_NCI_EMUL_HDR_LEN));
 		if (len == NFCS_NCI_EMUL_HDR_LEN) {
 			nfcs_nci_emul_head_done(&data->nci);
 		} else {
@@ -197,8 +197,8 @@ static int skelnci_emul_transfer(const struct emul *target, struct i2c_msg *msgs
 	if (msgs[0].len != (len - NFCS_NCI_EMUL_HDR_LEN)) {
 		nfcs_nci_emul_violate(&data->nci, "payload read not of the header's length");
 	}
-	memcpy(msgs[0].buf, &head[NFCS_NCI_EMUL_HDR_LEN],
-	       MIN(msgs[0].len, len - NFCS_NCI_EMUL_HDR_LEN));
+	(void)memcpy(msgs[0].buf, &head[NFCS_NCI_EMUL_HDR_LEN],
+		     MIN(msgs[0].len, len - NFCS_NCI_EMUL_HDR_LEN));
 	data->header_read = false;
 	nfcs_nci_emul_head_done(&data->nci);
 	return 0;

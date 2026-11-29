@@ -128,7 +128,7 @@ static void timer_expired(struct k_timer *timer)
 	if (data->busy) {
 		data->busy = false;
 		data->rx_len = MIN(DIV_ROUND_UP(data->due_bits, 8U), SKELFE_FIFO_SIZE);
-		memcpy(data->rx, data->due_data, data->rx_len);
+		(void)memcpy(data->rx, data->due_data, data->rx_len);
 		data->rx_pos = 0U;
 		set16(data, SKELFE_REG_RXBITS, (uint16_t)data->due_bits);
 		set16(data, SKELFE_REG_COLLPOS, data->due_coll);
@@ -191,7 +191,7 @@ static void transceive(struct skelfe_emul_data *data)
 	s->opts = opts;
 	s->tx_bits = bits;
 	s->fwt_fc = (uint32_t)reg16(data, SKELFE_REG_FWT) * SKELFE_FWT_UNIT_FC;
-	memcpy(s->tx, data->tx, DIV_ROUND_UP(bits, 8U));
+	(void)memcpy(s->tx, data->tx, DIV_ROUND_UP(bits, 8U));
 	data->sent_total++;
 
 	data->tx_len = 0U;
@@ -226,7 +226,7 @@ static void transceive(struct skelfe_emul_data *data)
 	}
 
 	data->due_bits = a.bits;
-	memcpy(data->due_data, a.data, MIN(DIV_ROUND_UP(a.bits, 8U), SKELFE_FIFO_SIZE));
+	(void)memcpy(data->due_data, a.data, MIN(DIV_ROUND_UP(a.bits, 8U), SKELFE_FIFO_SIZE));
 	if (DIV_ROUND_UP(a.bits, 8U) > SKELFE_FIFO_SIZE) {
 		data->due_irq |= SKELFE_IRQ_OVERFLOW;
 	}
@@ -296,7 +296,7 @@ static void command(struct skelfe_emul_data *data, uint8_t cmd)
 		stop(data);
 		data->field = false;
 		data->irq = 0U;
-		memset(&data->reg[SKELFE_REG_MODE], 0, EMUL_REGS - SKELFE_REG_MODE);
+		(void)memset(&data->reg[SKELFE_REG_MODE], 0, EMUL_REGS - SKELFE_REG_MODE);
 		break;
 	default:
 		violate(data, "an unknown code written to CMD");
@@ -583,7 +583,7 @@ static int skelfe_emul_init(const struct emul *target, const struct device *pare
 	ARG_UNUSED(parent);
 	data->target = target;
 	k_timer_init(&data->timer, timer_expired, NULL);
-	k_sem_init(&data->unhold, 0, 1);
+	(void)k_sem_init(&data->unhold, 0, 1);
 	return 0;
 }
 

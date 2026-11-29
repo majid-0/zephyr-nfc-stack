@@ -50,7 +50,7 @@ static inline int nfcs_act_wait_until(const struct nfcs_rf *rf, k_timepoint_t un
 		if (k_ticks_to_ms_ceil64(left.ticks) > NFCS_ACT_WAIT_SLICE_MS) {
 			left = K_MSEC(NFCS_ACT_WAIT_SLICE_MS);
 		}
-		k_sleep(left);
+		(void)k_sleep(left);
 	}
 }
 

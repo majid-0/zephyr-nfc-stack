@@ -272,7 +272,7 @@ static enum nfcs_ce_isodep_result rats(const struct nfcs_ce_profile *p, uint8_t 
 	tx[3] = (uint8_t)((d->fwi << TB1_FWI_SHIFT) | d->sfgi);
 	tx[4] = TC1_DID;
 	if (hist != 0U) {
-		memcpy(&tx[ATS_LEN], hist_at, hist);
+		(void)memcpy(&tx[ATS_LEN], hist_at, hist);
 	}
 	out->len = ATS_LEN + hist;
 	out->fdt_us = FWT_ACT_FC * US_PER_MS / FC_KHZ;
@@ -333,7 +333,7 @@ static enum nfcs_ce_isodep_result next_rsp_block(struct nfcs_ce_isodep_data *d, 
 
 	d->tx_chain = n < left;
 	(void)prologue(d, I_BLOCK | d->bn | (d->tx_chain ? PCB_CHAIN : 0U), with_did, tx);
-	memcpy(&tx[pro], &d->rsp[d->rsp_off], n);
+	(void)memcpy(&tx[pro], &d->rsp[d->rsp_off], n);
 	d->rsp_off += n;
 	return send_block(d, pro + n, out);
 }
@@ -432,7 +432,7 @@ static enum nfcs_ce_isodep_result i_block(const struct nfcs_ce_profile *p, const
 	if (inf > room) {
 		d->overflow = true;
 	}
-	memcpy(&d->cmd[d->apdu_len], &rx[pro], MIN(inf, room));
+	(void)memcpy(&d->cmd[d->apdu_len], &rx[pro], MIN(inf, room));
 	d->apdu_len += MIN(inf, room);
 	if ((pcb & PCB_CHAIN) != 0U) {
 		/* Each chained block is acknowledged with R(ACK) (Req 16.2.3.1). */

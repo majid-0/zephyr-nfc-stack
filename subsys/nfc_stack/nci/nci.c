@@ -256,7 +256,7 @@ static void rec_remove(struct nfcs_nci_data *d, size_t o)
 {
 	size_t size = rec_size(d, o);
 
-	memmove(&d->ring[o], &d->ring[o + size], d->ring_used - (o + size));
+	(void)memmove(&d->ring[o], &d->ring[o + size], d->ring_used - (o + size));
 	d->ring_used -= size;
 }
 
@@ -551,14 +551,15 @@ static void rec_append(const struct device *dev, size_t o)
 	/* A record that becomes a joined one takes one more header byte. */
 	size_t grow = rec_append_len(d, o);
 
-	memmove(&d->ring[end + grow], &d->ring[end], d->ring_used - end);
+	(void)memmove(&d->ring[end + grow], &d->ring[end], d->ring_used - end);
 
 	if (!rec_joined(d, o)) {
-		memmove(&d->ring[o + REC_JOINED_HDR_LEN], &d->ring[o + NFCS_NCI_HDR_LEN], plen);
+		(void)memmove(&d->ring[o + REC_JOINED_HDR_LEN], &d->ring[o + NFCS_NCI_HDR_LEN],
+			      plen);
 		d->ring[o + 1U] |= REC_JOINED;
 	}
 
-	memcpy(&d->ring[o + REC_JOINED_HDR_LEN + plen], &d->pkt[NFCS_NCI_HDR_LEN], p);
+	(void)memcpy(&d->ring[o + REC_JOINED_HDR_LEN + plen], &d->pkt[NFCS_NCI_HDR_LEN], p);
 	sys_put_le16((uint16_t)(plen + p), &d->ring[o + 2U]);
 	d->ring_used += grow;
 
@@ -605,7 +606,7 @@ static void rec_new(const struct device *dev)
 	size_t o = d->ring_used;
 	size_t len = NFCS_NCI_HDR_LEN + d->pkt[2];
 
-	memcpy(&d->ring[o], d->pkt, len);
+	(void)memcpy(&d->ring[o], d->pkt, len);
 	/* RFU bits and the credit field are not kept. NCI 2.0 sections 3.4.2, 3.4.3. */
 	if (rec_mt(d, o) == NFCS_NCI_MT_DATA) {
 		d->ring[o + 1U] = 0U;
@@ -989,7 +990,7 @@ static int ctrl_exchange(const struct device *dev, uint8_t gid, uint8_t oid, con
 		d->tx[1] = oid;
 		d->tx[2] = (uint8_t)seg;
 		if (seg > 0U) {
-			memcpy(&d->tx[NFCS_NCI_HDR_LEN], &payload[off], seg);
+			(void)memcpy(&d->tx[NFCS_NCI_HDR_LEN], &payload[off], seg);
 		}
 
 		ret = send_pkt(dev, NFCS_NCI_HDR_LEN + seg, fail_on_reset, false);
@@ -1051,7 +1052,7 @@ static int ctrl_exchange(const struct device *dev, uint8_t gid, uint8_t oid, con
 		return -EMSGSIZE;
 	}
 
-	memcpy(rsp, rec_payload(d, (size_t)o), plen);
+	(void)memcpy(rsp, rec_payload(d, (size_t)o), plen);
 	*rsp_len = plen;
 	rec_remove(d, (size_t)o);
 
@@ -1074,8 +1075,8 @@ int nfcs_nci_instance_init(const struct device *dev)
 	const struct nfcs_nci_chip_api *api = core_api(dev);
 	int ret;
 
-	k_sem_init(&d->wake, 0, 1);
-	atomic_clear(&d->flags);
+	(void)k_sem_init(&d->wake, 0, 1);
+	(void)atomic_clear(&d->flags);
 	d->state = STATE_NOT_INIT;
 	d->chip_reset = false;
 	d->in_vendor_init = false;
@@ -1221,7 +1222,7 @@ static int reset_and_init(const struct device *dev, bool keep_config, struct nfc
 		info->config_kept = p[RESET_NTF_CONFIG_STATUS] == CONFIG_STATUS_KEPT;
 		info->mfr_info_len =
 			(uint8_t)MIN((size_t)p[RESET_NTF_MFR_LEN], (size_t)NFCS_NCI_MFR_INFO_MAX);
-		memcpy(info->mfr_info, &p[RESET_NTF_MFR_INFO], info->mfr_info_len);
+		(void)memcpy(info->mfr_info, &p[RESET_NTF_MFR_INFO], info->mfr_info_len);
 		LOG_INF("%s: NCI version 0x%02x, manufacturer 0x%02x, configuration %s", dev->name,
 			info->nci_version, info->manufacturer_id,
 			info->config_kept ? "kept" : "reset");
@@ -1270,7 +1271,7 @@ static int reset_and_init(const struct device *dev, bool keep_config, struct nfc
 		at += 2U + rsp[at + 1U];
 	}
 
-	memcpy(info->features, &rsp[INIT_RSP_FEATURES], sizeof(info->features));
+	(void)memcpy(info->features, &rsp[INIT_RSP_FEATURES], sizeof(info->features));
 	info->max_routing_table = sys_get_le16(&rsp[INIT_RSP_MAX_ROUTE]);
 	info->max_ctrl_payload = rsp[INIT_RSP_MAX_CTRL];
 	d->max_ctrl_payload = info->max_ctrl_payload;
@@ -1536,7 +1537,7 @@ int nfcs_nci_wait_msg(const struct device *dev, struct nfcs_nci_msg *msg, k_time
 	}
 
 	if (plen > 0U) {
-		memcpy(msg->payload, rec_payload(d, (size_t)o), plen);
+		(void)memcpy(msg->payload, rec_payload(d, (size_t)o), plen);
 	}
 	rec_remove(d, (size_t)o);
 
@@ -1593,7 +1594,7 @@ int nfcs_nci_data_send(const struct device *dev, const uint8_t *payload, size_t 
 		d->tx[1] = 0U;
 		d->tx[2] = (uint8_t)seg;
 		if (seg > 0U) {
-			memcpy(&d->tx[NFCS_NCI_HDR_LEN], &payload[off], seg);
+			(void)memcpy(&d->tx[NFCS_NCI_HDR_LEN], &payload[off], seg);
 		}
 
 		ret = send_pkt(dev, NFCS_NCI_HDR_LEN + seg, true, true);

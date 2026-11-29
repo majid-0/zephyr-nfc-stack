@@ -224,7 +224,7 @@ int nfcs_dig_nfca_sens_req(const struct nfcs_rf *rf, const atomic_t *cancel, boo
 		return -EPROTO;
 	}
 
-	memcpy(sens_res, rx, NFCS_DIG_NFCA_SENS_RES_LEN);
+	(void)memcpy(sens_res, rx, NFCS_DIG_NFCA_SENS_RES_LEN);
 
 	return 0;
 }
@@ -374,7 +374,7 @@ int nfcs_dig_nfca_sdd_req(const struct nfcs_rf *rf, const atomic_t *cancel, uint
 	/* Digital 2.3 Table 12: SEL_CMD, SEL_PAR, then the first n bits of CLn. */
 	tx[0] = sel_cmd[level - 1U];
 	tx[1] = NFCS_DIG_NFCA_SEL_PAR(NFCS_DIG_NFCA_SDD_HDR_BITS + n);
-	memcpy(&tx[2], cln, DIV_ROUND_UP(n, 8U));
+	(void)memcpy(&tx[2], cln, DIV_ROUND_UP(n, 8U));
 	if ((n % 8U) != 0U) {
 		tx[2U + (n / 8U)] &= (uint8_t)BIT_MASK(n % 8U);
 	}
@@ -406,7 +406,7 @@ int nfcs_dig_nfca_sdd_req(const struct nfcs_rf *rf, const atomic_t *cancel, uint
 	LOG_DBG("SDD_RES: %zu bits, collision %d at answer bit %u", frame.rx_bits, collision,
 		frame.coll_bit);
 
-	memcpy(res, cln, NFCS_DIG_NFCA_CLN_LEN);
+	(void)memcpy(res, cln, NFCS_DIG_NFCA_CLN_LEN);
 	ret = nfcs_dig_nfca_sdd_res(res, n, &frame, collision, &known);
 	/* Its only -EINVAL is for n, which was checked above. */
 	__ASSERT_NO_MSG(ret != -EINVAL);
@@ -425,7 +425,7 @@ int nfcs_dig_nfca_sdd_req(const struct nfcs_rf *rf, const atomic_t *cancel, uint
 		known = NFCS_DIG_NFCA_CLN_BITS;
 	}
 
-	memcpy(cln, res, NFCS_DIG_NFCA_CLN_LEN);
+	(void)memcpy(cln, res, NFCS_DIG_NFCA_CLN_LEN);
 	*bits = known;
 
 	LOG_DBG("SDD_REQ CL%u: %u CLn bits known", level, known);
@@ -456,7 +456,7 @@ int nfcs_dig_nfca_sel_req(const struct nfcs_rf *rf, const atomic_t *cancel, uint
 	/* Digital 2.3 Table 18. */
 	tx[0] = sel_cmd[level - 1U];
 	tx[1] = NFCS_DIG_NFCA_SEL_REQ_PAR;
-	memcpy(&tx[2], cln, NFCS_DIG_NFCA_CLN_LEN);
+	(void)memcpy(&tx[2], cln, NFCS_DIG_NFCA_CLN_LEN);
 	tx[2U + NFCS_DIG_NFCA_CLN_LEN] = bcc(cln);
 
 	command_times(&frame);

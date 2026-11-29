@@ -121,7 +121,7 @@ static int probe(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *pace, cons
 	}
 	/* Byte 2 on: a Valid SENSB_RES is 12 or 13 bytes (nfcs_dig_nfcb_sensb_parse()). */
 	dev->sensb_res_len = (uint8_t)MIN(len - 1U, sizeof(dev->sensb_res));
-	memcpy(dev->sensb_res, &rx[1], dev->sensb_res_len);
+	(void)memcpy(dev->sensb_res, &rx[1], dev->sensb_res_len);
 	dev->asleep = false;
 	*valid = true;
 	return 0;
@@ -346,7 +346,7 @@ int nfcs_act_nfcb_activate(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *
 		return ret;
 	}
 	out->res_len = (uint8_t)MIN(len, sizeof(out->res));
-	memcpy(out->res, rx, out->res_len);
+	(void)memcpy(out->res, rx, out->res_len);
 	out->did = sent_did;
 	out->fsc = dev->res.fsc;
 	out->fwt_fc = nfcs_dig_nfcb_fwt_fc(dev->res.fwi);

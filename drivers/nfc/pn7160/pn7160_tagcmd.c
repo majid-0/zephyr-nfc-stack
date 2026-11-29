@@ -96,7 +96,7 @@ static int xchg_wrap(const uint8_t *tx, size_t tx_len, uint8_t *msg, size_t cap,
 		return -EMSGSIZE;
 	}
 	msg[0] = PN7160_TAGCMD_REQ_XCHG_DATA;
-	memcpy(&msg[REQ_HDR_LEN], tx, tx_len);
+	(void)memcpy(&msg[REQ_HDR_LEN], tx, tx_len);
 	*msg_len = tx_len + REQ_HDR_LEN;
 
 	return 0;
@@ -118,7 +118,7 @@ static int xchg_unwrap(const uint8_t *msg, size_t len, uint8_t *rx, size_t rx_ca
 	if (n > rx_cap) {
 		return -EMSGSIZE;
 	}
-	memcpy(rx, &msg[1], n);
+	(void)memcpy(rx, &msg[1], n);
 	*rx_len = n;
 
 	return 0;
@@ -148,7 +148,7 @@ static int op_wrap(uint32_t op, const uint8_t *in, size_t in_len, uint8_t *msg, 
 		return -EMSGSIZE;
 	}
 	msg[0] = PN7160_TAGCMD_OP_AUTHENTICATE;
-	memcpy(&msg[REQ_HDR_LEN], in, in_len);
+	(void)memcpy(&msg[REQ_HDR_LEN], in, in_len);
 	*msg_len = in_len + REQ_HDR_LEN;
 
 	return 0;

@@ -165,11 +165,11 @@ static int q_push_locked(struct nfcs_nci_emul *e, const uint8_t *pkt, size_t len
 		return -ENOMEM;
 	}
 	it = q_at(e, e->q_count);
-	memset(it, 0, sizeof(*it));
+	(void)memset(it, 0, sizeof(*it));
 	if (meta != NULL) {
 		*it = *meta;
 	}
-	memcpy(it->buf, pkt, len);
+	(void)memcpy(it->buf, pkt, len);
 	it->len = (uint16_t)len;
 	it->ready_cyc = ready;
 	if (e->q_count == 0U) {
@@ -209,7 +209,7 @@ static int q_ctrl_locked(struct nfcs_nci_emul *e, uint8_t mt, uint8_t gid, uint8
 		pkt[1] = oid & HDR_OID_MASK;
 		pkt[2] = (uint8_t)n;
 		if (n > 0U) {
-			memcpy(&pkt[3], &payload[off], n);
+			(void)memcpy(&pkt[3], &payload[off], n);
 		}
 		ret = q_push_locked(e, pkt, NFCS_NCI_EMUL_HDR_LEN + n, ready,
 				    last ? last_meta : NULL);
@@ -240,7 +240,7 @@ static int q_data_locked(struct nfcs_nci_emul *e, uint8_t conn_id, uint8_t cr,
 		pkt[1] = last ? (cr & HDR_CR_MASK) : 0U;
 		pkt[2] = (uint8_t)n;
 		if (n > 0U) {
-			memcpy(&pkt[3], &payload[off], n);
+			(void)memcpy(&pkt[3], &payload[off], n);
 		}
 		if (last && conn_id == 0U) {
 			meta.credit_n = cr & HDR_CR_MASK;
@@ -309,7 +309,7 @@ static void cmd_reset(struct nfcs_nci_emul *e, const uint8_t *p, size_t len)
 		for (uint8_t i = 0U; i < e->cfg_count; i++) {
 			if (!e->cfg[i].nonvolatile) {
 				e->cfg[i].len = e->cfg[i].def_len;
-				memcpy(e->cfg[i].val, e->cfg[i].def, e->cfg[i].def_len);
+				(void)memcpy(e->cfg[i].val, e->cfg[i].def, e->cfg[i].def_len);
 			}
 		}
 	}
@@ -331,7 +331,7 @@ static void cmd_reset(struct nfcs_nci_emul *e, const uint8_t *p, size_t len)
 	ntf[2] = ri.version;
 	ntf[3] = ri.mfr_id;
 	ntf[4] = ri.mfr_len;
-	memcpy(&ntf[5], ri.mfr, n);
+	(void)memcpy(&ntf[5], ri.mfr, n);
 	(void)nfcs_nci_emul_queue_ntf(e, NFCS_NCI_EMUL_GID_CORE, NFCS_NCI_EMUL_OID_RESET, ntf,
 				      5U + n, 0U);
 }
@@ -369,7 +369,7 @@ static void cmd_init(struct nfcs_nci_emul *e, const uint8_t *p, size_t len)
 
 	/* Field order of CORE_INIT_RSP. NCI 2.0 Table 8. */
 	rsp[n++] = ii.status;
-	memcpy(&rsp[n], ii.features, 4U);
+	(void)memcpy(&rsp[n], ii.features, 4U);
 	n += 4U;
 	rsp[n++] = ii.max_logical_conns;
 	rsp[n++] = (uint8_t)(ii.max_routing_table & 0xFFU);
@@ -463,10 +463,10 @@ static void cmd_set_config(struct nfcs_nci_emul *e, const uint8_t *p, size_t len
 				if (vlen == 0U) {
 					/* Len 0: back to the default. Table 11. */
 					c->len = c->def_len;
-					memcpy(c->val, c->def, c->def_len);
+					(void)memcpy(c->val, c->def, c->def_len);
 				} else {
 					c->len = vlen;
-					memcpy(c->val, &p[off], vlen);
+					(void)memcpy(c->val, &p[off], vlen);
 				}
 			}
 		}
@@ -520,7 +520,7 @@ static void cmd_get_config(struct nfcs_nci_emul *e, const uint8_t *p, size_t len
 		} else if (on + id_len + 1U + c->len <= sizeof(ok)) {
 			on += put_id(&ok[on], id, id_len);
 			ok[on++] = c->len;
-			memcpy(&ok[on], c->val, c->len);
+			(void)memcpy(&ok[on], c->val, c->len);
 			on += c->len;
 			okc++;
 		} else {
@@ -724,7 +724,7 @@ static bool data_rx_locked(struct nfcs_nci_emul *e, const uint8_t *pkt, size_t l
 		violate_locked(e, "host data message longer than the log keeps (test sizing)");
 		n = NFCS_NCI_EMUL_DATA_MAX - e->data_len;
 	}
-	memcpy(&e->data_buf[e->data_len], &pkt[3], n);
+	(void)memcpy(&e->data_buf[e->data_len], &pkt[3], n);
 	e->data_len += (uint16_t)n;
 	e->data_segs++;
 	if (!more) {
@@ -733,7 +733,7 @@ static bool data_rx_locked(struct nfcs_nci_emul *e, const uint8_t *pkt, size_t l
 
 		m->len = e->data_len;
 		m->segments = e->data_segs;
-		memcpy(m->buf, e->data_buf, e->data_len);
+		(void)memcpy(m->buf, e->data_buf, e->data_len);
 		e->data_count++;
 		e->data_open = false;
 		return true;
@@ -764,7 +764,7 @@ void nfcs_nci_emul_restart(struct nfcs_nci_emul *emul)
 	bool was = emul->notified;
 
 	k_timer_stop(&emul->timer);
-	memset(&emul->powered, 0, sizeof(*emul) - offsetof(struct nfcs_nci_emul, powered));
+	(void)memset(&emul->powered, 0, sizeof(*emul) - offsetof(struct nfcs_nci_emul, powered));
 	emul->powered = true;
 	emul->nci_state = NCI_NONE;
 	emul->violation = "none";
@@ -837,7 +837,7 @@ int nfcs_nci_emul_host_write(struct nfcs_nci_emul *emul, const uint8_t *pkt, siz
 	{
 		struct nfcs_nci_emul_logpkt *l = &e->log[e->log_count % NFCS_NCI_EMUL_LOG_DEPTH];
 
-		memcpy(l->buf, pkt, len);
+		(void)memcpy(l->buf, pkt, len);
 		l->len = (uint16_t)len;
 		l->cyc = now;
 		e->log_count++;
@@ -887,7 +887,7 @@ int nfcs_nci_emul_host_write(struct nfcs_nci_emul *emul, const uint8_t *pkt, siz
 		violate_locked(e, "command longer than 255 octets");
 		n = sizeof(e->cmd_buf) - e->cmd_len;
 	}
-	memcpy(&e->cmd_buf[e->cmd_len], &pkt[3], n);
+	(void)memcpy(&e->cmd_buf[e->cmd_len], &pkt[3], n);
 	e->cmd_len += (uint16_t)n;
 	e->cmd_segs++;
 
@@ -917,10 +917,10 @@ int nfcs_nci_emul_host_write(struct nfcs_nci_emul *emul, const uint8_t *pkt, siz
 		c->oid = oid;
 		c->segments = e->cmd_segs;
 		c->len = e->cmd_len;
-		memcpy(c->payload, e->cmd_buf, e->cmd_len);
+		(void)memcpy(c->payload, e->cmd_buf, e->cmd_len);
 		c->cyc = now;
 		e->cmd_count++;
-		memcpy(e->disp_buf, e->cmd_buf, e->cmd_len);
+		(void)memcpy(e->disp_buf, e->cmd_buf, e->cmd_len);
 	}
 	n = e->cmd_len;
 	k_spin_unlock(&e->lock, key);
@@ -1038,7 +1038,7 @@ int nfcs_nci_emul_host_read(struct nfcs_nci_emul *emul, uint8_t *buf, size_t cap
 		k_spin_unlock(&emul->lock, key);
 		return -ENOMEM;
 	}
-	memcpy(buf, it->buf, it->len);
+	(void)memcpy(buf, it->buf, it->len);
 	*len = it->len;
 	k_spin_unlock(&emul->lock, key);
 
@@ -1097,7 +1097,7 @@ void nfcs_nci_emul_hard_reset(struct nfcs_nci_emul *emul, uint32_t boot_us)
 		ntf[2] = emul->reset_info.version;
 		ntf[3] = emul->reset_info.mfr_id;
 		ntf[4] = emul->reset_info.mfr_len;
-		memcpy(&ntf[5], emul->reset_info.mfr, n);
+		(void)memcpy(&ntf[5], emul->reset_info.mfr, n);
 		(void)q_ctrl_locked(emul, NFCS_NCI_EMUL_MT_NTF, NFCS_NCI_EMUL_GID_CORE,
 				    NFCS_NCI_EMUL_OID_RESET, ntf, 5U + n, 0U, emul->boot_end_cyc,
 				    NULL);
@@ -1188,12 +1188,12 @@ void nfcs_nci_emul_reply(struct nfcs_nci_emul *emul, uint8_t gid, uint8_t oid,
 	uint8_t seg = 0U;
 
 	if (n > 0U) {
-		memcpy(buf, payload, n);
+		(void)memcpy(buf, payload, n);
 	}
 	if (s != NULL && s->mode == NFCS_NCI_EMUL_DEFAULT) {
 		size_t extra = MIN((size_t)s->extra, sizeof(buf) - n);
 
-		memset(&buf[n], EXTRA_BYTE, extra);
+		(void)memset(&buf[n], EXTRA_BYTE, extra);
 		n += extra;
 		seg = s->seg;
 	}
@@ -1454,14 +1454,14 @@ int nfcs_nci_emul_cfg_define(struct nfcs_nci_emul *emul, uint16_t id, const uint
 		}
 		c = &emul->cfg[emul->cfg_count++];
 	}
-	memset(c, 0, sizeof(*c));
+	(void)memset(c, 0, sizeof(*c));
 	c->id = id;
 	c->id_len = (id > 0xFFU) ? 2U : 1U;
 	c->len = len;
 	c->def_len = len;
 	c->nonvolatile = nonvolatile;
-	memcpy(c->val, def, len);
-	memcpy(c->def, def, len);
+	(void)memcpy(c->val, def, len);
+	(void)memcpy(c->def, def, len);
 	k_spin_unlock(&emul->lock, key);
 
 	return 0;
@@ -1479,7 +1479,7 @@ int nfcs_nci_emul_cfg_get(struct nfcs_nci_emul *emul, uint16_t id, uint8_t *buf,
 	} else if (cap < c->len) {
 		ret = -ENOMEM;
 	} else {
-		memcpy(buf, c->val, c->len);
+		(void)memcpy(buf, c->val, c->len);
 		*len = c->len;
 	}
 	k_spin_unlock(&emul->lock, key);
@@ -1502,7 +1502,7 @@ int nfcs_nci_emul_cfg_set(struct nfcs_nci_emul *emul, uint16_t id, const uint8_t
 		ret = -ENOENT;
 	} else {
 		c->len = len;
-		memcpy(c->val, val, len);
+		(void)memcpy(c->val, val, len);
 	}
 	k_spin_unlock(&emul->lock, key);
 
@@ -1550,7 +1550,7 @@ int nfcs_nci_emul_pkt_get(struct nfcs_nci_emul *emul, uint32_t index, uint8_t *b
 	} else if (cap < l->len) {
 		ret = -ENOMEM;
 	} else {
-		memcpy(buf, l->buf, l->len);
+		(void)memcpy(buf, l->buf, l->len);
 		*len = l->len;
 		if (cyc != NULL) {
 			*cyc = l->cyc;
@@ -1635,7 +1635,7 @@ int nfcs_nci_emul_data_get(struct nfcs_nci_emul *emul, uint32_t index, uint8_t *
 	} else if (cap < m->len) {
 		ret = -ENOMEM;
 	} else {
-		memcpy(buf, m->buf, m->len);
+		(void)memcpy(buf, m->buf, m->len);
 		*len = m->len;
 		if (segments != NULL) {
 			*segments = m->segments;

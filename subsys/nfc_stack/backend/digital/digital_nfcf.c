@@ -35,9 +35,9 @@ int nfcs_dig_nfcf_sensf_parse(const uint8_t *rx, size_t len, uint8_t rc,
 	if ((len == NFCS_DIG_NFCF_RES_LEN_RD) && (rc == NFCS_DIG_NFCF_RC_NONE)) {
 		return -EPROTO;
 	}
-	memset(out, 0, sizeof(*out));
-	memcpy(out->nfcid2, &rx[2], NFCS_DIG_NFCF_NFCID2_LEN);
-	memcpy(out->pad, &rx[2U + NFCS_DIG_NFCF_NFCID2_LEN], sizeof(out->pad));
+	(void)memset(out, 0, sizeof(*out));
+	(void)memcpy(out->nfcid2, &rx[2], NFCS_DIG_NFCF_NFCID2_LEN);
+	(void)memcpy(out->pad, &rx[2U + NFCS_DIG_NFCF_NFCID2_LEN], sizeof(out->pad));
 	out->has_rd = len == NFCS_DIG_NFCF_RES_LEN_RD;
 	if (out->has_rd) {
 		out->rd[0] = rx[NFCS_DIG_NFCF_RES_LEN];

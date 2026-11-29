@@ -68,9 +68,9 @@ int nfcs_dig_nfcb_sensb_parse(const uint8_t *rx, size_t len, struct nfcs_dig_nfc
 		return -EPROTO;
 	}
 
-	memset(out, 0, sizeof(*out));
-	memcpy(out->nfcid0, &rx[1], NFCS_DIG_NFCB_NFCID0_LEN);
-	memcpy(out->app_data, &rx[1U + NFCS_DIG_NFCB_NFCID0_LEN], NFCS_DIG_NFCB_APP_LEN);
+	(void)memset(out, 0, sizeof(*out));
+	(void)memcpy(out->nfcid0, &rx[1], NFCS_DIG_NFCB_NFCID0_LEN);
+	(void)memcpy(out->app_data, &rx[1U + NFCS_DIG_NFCB_NFCID0_LEN], NFCS_DIG_NFCB_APP_LEN);
 	out->bit_rates = ((pi[0] & BIT_RATES_RFU) != 0U) ? 0U : pi[0];
 	out->fsci = MIN((uint8_t)(pi[1] >> 4), NFCS_DIG_NFCB_FSCI_MAX);
 	out->fsc = fsc_of_fsci[out->fsci];
@@ -103,7 +103,7 @@ uint32_t nfcs_dig_nfcb_fwt_fc(uint8_t fwi)
 size_t nfcs_dig_nfcb_slpb_req(uint8_t *buf, const uint8_t nfcid0[NFCS_DIG_NFCB_NFCID0_LEN])
 {
 	buf[0] = NFCS_DIG_NFCB_SLPB_REQ;
-	memcpy(&buf[1], nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
+	(void)memcpy(&buf[1], nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
 	return NFCS_DIG_NFCB_SLPB_LEN;
 }
 
@@ -125,7 +125,7 @@ size_t nfcs_dig_nfcb_attrib(uint8_t *buf, const struct nfcs_dig_nfcb_sensb *res,
 		return 0U;
 	}
 	buf[0] = NFCS_DIG_NFCB_ATTRIB;
-	memcpy(&buf[1], res->nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
+	(void)memcpy(&buf[1], res->nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
 	buf[5] = 0x00U;
 	buf[6] = fsdi;
 	buf[7] = res->protocol_type;

@@ -1132,7 +1132,7 @@ static struct st25r3916_emul_air_event *air_log_next(struct st25r3916_emul_data 
 	struct st25r3916_emul_air_event *ev =
 		&data->air_log[data->air_count % ST25R3916_EMUL_AIR_LOG_DEPTH];
 
-	memset(ev, 0, sizeof(*ev));
+	(void)memset(ev, 0, sizeof(*ev));
 	ev->kind = kind;
 	ev->start_us = air_now_us();
 	data->air_count++;
@@ -1157,7 +1157,7 @@ static void air_frame_begin(struct st25r3916_emul_data *data,
 	ev->antcl = rec->antcl;
 	ev->nrt_fc = rec->nrt_fc;
 	ev->mrt_fc = rec->mrt_fc;
-	memcpy(ev->bytes, rec->bytes, MIN(rec->len, sizeof(ev->bytes)));
+	(void)memcpy(ev->bytes, rec->bytes, MIN(rec->len, sizeof(ev->bytes)));
 	data->air_open = true;
 }
 
@@ -1204,7 +1204,7 @@ static uint16_t air_poll_frame(struct st25r3916_emul_data *data,
 			rec->cmd == ST25R3916_CMD_TRANSMIT_REQA ? EMUL_SENS_REQ : EMUL_ALL_REQ;
 		return EMUL_SHORT_FRAME_BITS;
 	}
-	memcpy(data->air_tx, rec->bytes, rec->len);
+	(void)memcpy(data->air_tx, rec->bytes, rec->len);
 	if (!rec->tx_crc) {
 		return rec->ntx * 8U + rec->last_bits;
 	}
@@ -1262,7 +1262,7 @@ static size_t air_superpose(struct st25r3916_emul_data *data, uint8_t answered, 
 			first = MIN(first, data->air_rx[i].delay_fc);
 		}
 	}
-	memset(data->air_slots, AIR_NONE, sizeof(data->air_slots));
+	(void)memset(data->air_slots, AIR_NONE, sizeof(data->air_slots));
 	for (size_t i = 0; i < data->listener_count; i++) {
 		const struct st25r3916_emul_listen_frame *a = &data->air_rx[i];
 		size_t shift;
@@ -1322,7 +1322,7 @@ static void air_decode_raw(struct st25r3916_emul_data *data, size_t total)
 	size_t pos = 0;
 	bool col = false;
 
-	memset(a->data, 0, sizeof(a->data));
+	(void)memset(a->data, 0, sizeof(a->data));
 	a->flags = 0;
 	a->collision_display = 0;
 	while (pos < total && s[pos] != AIR_NONE && pos / 8U < sizeof(a->data)) {
@@ -1366,7 +1366,7 @@ static void air_decode(struct st25r3916_emul_data *data, const struct st25r3916_
 		return;
 	}
 
-	memset(a->data, 0, sizeof(a->data));
+	(void)memset(a->data, 0, sizeof(a->data));
 	a->flags = 0;
 	a->collision_display = 0;
 	if (split != 0) {
@@ -1556,7 +1556,7 @@ static void air_listen(struct st25r3916_emul_data *data, const struct st25r3916_
 		struct st25r3916_emul_listen_frame *a = &data->air_rx[i];
 		bool sent;
 
-		memset(a, 0, sizeof(*a));
+		(void)memset(a, 0, sizeof(*a));
 		sent = data->listeners[i].frame(data->listeners[i].ctx, &frame, a);
 		/* From the end of the last pause to the timers' start at the end of EoF. */
 		a->delay_fc = a->delay_fc > offset ? a->delay_fc - offset : 0U;
@@ -1995,7 +1995,7 @@ static void rf_transmit(struct st25r3916_emul_data *data, struct emul_frame_stat
 
 	rec = &data->rf_frames[data->rf_frame_count % ST25R3916_EMUL_RF_LOG_DEPTH];
 	data->rf_frame_count++;
-	memset(rec, 0, sizeof(*rec));
+	(void)memset(rec, 0, sizeof(*rec));
 	rec->cmd = cmd;
 	rec->tx_crc = cmd == ST25R3916_CMD_TRANSMIT_WITH_CRC;
 	rec->antcl = (iso & ST25R3916_BIT_ANTCL) != 0;
@@ -2916,7 +2916,7 @@ void st25r3916_emul_reset(const struct emul *target)
 	k_timer_stop(&data->cmd_timer);
 	k_timer_stop(&data->rf_timer);
 	k_timer_stop(&data->nrt_timer);
-	memset(&data->regs, 0, sizeof(*data) - offsetof(struct st25r3916_emul_data, regs));
+	(void)memset(&data->regs, 0, sizeof(*data) - offsetof(struct st25r3916_emul_data, regs));
 	data->reason = "none";
 	data->osc_delay = EMUL_OSC_DELAY_DEFAULT;
 	data->adjust_delay = EMUL_ADJUST_DELAY_DEFAULT;
@@ -3014,7 +3014,7 @@ void st25r3916_emul_pt_memory_get(const struct emul *target, uint8_t *buf)
 	struct st25r3916_emul_data *data = target->data;
 	k_spinlock_key_t key = k_spin_lock(&data->lock);
 
-	memcpy(buf, data->pt_memory, sizeof(data->pt_memory));
+	(void)memcpy(buf, data->pt_memory, sizeof(data->pt_memory));
 	k_spin_unlock(&data->lock, key);
 }
 
@@ -3062,7 +3062,7 @@ int st25r3916_emul_frame_get(const struct emul *target, size_t back, uint8_t *bu
 	if (rec == NULL) {
 		return -ENOENT;
 	}
-	memcpy(buf, rec->bytes, MIN(size, MIN(rec->len, sizeof(rec->bytes))));
+	(void)memcpy(buf, rec->bytes, MIN(size, MIN(rec->len, sizeof(rec->bytes))));
 
 	return rec->len;
 }
@@ -3290,7 +3290,7 @@ int st25r3916_emul_answer_push(const struct emul *target,
 	slot->flags = answer->flags;
 	slot->collision_display = answer->collision_display;
 	if (answer->len > 0) {
-		memcpy(slot->data, answer->data, answer->len);
+		(void)memcpy(slot->data, answer->data, answer->len);
 	}
 	data->answer_count++;
 	k_spin_unlock(&data->lock, key);
@@ -3410,7 +3410,7 @@ int st25r3916_emul_mix_set(const struct emul *target, const struct st25r3916_emu
 	}
 	key = k_spin_lock(&data->lock);
 	if (count > 0) {
-		memcpy(data->mix, steps, count * sizeof(steps[0]));
+		(void)memcpy(data->mix, steps, count * sizeof(steps[0]));
 	}
 	data->mix_count = count;
 	data->mix_next = 0;

@@ -290,9 +290,9 @@ int nfcs_ndef_text_build(uint8_t *buf, size_t cap, size_t *len,
 
 	/* TEXT Table 2: status byte, language code, text. Bit 6 written 0: TEXT 3.2.1. */
 	buf[0] = (uint8_t)(((text->enc == NFCS_NDEF_TEXT_UTF16) ? STATUS_UTF16 : 0U) | lang_len);
-	memcpy(&buf[STATUS_LEN], text->lang, lang_len);
+	(void)memcpy(&buf[STATUS_LEN], text->lang, lang_len);
 	if (text->text_len > 0U) {
-		memcpy(&buf[STATUS_LEN + lang_len], text->text, text->text_len);
+		(void)memcpy(&buf[STATUS_LEN + lang_len], text->text, text->text_len);
 	}
 	*len = need;
 
@@ -398,7 +398,7 @@ int nfcs_ndef_uri_build(uint8_t *buf, size_t cap, size_t *len, const char *uri)
 
 	/* URI Table 2: identifier code, then the rest of the URI. */
 	buf[0] = code;
-	memcpy(&buf[URI_CODE_LEN], &uri[skip], uri_len - skip);
+	(void)memcpy(&buf[URI_CODE_LEN], &uri[skip], uri_len - skip);
 	*len = need;
 
 	LOG_DBG("uri_build: code 0x%02x, field %zu octets", code, uri_len - skip);

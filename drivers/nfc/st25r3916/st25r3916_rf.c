@@ -519,7 +519,7 @@ static int stream_put(struct stream_out *s, uint8_t bit)
 	size_t at = s->bits % (PAR_CHUNK * 8U);
 
 	if (at == 0U) {
-		memset(s->buf, 0, sizeof(s->buf));
+		(void)memset(s->buf, 0, sizeof(s->buf));
 	}
 	if (bit != 0U) {
 		s->buf[at / 8U] |= (uint8_t)BIT(at % 8U);

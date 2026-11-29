@@ -225,26 +225,26 @@ static size_t put_tech_params(const struct nfcs_nci_emul_rf_target *t, uint8_t *
 
 	if (is_b(t)) {
 		out[n++] = t->sensb_res_len;
-		memcpy(&out[n], t->sensb_res, t->sensb_res_len);
+		(void)memcpy(&out[n], t->sensb_res, t->sensb_res_len);
 		return n + t->sensb_res_len;
 	}
 	if (is_v(t)) {
 		out[n++] = t->res_flag;
 		out[n++] = t->dsfid;
-		memcpy(&out[n], t->nfcid1, NFCS_NCI_EMUL_RF_V_UID_LEN);
+		(void)memcpy(&out[n], t->nfcid1, NFCS_NCI_EMUL_RF_V_UID_LEN);
 		return n + NFCS_NCI_EMUL_RF_V_UID_LEN;
 	}
 	if (is_f(t)) {
 		out[n++] = BIT_RATE_212;
 		out[n++] = SENSF_RES_LEN;
-		memcpy(&out[n], t->sensf_res, SENSF_RES_LEN);
+		(void)memcpy(&out[n], t->sensf_res, SENSF_RES_LEN);
 		return n + SENSF_RES_LEN;
 	}
 
 	out[n++] = t->sens_res[0];
 	out[n++] = t->sens_res[1];
 	out[n++] = t->nfcid1_len;
-	memcpy(&out[n], t->nfcid1, t->nfcid1_len);
+	(void)memcpy(&out[n], t->nfcid1, t->nfcid1_len);
 	n += t->nfcid1_len;
 	out[n++] = 1U;
 	out[n++] = t->sel_res;
@@ -320,7 +320,7 @@ static void activate_locked(struct nfcs_nci_emul_rf *rf, uint8_t slot, uint8_t i
 
 		p[n++] = (uint8_t)(1U + act_len);
 		p[n++] = act_len;
-		memcpy(&p[n], act, act_len);
+		(void)memcpy(&p[n], act, act_len);
 		n += act_len;
 	} else {
 		/* No Activation Parameters on the Frame RF Interface. NCI 2.0 section 8.2.3.2. */
@@ -499,7 +499,7 @@ static void reader_try_locked(struct nfcs_nci_emul_rf *rf)
 	p[n++] = BIT_RATE_106;
 	p[n++] = BIT_RATE_106;
 	p[n++] = r->act_len;
-	memcpy(&p[n], r->act, r->act_len);
+	(void)memcpy(&p[n], r->act, r->act_len);
 	n += r->act_len;
 	rf->reader_armed = false;
 	rf->reader_next = 0U;
@@ -520,7 +520,7 @@ static void reader_answer_locked(struct nfcs_nci_emul_rf *rf, const uint8_t *p, 
 		return;
 	}
 	rf->reader_len[i] = (uint16_t)MIN(len, (size_t)NFCS_NCI_EMUL_RF_READER_RSP_MAX);
-	memcpy(rf->reader_rsp[i], p, rf->reader_len[i]);
+	(void)memcpy(rf->reader_rsp[i], p, rf->reader_len[i]);
 	rf->reader_st.answers++;
 	rf->reader_next++;
 	reader_next_locked(rf);
@@ -1158,7 +1158,7 @@ int nfcs_nci_emul_rf_reader_start(struct nfcs_nci_emul *emul,
 	rf->reader_armed = true;
 	rf->reader_next = 0U;
 	rf->reader_st = (struct nfcs_nci_emul_rf_reader_state){0};
-	memset(rf->reader_len, 0, sizeof(rf->reader_len));
+	(void)memset(rf->reader_len, 0, sizeof(rf->reader_len));
 	if ((rf->state == NFCS_NCI_EMUL_RFST_DISCOVERY) ||
 	    (rf->state == NFCS_NCI_EMUL_RFST_LISTEN_SLEEP)) {
 		schedule_poll_locked(rf);
@@ -1190,7 +1190,7 @@ int nfcs_nci_emul_rf_reader_answer(struct nfcs_nci_emul *emul, uint8_t index, ui
 	} else if (cap < rf->reader_len[index]) {
 		ret = -ENOMEM;
 	} else {
-		memcpy(buf, rf->reader_rsp[index], rf->reader_len[index]);
+		(void)memcpy(buf, rf->reader_rsp[index], rf->reader_len[index]);
 		*len = rf->reader_len[index];
 	}
 	k_spin_unlock(&rf->lock, key);
@@ -1212,8 +1212,8 @@ void nfcs_nci_emul_rf_restart(struct nfcs_nci_emul *emul)
 	k_spinlock_key_t key = k_spin_lock(&rf->lock);
 
 	(void)k_work_cancel_delayable(&rf->poll_work);
-	memset(&rf->devices_limit, 0,
-	       sizeof(*rf) - offsetof(struct nfcs_nci_emul_rf, devices_limit));
+	(void)memset(&rf->devices_limit, 0,
+		     sizeof(*rf) - offsetof(struct nfcs_nci_emul_rf, devices_limit));
 	rf->devices_limit = DEFAULT_DEVICES_LIMIT;
 	rf->period_us = DEFAULT_PERIOD_US;
 	rf->presence_ok = DEFAULT_PRESENCE_OK;

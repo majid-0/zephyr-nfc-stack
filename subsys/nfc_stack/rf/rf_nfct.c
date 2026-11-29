@@ -216,7 +216,7 @@ static int rf_nfct_listen_start_a(const struct nfcs_rf *rf, const struct nfcs_li
 	};
 	int ret;
 
-	memcpy(nid.nfcid1, id->nfcid1, id->nfcid1_len);
+	(void)memcpy(nid.nfcid1, id->nfcid1, id->nfcid1_len);
 	ret = nfct_check_id(&nid);
 	if (ret != 0) {
 		LOG_DBG("identity not presentable: SENS_RES %02x %02x, SEL_RES %02x",

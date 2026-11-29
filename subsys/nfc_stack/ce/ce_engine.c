@@ -593,7 +593,7 @@ static int raw_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 	size_t bits = 0U;
 	enum nfcs_ce_action action;
 
-	memset(stack->ce.tx_par, 0, sizeof(stack->ce.tx_par));
+	(void)memset(stack->ce.tx_par, 0, sizeof(stack->ce.tx_par));
 	action = p->raw_fn(p->user, stack->ce.rx, stack->ce.rx_par, rx_bits, stack->ce.tx,
 			   stack->ce.tx_par, sizeof(stack->ce.tx), &bits);
 	switch (action) {

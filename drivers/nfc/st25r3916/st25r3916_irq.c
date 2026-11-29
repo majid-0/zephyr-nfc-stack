@@ -183,7 +183,7 @@ int st25r3916_irq_init(const struct device *dev)
 	data->dev = dev;
 	data->irq_collected = 0U;
 	data->irq_silent = false;
-	k_sem_init(&data->irq_sem, 0, 1);
+	(void)k_sem_init(&data->irq_sem, 0, 1);
 
 	gpio_init_callback(&data->irq_cb, irq_pin_callback, BIT(cfg->irq.pin));
 

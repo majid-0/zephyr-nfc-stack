@@ -412,7 +412,7 @@ static size_t tagcmd_rsp(uint8_t *ans, uint8_t id, const uint8_t *d, size_t n, u
 {
 	ans[0] = id;
 	if (n > 0U) {
-		memcpy(&ans[1], d, n);
+		(void)memcpy(&ans[1], d, n);
 	}
 	ans[1U + n] = st;
 
@@ -439,7 +439,7 @@ static enum nfcs_nci_emul_rf_result tagcmd_data(void *ctx, uint8_t intf, const u
 
 		st->auths++;
 		st->last_auth_len = (uint8_t)MIN(len, sizeof(st->last_auth));
-		memcpy(st->last_auth, msg, st->last_auth_len);
+		(void)memcpy(st->last_auth, msg, st->last_auth_len);
 		/* Address, key selector, and the key when b4 is set. UM11495 Table 56. */
 		ok = (len == 1U + 2U + PN7160_EMUL_TAGCMD_KEY_LEN) &&
 		     ((msg[2] & EMUL_TAGCMD_KEY_EMB) != 0U) &&
@@ -529,9 +529,9 @@ int pn7160_emul_tagcmd_add(const struct emul *target, uint8_t slot,
 		}
 	}
 	data->tagcmd = *cfg;
-	memset(&data->tagcmd_stats, 0, sizeof(data->tagcmd_stats));
-	memcpy(t.sens_res, cfg->sens_res, sizeof(t.sens_res));
-	memcpy(t.nfcid1, cfg->nfcid1, cfg->nfcid1_len);
+	(void)memset(&data->tagcmd_stats, 0, sizeof(data->tagcmd_stats));
+	(void)memcpy(t.sens_res, cfg->sens_res, sizeof(t.sens_res));
+	(void)memcpy(t.nfcid1, cfg->nfcid1, cfg->nfcid1_len);
 	t.nfcid1_len = cfg->nfcid1_len;
 	t.sel_res = cfg->sel_res;
 
@@ -861,7 +861,7 @@ static int pn7160_emul_i2c_transfer(const struct emul *target, struct i2c_msg *m
 			if ((msgs[i].flags & I2C_MSG_READ) == 0U) {
 				size_t n = MIN(msgs[i].len, sizeof(data->wbuf) - wlen);
 
-				memcpy(&data->wbuf[wlen], msgs[i].buf, n);
+				(void)memcpy(&data->wbuf[wlen], msgs[i].buf, n);
 				wlen += n;
 			}
 		}
@@ -893,7 +893,7 @@ static int pn7160_emul_i2c_transfer(const struct emul *target, struct i2c_msg *m
 			msgs[i].buf[k] = data->frame_done ? 0x00U : read_byte(data, 0x00U);
 			if (data->frame_done && k + 1U < msgs[i].len) {
 				data->stats.overreads += msgs[i].len - k - 1U;
-				memset(&msgs[i].buf[k + 1U], 0, msgs[i].len - k - 1U);
+				(void)memset(&msgs[i].buf[k + 1U], 0, msgs[i].len - k - 1U);
 				break;
 			}
 		}
@@ -1101,7 +1101,7 @@ void pn7160_emul_restart(const struct emul *target)
 
 	(void)k_work_cancel_delayable(&data->cold_work);
 	nfcs_nci_emul_restart(&data->nci);
-	memset(&data->ven, 0, sizeof(*data) - offsetof(struct pn7160_emul_data, ven));
+	(void)memset(&data->ven, 0, sizeof(*data) - offsetof(struct pn7160_emul_data, ven));
 	data->stats.ven_low_min_us = UINT32_MAX;
 	data->stats.first_traffic_us = UINT32_MAX;
 	data->first_traffic_seen = true;

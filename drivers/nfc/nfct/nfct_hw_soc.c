@@ -135,7 +135,7 @@ int nfct_hw_clock_on(const struct nfct_hw *hw, k_timeout_t timeout)
 			(void)onoff_cancel_or_release(mgr, &cli);
 			return -EIO;
 		}
-		k_sleep(K_USEC(50));
+		(void)k_sleep(K_USEC(50));
 	}
 	if (res < 0) {
 		return -EIO;

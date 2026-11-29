@@ -770,13 +770,13 @@ static int frame_load(const struct device *dev, const struct st25r3916_poll_fram
 		if (eof_only) {
 			len = 0U;
 		} else {
-			memcpy(data, frame->tx, len);
+			(void)memcpy(data, frame->tx, len);
 		}
 		if (tx_crc) {
 			sys_put_le16(crc_v(data, len), &data[len]);
 			len += POLL_CRC_LEN;
 		}
-		memset(img, 0, ST25R3916_FRAME_IMAGE_SIZE);
+		(void)memset(img, 0, ST25R3916_FRAME_IMAGE_SIZE);
 		*bits = v_code(data, len, eof_only, img);
 		src = img;
 		len = DIV_ROUND_UP(*bits, 8U);
@@ -784,7 +784,7 @@ static int frame_load(const struct device *dev, const struct st25r3916_poll_fram
 		LOG_HEXDUMP_DBG(img, len, "NFC-V stream sent");
 		*cmd = ST25R3916_CMD_TRANSMIT_WITHOUT_CRC;
 	} else if (kind == POLL_KIND_F) {
-		memcpy(img, frame->tx, len);
+		(void)memcpy(img, frame->tx, len);
 		if (tx_crc) {
 			sys_put_be16(crc_f(img, len), &img[len]);
 			len += POLL_CRC_LEN;
@@ -927,7 +927,7 @@ static int answer_read(const struct device *dev, struct st25r3916_poll_frame *fr
 		if (len > frame->rx_cap) {
 			return -EMSGSIZE;
 		}
-		memcpy(frame->rx, dec, len);
+		(void)memcpy(frame->rx, dec, len);
 		frame->rx_len = len;
 		return 0;
 	}
@@ -981,7 +981,7 @@ static int answer_read(const struct device *dev, struct st25r3916_poll_frame *fr
 		if (len > frame->rx_cap) {
 			return -EMSGSIZE;
 		}
-		memcpy(frame->rx, img, len);
+		(void)memcpy(frame->rx, img, len);
 		frame->rx_len = len;
 		return 0;
 	}

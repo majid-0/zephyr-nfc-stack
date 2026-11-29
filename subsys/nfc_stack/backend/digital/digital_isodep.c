@@ -522,7 +522,7 @@ int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, s
 	s->dead = false;
 	/* TL is ats[0] and counts itself (Req 14.6.2.4); the rest from T0 on, cut to fit. */
 	s->ats_len = (uint8_t)MIN(rx_len - 1U, (size_t)NFCS_ISO_DEP_ATS_MAX);
-	memcpy(s->ats, &buf[NFCS_DIG_ISODEP_BLOCK_MAX + 1U], s->ats_len);
+	(void)memcpy(s->ats, &buf[NFCS_DIG_ISODEP_BLOCK_MAX + 1U], s->ats_len);
 
 	LOG_DBG("RATS: activated, FWT %u fc, FSC %u, block number 0", s->fwt_fc, s->fsc);
 
@@ -637,7 +637,7 @@ static void build_i(struct xchg *x)
 	x->cur_ch = rem > inf_max;
 	x->cur_len = x->cur_ch ? inf_max : rem;
 	x->buf[0] = nfcs_dig_isodep_pcb_i(x->cur_ch, x->s->bn);
-	memcpy(&x->buf[1], &x->xfer->tx[x->off], x->cur_len);
+	(void)memcpy(&x->buf[1], &x->xfer->tx[x->off], x->cur_len);
 	x->tx_len = 1U + x->cur_len;
 	x->wait_fc = NFCS_DIG_ISODEP_BLOCK_WAIT_FC(x->s->fwt_fc);
 	x->last = LAST_I;
@@ -698,7 +698,7 @@ static void copy_inf(struct xchg *x)
 	}
 
 	if (x->blk.inf_len != 0U) {
-		memcpy(&xfer->rx[x->copied], x->blk.inf, x->blk.inf_len);
+		(void)memcpy(&xfer->rx[x->copied], x->blk.inf, x->blk.inf_len);
 		x->copied += x->blk.inf_len;
 	}
 }

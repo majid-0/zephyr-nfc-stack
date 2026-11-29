@@ -93,7 +93,7 @@ static int resolve_one(const struct nfcs_rf *rf, const atomic_t *cancel,
 	uint8_t sel_res = 0U;
 	int ret;
 
-	memset(dev, 0, sizeof(*dev));
+	(void)memset(dev, 0, sizeof(*dev));
 
 	for (uint8_t level = 1U; level <= NFCS_DIG_NFCA_LEVELS_MAX; level++) {
 		uint8_t cln[NFCS_DIG_NFCA_CLN_LEN] = {0};
@@ -141,7 +141,7 @@ static int resolve_one(const struct nfcs_rf *rf, const atomic_t *cancel,
 				return -EPROTO;
 			}
 			/* A complete CLn is the NFCID1's last four bytes. */
-			memcpy(&dev->nfcid1[len], cln, NFCS_DIG_NFCA_CLN_LEN);
+			(void)memcpy(&dev->nfcid1[len], cln, NFCS_DIG_NFCA_CLN_LEN);
 			len += NFCS_DIG_NFCA_CLN_LEN;
 			dev->nfcid1_len = len;
 			dev->sel_res = sel_res;
@@ -156,7 +156,7 @@ static int resolve_one(const struct nfcs_rf *rf, const atomic_t *cancel,
 			return -EPROTO;
 		}
 
-		memcpy(&dev->nfcid1[len], &cln[1], CT_LEVEL_BYTES);
+		(void)memcpy(&dev->nfcid1[len], &cln[1], CT_LEVEL_BYTES);
 		len += CT_LEVEL_BYTES;
 	}
 
@@ -231,7 +231,7 @@ int nfcs_act_nfca_resolve(const struct nfcs_rf *rf, const atomic_t *cancel,
 
 		/* The SENS_RES the device answered with, when one was received valid. */
 		if (sens_ok) {
-			memcpy(dev->sens_res, sens_res, sizeof(dev->sens_res));
+			(void)memcpy(dev->sens_res, sens_res, sizeof(dev->sens_res));
 		}
 
 		/* Every resolution counts against the limit, stored or not (header, step 2). */
@@ -358,9 +358,9 @@ int nfcs_act_nfca_activate(const struct nfcs_rf *rf, const atomic_t *cancel,
 
 		if (level < levels) {
 			cln[0] = NFCS_DIG_NFCA_CT;
-			memcpy(&cln[1], id, CT_LEVEL_BYTES);
+			(void)memcpy(&cln[1], id, CT_LEVEL_BYTES);
 		} else {
-			memcpy(cln, id, NFCS_DIG_NFCA_CLN_LEN);
+			(void)memcpy(cln, id, NFCS_DIG_NFCA_CLN_LEN);
 		}
 
 		ret = nfcs_dig_nfca_sel_req(rf, cancel, level, cln, &sel_res);

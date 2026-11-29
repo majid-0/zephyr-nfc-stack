@@ -383,7 +383,7 @@ int st25r3916_listen_start_a(const struct device *dev, const struct st25r3916_li
 		return -EINVAL;
 	}
 	seven = id->nfcid1_len == 7U;
-	memcpy(pt, id->nfcid1, id->nfcid1_len);
+	(void)memcpy(pt, id->nfcid1, id->nfcid1_len);
 	pt[PT_SENS] = id->sens_res[0];
 	pt[PT_SENS + 1U] = id->sens_res[1];
 	pt[PT_SELR_L1] = seven ? (uint8_t)(id->sel_res | SEL_RES_CASCADE) : id->sel_res;
@@ -625,12 +625,12 @@ int st25r3916_listen_start_f(const struct device *dev, const struct st25r3916_li
 	if (id == NULL) {
 		return -EINVAL;
 	}
-	memcpy(&pt[PTF_SC], id->system_code, sizeof(id->system_code));
+	(void)memcpy(&pt[PTF_SC], id->system_code, sizeof(id->system_code));
 	pt[PTF_CODE] = SENSF_RES_CODE;
-	memcpy(&pt[PTF_NFCID2], id->nfcid2, sizeof(id->nfcid2));
-	memcpy(&pt[PTF_PAD], id->pad, sizeof(id->pad));
+	(void)memcpy(&pt[PTF_NFCID2], id->nfcid2, sizeof(id->nfcid2));
+	(void)memcpy(&pt[PTF_PAD], id->pad, sizeof(id->pad));
 	/* RD: the System Code (Digital 2.3 section 8.6.2.17). */
-	memcpy(&pt[PTF_RD], id->system_code, sizeof(id->system_code));
+	(void)memcpy(&pt[PTF_RD], id->system_code, sizeof(id->system_code));
 
 	ret = st25r3916_pt_memory_load(dev, ST25R3916_PT_AREA_F_CONFIG, pt, sizeof(pt));
 	if (ret == 0) {
@@ -684,7 +684,7 @@ int st25r3916_listen_send_f(const struct device *dev, const uint8_t *tx, size_t 
 	 * LEN is the caller's and CRC_F is added here, in the frame image, which
 	 * holds no received frame by now: the provider has copied it out.
 	 */
-	memcpy(buf, tx, tx_len);
+	(void)memcpy(buf, tx, tx_len);
 	if (crc) {
 		c = st25r3916_listen_crc_f(buf, tx_len);
 		buf[tx_len] = (uint8_t)(c >> 8);

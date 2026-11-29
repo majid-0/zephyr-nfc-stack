@@ -145,7 +145,7 @@ static void read_ndef(const struct nfcs_ce_profile *p, size_t off, size_t n, uin
 		out[i] = nlen[off + i];
 	}
 	if (i < n) {
-		memcpy(&out[i], &p->mem[off + i - NLEN_LEN], n - i);
+		(void)memcpy(&out[i], &p->mem[off + i - NLEN_LEN], n - i);
 	}
 }
 
@@ -224,7 +224,7 @@ static size_t do_read(const struct nfcs_ce_profile *p, uint8_t *apdu, size_t len
 	/* At most what the file holds and MLe (T4TOP section 4.2.2 NOTE; chosen for MLe). */
 	n = MIN(MIN(n, (size_t)MLE), file_size(p, p->t4t->file) - off);
 	if (p->t4t->file == FILE_CC) {
-		memcpy(apdu, &p->t4t->cc[off], n);
+		(void)memcpy(apdu, &p->t4t->cc[off], n);
 	} else {
 		read_ndef(p, off, n, apdu);
 	}

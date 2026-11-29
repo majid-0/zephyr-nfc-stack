@@ -150,7 +150,7 @@ static void put_header(uint8_t *cmd, uint8_t code, const uint8_t *uid)
 {
 	cmd[0] = NFCS_T5T_REQ_FLAG;
 	cmd[1] = code;
-	memcpy(&cmd[2], uid, NFCS_T5T_UID_LEN);
+	(void)memcpy(&cmd[2], uid, NFCS_T5T_UID_LEN);
 }
 
 int nfcs_t5t_build_read(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T5T_UID_LEN],
@@ -220,7 +220,7 @@ int nfcs_t5t_build_write(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T
 		/* T5T Table 29. */
 		put_header(cmd, NFCS_T5T_CMD_EXT_WRITE_SINGLE, uid);
 		sys_put_le16((uint16_t)block, p);
-		memcpy(&p[2], data, blen);
+		(void)memcpy(&p[2], data, blen);
 		return (int)(CMD_PARAM + 2U + blen);
 	}
 #endif
@@ -228,7 +228,7 @@ int nfcs_t5t_build_write(uint8_t cmd[NFCS_T5T_CMD_MAX], const uint8_t uid[NFCS_T
 	/* T5T Table 21. */
 	put_header(cmd, NFCS_T5T_CMD_WRITE_SINGLE, uid);
 	p[0] = (uint8_t)block;
-	memcpy(&p[1], data, blen);
+	(void)memcpy(&p[1], data, blen);
 	return (int)(CMD_PARAM + 1U + blen);
 }
 #endif /* CONFIG_NFC_STACK_TAG_T5T_WRITE */
@@ -337,7 +337,7 @@ static int read_blocks(struct t5t_io *io, struct nfcs_t5t_tag *tag, uint32_t blo
 		return ret;
 	}
 
-	memcpy(tag->win, &io->rx[1], io->xfer.rx_len - 1U);
+	(void)memcpy(tag->win, &io->rx[1], io->xfer.rx_len - 1U);
 	tag->win_block = (int32_t)block;
 	tag->win_blocks = (uint8_t)count;
 
@@ -411,7 +411,7 @@ static int cc_fetch(struct t5t_io *io, struct nfcs_t5t_tag *tag)
 
 	blen = (uint8_t)(io->xfer.rx_len - 1U);
 	cc_len = MIN((size_t)blen, sizeof(cc));
-	memcpy(cc, tag->win, cc_len);
+	(void)memcpy(cc, tag->win, cc_len);
 
 	/* BLEN 4 and an 8-byte CC: its bytes 4 to 7 are in block 1. T5T NOTE under Req 40. */
 	if ((blen == NFCS_T5T_CC_LEN_SHORT) && (cc[2] == CC2_LONG)) {
@@ -419,7 +419,7 @@ static int cc_fetch(struct t5t_io *io, struct nfcs_t5t_tag *tag)
 		if (ret != 0) {
 			return ret;
 		}
-		memcpy(&cc[NFCS_T5T_CC_LEN_SHORT], tag->win, NFCS_T5T_CC_LEN_SHORT);
+		(void)memcpy(&cc[NFCS_T5T_CC_LEN_SHORT], tag->win, NFCS_T5T_CC_LEN_SHORT);
 		cc_len = NFCS_T5T_CC_LEN_LONG;
 	}
 
@@ -623,7 +623,7 @@ int nfcs_t5t_read_ndef(nfcs_exchange_fn fn, void *ctx, const uint8_t uid[NFCS_T5
 		}
 		win_end = ((uint32_t)tag.win_block + tag.win_blocks) * tag.blen;
 		chunk = MIN(end, win_end) - addr;
-		memcpy(&msg[k], &tag.win[addr - (uint32_t)tag.win_block * tag.blen], chunk);
+		(void)memcpy(&msg[k], &tag.win[addr - (uint32_t)tag.win_block * tag.blen], chunk);
 		k += chunk;
 		addr += chunk;
 	}
@@ -711,7 +711,7 @@ static int write_first_pass_block(struct t5t_io *io, struct nfcs_t5t_tag *tag,
 	}
 
 	if (blk == (plan->t + 1U) / tag->blen) {
-		memcpy(first, data, tag->blen);
+		(void)memcpy(first, data, tag->blen);
 	}
 
 	return write_block(io, tag, blk, data);

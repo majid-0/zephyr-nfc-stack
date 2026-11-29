@@ -341,7 +341,7 @@ int nfcs_ndef_payload_copy(const struct nfcs_ndef_record *rec, size_t offset, ui
 
 	if (rec->chunks <= 1U) {
 		if (n != 0U) {
-			memcpy(buf, &rec->payload[offset], n);
+			(void)memcpy(buf, &rec->payload[offset], n);
 		}
 		*len = n;
 		return 0;
@@ -365,7 +365,7 @@ int nfcs_ndef_payload_copy(const struct nfcs_ndef_record *rec, size_t offset, ui
 		} else {
 			size_t k = MIN(r.payload_len - skip, n - done);
 
-			memcpy(&buf[done], &rec->msg[r.payload_at + skip], k);
+			(void)memcpy(&buf[done], &rec->msg[r.payload_at + skip], k);
 			done += k;
 			skip = 0U;
 		}
@@ -622,15 +622,15 @@ int nfcs_ndef_append(uint8_t *buf, size_t cap, size_t *len, const struct nfcs_nd
 		buf[pos++] = (uint8_t)id_len;
 	}
 	if (type_len != 0U) {
-		memcpy(&buf[pos], rec->type, type_len);
+		(void)memcpy(&buf[pos], rec->type, type_len);
 		pos += type_len;
 	}
 	if (id_len != 0U) {
-		memcpy(&buf[pos], rec->id, id_len);
+		(void)memcpy(&buf[pos], rec->id, id_len);
 		pos += id_len;
 	}
 	if (rec->payload_len != 0U) {
-		memcpy(&buf[pos], rec->payload, rec->payload_len);
+		(void)memcpy(&buf[pos], rec->payload, rec->payload_len);
 		pos += rec->payload_len;
 	}
 

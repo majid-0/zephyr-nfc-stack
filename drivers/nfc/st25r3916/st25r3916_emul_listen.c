@@ -183,7 +183,7 @@ static struct lt_inst *inst_get(const struct emul *target)
 	}
 	for (size_t i = 0; i < LT_INSTANCES && found == NULL; i++) {
 		if (lt_insts[i].target == NULL) {
-			memset(&lt_insts[i], 0, sizeof(lt_insts[i]));
+			(void)memset(&lt_insts[i], 0, sizeof(lt_insts[i]));
 			lt_insts[i].target = target;
 			found = &lt_insts[i];
 		}
@@ -330,12 +330,12 @@ static size_t nfcid1_len(const uint8_t *regs)
 static void level_bytes(const uint8_t *pt, size_t len, unsigned int level, uint8_t out[SDD_RES])
 {
 	if (len == 4U) {
-		memcpy(out, &pt[PT_NFCID1], 4U);
+		(void)memcpy(out, &pt[PT_NFCID1], 4U);
 	} else if (level == 0U) {
 		out[0] = CT;
-		memcpy(&out[1], &pt[PT_NFCID1], 3U);
+		(void)memcpy(&out[1], &pt[PT_NFCID1], 3U);
 	} else {
-		memcpy(out, &pt[PT_NFCID1 + 3U], 4U);
+		(void)memcpy(out, &pt[PT_NFCID1 + 3U], 4U);
 	}
 	out[4] = out[0] ^ out[1] ^ out[2] ^ out[3];
 }
@@ -350,7 +350,7 @@ static void answer(const uint8_t *regs, const uint8_t *buf, size_t n, uint8_t *r
 		   size_t resp_cap, size_t *resp_bits)
 {
 	if (resp != NULL) {
-		memcpy(resp, buf, MIN(n, resp_cap));
+		(void)memcpy(resp, buf, MIN(n, resp_cap));
 	}
 	*resp_bits = 8U * n;
 }
@@ -502,7 +502,7 @@ int st25r3916_emul_reader_send(const struct emul *target, const uint8_t *data, s
 		return -EINVAL;
 	}
 	len = DIV_ROUND_UP(bits, 8U);
-	memcpy(f, data, len);
+	(void)memcpy(f, data, len);
 	if ((flags & ST25R3916_EMUL_READER_CRC) != 0U) {
 		uint16_t crc = crc_a(f, len);
 
@@ -567,7 +567,7 @@ static int f_frame(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size_t l
 		}
 		if (resp != NULL && resp_cap > 0U) {
 			resp[0] = (uint8_t)(n + 1U);
-			memcpy(&resp[1], &pt[PT_F_RES], MIN(n, resp_cap - 1U));
+			(void)memcpy(&resp[1], &pt[PT_F_RES], MIN(n, resp_cap - 1U));
 		}
 		*resp_len = n + 1U;
 		in->f_active = true;
@@ -605,7 +605,7 @@ int st25r3916_emul_reader_send_f(const struct emul *target, const uint8_t *data,
 	if (data == NULL || len == 0U || len > ST25R3916_EMUL_READER_FRAME_MAX) {
 		return -EINVAL;
 	}
-	memcpy(f, data, len);
+	(void)memcpy(f, data, len);
 	if ((flags & ST25R3916_EMUL_READER_CRC) != 0U) {
 		uint16_t crc = crc_f(f, len);
 
@@ -654,12 +654,12 @@ int st25r3916_emul_reader_activate(const struct emul *target, bool wake, uint8_t
 		}
 		sel[0] = sdd[0];
 		sel[1] = NVB_SEL;
-		memcpy(&sel[2], resp, SDD_RES);
+		(void)memcpy(&sel[2], resp, SDD_RES);
 		if (resp[0] == CT) {
-			memcpy(&id[id_len], &resp[1], 3U);
+			(void)memcpy(&id[id_len], &resp[1], 3U);
 			id_len += 3U;
 		} else {
-			memcpy(&id[id_len], resp, 4U);
+			(void)memcpy(&id[id_len], resp, 4U);
 			id_len += 4U;
 		}
 		if (st25r3916_emul_reader_send(target, sel, 8U * SEL_LEN, ST25R3916_EMUL_READER_CRC,
@@ -673,7 +673,7 @@ int st25r3916_emul_reader_activate(const struct emul *target, bool wake, uint8_t
 				*sel_res = resp[0];
 			}
 			if (nfcid1 != NULL) {
-				memcpy(nfcid1, id, id_len);
+				(void)memcpy(nfcid1, id, id_len);
 			}
 			if (nfcid1_len != NULL) {
 				*nfcid1_len = (uint8_t)id_len;
@@ -766,11 +766,11 @@ void st25r3916_emul_lt_sent(const struct emul *target, const struct st25r3916_em
 		st25r3916_emul_lt_violation(target,
 					    "transmission in target mode while not selected");
 	}
-	memset(&in->tx, 0, sizeof(in->tx));
+	(void)memset(&in->tx, 0, sizeof(in->tx));
 	in->tx.len = rec->len;
 	in->tx.bits = (size_t)rec->ntx * 8U + rec->last_bits;
 	in->tx.crc = rec->tx_crc;
-	memcpy(in->tx.data, rec->bytes, MIN((size_t)rec->len, sizeof(in->tx.data)));
+	(void)memcpy(in->tx.data, rec->bytes, MIN((size_t)rec->len, sizeof(in->tx.data)));
 	in->tx_pending = true;
 	in->rx_armed = false;
 }
@@ -851,7 +851,7 @@ void st25r3916_emul_lt_reset(const struct emul *target)
 	struct lt_inst *in = inst_get(target);
 	k_spinlock_key_t key = st25r3916_emul_lt_lock(target);
 
-	memset(in, 0, sizeof(*in));
+	(void)memset(in, 0, sizeof(*in));
 	in->target = target;
 	st25r3916_emul_lt_unlock(target, key);
 }

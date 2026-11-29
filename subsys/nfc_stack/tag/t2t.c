@@ -352,7 +352,7 @@ static int select_try(struct t2t_io *io, uint8_t s, int *fail)
 
 	/* Packet 2: SecNo and three RFU bytes 00h. T2TOP section 5.3 Table 5, RQ_T2T_CSE_017. */
 	io->cmd[0] = s;
-	memset(&io->cmd[1], 0x00, NFCS_T2T_SEL2_CMD_LEN - 1U);
+	(void)memset(&io->cmd[1], 0x00, NFCS_T2T_SEL2_CMD_LEN - 1U);
 	io->ack = 0U;
 	ret = t2t_exchange(io, NFCS_T2T_SEL2_CMD_LEN, &io->ack, sizeof(io->ack),
 			   NFCS_T2T_SEL2_TIMEOUT_MS);
@@ -726,7 +726,7 @@ static int detect(struct t2t_io *io, struct nfcs_t2t_tag *tag)
 		return ret;
 	}
 
-	memcpy(tag->cc, tag->win, sizeof(tag->cc));
+	(void)memcpy(tag->cc, tag->win, sizeof(tag->cc));
 	LOG_HEXDUMP_DBG(tag->cc, sizeof(tag->cc), "CC");
 
 	if (tag->cc[0] != NFCS_T2T_CC_MAGIC) {

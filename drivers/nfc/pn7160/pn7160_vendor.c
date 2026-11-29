@@ -266,8 +266,8 @@ static int config_read(const struct device *dev, uint16_t want, struct cfg_now *
 		}
 		for (unsigned int i = 0U; (tag_len == 2U) && (i < CFG_PARAMS_MAX); i++) {
 			if ((data->rsp[at + 1U] == param_tag[i]) && (vlen == param_len[i])) {
-				memcpy(param_value(now, (enum cfg_param)i), &data->rsp[at + 3U],
-				       vlen);
+				(void)memcpy(param_value(now, (enum cfg_param)i),
+					     &data->rsp[at + 3U], vlen);
 				now->have |= BIT(i);
 			}
 		}
@@ -415,7 +415,7 @@ static void config_compare(const struct pn7160_config *cfg, struct cfg_now *now,
 	}
 
 	if ((cfg->txldo != 0U) || (cfg->vdd_up_uv != 0U)) {
-		memcpy(diff->want.pmu, now->pmu, PMU_LEN);
+		(void)memcpy(diff->want.pmu, now->pmu, PMU_LEN);
 	}
 
 	if (cfg->txldo != 0U) {
@@ -485,8 +485,8 @@ static int config_write(const struct device *dev, uint16_t which, struct cfg_now
 		cmd[cmd_len] = PN7160_CFG_TAG_PREFIX;
 		cmd[cmd_len + 1U] = param_tag[i];
 		cmd[cmd_len + 2U] = param_len[i];
-		memcpy(&cmd[cmd_len + TLV_HDR_LEN], param_value(want, (enum cfg_param)i),
-		       param_len[i]);
+		(void)memcpy(&cmd[cmd_len + TLV_HDR_LEN], param_value(want, (enum cfg_param)i),
+			     param_len[i]);
 		cmd_len += TLV_HDR_LEN + param_len[i];
 		cmd[0]++;
 	}
@@ -890,7 +890,7 @@ static int rf_block_write(const struct device *dev, unsigned int i, const uint8_
 	size_t len = 0U;
 	int ret;
 
-	memcpy(&cmd[1U + TLV_HDR_LEN], val, rf_block[i].len);
+	(void)memcpy(&cmd[1U + TLV_HDR_LEN], val, rf_block[i].len);
 	LOG_WRN("%s: writing %s to the chip's EEPROM", dev->name, rf_block[i].name);
 	ret = nfcs_nci_cmd(dev, NFCS_NCI_GID_CORE, NFCS_NCI_OID_CORE_SET_CONFIG, cmd,
 			   1U + TLV_HDR_LEN + rf_block[i].len, data->rsp, sizeof(data->rsp), &len);
@@ -1121,7 +1121,7 @@ int pn7160_vendor_init(const struct device *dev, const struct nfcs_nci_info *inf
 		return -EIO;
 	}
 	data->version.model_id = info->mfr_info[0];
-	memcpy(data->version.fw, &info->mfr_info[1], sizeof(data->version.fw));
+	(void)memcpy(data->version.fw, &info->mfr_info[1], sizeof(data->version.fw));
 	LOG_INF("%s: model 0x%02x, firmware %02x.%02x.%02x", dev->name, data->version.model_id,
 		data->version.fw[0], data->version.fw[1], data->version.fw[2]);
 

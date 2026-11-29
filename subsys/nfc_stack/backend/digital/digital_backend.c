@@ -406,22 +406,22 @@ static void fill_activated(struct nfcs_backend_event *evt, const struct nfcs_act
 			   const struct nfcs_dig_isodep *isodep)
 {
 	evt->type = NFCS_BE_EVT_ACTIVATED;
-	memset(&evt->target, 0, sizeof(evt->target));
-	memset(&evt->iso_dep, 0, sizeof(evt->iso_dep));
+	(void)memset(&evt->target, 0, sizeof(evt->target));
+	(void)memset(&evt->iso_dep, 0, sizeof(evt->iso_dep));
 	evt->target.tech = NFCS_TECH_A;
 	/* SENS_RES from collision resolution, SEL_RES from the activation. */
-	memcpy(evt->nfca.sens_res, dev->sens_res, sizeof(evt->nfca.sens_res));
+	(void)memcpy(evt->nfca.sens_res, dev->sens_res, sizeof(evt->nfca.sens_res));
 	evt->nfca.sel_res = dev->sel_res;
 	if (IS_ISODEP(dev)) {
 		evt->target.protocol = NFCS_PROTO_ISO_DEP;
 		evt->target.max_xfer = NFCS_DIG_ISODEP_MAX_XFER;
-		memcpy(evt->iso_dep.ats, isodep->ats, isodep->ats_len);
+		(void)memcpy(evt->iso_dep.ats, isodep->ats, isodep->ats_len);
 		evt->iso_dep.ats_len = isodep->ats_len;
 	} else {
 		evt->target.protocol = NFCS_PROTO_T2T;
 		evt->target.max_xfer = NFCS_DIGITAL_MAX_XFER;
 	}
-	memcpy(evt->target.id, dev->nfcid1, dev->nfcid1_len);
+	(void)memcpy(evt->target.id, dev->nfcid1, dev->nfcid1_len);
 	evt->target.id_len = dev->nfcid1_len;
 }
 
@@ -538,12 +538,12 @@ void nfcs_digital_slept_add(struct nfcs_digital_data *data, const struct nfcs_ac
 	if (data->slept_count == NFCS_DIGITAL_SLEPT_MAX) {
 		LOG_HEXDUMP_DBG(data->slept[0].nfcid1, data->slept[0].nfcid1_len,
 				"sleep list full, oldest dropped");
-		memmove(&data->slept[0], &data->slept[1],
-			(NFCS_DIGITAL_SLEPT_MAX - 1U) * sizeof(data->slept[0]));
+		(void)memmove(&data->slept[0], &data->slept[1],
+			      (NFCS_DIGITAL_SLEPT_MAX - 1U) * sizeof(data->slept[0]));
 		data->slept_count--;
 	}
 
-	memcpy(data->slept[data->slept_count].nfcid1, dev->nfcid1, dev->nfcid1_len);
+	(void)memcpy(data->slept[data->slept_count].nfcid1, dev->nfcid1, dev->nfcid1_len);
 	data->slept[data->slept_count].nfcid1_len = dev->nfcid1_len;
 	data->slept_count++;
 
@@ -744,12 +744,12 @@ static void __maybe_unused fill_other(struct nfcs_backend_event *evt, enum nfcs_
 				      const uint8_t *id, uint8_t id_len)
 {
 	evt->type = NFCS_BE_EVT_ACTIVATED;
-	memset(&evt->target, 0, sizeof(evt->target));
-	memset(&evt->iso_dep, 0, sizeof(evt->iso_dep));
+	(void)memset(&evt->target, 0, sizeof(evt->target));
+	(void)memset(&evt->iso_dep, 0, sizeof(evt->iso_dep));
 	evt->target.tech = tech;
 	evt->target.protocol = protocol;
 	evt->target.max_xfer = max_xfer;
-	memcpy(evt->target.id, id, id_len);
+	(void)memcpy(evt->target.id, id, id_len);
 	evt->target.id_len = id_len;
 }
 
@@ -778,11 +778,11 @@ static void __maybe_unused fill_b(struct nfcs_backend_event *evt,
 	fill_other(evt, NFCS_TECH_B, proto,
 		   (proto == NFCS_PROTO_ISO_DEP) ? NFCS_DIG_ISODEP_MAX_XFER : BACKEND_NFCB_MAX_XFER,
 		   dev->res.nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
-	memset(&evt->nfcb, 0, sizeof(evt->nfcb));
-	memcpy(evt->nfcb.sensb_res, dev->sensb_res, dev->sensb_res_len);
+	(void)memset(&evt->nfcb, 0, sizeof(evt->nfcb));
+	(void)memcpy(evt->nfcb.sensb_res, dev->sensb_res, dev->sensb_res_len);
 	evt->nfcb.sensb_res_len = dev->sensb_res_len;
 	if (act != NULL) {
-		memcpy(evt->nfcb.attrib_res, act->res, act->res_len);
+		(void)memcpy(evt->nfcb.attrib_res, act->res, act->res_len);
 		evt->nfcb.attrib_res_len = act->res_len;
 	}
 }
@@ -857,7 +857,7 @@ static int activate_b(const struct nfcs_digital_config *cfg, struct nfcs_digital
 	data->count = 1U;
 	data->index = 0U;
 	data->proto = (uint8_t)proto;
-	memset(&data->isodep, 0, sizeof(data->isodep));
+	(void)memset(&data->isodep, 0, sizeof(data->isodep));
 	if (proto == NFCS_PROTO_ISO_DEP) {
 		data->isodep.fwt_fc = act.fwt_fc;
 		data->isodep.fsc = act.fsc;
@@ -1230,7 +1230,7 @@ static int dig_wait_event(const struct nfcs_backend *be, struct nfcs_backend_eve
 			/* Activated by the poll; nothing goes on air. */
 			evt->type = NFCS_BE_EVT_ACTIVATED;
 			evt->target = data->other;
-			memset(&evt->iso_dep, 0, sizeof(evt->iso_dep));
+			(void)memset(&evt->iso_dep, 0, sizeof(evt->iso_dep));
 			set_state(data, NFCS_DIGITAL_ACTIVE, "chosen device reported");
 			return 0;
 		}
@@ -1289,28 +1289,28 @@ static int dig_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 		for (uint8_t i = 0U; i < n; i++) {
 			const struct nfcs_act_nfcb_dev *dev = &data->bdevs[i];
 
-			memset(&out[i], 0, sizeof(out[i]));
+			(void)memset(&out[i], 0, sizeof(out[i]));
 			out[i].tech = NFCS_TECH_B;
-			memcpy(out[i].id, dev->res.nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
+			(void)memcpy(out[i].id, dev->res.nfcid0, NFCS_DIG_NFCB_NFCID0_LEN);
 			out[i].id_len = NFCS_DIG_NFCB_NFCID0_LEN;
-			memcpy(out[i].nfcb.sensb_res, dev->sensb_res, dev->sensb_res_len);
+			(void)memcpy(out[i].nfcb.sensb_res, dev->sensb_res, dev->sensb_res_len);
 			out[i].nfcb.sensb_res_len = dev->sensb_res_len;
 			out[i].protocols = (uint8_t)BIT(protocol_of_b(dev));
 		}
 		n = 0U;
 	} else if (data->active_tech == NFCS_TECH_V) {
 		for (uint8_t i = 0U; i < n; i++) {
-			memset(&out[i], 0, sizeof(out[i]));
+			(void)memset(&out[i], 0, sizeof(out[i]));
 			out[i].tech = NFCS_TECH_V;
-			memcpy(out[i].id, data->vdevs[i].uid, NFCS_DIG_NFCV_UID_LEN);
+			(void)memcpy(out[i].id, data->vdevs[i].uid, NFCS_DIG_NFCV_UID_LEN);
 			out[i].id_len = NFCS_DIG_NFCV_UID_LEN;
 			out[i].protocols = (uint8_t)BIT(NFCS_PROTO_T5T);
 		}
 		n = 0U;
 	} else if ((data->active_tech != NFCS_TECH_A) && (n > 0U)) {
-		memset(&out[0], 0, sizeof(out[0]));
+		(void)memset(&out[0], 0, sizeof(out[0]));
 		out[0].tech = data->other.tech;
-		memcpy(out[0].id, data->other.id, data->other.id_len);
+		(void)memcpy(out[0].id, data->other.id, data->other.id_len);
 		out[0].id_len = data->other.id_len;
 		out[0].protocols = (uint8_t)BIT(data->other.protocol);
 		n = 0U;
@@ -1318,11 +1318,11 @@ static int dig_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 	for (uint8_t i = 0U; i < n; i++) {
 		const struct nfcs_act_nfca_device *dev = &data->devs[i];
 
-		memset(&out[i], 0, sizeof(out[i]));
+		(void)memset(&out[i], 0, sizeof(out[i]));
 		out[i].tech = NFCS_TECH_A;
-		memcpy(out[i].id, dev->nfcid1, dev->nfcid1_len);
+		(void)memcpy(out[i].id, dev->nfcid1, dev->nfcid1_len);
 		out[i].id_len = dev->nfcid1_len;
-		memcpy(out[i].nfca.sens_res, dev->sens_res, sizeof(out[i].nfca.sens_res));
+		(void)memcpy(out[i].nfca.sens_res, dev->sens_res, sizeof(out[i].nfca.sens_res));
 		out[i].nfca.sel_res = dev->sel_res;
 		out[i].protocols = protocols_of(dev);
 	}
@@ -1513,7 +1513,7 @@ static int t2t_reselect(const struct nfcs_digital_config *cfg, struct nfcs_digit
 
 	/* Packet 2: SecNo and three RFU bytes 00h. Type 2 Tag Operation 1.1 Table 5. */
 	tx[0] = s;
-	memset(&tx[1], 0x00, NFCS_DIG_T2T_SECTOR_SELECT_P2_LEN - 1U);
+	(void)memset(&tx[1], 0x00, NFCS_DIG_T2T_SECTOR_SELECT_P2_LEN - 1U);
 	sel.tx_len = NFCS_DIG_T2T_SECTOR_SELECT_P2_LEN;
 	sel.timeout = T2T_SEL2_TIMEOUT;
 	ret = nfcs_dig_t2t_exchange(cfg->rf, &data->cancelled, &sel, data->buf, sizeof(data->buf),
@@ -1676,7 +1676,7 @@ static int nfcf_exchange(const struct nfcs_digital_config *cfg, struct nfcs_digi
 		f.fwt_fc = 1U;
 	}
 	data->buf[0] = (uint8_t)(xfer->tx_len + 1U);
-	memcpy(&data->buf[1], xfer->tx, xfer->tx_len);
+	(void)memcpy(&data->buf[1], xfer->tx, xfer->tx_len);
 	if ((xfer->flags & NFCS_XFER_NO_RX) != 0U) {
 		f.flags = NFCS_RF_TX_CRC | NFCS_RF_NO_RX;
 		f.rx = NULL;
@@ -1693,7 +1693,7 @@ static int nfcf_exchange(const struct nfcs_digital_config *cfg, struct nfcs_digi
 	if (n - 1U > xfer->rx_cap) {
 		return -EMSGSIZE;
 	}
-	memcpy(xfer->rx, &data->buf[1], n - 1U);
+	(void)memcpy(xfer->rx, &data->buf[1], n - 1U);
 	xfer->rx_len = n - 1U;
 	xfer->rx_last_bits = 0U;
 
@@ -2039,8 +2039,8 @@ static int dig_t3t_poll(const struct nfcs_backend *be, uint16_t sc, uint8_t rc, 
 		return -EIO;
 	}
 	if (valid) {
-		memcpy(&res[0], r.nfcid2, NFCS_DIG_NFCF_NFCID2_LEN);
-		memcpy(&res[NFCS_DIG_NFCF_NFCID2_LEN], r.pad, sizeof(r.pad));
+		(void)memcpy(&res[0], r.nfcid2, NFCS_DIG_NFCF_NFCID2_LEN);
+		(void)memcpy(&res[NFCS_DIG_NFCF_NFCID2_LEN], r.pad, sizeof(r.pad));
 		res[NFCS_T3T_POLL_RD] = r.has_rd ? r.rd[0] : 0xFFU;
 		res[NFCS_T3T_POLL_RD + 1U] = r.has_rd ? r.rd[1] : 0xFFU;
 		*res_count = 1U;

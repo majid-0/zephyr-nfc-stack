@@ -414,7 +414,7 @@ static int frame_on_air(struct bfv_inst *in, enum st25r3916_emul_card_tech tech,
 	if ((tech == ST25R3916_EMUL_CARD_F) && with_crc) {
 		in->rx[n++] = (uint8_t)(len + 1U);
 	}
-	memcpy(&in->rx[n], fifo, len);
+	(void)memcpy(&in->rx[n], fifo, len);
 	n += len;
 	if (with_crc) {
 		if (tech == ST25R3916_EMUL_CARD_F) {
@@ -444,7 +444,7 @@ static uint32_t default_delay(enum st25r3916_emul_card_tech tech)
 static size_t bf_answer(enum st25r3916_emul_card_tech tech, const struct st25r3916_emul_card_tx *tx,
 			uint8_t *out)
 {
-	memcpy(out, tx->data, tx->len);
+	(void)memcpy(out, tx->data, tx->len);
 	if (tech == ST25R3916_EMUL_CARD_F) {
 		sys_put_be16(crc_f(tx->data, tx->len), &out[tx->len]);
 	} else {
@@ -503,7 +503,7 @@ bool st25r3916_emul_bfv_frame(const struct emul *target, const uint8_t *regs, ui
 		if (in->cards[i].tech != tech) {
 			continue;
 		}
-		memset(tx, 0, sizeof(*tx));
+		(void)memset(tx, 0, sizeof(*tx));
 		if (!in->cards[i].frame(in->cards[i].ctx, &rx, tx) || (tx->len == 0U) ||
 		    (tx->len > ST25R3916_EMUL_CARD_ANSWER_MAX)) {
 			continue;
@@ -525,7 +525,7 @@ bool st25r3916_emul_bfv_frame(const struct emul *target, const uint8_t *regs, ui
 		return false;
 	}
 
-	memset(answer->data, 0, ST25R3916_FIFO_SIZE);
+	(void)memset(answer->data, 0, ST25R3916_FIFO_SIZE);
 	answer->delay_fc = (tech == ST25R3916_EMUL_CARD_V)
 				   ? first - MIN(first, BFV_V_EOF_TAIL_FC) + BFV_V_SOF_UNLOADED_FC
 				   : first;
@@ -541,7 +541,7 @@ bool st25r3916_emul_bfv_frame(const struct emul *target, const uint8_t *regs, ui
 				size_t n = in->tx[i].len;
 				size_t p;
 
-				memcpy(img, in->tx[i].data, n);
+				(void)memcpy(img, in->tx[i].data, n);
 				sys_put_le16(crc_bv(img, n), &img[n]);
 				if (in->tx[i].bad_eod) {
 					img[n] ^= 0x01U;

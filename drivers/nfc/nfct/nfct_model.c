@@ -225,7 +225,7 @@ static void raise(uint32_t event)
 
 static void reset_regs(void)
 {
-	memset(m.regs, 0, sizeof(m.regs));
+	(void)memset(m.regs, 0, sizeof(m.regs));
 	/* Reset values, section 8.13.14. */
 	*reg(NFCT_FRAMEDELAYMIN) = 0x480U;
 	*reg(NFCT_FRAMEDELAYMAX) = 0x1000U;
@@ -361,7 +361,7 @@ static void assemble(struct nfct_model_frame *f, size_t bytes, size_t bits, uint
 	size_t first = start ? 1U : 0U;
 	size_t n = 0U;
 
-	memset(f->air, 0, sizeof(f->air));
+	(void)memset(f->air, 0, sizeof(f->air));
 	if (start) {
 		uint8_t part = (uint8_t)(f->data[0] >> (8U - bits));
 
@@ -416,10 +416,10 @@ static void task_starttx(void)
 	if (nread != maxlen) {
 		violation("MAXLEN does not match the frame to send (8.13.5)");
 	}
-	memset(&m.tx, 0, sizeof(m.tx));
+	(void)memset(&m.tx, 0, sizeof(m.tx));
 	m.rx_armed = false;
 	nread = MIN(nread, MIN(maxlen, (uint32_t)NFCT_MODEL_FRAME_MAX));
-	memcpy(m.tx.data, (const void *)(uintptr_t)*reg(NFCT_PACKETPTR), nread);
+	(void)memcpy(m.tx.data, (const void *)(uintptr_t)*reg(NFCT_PACKETPTR), nread);
 	m.tx.bits = MIN(bytes * 8U + bits, nread * 8U);
 	if ((bits != 0U) && ((cfg & NFCT_TXD_FRAMECONFIG_DISCARDSTART) == 0U)) {
 		m.tx.data[nread - 1U] &= (uint8_t)BIT_MASK(bits);
@@ -749,10 +749,10 @@ static size_t cascade_bytes(uint8_t level, uint8_t out[5])
 	if (level + 1U < levels) {
 		first = 3U * level;
 		out[0] = CASCADE_TAG;
-		memcpy(&out[1], &id[first], 3U);
+		(void)memcpy(&out[1], &id[first], 3U);
 	} else {
 		first = 3U * level;
-		memcpy(out, &id[first], 4U);
+		(void)memcpy(out, &id[first], 4U);
 	}
 	out[4] = out[0] ^ out[1] ^ out[2] ^ out[3];
 	return levels;
@@ -848,7 +848,7 @@ static size_t colres(const uint8_t *f, size_t bits, bool crc_ok, bool has_crc, u
 	if (cap * 8U < 40U - known) {
 		return 0U;
 	}
-	memset(resp, 0, DIV_ROUND_UP(40U - known, 8U));
+	(void)memset(resp, 0, DIV_ROUND_UP(40U - known, 8U));
 	for (size_t i = known; i < 40U; i++) {
 		put_bit(resp, i - known, bit_of(cl, i));
 	}
@@ -868,9 +868,9 @@ static size_t disassemble(const uint8_t *air, size_t air_bits, uint8_t *d, uint3
 	size_t groups;
 	size_t n = 0U;
 
-	memset(d, 0, DIV_ROUND_UP(air_bits, 8U));
+	(void)memset(d, 0, DIV_ROUND_UP(air_bits, 8U));
 	if (((m.rx_cfg & NFCT_RXD_FRAMECONFIG_PARITY) == 0U) || (air_bits < GROUP_BITS)) {
-		memcpy(d, air, DIV_ROUND_UP(air_bits, 8U));
+		(void)memcpy(d, air, DIV_ROUND_UP(air_bits, 8U));
 		return air_bits;
 	}
 	groups = air_bits / GROUP_BITS;
@@ -915,7 +915,7 @@ static void dma_in(const uint8_t *air, size_t air_bits)
 	bits = dbits % 8U;
 	n = bytes + ((bits != 0U) ? 1U : 0U);
 	put = MIN(n, (size_t)m.rx_max);
-	memcpy((void *)m.rx_ptr, d, put);
+	(void)memcpy((void *)m.rx_ptr, d, put);
 	if (n > m.rx_max) {
 		status |= NFCT_FRAMESTATUS_RX_OVERRUN;
 	}
@@ -948,7 +948,7 @@ static size_t reader_air(const uint8_t *data, size_t bits, bool bad_parity, uint
 {
 	size_t n = 0U;
 
-	memset(air, 0, NFCT_MODEL_AIR_MAX);
+	(void)memset(air, 0, NFCT_MODEL_AIR_MAX);
 	for (size_t i = 0; i < (bits / 8U); i++) {
 		air_put(air, &n, data[i], 8U);
 		air_put(air, &n, odd_par(data[i]) ^ (((i == 0U) && bad_parity) ? 1U : 0U), 1U);
@@ -1014,7 +1014,7 @@ int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uin
 		k_spin_unlock(&m.lock, key);
 		return -ENODEV;
 	}
-	memcpy(air, data, n);
+	(void)memcpy(air, data, n);
 	if (has_crc && ((bits % 8U) == 0U)) {
 		uint16_t crc = crc16_ccitt(CRC_A_PRESET, data, n);
 
@@ -1124,7 +1124,7 @@ int nfct_model_reader_activate(uint8_t *sel_res)
 			return -EIO;
 		}
 		cmd[1] = NVB_SEL;
-		memcpy(&cmd[2], resp, 5U);
+		(void)memcpy(&cmd[2], resp, 5U);
 		if ((nfct_model_reader_send(cmd, 56U, NFCT_MODEL_CRC, resp, sizeof(resp), &got) !=
 		     0) ||
 		    (got != 24U)) {
@@ -1193,7 +1193,7 @@ void nfct_model_reset(void)
 	bool irq_known = m.irq_known;
 
 	stop_tx();
-	memset(&m.regs, 0, sizeof(m) - offsetof(__typeof__(m), regs));
+	(void)memset(&m.regs, 0, sizeof(m) - offsetof(__typeof__(m), regs));
 	m.irq = irq;
 	m.irq_known = irq_known;
 	m.state = NFCT_MODEL_DISABLED;

@@ -91,7 +91,7 @@ int nfcs_dig_nfcv_inventory_res(const uint8_t *res, size_t len, struct nfcs_act_
 		return -EPROTO;
 	}
 	dev->dsfid = res[1];
-	memcpy(dev->uid, &res[2], NFCS_DIG_NFCV_UID_LEN);
+	(void)memcpy(dev->uid, &res[2], NFCS_DIG_NFCV_UID_LEN);
 
 	return 0;
 }
@@ -200,7 +200,7 @@ int nfcs_act_nfcv_resolve(const struct nfcs_rf *rf, size_t limit, struct nfcs_ac
 	if ((rf == NULL) || (out == NULL) || (limit > NFCS_ACT_NFCV_DEVICES_MAX)) {
 		return -EINVAL;
 	}
-	memset(out, 0, sizeof(*out));
+	(void)memset(out, 0, sizeof(*out));
 
 	/* Symbol 0: 1 slot mode, MASK_LEN 0. */
 	len = nfcs_dig_nfcv_inventory_req(req, true, 0U, 0U);

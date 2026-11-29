@@ -461,7 +461,7 @@ static int skelfe_init(const struct device *dev)
 	int ret;
 
 	data->dev = dev;
-	k_sem_init(&data->wake, 0, 1);
+	(void)k_sem_init(&data->wake, 0, 1);
 
 	if (!spi_is_ready_dt(&cfg->spi) || !gpio_is_ready_dt(&cfg->irq)) {
 		LOG_ERR("%s: SPI bus or IRQ GPIO controller not ready", dev->name);

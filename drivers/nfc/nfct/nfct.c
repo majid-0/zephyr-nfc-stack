@@ -1164,7 +1164,7 @@ static void unpack(const uint8_t *air, size_t cap, size_t n, uint8_t *data, uint
 	size_t bytes = DIV_ROUND_UP(data_bits_of(n), 8U);
 	size_t rest = n - (GROUP_BITS * groups);
 
-	memset(par, 0, DIV_ROUND_UP(bytes, 8U));
+	(void)memset(par, 0, DIV_ROUND_UP(bytes, 8U));
 	for (size_t i = 0; i < groups; i++) {
 		size_t s = GROUP_BITS * i;
 		size_t o = s % 8U;
@@ -1194,7 +1194,7 @@ static size_t pack(const uint8_t *data, const uint8_t *par, size_t bytes, uint8_
 {
 	size_t n = GROUP_BITS * bytes;
 
-	memset(air, 0, DIV_ROUND_UP(n, 8U));
+	(void)memset(air, 0, DIV_ROUND_UP(n, 8U));
 	for (size_t i = 0; i < bytes; i++) {
 		size_t s = GROUP_BITS * i;
 		size_t o = s % 8U;
@@ -1323,7 +1323,7 @@ static int on_frame(const struct device *dev, struct nfct_evt *evt, uint8_t *rx,
 		arm_rx(dev);
 		return -EMSGSIZE;
 	}
-	memcpy(rx, data->buf, len);
+	(void)memcpy(rx, data->buf, len);
 	evt->type = NFCT_EVT_FRAME;
 	evt->rx_bits = len * 8U;
 	data->frame_pending = true;
@@ -1921,7 +1921,7 @@ int nfct_send(const struct device *dev, const uint8_t *tx, size_t tx_bits, uint3
 	if (ret != 0) {
 		return ret;
 	}
-	memcpy(data->buf, tx, DIV_ROUND_UP(tx_bits, 8U));
+	(void)memcpy(data->buf, tx, DIV_ROUND_UP(tx_bits, 8U));
 	/* Parity on: none is added after a partial last byte (section 8.13.5). */
 	return send_buf(dev, tx_bits,
 			NFCT_TXD_FRAMECONFIG_PARITY | NFCT_TXD_FRAMECONFIG_SOF |
@@ -2083,7 +2083,7 @@ static int nfct_init(const struct device *dev)
 	const struct nfct_config *config = dev->config;
 	struct nfct_data *data = dev->data;
 
-	k_sem_init(&data->wake, 0, 1);
+	(void)k_sem_init(&data->wake, 0, 1);
 	k_timer_init(&data->delay_timer, delay_expired, NULL);
 	k_timer_user_data_set(&data->delay_timer, (void *)dev);
 	ints(dev, 0U);

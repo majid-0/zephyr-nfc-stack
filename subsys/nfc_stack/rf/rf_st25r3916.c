@@ -1105,9 +1105,9 @@ static int rf_st_listen_start_f(const struct nfcs_rf *rf, const struct nfcs_list
 	struct st25r3916_listen_f sid;
 	bool present = false;
 
-	memcpy(sid.system_code, id->system_code, sizeof(sid.system_code));
-	memcpy(sid.nfcid2, id->nfcid2, sizeof(sid.nfcid2));
-	memcpy(sid.pad, id->pad, sizeof(sid.pad));
+	(void)memcpy(sid.system_code, id->system_code, sizeof(sid.system_code));
+	(void)memcpy(sid.nfcid2, id->nfcid2, sizeof(sid.nfcid2));
+	(void)memcpy(sid.pad, id->pad, sizeof(sid.pad));
 	if ((st25r3916_listen_start_f(chip_of(rf), &sid) != 0) ||
 	    (st25r3916_listen_field(chip_of(rf), &present) != 0)) {
 		LOG_DBG("listen start F failed");
@@ -1136,7 +1136,7 @@ static int rf_st_listen_start_a(const struct nfcs_rf *rf, const struct nfcs_list
 
 	/* No caller parity is advertised, so the dispatch passes none. */
 	ARG_UNUSED(flags);
-	memcpy(sid.nfcid1, id->nfcid1, id->nfcid1_len);
+	(void)memcpy(sid.nfcid1, id->nfcid1, id->nfcid1_len);
 	if ((st25r3916_listen_start_a(chip_of(rf), &sid) != 0) ||
 	    (st25r3916_listen_field(chip_of(rf), &present) != 0)) {
 		LOG_DBG("listen start failed");
@@ -1206,7 +1206,7 @@ static int listen_frame(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt
 		return (st25r3916_listen_go(chip, ST25R3916_LISTEN_RX_AGAIN) == 0) ? -EMSGSIZE
 										   : -EIO;
 	}
-	memcpy(evt->rx, img, DIV_ROUND_UP(bits, 8U));
+	(void)memcpy(evt->rx, img, DIV_ROUND_UP(bits, 8U));
 	evt->type = NFCS_RF_LISTEN_DATA;
 	evt->rx_bits = bits;
 	LOG_HEXDUMP_DBG(evt->rx, DIV_ROUND_UP(bits, 8U), "listen rx");
