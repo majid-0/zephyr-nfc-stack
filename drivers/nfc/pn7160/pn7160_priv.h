@@ -332,7 +332,7 @@ struct pn7160_config {
 };
 
 /** What the driver knows of the chip's Standby mode (UM11495 section 10.6.1, Table 93). */
-enum pn7160_standby {
+enum {
 	/** Not known: the last CORE_SET_POWER_MODE_CMD was refused. */
 	PN7160_STANDBY_UNKNOWN,
 	/** Disabled by the last CORE_SET_POWER_MODE_CMD. */
@@ -355,7 +355,7 @@ struct pn7160_data {
 	struct pn7160_version version;
 	/** @p version is valid: vendor_init() succeeded since the last power loss. */
 	bool version_valid;
-	/** An enum pn7160_standby: the mode the chip is in. */
+	/** One of the PN7160_STANDBY_ values: the mode the chip is in. */
 	uint8_t standby;
 	/**
 	 * A session is open on the chip: set by hard_reset() (a cold start) and by

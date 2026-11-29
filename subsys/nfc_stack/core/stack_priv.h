@@ -70,7 +70,7 @@ static inline enum nfcs_state nfcs_state_get(const struct nfcs_stack *stack)
 }
 
 /** Bit numbers in `struct nfcs_stack.flags`. */
-enum nfcs_flag {
+enum {
 	/** Set by nfcs_start(), cleared by nfcs_stop(). */
 	NFCS_FLAG_STARTED,
 	/** Set while nfcs_stop() is bringing the stack down. */

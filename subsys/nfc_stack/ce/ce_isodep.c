@@ -100,7 +100,7 @@ BUILD_ASSERT(CONFIG_NFC_STACK_CE_FRAME_MAX >= NFCS_CE_ISODEP_FRAME_MIN,
 #define SW_WRONG_LENGTH_1 0x67U
 #define SW_WRONG_LENGTH_2 0x00U
 
-enum isodep_state {
+enum {
 	/* ACTIVE_A: waiting for RATS. Activity 2.3 section 6.6. */
 	ST_ACTIVE_A,
 	/* CARD_EMULATOR_4A. Activity 2.3 section 6.10. */

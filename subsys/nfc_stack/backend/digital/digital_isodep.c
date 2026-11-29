@@ -532,12 +532,12 @@ int nfcs_dig_isodep_activate(const struct nfcs_rf *rf, const atomic_t *cancel, s
 }
 
 /* The exchange's phase, what the reader sent last, and the events of the decision table. */
-enum xchg_phase {
+enum {
 	PH_SEND,
 	PH_RECV,
 };
 
-enum xchg_last {
+enum {
 	LAST_I,
 	LAST_NAK,
 	LAST_ACK,

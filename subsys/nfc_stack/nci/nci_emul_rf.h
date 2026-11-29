@@ -578,7 +578,7 @@ int nfcs_nci_emul_rf_reader_answer(struct nfcs_nci_emul *emul, uint8_t index, ui
 uint8_t nfcs_nci_emul_rf_state(struct nfcs_nci_emul *emul);
 
 /** RF states nfcs_nci_emul_rf_state() returns. NCI 2.0 section 5.2. */
-enum nfcs_nci_emul_rf_state {
+enum {
 	NFCS_NCI_EMUL_RFST_IDLE,
 	NFCS_NCI_EMUL_RFST_DISCOVERY,
 	NFCS_NCI_EMUL_RFST_W4_HOST_SELECT,
