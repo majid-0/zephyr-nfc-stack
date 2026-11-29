@@ -37,7 +37,7 @@
  * flags becoming its EoD flags (for NFC-F tx starts with LEN, as rf.h has
  * it, sent as given with CRC_F made by the chip layer); NFCS_RF_ISOLATED_EOF
  * is the chip layer's Isolated EoF Frame; NFCS_RF_SPECIAL_FRAME is not
- * carried. The wait is fwt_fc as given. NFC-V runs on the chip's stream
+ * carried (rf.c refuses it before the provider). The wait is fwt_fc as given. NFC-V runs on the chip's stream
  * mode, which has not been run on a chip (the chip layer's header says what
  * that rests on).
  *
@@ -748,10 +748,6 @@ static int rf_st_transceive_bfv(const struct nfcs_rf *rf, struct nfcs_rf_frame *
 	};
 	int ret;
 
-	if ((frame->flags & NFCS_RF_SPECIAL_FRAME) != 0U) {
-		LOG_DBG("transceive: no Special Frame");
-		return -ENOTSUP;
-	}
 	if ((frame->flags & NFCS_RF_ISOLATED_EOF) != 0U) {
 		f.flags |= ST25R3916_POLL_V_EOF_ONLY;
 		f.tx = NULL;
