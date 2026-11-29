@@ -524,6 +524,7 @@ struct nfcs_stack {
  */
 #define NFCS_STACK_DEFINE(_name, _backend)                                                         \
 	static K_SEM_DEFINE(_name##_idle, 0, 1);                                                   \
+	extern struct nfcs_stack _name;                                                            \
 	struct nfcs_stack _name = {                                                                \
 		.backend = (_backend),                                                             \
 		.idle = &_name##_idle,                                                             \
@@ -590,6 +591,7 @@ struct nfcs_stack {
 	extern const uint8_t NFCS_STACK_DT_ONCE_NAME(_node_id);                                    \
 	const uint8_t NFCS_STACK_DT_ONCE_NAME(_node_id) = 0U;                                      \
 	static K_SEM_DEFINE(_name##_idle, 0, 1);                                                   \
+	extern struct nfcs_stack _name;                                                            \
 	struct nfcs_stack _name = {                                                                \
 		.backend = &NFCS_BACKEND_DT_NAME(_node_id),                                        \
 		.rf = &NFCS_RF_DT_NAME(_node_id),                                                  \

@@ -598,6 +598,7 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
 #define Z_NFCS_NCI_BACKEND_DEFINE(_name, _dev)                                                     \
 	static const struct nfcs_nci_backend_config _name##_config = {.dev = (_dev)};              \
 	static struct nfcs_nci_backend_data _name##_data;                                          \
+	extern const struct nfcs_backend _name;                                                    \
 	const struct nfcs_backend _name = {                                                        \
 		.api = &nfcs_nci_backend_api,                                                      \
 		.config = &_name##_config,                                                         \

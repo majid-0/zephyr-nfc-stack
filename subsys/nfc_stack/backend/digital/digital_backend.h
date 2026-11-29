@@ -480,6 +480,7 @@ extern const struct nfcs_backend_api nfcs_digital_api;
 		.rf = (_rf),                                                                       \
 		.wake = &_name##_wake,                                                             \
 	};                                                                                         \
+	extern const struct nfcs_backend _name;                                                    \
 	const struct nfcs_backend _name = {                                                        \
 		.api = &nfcs_digital_api,                                                          \
 		.config = &_name##_config,                                                         \
