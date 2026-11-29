@@ -145,7 +145,7 @@ struct nfcs_xfer {
  *                     has not been released since (struct nfcs_xfer).
  * @retval -EMSGSIZE   The command is too long for the target, or the answer
  *                     does not fit @c rx_cap.
- * @retval -EBUSY      Over the stack: another thread is inside the stack, so
+ * @retval -EPERM      Over the stack: another thread is inside the stack, so
  *                     the exchange was not sent.
  * @retval -ECANCELED  The stack was being stopped, or had been stopped, when
  *                     the exchange was due, or was stopped during it.
