@@ -91,7 +91,7 @@ static const struct {
 	{NFCT_EVENTS_STARTED, NFCT_INT_STARTED},
 };
 
-static struct {
+static struct model {
 	struct k_spinlock lock;
 	uint32_t regs[REG_COUNT];
 	unsigned int irq;
@@ -217,7 +217,7 @@ static void update_irq(void)
 	}
 }
 
-static void raise(uint32_t event)
+static void raise_event(uint32_t event)
 {
 	*reg(event) = 1U;
 	update_irq();
@@ -259,7 +259,7 @@ static void enable_rx(void)
 	m.rx_max = *reg(NFCT_MAXLEN);
 	m.rx_cfg = *reg(NFCT_RXD_FRAMECONFIG);
 	m.rx_armed = true;
-	raise(NFCT_EVENTS_STARTED);
+	raise_event(NFCT_EVENTS_STARTED);
 }
 
 static void field_lost(void)
@@ -268,7 +268,7 @@ static void field_lost(void)
 	m.rx_armed = false;
 	m.fdt_running = false;
 	m.level = 0U;
-	raise(NFCT_EVENTS_FIELDLOST);
+	raise_event(NFCT_EVENTS_FIELDLOST);
 	m.state = ((*reg(NFCT_SHORTS) & NFCT_SHORTS_FIELDLOST_SENSE) != 0U) ? NFCT_MODEL_SENSE
 									    : NFCT_MODEL_IDLE;
 }
@@ -297,9 +297,9 @@ static void task_activate(void)
 	m.autocol = (*reg(NFCT_AUTOCOLRESCONFIG) & NFCT_AUTOCOLRESCONFIG_DISABLED) == 0U;
 	if (m.field) {
 		m.state = NFCT_MODEL_IDLE;
-		raise(NFCT_EVENTS_READY);
+		raise_event(NFCT_EVENTS_READY);
 		/* Section 8.13.2: FIELDDETECTED shows up after ACTIVATE with a field present. */
-		raise(NFCT_EVENTS_FIELDDETECTED);
+		raise_event(NFCT_EVENTS_FIELDDETECTED);
 	} else {
 		/*
 		 * No field: IDLERU, no READY, until one comes (doc/status.md, "NFCT without a
@@ -431,7 +431,7 @@ static void task_starttx(void)
 	m.tx.start_fc = tx_start_fc();
 	m.fdt_running = false;
 	m.tx_busy = true;
-	raise(NFCT_EVENTS_STARTED);
+	raise_event(NFCT_EVENTS_STARTED);
 	if (m.tx_started_hook != NULL) {
 		m.tx_started_hook();
 	}
@@ -450,9 +450,9 @@ static void tx_done(struct k_timer *timer)
 		m.tx_busy = false;
 		m.log[m.sent_total % NFCT_MODEL_LOG_LEN] = m.tx;
 		m.sent_total++;
-		raise(NFCT_EVENTS_TXFRAMESTART);
-		raise(NFCT_EVENTS_ENDTX);
-		raise(NFCT_EVENTS_TXFRAMEEND);
+		raise_event(NFCT_EVENTS_TXFRAMESTART);
+		raise_event(NFCT_EVENTS_ENDTX);
+		raise_event(NFCT_EVENTS_TXFRAMEEND);
 		if ((*reg(NFCT_SHORTS) & NFCT_SHORTS_TXFRAMEEND_ENABLERXDATA) != 0U) {
 			enable_rx();
 		}
@@ -764,7 +764,7 @@ static void colres_fail(void)
 {
 	m.state = (m.state == NFCT_MODEL_READY_SLEEP) ? NFCT_MODEL_SLEEP : NFCT_MODEL_IDLE;
 	m.level = 0U;
-	raise(NFCT_EVENTS_COLLISION);
+	raise_event(NFCT_EVENTS_COLLISION);
 }
 
 static size_t answer_crc(uint8_t *resp, size_t cap, uint8_t byte)
@@ -796,7 +796,7 @@ static size_t colres(const uint8_t *f, size_t bits, bool crc_ok, bool has_crc, u
 		if (((cmd == SENS_REQ) && !asleep) || (cmd == ALL_REQ)) {
 			m.state = asleep ? NFCT_MODEL_READY_SLEEP : NFCT_MODEL_READY;
 			m.level = 0U;
-			raise(NFCT_EVENTS_AUTOCOLRESSTARTED);
+			raise_event(NFCT_EVENTS_AUTOCOLRESSTARTED);
 			if (cap < 2U) {
 				return 0U;
 			}
@@ -832,7 +832,7 @@ static size_t colres(const uint8_t *f, size_t bits, bool crc_ok, bool has_crc, u
 			return answer_crc(resp, cap, SEL_RES_CASCADE);
 		}
 		m.state = NFCT_MODEL_ACTIVE;
-		raise(NFCT_EVENTS_SELECTED);
+		raise_event(NFCT_EVENTS_SELECTED);
 		return answer_crc(resp, cap, (uint8_t)*reg(NFCT_SELRES));
 	}
 	known = (((size_t)(nvb >> 4) - 2U) * 8U) + (nvb & 0x0FU);
@@ -932,12 +932,12 @@ static void dma_in(const uint8_t *air, size_t air_bits)
 	*reg(NFCT_RXD_AMOUNT) = (uint32_t)((MIN(bytes, put) << NFCT_AMOUNT_DATABYTES_SHIFT) |
 					   ((n > m.rx_max) ? 0U : bits));
 	*reg(NFCT_FRAMESTATUS_RX) |= status;
-	raise(NFCT_EVENTS_RXFRAMESTART);
+	raise_event(NFCT_EVENTS_RXFRAMESTART);
 	if (status != 0U) {
-		raise(NFCT_EVENTS_RXERROR);
+		raise_event(NFCT_EVENTS_RXERROR);
 	}
 	/* Model choice: RXFRAMEEND also after an error (8.13.14.23: data checked and in RAM). */
-	raise(NFCT_EVENTS_RXFRAMEEND);
+	raise_event(NFCT_EVENTS_RXFRAMEEND);
 }
 
 /*
@@ -1047,7 +1047,7 @@ int nfct_model_reader_send(const uint8_t *data, size_t bits, uint32_t flags, uin
 			m.state = NFCT_MODEL_IDLE;
 			m.level = 0U;
 			m.rx_armed = false;
-			raise(NFCT_EVENTS_AUTOCOLRESSTARTED);
+			raise_event(NFCT_EVENTS_AUTOCOLRESSTARTED);
 		} else {
 			if (autocol && has_crc && (bits == 16U) && (data[0] == SLP_REQ_0) &&
 			    (data[1] == SLP_REQ_1)) {
@@ -1098,7 +1098,7 @@ int nfct_model_reader_send_air(const uint8_t *air, size_t air_bits)
 			m.state = NFCT_MODEL_IDLE;
 			m.level = 0U;
 			m.rx_armed = false;
-			raise(NFCT_EVENTS_AUTOCOLRESSTARTED);
+			raise_event(NFCT_EVENTS_AUTOCOLRESSTARTED);
 		} else {
 			dma_in(air, air_bits);
 		}
@@ -1148,17 +1148,17 @@ void nfct_model_field(bool on)
 		m.field = true;
 		m.field_on_cyc = k_cycle_get_32();
 		if (m.state == NFCT_MODEL_SENSE) {
-			raise(NFCT_EVENTS_FIELDDETECTED);
+			raise_event(NFCT_EVENTS_FIELDDETECTED);
 			if ((*reg(NFCT_SHORTS) & NFCT_SHORTS_FIELDDETECTED_ACTIVATE) != 0U) {
 				task_activate();
 			}
 		} else if (ramping_up()) {
 			/* IDLERU to IDLE with READY once a field comes (Figure 69; the bench). */
-			raise(NFCT_EVENTS_FIELDDETECTED);
+			raise_event(NFCT_EVENTS_FIELDDETECTED);
 			m.state = NFCT_MODEL_IDLE;
-			raise(NFCT_EVENTS_READY);
+			raise_event(NFCT_EVENTS_READY);
 		} else if (activated()) {
-			raise(NFCT_EVENTS_FIELDDETECTED);
+			raise_event(NFCT_EVENTS_FIELDDETECTED);
 		} else {
 			/* Disabled: nothing. */
 		}
@@ -1183,7 +1183,7 @@ void nfct_model_advance_fc(uint32_t fc)
 	    (m.fdt_fc > *reg(NFCT_FRAMEDELAYMAX))) {
 		m.fdt_expired = true;
 		*reg(NFCT_ERRORSTATUS) |= NFCT_ERRORSTATUS_FRAMEDELAYTIMEOUT;
-		raise(NFCT_EVENTS_ERROR);
+		raise_event(NFCT_EVENTS_ERROR);
 	}
 	k_spin_unlock(&m.lock, key);
 }
@@ -1195,7 +1195,7 @@ void nfct_model_reset(void)
 	bool irq_known = m.irq_known;
 
 	stop_tx();
-	(void)memset(&m.regs, 0, sizeof(m) - offsetof(__typeof__(m), regs));
+	(void)memset(&m.regs, 0, sizeof(m) - offsetof(struct model, regs));
 	m.irq = irq;
 	m.irq_known = irq_known;
 	m.state = NFCT_MODEL_DISABLED;
