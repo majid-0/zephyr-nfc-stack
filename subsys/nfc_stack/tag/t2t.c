@@ -1093,6 +1093,7 @@ static int write_ndef(struct t2t_io *io, const uint8_t *msg, size_t len)
 	plan.t = tag.tlv;
 	plan.lf = (len <= NFCS_T2T_LEN_1BYTE_MAX) ? 1U : 3U;
 
+	/* To the end of the data area, over any TLV after this one: T2TOP 6.4.3 NOTE (t2t.h). */
 	room = tag.data_size - plan.t;
 	if ((room < 1U + plan.lf) || (len > room - 1U - plan.lf)) {
 		LOG_DBG("write: %zu bytes do not fit the %u bytes from the TLV on", len, room);

@@ -4,7 +4,8 @@
  * Sources: NFC Forum Type 2 Tag Operation 1.1 (T2TOP, 2011-05-31) sections 2, 5.1 to 5.4, 6.1,
  *          6.3, 6.4.1 to 6.4.3 and Appendices B, C and D; NFC Forum Digital Protocol 2.3
  *          (2021-08-03) Reqs 12.3.1.1, 12.4.1.1 and 12.6.1.2; NFC Forum Digital Protocol 1.0
- *          (2010-11-17) Table 55, Reqs 9.8.3.3 and 9.9.1.3 and Appendix A.5 Table 118
+ *          (2010-11-17) Table 55, Reqs 9.8.3.3 and 9.9.1.3 and Appendix A.5 Table 118;
+ *          NFC Forum Type 5 Tag Technical Specification 1.0 (T5T, 2018-04-27) Req 14.4
  */
 
 /**
@@ -826,7 +827,11 @@ int nfcs_t2t_read_ndef_range(nfcs_exchange_fn fn, void *ctx, size_t offset, uint
  *    READ-ONLY or its write access is proprietary or RFU).
  * 3. Lf = 1 for @p len up to NFCS_T2T_LEN_1BYTE_MAX, else 3. Room is
  *    D - t bytes (T2TOP Appendix C.4, C.10); when 1 + Lf + @p len exceeds
- *    it: -ENOSPC.
+ *    it: -ENOSPC. A TLV after the NDEF Message TLV (a Proprietary TLV, say)
+ *    does not end the room: the message may be written over it, as the NOTE
+ *    at the end of T2TOP section 6.4.3 has it ("overwrites the first NDEF
+ *    Message TLV and makes unusable the TLV blocks that were stored after
+ *    it"). Type 5 differs: T5T Req 14.4 forbids changing such a TLV.
  * Nothing has been written when any of these returns. Each WRITE below is
  * sent in its block's sector (T2TOP RQ_T2T_NDA_023); a SECTOR SELECT
  * changes nothing in the memory. Last, the return to sector 0 (file
