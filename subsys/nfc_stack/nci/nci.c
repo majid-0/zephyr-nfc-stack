@@ -1024,6 +1024,8 @@ static int ctrl_exchange(const struct device *dev, uint8_t gid, uint8_t oid, con
 			d->rsp_owed = true;
 			d->owed_gid = gid;
 			d->owed_oid = oid;
+		} else {
+			/* A reset the caller expects: no response is owed. */
 		}
 		if (ret == -EAGAIN) {
 			LOG_ERR("%s: no response to %u/0x%02x within %u ms", dev->name, gid, oid,
