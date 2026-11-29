@@ -39,6 +39,8 @@ if(CONFIG_NFC_STACK_CE)
     src/test_frame_bfv.c
     src/test_refusals.c
     src/test_latency.c
+    src/test_mutate.c
+    ${NFC_STACK_ROOT}/tests/support/mutate.c
   )
   if(CONFIG_NFC_STACK_CE_T4T OR CONFIG_NFC_STACK_CE_APDU)
     target_sources(app PRIVATE src/t4t_poller.c)
