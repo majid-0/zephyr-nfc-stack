@@ -162,10 +162,8 @@ Options: `--rev`, `--scope <dirs>`, `--coverage`, `--build-only`.
 Not run by `verify.sh`: the MISRA check (`scripts/misra_changed.py`), the footprint budget check
 (`scripts/footprint.py --check`) and Doxygen. They are separate commands.
 
-A note on names: `doc/testing.md` and `scripts/footprint.py` refer to a command called `nfcs`
-(`nfcs verify`, `nfcs gate`, `nfcs build`). No such tool is in this repository; it appears to be a wrapper
-kept outside it. From the repository alone, `scripts/verify.sh` and
-`scripts/check_gates.sh` are what exists.
+`doc/testing.md` and `scripts/footprint.py` name the scripts of the repository (`scripts/verify.sh`,
+`scripts/check_gates.sh`, and `west build` for the footprint check), not a wrapper outside it.
 
 ## What the levels do not prove
 

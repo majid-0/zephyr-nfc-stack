@@ -218,8 +218,7 @@ The pump only sees whole APDUs as NCI data messages and sends whole responses
 Rules that follow from the table:
 
 - Nothing is logged between receiving a listen frame and sending its answer; the frame is dumped
-  afterwards (`subsys/nfc_stack/ce/ce_engine.c:610-613`). Two debug-level exceptions are in
-  [findings.md](findings.md).
+  afterwards (`subsys/nfc_stack/ce/ce_engine.c:610-613`).
 - Minimum times are busy-waits or chip timers. Sleeps are used only where being late by a tick is
   harmless, and they add one tick so they are never short
   (`subsys/nfc_stack/backend/digital/digital_backend.c:125-133`).

@@ -118,8 +118,9 @@ Described in [run-context.md](run-context.md). Two details matter here:
 - **A pin that stays high with nothing to read.** The wait re-reads up to 8 times back to back,
   then backs off: it waits 100 us, doubling to 1000 us, between reads, and returns to 100 us when
   a read finds bits (`drivers/nfc/st25r3916/st25r3916_irq.c:301-342`,
-  `drivers/nfc/st25r3916/st25r3916_irq.h:219-235`). It warns once per episode. It never calls
-  this a fault; it ends with `-EAGAIN` at the caller's deadline.
+  `drivers/nfc/st25r3916/st25r3916_irq.h:219-235`). It warns once per episode. A pin that stays
+  high while every read finds nothing for 1000 ms is a stuck line: the wait logs an error and
+  returns `-EIO`. Otherwise it ends with `-EAGAIN` at the caller's deadline.
 
 ### Power and bring-up
 
@@ -131,8 +132,10 @@ Described in [run-context.md](run-context.md). Two details matter here:
 
 All waits are on the interrupt semaphore. There is no `k_sleep` or busy-wait in the driver.
 
-Only two chip settings come from devicetree: the supply mode and the I/O drive strength. Receiver
-and antenna registers are left at reset values.
+The supply mode and the I/O drive strength come from devicetree. The receiver configuration, the
+transmitter driver and the field detector thresholds can be declared there too; at power-on each
+declared register is read, written only if it differs, and logged. A register the node does not
+declare is left at its reset value.
 
 ST25R3916 versus ST25R3916B: the identity code, one test-register write (3916 only), RC
 calibration (3916B only), which interrupt bits are valid, and how wake-up references behave.
@@ -344,7 +347,8 @@ itself after a timeout; the driver switches the mode per session state, and
 - **Self-reset.** A CORE_RESET_NTF outside initialisation marks the controller as reset. Commands
   and data then return `-EIO` until `nfcs_nci_init()` runs again
   (`subsys/nfc_stack/nci/nci.c:439-450`).
-- **Init** accepts NCI 2.x only; another major version is `-ENOTSUP`
+- **Init** accepts NCI 2.x only; another major version is `-ENOTSUP`,
+  except an NCI 1.x controller, which sends no CORE_RESET_NTF and fails with `-EIO`
   (`subsys/nfc_stack/nci/nci.c:1183-1198`).
 
 The core does not judge the Status octet of ordinary responses and has no RF state machine; both

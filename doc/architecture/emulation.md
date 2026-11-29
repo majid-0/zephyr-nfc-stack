@@ -214,7 +214,8 @@ no file selected, 6982 not allowed, 6B00 bad offset (`subsys/nfc_stack/ce/ce_t4t
 The capability container is built at start (`subsys/nfc_stack/ce/ce_t4t.c:92-114`). The largest
 read and write sizes it announces are capped at 255 so that readers use short length fields.
 
-`NFCS_EVT_CE_NDEF_WRITTEN` is reported when an UPDATE BINARY sets a non-zero length. The
+`NFCS_EVT_CE_NDEF_WRITTEN` is reported when an UPDATE BINARY sets a non-zero length, once its
+answer has gone out. The
 application's buffer and length are written in place by the pump, with no lock; the rule is "read
 them between pump calls" (`include/nfc_stack/ce.h:356-359`).
 

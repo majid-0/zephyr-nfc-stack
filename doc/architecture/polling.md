@@ -107,8 +107,9 @@ them from the next reports (`subsys/nfc_stack/backend/digital/digital_backend.h:
 
 `abort()` sets an atomic flag and gives the `wake` semaphore
 (`subsys/nfc_stack/backend/digital/digital_backend.c:1981-1998`). NFC-A code reads the flag
-before every frame and after every sleep. See [findings.md](findings.md) for the B/F/V path,
-which does not read it.
+before every frame and after every sleep. The NFC-B, NFC-F and NFC-V activities
+run with a flag set, and while it is set `abort()` also aborts the attached radio, which those
+activities do read.
 
 ## NFC-A activation (digital backend)
 
