@@ -75,7 +75,9 @@
  *   is nothing to stop.
  * - nfcs_stop(): the stack is stopped all the same, but the chip may not be
  *   idle: its field may still be on, or it may not have been put into its
- *   low-power state. The failed step is in nfcs_last_fault(). nfcs_start()
+ *   low-power state. The failed step is in nfcs_last_fault(), unless the
+ *   run already holds a record (a stop after a fault): the first fault of
+ *   a run is kept (errors.h). nfcs_start()
  *   may be called again; the next stop, and the end of the next poll that
  *   finds nothing, try again to bring the chip to idle.
  */
@@ -675,7 +677,9 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg);
  * @retval -EALREADY  The stack is not started, or is already being stopped.
  * @retval -EIO       A clean-up step failed: the backend's stop, or the
  *                    release of the radio. The step and its cause are in
- *                    nfcs_last_fault(). The stack is stopped all the
+ *                    nfcs_last_fault(), unless the run already holds a
+ *                    record: after a fault the first one is kept
+ *                    (errors.h). The stack is stopped all the
  *                    same, but the chip may not be idle: its field may still
  *                    be on, or it may not be in its low-power state.
  *                    nfcs_start() may be called again; the next stop, and the
