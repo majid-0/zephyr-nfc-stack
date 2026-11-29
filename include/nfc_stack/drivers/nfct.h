@@ -170,7 +170,10 @@ struct nfct_evt {
 	size_t rx_bits;
 };
 
-/** @name Options of nfct_send() @{ */
+/**
+ * @name Options of nfct_send()
+ * @{
+ */
 /** The peripheral appends CRC_A. */
 #define NFCT_SEND_CRC        BIT(0)
 /** After the answer the listener goes to its sleep state. */
@@ -179,7 +182,10 @@ struct nfct_evt {
 #define NFCT_SEND_THEN_IDLE  BIT(2)
 /** @} */
 
-/** @name Options of nfct_listen_start_opts() @{ */
+/**
+ * @name Options of nfct_listen_start_opts()
+ * @{
+ */
 /**
  * Caller parity. After selection every frame is exchanged with its parity
  * bits as data: the peripheral's parity and CRC_A are off both ways, a
