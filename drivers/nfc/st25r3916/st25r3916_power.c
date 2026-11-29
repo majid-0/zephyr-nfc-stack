@@ -158,10 +158,10 @@ static int chip_setup(const struct device *dev)
 	 * (DS12484 Table 20; DS13541 Table 21).
 	 */
 	if (cfg->supply_3v3) {
-		io_conf_2 |= ST25R3916_BIT_SUP3V;
+		io_conf_2 |= (uint8_t)ST25R3916_BIT_SUP3V;
 	}
 	if (cfg->strong_io_drive) {
-		io_conf_2 |= ST25R3916_BIT_IO_DRV_LVL;
+		io_conf_2 |= (uint8_t)ST25R3916_BIT_IO_DRV_LVL;
 	}
 
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_IO_CONFIGURATION_2, io_conf_2);

@@ -39,7 +39,7 @@ LOG_MODULE_DECLARE(nfcs_l3_core, CONFIG_NFC_STACK_LOG_LEVEL);
 BUILD_ASSERT(NFCS_STATE_COUNT <= 8, "state masks are uint8_t");
 
 /* The bit of a state in a mask of states. */
-#define ST_BIT(s) ((uint8_t)BIT(s))
+#define ST_BIT(s) ((uint8_t)BIT((uint32_t)(s)))
 #define ST(s)     ST_BIT(NFCS_STATE_##s)
 
 struct state_def {

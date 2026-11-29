@@ -936,17 +936,17 @@ static int answer_read(const struct device *dev, struct st25r3916_poll_frame *fr
 		uint8_t bad = 0U;
 
 		if ((reports & ST25R3916_IRQ_ERR1) != 0U) {
-			bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+			bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 		}
 		if ((reports & ST25R3916_IRQ_COL) != 0U) {
-			bad |= ST25R3916_NFCA_DAMAGE_COLLISION;
+			bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_COLLISION;
 		}
 		if (rx_crc && ((reports & ST25R3916_IRQ_CRC) != 0U)) {
-			bad |= ST25R3916_NFCA_DAMAGE_CRC;
+			bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_CRC;
 		}
 		if ((count == 0U) || (FIELD_GET(ST25R3916_FIELD_FIFO_LB, st[1]) != 0U) ||
 		    (rx_crc && (count <= POLL_CRC_LEN))) {
-			bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+			bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 		}
 		if (bad != 0U) {
 			frame->damage = bad;

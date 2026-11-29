@@ -427,7 +427,7 @@ static int frame_bits_program(const struct device *dev, const struct st25r3916_n
 	int ret;
 
 	if ((frame->flags & ST25R3916_NFCA_ANTICOLLISION) != 0U) {
-		iso_a |= ST25R3916_BIT_ANTCL;
+		iso_a |= (uint8_t)ST25R3916_BIT_ANTCL;
 	}
 
 	/*
@@ -437,11 +437,11 @@ static int frame_bits_program(const struct device *dev, const struct st25r3916_n
 	 * checked either.
 	 */
 	if ((frame->flags & ST25R3916_NFCA_CALLER_PARITY) != 0U) {
-		iso_a |= ST25R3916_BIT_NO_TX_PAR | ST25R3916_BIT_NO_RX_PAR;
+		iso_a |= (uint8_t)(ST25R3916_BIT_NO_TX_PAR | ST25R3916_BIT_NO_RX_PAR);
 	}
 
 	if ((frame->flags & ST25R3916_NFCA_RX_CRC) == 0U) {
-		aux |= ST25R3916_BIT_NO_CRC_RX;
+		aux |= (uint8_t)ST25R3916_BIT_NO_CRC_RX;
 	}
 
 	ret = st25r3916_reg_write(dev, ST25R3916_REG_ISO14443A_AND_NFC_106KB_S_SETTINGS, iso_a);
@@ -825,18 +825,18 @@ static int parity_answer_check(const struct device *dev, uint32_t reports, uint8
 
 	if ((reports & ST25R3916_IRQ_ERR1) != 0U) {
 		LOG_DBG("%s: hard framing error", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 	if ((reports & ST25R3916_IRQ_COL) != 0U) {
 		LOG_DBG("%s: collision in a caller-parity frame", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_COLLISION;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_COLLISION;
 	}
 	if (count == 0U) {
 		LOG_DBG("%s: empty answer", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 	} else if ((rx_stream_bits(fifo_st2, count) % PAR_BYTE_BITS) == 8U) {
 		LOG_DBG("%s: last byte without its parity bit", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
 	*damage = bad;
@@ -931,38 +931,38 @@ static int answer_check(const struct device *dev, const struct st25r3916_nfca_fr
 
 	if ((reports & ST25R3916_IRQ_ERR1) != 0U) {
 		LOG_DBG("%s: hard framing error", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
 	if (((reports & ST25R3916_IRQ_COL) != 0U) && !anticoll) {
 		LOG_DBG("%s: collision in a standard frame", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_COLLISION;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_COLLISION;
 	}
 
 	if (rx_crc && ((reports & ST25R3916_IRQ_CRC) != 0U)) {
 		LOG_DBG("%s: CRC error", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_CRC;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_CRC;
 	}
 
 	if (!collided && ((reports & ST25R3916_IRQ_PAR) != 0U)) {
 		LOG_DBG("%s: parity error", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_PARITY;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_PARITY;
 	}
 
 	if (count == 0U) {
 		LOG_DBG("%s: empty answer", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
 	if (!collided && ((fifo_st2 & ST25R3916_BIT_NP_LB) != 0U)) {
 		LOG_DBG("%s: parity bit missing in the last byte", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
 	if (rx_crc &&
 	    ((FIELD_GET(ST25R3916_FIELD_FIFO_LB, fifo_st2) != 0U) || (count <= NFCA_CRC_LEN))) {
 		LOG_DBG("%s: answer too short or partial for its CRC", dev->name);
-		bad |= ST25R3916_NFCA_DAMAGE_FRAMING;
+		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 	}
 
 	*damage = bad;
@@ -1132,7 +1132,7 @@ static int frame_run(const struct device *dev, struct st25r3916_nfca_frame *fram
 		     const struct nrt_setting *nrt)
 {
 	uint32_t reports;
-	uint8_t damage = ST25R3916_NFCA_DAMAGE_FRAMING;
+	uint8_t damage = (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
 	int ret;
 
 	ret = frame_prepare(dev, frame, nrt);

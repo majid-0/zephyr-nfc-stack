@@ -200,18 +200,18 @@ static int pcb_fixed(uint8_t pcb)
 	switch (pcb & NFCS_DIG_ISODEP_PCB_TYPE) {
 	case NFCS_DIG_ISODEP_PCB_TYPE_I:
 		/* Table 75: b6 0, b2 1. */
-		mask = NFCS_DIG_ISODEP_PCB_I_B6 | NFCS_DIG_ISODEP_PCB_B2;
-		want = NFCS_DIG_ISODEP_PCB_B2;
+		mask = (uint8_t)(NFCS_DIG_ISODEP_PCB_I_B6 | NFCS_DIG_ISODEP_PCB_B2);
+		want = (uint8_t)NFCS_DIG_ISODEP_PCB_B2;
 		break;
 	case NFCS_DIG_ISODEP_PCB_TYPE_R:
 		/* Table 76: b6 1, b3 0, b2 1. */
-		mask = NFCS_DIG_ISODEP_PCB_R_B6 | NFCS_DIG_ISODEP_PCB_NAD | NFCS_DIG_ISODEP_PCB_B2;
-		want = NFCS_DIG_ISODEP_PCB_R_B6 | NFCS_DIG_ISODEP_PCB_B2;
+		mask = (uint8_t)(NFCS_DIG_ISODEP_PCB_R_B6 | NFCS_DIG_ISODEP_PCB_NAD | NFCS_DIG_ISODEP_PCB_B2);
+		want = (uint8_t)(NFCS_DIG_ISODEP_PCB_R_B6 | NFCS_DIG_ISODEP_PCB_B2);
 		break;
 	default:
 		/* Table 77: b3 0, b2 1, b1 0. */
-		mask = NFCS_DIG_ISODEP_PCB_NAD | NFCS_DIG_ISODEP_PCB_B2 | NFCS_DIG_ISODEP_PCB_S_B1;
-		want = NFCS_DIG_ISODEP_PCB_B2;
+		mask = (uint8_t)(NFCS_DIG_ISODEP_PCB_NAD | NFCS_DIG_ISODEP_PCB_B2 | NFCS_DIG_ISODEP_PCB_S_B1);
+		want = (uint8_t)NFCS_DIG_ISODEP_PCB_B2;
 		break;
 	}
 

@@ -425,10 +425,10 @@ static int active_frame(struct lt_inst *in, uint8_t *regs, const uint8_t *f, siz
 	in->rx_armed = false;
 	st25r3916_emul_lt_rx(in->target, f, len, (uint8_t)(bits % 8U));
 	if (crc_checked && bits >= 8U && ((bits % 8U) != 0U || !crc_ok(f, len))) {
-		err |= ST25R3916_BIT_I_CRC;
+		err |= (uint8_t)ST25R3916_BIT_I_CRC;
 	}
 	if ((flags & ST25R3916_EMUL_READER_BAD_PARITY) != 0U && bits >= 8U) {
-		err |= ST25R3916_BIT_I_PAR;
+		err |= (uint8_t)ST25R3916_BIT_I_PAR;
 	}
 	regs[ST25R3916_REG_ERROR_AND_WAKE_UP_INTERRUPT] |= err;
 	regs[ST25R3916_REG_MAIN_INTERRUPT] |= ST25R3916_BIT_I_RXS | ST25R3916_BIT_I_RXE;

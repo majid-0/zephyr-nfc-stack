@@ -1036,7 +1036,7 @@ static int write_pass_block(struct t2t_io *io, struct nfcs_t2t_tag *tag,
 
 	for (uint32_t k = 0; k < NFCS_T2T_BLOCK_SIZE; k++) {
 		if (data_index(tag, addr + k, &i) && planned_value(plan, pass, i, &val)) {
-			set |= BIT(k);
+			set |= (uint8_t)BIT(k);
 		}
 	}
 
