@@ -764,7 +764,7 @@ struct nfcs_card_model_antenna_api {
 	 */
 	int (*add)(void *ctx, struct nfcs_card_model *card);
 	/** Take @p card, which is in the field, out of it. The other cards stay. */
-	void (*remove)(void *ctx, struct nfcs_card_model *card);
+	void (*remove_card)(void *ctx, struct nfcs_card_model *card);
 };
 
 /** @cond INTERNAL_HIDDEN */

@@ -1549,7 +1549,7 @@ int nfcs_card_model_remove_card(struct nfcs_card_model *card)
 	(void)k_mutex_lock(&antenna_mutex, K_FOREVER);
 	ant = card->antenna;
 	if (ant != NULL) {
-		ant->api->remove(ant->ctx, card);
+		ant->api->remove_card(ant->ctx, card);
 		/* The others keep their order. */
 		for (size_t i = 0U; i < ant->count; i++) {
 			if (ant->cards[i] == card) {

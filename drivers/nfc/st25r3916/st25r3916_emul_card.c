@@ -331,7 +331,7 @@ static const struct nfcs_card_model_antenna_api api = {
 		 BIT(NFCS_CARD_MODEL_TECH_F) | BIT(NFCS_CARD_MODEL_TECH_V),
 	.place = place,
 	.add = add,
-	.remove = remove_one,
+	.remove_card = remove_one,
 };
 
 int st25r3916_emul_antenna_register(struct st25r3916_emul_antenna *c, const struct emul *emul)

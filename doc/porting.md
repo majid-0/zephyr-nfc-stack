@@ -422,7 +422,7 @@ The transmitter gets 4.7 V and the TXLDO check is on.
   that an application tests its tag-handling code through the stack on each
   chip. A new chip's emulator presents them too: it registers one
   `struct nfcs_card_model_antenna` per instance at boot, with the
-  reader's device and the `place`, `add` and `remove` functions (one card in
+  reader's device and the `place`, `add` and `remove_card` functions (one card in
   place of the cards there, one card beside them, one card out), and calls the
   model from its frame path with its own lock held. A front-end emulator, which carries frames
   as they go on air, calls `nfcs_card_model_field()` and
