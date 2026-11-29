@@ -280,7 +280,7 @@ enum nfcs_rf_limit {
 	 * than for a frame with standard parity; it is never larger than
 	 * @ref NFCS_RF_LIMIT_MAX_FRAME. 0 for a technology the radio has no
 	 * caller parity for (@ref NFCS_RF_FEAT_POLL_CALLER_PARITY,
-	 * @ref NFCS_RF_FEAT_LISTEN_CALLER_PARITY: NFC-A only). A longer frame
+	 * @c NFCS_RF_FEAT_LISTEN_CALLER_PARITY: NFC-A only). A longer frame
 	 * to send with @ref NFCS_RF_CALLER_PARITY is @c -EMSGSIZE and is not
 	 * sent, also with @ref NFCS_RF_NO_RX; a longer answer or received
 	 * frame is @c -EMSGSIZE. (Chosen: added.)
@@ -444,29 +444,29 @@ enum nfcs_bitrate {
  * Which options a frame may carry (chosen):
  * - no bit outside @ref NFCS_RF_FRAME_FLAGS_MASK;
  * - none of @ref NFCS_RF_SHORT_FRAME, @ref NFCS_RF_SDD_FRAME,
- *   @ref NFCS_RF_CALLER_PARITY and @ref NFCS_RF_ISOLATED_EOF: @c tx set,
+ *   @ref NFCS_RF_CALLER_PARITY and @c NFCS_RF_ISOLATED_EOF: @c tx set,
  *   @c tx_bits a multiple of 8, at least 8; CRC flags in any combination;
- * - @ref NFCS_RF_SHORT_FRAME: NFC-A, @c tx set, @c tx_bits 1 to 7, no CRC
+ * - @c NFCS_RF_SHORT_FRAME: NFC-A, @c tx set, @c tx_bits 1 to 7, no CRC
  *   flag;
- * - @ref NFCS_RF_SDD_FRAME: NFC-A, @c tx set, @c tx_bits 16 to 48 (Digital
+ * - @c NFCS_RF_SDD_FRAME: NFC-A, @c tx set, @c tx_bits 16 to 48 (Digital
  *   2.3 section 6.3.4.2), no CRC flag, not with @ref NFCS_RF_NO_RX;
- * - @ref NFCS_RF_CALLER_PARITY: NFC-A, @c tx set, @c tx_bits a multiple of
+ * - @c NFCS_RF_CALLER_PARITY: NFC-A, @c tx set, @c tx_bits a multiple of
  *   8, at least 8, @c tx_par set, @c rx_par set unless @ref NFCS_RF_NO_RX,
  *   no CRC flag;
- * - @ref NFCS_RF_SPECIAL_FRAME: NFC-V, as a frame with none of these
+ * - @c NFCS_RF_SPECIAL_FRAME: NFC-V, as a frame with none of these
  *   options, not with @ref NFCS_RF_NO_RX;
- * - @ref NFCS_RF_ISOLATED_EOF: NFC-V, no @ref NFCS_RF_TX_CRC;
+ * - @c NFCS_RF_ISOLATED_EOF: NFC-V, no @ref NFCS_RF_TX_CRC;
  * - at most one of these five; @ref NFCS_RF_RX_CRC is ignored with
  *   @ref NFCS_RF_NO_RX;
  * - neither @ref NFCS_RF_THEN_SLEEP nor @ref NFCS_RF_THEN_IDLE, which
  *   belong to nfcs_rf_listen_send();
- * - unless @ref NFCS_RF_NO_RX: @c rx set, @c rx_cap at least 1, @c fwt_fc
+ * - unless @c NFCS_RF_NO_RX: @c rx set, @c rx_cap at least 1, @c fwt_fc
  *   1 to @ref NFCS_RF_LIMIT_FWT_FC_MAX.
  * Anything else is @c -EINVAL. A frame that is well formed but needs
  * @ref NFCS_TIER_RF on a radio that has only @ref NFCS_TIER_FRAME for the
  * role and technology (at that tier: whole bytes, @ref NFCS_RF_TX_CRC, and
  * @ref NFCS_RF_RX_CRC unless @ref NFCS_RF_NO_RX), or a feature it lacks
- * (@ref NFCS_RF_CALLER_PARITY: @ref NFCS_RF_FEAT_POLL_CALLER_PARITY and the
+ * (@c NFCS_RF_CALLER_PARITY: @ref NFCS_RF_FEAT_POLL_CALLER_PARITY and the
  * mode set at 106 kbit/s both ways), is @c -ENOTSUP, and so is every frame
  * with @ref NFCS_RF_SPECIAL_FRAME or @ref NFCS_RF_ISOLATED_EOF.
  *
@@ -809,7 +809,7 @@ uint32_t nfcs_rf_limit(const struct nfcs_rf *rf, enum nfcs_rf_limit limit, enum 
  *                   a stack is started on it (one that polls over the radio
  *                   holds it from its start to its stop), or @p rf is a
  *                   session handle.
- * @retval -ENOTSUP  No @ref NFCS_RF_FEAT_DIRECT_CLAIM: start a stack on the
+ * @retval -ENOTSUP  No @c NFCS_RF_FEAT_DIRECT_CLAIM: start a stack on the
  *                   radio instead.
  * @retval -ENODEV   The chip device is not ready.
  * @retval -EIO      The chip did not behave; the radio is not claimed.
@@ -1026,7 +1026,7 @@ int nfcs_rf_lpcd_wait(const struct nfcs_rf *rf, k_timeout_t timeout);
  *
  * @param rf    The radio.
  * @param id    The identity; read during the call only.
- * @param flags 0, or @ref NFCS_RF_CALLER_PARITY: frames after activation are
+ * @param flags 0, or @c NFCS_RF_CALLER_PARITY: frames after activation are
  *              delivered and sent with their parity bits as data, and no EoD
  *              is checked or added. Only at @ref NFCS_BITRATE_106 both ways
  *              and where the listen tier of NFC-A has @ref NFCS_TIER_RF.
@@ -1160,15 +1160,15 @@ int nfcs_rf_listen_wait(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt
  * Owner thread; blocks until the answer is sent, bounded by its air time and
  * @ref NFCS_RF_LIMIT_TRANSPORT_MS. Reads @c flags, @c tx, @c tx_bits and
  * @c tx_par of @p frame. The answer is one of:
- * - not listening with @ref NFCS_RF_CALLER_PARITY: whole bytes, with or
+ * - not listening with @c NFCS_RF_CALLER_PARITY: whole bytes, with or
  *   without @ref NFCS_RF_TX_CRC; or @ref NFCS_RF_SHORT_FRAME (NFC-A, 1 to 7
  *   bits, no CRC flag, for a 4-bit ACK or NACK);
- * - listening with @ref NFCS_RF_CALLER_PARITY: @ref NFCS_RF_CALLER_PARITY on
+ * - listening with @c NFCS_RF_CALLER_PARITY: @c NFCS_RF_CALLER_PARITY on
  *   whole bytes with @c tx_par; or @ref NFCS_RF_SHORT_FRAME, 1 to 7 bits,
  *   sent without a parity bit (a 4-bit ACK or NACK; @c tx_par not read).
  *
  * Either may add one of @ref NFCS_RF_THEN_SLEEP (NFC-A and NFC-B only) and
- * @ref NFCS_RF_THEN_IDLE: once the answer is sent the listener goes to that
+ * @c NFCS_RF_THEN_IDLE: once the answer is sent the listener goes to that
  * state, and no @ref NFCS_RF_LISTEN_DEACTIVATED is reported for it. They do
  * not need @ref NFCS_TIER_RF. After @c -ETIMEDOUT the listener does not move
  * (chosen).

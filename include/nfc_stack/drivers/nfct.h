@@ -74,7 +74,7 @@ extern "C" {
 
 /**
  * Largest frame, in bytes, either way, when listening with
- * @ref NFCT_LISTEN_CALLER_PARITY: each byte travels with its parity bit as 9
+ * @c NFCT_LISTEN_CALLER_PARITY: each byte travels with its parity bit as 9
  * data bits of the peripheral, and MAXLEN takes at most 257 bytes (datasheet
  * sections 8.13.4, 8.13.14.60): 257 x 8 / 9 = 228, rounded down.
  */

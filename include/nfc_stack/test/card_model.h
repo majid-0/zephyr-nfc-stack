@@ -362,6 +362,7 @@ struct nfcs_card_model_a {
 	uint8_t fwi;
 	/** APDU kind: historical bytes of the ATS. */
 	uint8_t hist[NFCS_CARD_MODEL_HIST_MAX];
+	/** APDU kind: bytes used of @c hist. */
 	uint8_t hist_len;
 };
 
@@ -462,6 +463,11 @@ int nfcs_card_model_init_t2t(struct nfcs_card_model *card, const struct nfcs_car
 /**
  * @brief Set @p card up as a frame-level card: @p fn answers after selection.
  *
+ * @param card     The card.
+ * @param a        The NFC-A identity.
+ * @param fn       The function that answers.
+ * @param user     The pointer given at the init call, handed back to @p fn.
+ *
  * @retval 0       on success.
  * @retval -EINVAL for a bad identity (SEL_RES b6 set) or a NULL @p fn.
  */
@@ -470,6 +476,11 @@ int nfcs_card_model_init_frame(struct nfcs_card_model *card, const struct nfcs_c
 
 /**
  * @brief Set @p card up as an ISO-DEP card: @p fn answers each command APDU.
+ *
+ * @param card     The card.
+ * @param a        The NFC-A identity.
+ * @param fn       The function that answers.
+ * @param user     The pointer given at the init call, handed back to @p fn.
  *
  * @retval 0       on success.
  * @retval -EINVAL for a bad identity (SEL_RES b6 clear, FSCI or FWI out of
@@ -481,6 +492,11 @@ int nfcs_card_model_init_apdu(struct nfcs_card_model *card, const struct nfcs_ca
 /**
  * @brief Set @p card up as an NFC-B card without ISO-DEP: once selected, @p fn
  *        answers each frame (CRC_B removed, @p rsp_bits a multiple of 8).
+ *
+ * @param card     The card.
+ * @param b        The NFC-B identity.
+ * @param fn       The function that answers.
+ * @param user     The pointer given at the init call, handed back to @p fn.
  *
  * @retval 0       on success.
  * @retval -EINVAL for a NULL argument, a @c slot outside 1 to 16, an @c fsci
@@ -494,6 +510,11 @@ int nfcs_card_model_init_b_frame(struct nfcs_card_model *card, const struct nfcs
  *        model answers ATTRIB and runs the ISO-DEP blocks, @p fn answers each
  *        command APDU.
  *
+ * @param card     The card.
+ * @param b        The NFC-B identity.
+ * @param fn       The function that answers.
+ * @param user     The pointer given at the init call, handed back to @p fn.
+ *
  * @retval 0       on success.
  * @retval -EINVAL as nfcs_card_model_init_b_frame().
  */
@@ -503,6 +524,11 @@ int nfcs_card_model_init_b_apdu(struct nfcs_card_model *card, const struct nfcs_
 /**
  * @brief Set @p card up as an NFC-V card: the model answers INVENTORY_REQ, @p fn
  *        answers every other command (CRC_V removed, @p rsp_bits a multiple of 8).
+ *
+ * @param card     The card.
+ * @param v        The NFC-V identity.
+ * @param fn       The function that answers.
+ * @param user     The pointer given at the init call, handed back to @p fn.
  *
  * @retval 0       on success.
  * @retval -EINVAL for a NULL argument, a UID whose byte 8 is not E0h, or a NULL @p fn.
@@ -515,6 +541,11 @@ int nfcs_card_model_init_v_frame(struct nfcs_card_model *card, const struct nfcs
  *        answers every other frame (LEN first, CRC_F removed; the answer LEN
  *        first, @p rsp_bits a multiple of 8).
  *
+ * @param card     The card.
+ * @param f        The NFC-F identity.
+ * @param fn       The function that answers.
+ * @param user     The pointer given at the init call, handed back to @p fn.
+ *
  * @retval 0       on success.
  * @retval -EINVAL for a NULL argument, a @c slot above 15, or a NULL @p fn.
  */
@@ -524,6 +555,9 @@ int nfcs_card_model_init_f_frame(struct nfcs_card_model *card, const struct nfcs
 /**
  * @brief Give @p card an event function (NULL for none); its context is the
  *        @c user of the init call. Call before the card is placed.
+ *
+ * @param card     The card.
+ * @param fn       The event function, or NULL for none.
  */
 void nfcs_card_model_set_event_fn(struct nfcs_card_model *card, nfcs_card_model_event_fn fn);
 
@@ -546,7 +580,13 @@ void nfcs_card_model_set_event_fn(struct nfcs_card_model *card, nfcs_card_model_
  */
 int nfcs_card_model_place(const struct device *reader, struct nfcs_card_model *card);
 
-/** @brief nfcs_card_model_place() with NULL: the antenna of @p reader empty. */
+/**
+ * @brief nfcs_card_model_place() with NULL: the antenna of @p reader empty.
+ *
+ * @param reader   The reader chip's device; its antenna is left empty.
+ *
+ * @return What nfcs_card_model_place() returns with NULL.
+ */
 int nfcs_card_model_remove(const struct device *reader);
 
 /**
@@ -579,13 +619,21 @@ int nfcs_card_model_add(const struct device *reader, struct nfcs_card_model *car
  * The card leaves the field (NFCS_CARD_MODEL_EV_FIELD_OFF). It may be placed
  * again, on any antenna, and starts from power-up.
  *
+ * @param card     The card.
+ *
  * @retval 0       on success.
  * @retval -EINVAL @p card is NULL.
  * @retval -ENOENT @p card is on no antenna.
  */
 int nfcs_card_model_remove_card(struct nfcs_card_model *card);
 
-/** @brief The first card on the antenna of @p reader, or NULL. */
+/**
+ * @brief The first card on the antenna of @p reader, or NULL.
+ *
+ * @param reader   The reader chip's device.
+ *
+ * @return The first card on the antenna, or NULL for none.
+ */
 struct nfcs_card_model *nfcs_card_model_on(const struct device *reader);
 
 /**
@@ -604,14 +652,28 @@ size_t nfcs_card_model_cards(const struct device *reader, struct nfcs_card_model
  * @brief Play @p kind on commands of @p card: the next @p skip commands go
  *        through, then @p count commands get the fault (0: every command
  *        until the next call). NFCS_CARD_MODEL_FAULT_NONE clears it.
+ *
+ * @param card     The card whose commands get the fault.
+ * @param kind     The fault to play.
+ * @param skip     Commands that go through first.
+ * @param count    Commands that get the fault; 0 for every command.
  */
 void nfcs_card_model_fault(struct nfcs_card_model *card, enum nfcs_card_model_fault_kind kind,
 			   uint32_t skip, uint32_t count);
 
-/** @brief The counts of @p card. */
+/**
+ * @brief The counts of @p card.
+ *
+ * @param card     The card.
+ * @param out      Where to write the counts.
+ */
 void nfcs_card_model_stats_get(struct nfcs_card_model *card, struct nfcs_card_model_stats *out);
 
-/** @brief Counts of @p card back to 0. */
+/**
+ * @brief Counts of @p card back to 0.
+ *
+ * @param card     The card.
+ */
 void nfcs_card_model_stats_clear(struct nfcs_card_model *card);
 
 /**
@@ -654,11 +716,28 @@ struct nfcs_card_model_t4t {
 int nfcs_card_model_t4t_init(struct nfcs_card_model_t4t *t4t, uint8_t *file, size_t file_len,
 			     bool read_only);
 
-/** @brief The APDU function of a Type 4 tag; @p user is a struct nfcs_card_model_t4t. */
+/**
+ * @brief The APDU function of a Type 4 tag; @p user is a struct nfcs_card_model_t4t.
+ *
+ * @param user     A struct nfcs_card_model_t4t.
+ * @param cmd      The command APDU.
+ * @param cmd_len  Bytes at @p cmd.
+ * @param rsp      Where to write the response APDU, status word included.
+ * @param rsp_cap  Bytes at @p rsp.
+ * @param rsp_len  Out: bytes written at @p rsp.
+ *
+ * @return What to do with the command: NFCS_CARD_MODEL_SEND or NFCS_CARD_MODEL_SILENT.
+ */
 enum nfcs_card_model_action nfcs_card_model_t4t_apdu(void *user, const uint8_t *cmd, size_t cmd_len,
 						     uint8_t *rsp, size_t rsp_cap, size_t *rsp_len);
 
-/** @brief UpdateBinary commands the tag took since its init. */
+/**
+ * @brief UpdateBinary commands the tag took since its init.
+ *
+ * @param t4t      The tag.
+ *
+ * @return The number of UpdateBinary commands taken.
+ */
 uint32_t nfcs_card_model_t4t_updates(const struct nfcs_card_model_t4t *t4t);
 
 /** @} */
@@ -698,8 +777,11 @@ struct nfcs_card_model_antenna_api {
 
 /** One antenna: a reader device and its emulator. */
 struct nfcs_card_model_antenna {
+	/** The reader chip's device. */
 	const struct device *reader;
+	/** The emulator's functions for this antenna. */
 	const struct nfcs_card_model_antenna_api *api;
+	/** Passed to the functions of @c api. */
 	void *ctx;
 	/** @cond INTERNAL_HIDDEN */
 	struct nfcs_card_model *cards[NFCS_CARD_MODEL_CARDS_];
@@ -709,6 +791,8 @@ struct nfcs_card_model_antenna {
 
 /**
  * @brief Register @p ant; at boot, before any placement.
+ *
+ * @param ant      The antenna.
  *
  * @retval 0       on success.
  * @retval -ENOMEM CONFIG_NFC_STACK_TEST_CARD_MODEL_ANTENNAS are registered.
@@ -725,7 +809,12 @@ enum nfcs_card_model_reply {
 	NFCS_CARD_MODEL_REPLY_CORRUPT,
 };
 
-/** @brief The field went on or off at the card's antenna. */
+/**
+ * @brief The field went on or off at the card's antenna.
+ *
+ * @param card     The card.
+ * @param on       true for the field on, false for off.
+ */
 void nfcs_card_model_field(struct nfcs_card_model *card, bool on);
 
 /**
@@ -825,26 +914,63 @@ bool nfcs_card_model_rf_f(struct nfcs_card_model *card, const uint8_t *rx, size_
 			  uint8_t *tx, size_t tx_cap, size_t *tx_len, uint8_t *tx_slot,
 			  bool *bad_eod);
 
-/** @brief A controller selected the card (it ran collision resolution, and RATS for APDU). */
+/**
+ * @brief A controller selected the card (it ran collision resolution, and RATS for APDU).
+ *
+ * @param card     The card.
+ */
 void nfcs_card_model_activated(struct nfcs_card_model *card);
 
-/** @brief A controller deactivated the card: sleep. */
+/**
+ * @brief A controller deactivated the card: sleep.
+ *
+ * @param card     The card.
+ */
 void nfcs_card_model_deactivated(struct nfcs_card_model *card);
 
 /**
  * @brief One frame after selection from a controller's Frame RF Interface,
  *        CRC_A not included; @p rsp_bits as for nfcs_card_model_frame_fn.
+ *
+ * @param card     The card.
+ * @param cmd      The frame, CRC_A removed.
+ * @param cmd_len  Bytes at @p cmd.
+ * @param rsp      Where to write the answer.
+ * @param rsp_cap  Bytes at @p rsp.
+ * @param rsp_bits Out: bits of the answer, as for nfcs_card_model_frame_fn.
+ *
+ * @return What the model does with the frame.
  */
 enum nfcs_card_model_reply nfcs_card_model_frame_a(struct nfcs_card_model *card, const uint8_t *cmd,
 						   size_t cmd_len, uint8_t *rsp, size_t rsp_cap,
 						   size_t *rsp_bits);
 
-/** @brief One command APDU from a controller's ISO-DEP RF Interface. */
+/**
+ * @brief One command APDU from a controller's ISO-DEP RF Interface.
+ *
+ * @param card     The card.
+ * @param cmd      The command APDU.
+ * @param cmd_len  Bytes at @p cmd.
+ * @param rsp      Where to write the response APDU.
+ * @param rsp_cap  Bytes at @p rsp.
+ * @param rsp_len  Out: bytes written at @p rsp.
+ *
+ * @return What the model does with the APDU.
+ */
 enum nfcs_card_model_reply nfcs_card_model_apdu(struct nfcs_card_model *card, const uint8_t *cmd,
 						size_t cmd_len, uint8_t *rsp, size_t rsp_cap,
 						size_t *rsp_len);
 
-/** @brief The ATS of an APDU card from its byte 2 (T0), for a controller's RATS response. */
+/**
+ * @brief The ATS of an APDU card from its byte 2 (T0), for a controller's RATS response.
+ *
+ * @param card     The card.
+ * @param ats      Where to write the ATS.
+ * @param cap      Bytes at @p ats.
+ *
+ * @return Bytes of the ATS written at @p ats (from T0 on); 0 for a NULL argument or a @p cap
+ *         too small.
+ */
 size_t nfcs_card_model_ats(const struct nfcs_card_model *card, uint8_t *ats, size_t cap);
 
 /**

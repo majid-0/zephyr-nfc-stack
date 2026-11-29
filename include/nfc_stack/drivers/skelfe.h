@@ -137,6 +137,8 @@ int skelfe_open(const struct device *dev, bool (*aborted)(const void *ctx), cons
  *
  * Runs to its end: four bus transfers.
  *
+ * @param dev      The chip.
+ *
  * @retval 0    Done.
  * @retval -EIO The bus failed; the chip is given back all the same.
  */
@@ -147,6 +149,8 @@ int skelfe_close(const struct device *dev);
  *
  * Runs to its end: two bus transfers.
  *
+ * @param dev      The chip.
+ *
  * @retval 0    Done.
  * @retval -EIO The bus failed.
  */
@@ -154,6 +158,8 @@ int skelfe_reset(const struct device *dev);
 
 /**
  * @brief Poll NFC-A at 106 kbit/s. The field is left as it is.
+ *
+ * @param dev      The chip.
  *
  * @retval 0    Done.
  * @retval -EIO The bus failed.
@@ -165,6 +171,9 @@ int skelfe_mode_poll_a(const struct device *dev);
  *
  * On blocks for at most SKELFE_FIELD_ON_MS plus the system tick; off does
  * not block.
+ *
+ * @param dev      The chip.
+ * @param on       true for the field on, false for off.
  *
  * @retval 0          The field is as asked.
  * @retval -EAGAIN    On: another field is present; the field stays off.
@@ -180,6 +189,9 @@ int skelfe_field(const struct device *dev, bool on);
  * waiting time plus SKELFE_TRANSPORT_MS. The receiver is cleared before the
  * frame is sent and on every error return.
  *
+ * @param dev      The chip.
+ * @param frame    The frame to send; its answer is written back into it.
+ *
  * @retval 0          Sent; the answer, unless SKELFE_NO_RX, is at @c rx.
  * @retval -ETIMEDOUT No answer started within the frame waiting time.
  * @retval -EBADMSG   The answer was damaged; @c rx_status says how.
@@ -193,6 +205,8 @@ int skelfe_transceive(const struct device *dev, struct skelfe_frame *frame);
  * @brief Wake a blocked call so that it asks whether an abort is pending.
  *
  * Any thread or interrupt; no bus access; does not block.
+ *
+ * @param dev      The chip.
  */
 void skelfe_wake(const struct device *dev);
 

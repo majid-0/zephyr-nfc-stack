@@ -770,7 +770,7 @@ int nfcs_targets(struct nfcs_stack *stack, struct nfcs_candidate *out, size_t ca
  *
  * Pump thread only, not an interrupt; it blocks for at most @p timeout, plus
  * the backend's own bound. On 0 the session is as after
- * @ref NFCS_EVT_TARGET_FOUND: the state is ACTIVE and the exchanges of rw.h
+ * @c NFCS_EVT_TARGET_FOUND: the state is ACTIVE and the exchanges of rw.h
  * are legal.
  *
  * @param stack    The stack.
@@ -863,7 +863,7 @@ const struct nfcs_nfca_params *nfcs_target_nfca(const struct nfcs_target *t);
  * @brief The NFC-B activation data of an activated target.
  *
  * As nfcs_target_nfca(), for a target found with NFC-B: its SENSB_RES, and
- * its ATTRIB Response when it was activated with @ref NFCS_PROTO_ISO_DEP.
+ * its ATTRIB Response when it was activated with @c NFCS_PROTO_ISO_DEP.
  *
  * @param t The target of the event.
  *
@@ -876,13 +876,13 @@ const struct nfcs_nfcb_params *nfcs_target_nfcb(const struct nfcs_target *t);
  * @brief The ISO-DEP activation data of an activated target.
  *
  * As nfcs_target_nfca(), for the RATS Response of a target activated with
- * @ref NFCS_PROTO_ISO_DEP.
+ * @c NFCS_PROTO_ISO_DEP.
  *
  * @param t The target of the event.
  *
  * @return The data, valid as long as the target is. NULL when @p t is NULL,
  *         ISO-DEP is not running on the target (its protocol is not
- *         @ref NFCS_PROTO_ISO_DEP), or it is no longer active.
+ *         @c NFCS_PROTO_ISO_DEP), or it is no longer active.
  */
 const struct nfcs_iso_dep_params *nfcs_target_iso_dep(const struct nfcs_target *t);
 

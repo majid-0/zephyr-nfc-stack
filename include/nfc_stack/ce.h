@@ -543,7 +543,7 @@ enum nfcs_ce_action {
  * @param cmd_len  Bytes at @p cmd, at least 1.
  * @param rsp      Where to write the answer; the stack's buffer.
  * @param rsp_cap  Bytes at @p rsp: CONFIG_NFC_STACK_CE_FRAME_MAX.
- * @param rsp_bits Out, with @ref NFCS_CE_SEND: bits of the answer at @p rsp.
+ * @param rsp_bits Out, with @c NFCS_CE_SEND: bits of the answer at @p rsp.
  *                 8 or more, a multiple of 8: whole bytes, sent with the
  *                 technology's EoD added. 1 to 7, on NFC-A only: a short
  *                 frame without CRC_A (a 4-bit ACK or NACK), bit 0 of
@@ -582,7 +582,7 @@ typedef enum nfcs_ce_action (*nfcs_ce_frame_fn)(void *user, const uint8_t *cmd, 
  * @param rsp_par  Where to write its parity bits, one per whole byte; the
  *                 stack's buffer, cleared before the call.
  * @param rsp_cap  Bytes at @p rsp: CONFIG_NFC_STACK_CE_FRAME_MAX.
- * @param rsp_bits Out, with @ref NFCS_CE_SEND: bits of the answer. 8 or
+ * @param rsp_bits Out, with @c NFCS_CE_SEND: bits of the answer. 8 or
  *                 more, a multiple of 8: whole bytes, each sent followed by
  *                 its bit of @p rsp_par, nothing added. 1 to 7: a short frame
  *                 without a parity bit (a 4-bit answer), bit 0 of rsp[0]
@@ -613,7 +613,7 @@ typedef enum nfcs_ce_action (*nfcs_ce_raw_fn)(void *user, const uint8_t *cmd,
  * @param rsp     Where to write the response APDU; the profile's buffer, not
  *                the one at @p cmd.
  * @param rsp_cap Bytes at @p rsp: CONFIG_NFC_STACK_CE_APDU_MAX.
- * @param rsp_len Out, with @ref NFCS_CE_SEND: bytes of the response at
+ * @param rsp_len Out, with @c NFCS_CE_SEND: bytes of the response at
  *                @p rsp, its status word last, 0 to @p rsp_cap. More than
  *                @p rsp_cap sends nothing, as @ref NFCS_CE_SILENT does.
  *
@@ -638,8 +638,9 @@ struct nfcs_ce_latency {
 	 * own check, or the radio's -ETIMEDOUT.
 	 */
 	uint32_t missed;
-	/** Smallest and largest time of the answers sent; valid when @c count is above 0. */
+	/** Smallest time of the answers sent; valid when @c count is above 0. */
 	uint32_t min_us;
+	/** Largest time of the answers sent; valid when @c count is above 0. */
 	uint32_t max_us;
 	/** Sum of the times of the answers sent. */
 	uint64_t sum_us;

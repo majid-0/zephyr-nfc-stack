@@ -433,8 +433,8 @@ int nfcs_rw_exchange(struct nfcs_stack *stack, struct nfcs_xfer *xfer);
  * after it, so a call to nfcs_stop() refuses the exchanges that follow it.
  * The message
  * content is not parsed. Two kinds of target have a tag layer: a Type 2 tag
- * (@ref NFCS_PROTO_T2T), in builds with CONFIG_NFC_STACK_TAG_T2T, and an
- * ISO-DEP target (@ref NFCS_PROTO_ISO_DEP), read as a Type 4 tag of mapping
+ * (@c NFCS_PROTO_T2T), in builds with CONFIG_NFC_STACK_TAG_T2T, and an
+ * ISO-DEP target (@c NFCS_PROTO_ISO_DEP), read as a Type 4 tag of mapping
  * version 2.x, in builds with CONFIG_NFC_STACK_TAG_T4T. A Type 2 tag whose
  * capability container marks its write access as reserved or proprietary
  * is still read, although the specification's tag states would have it

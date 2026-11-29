@@ -188,8 +188,8 @@ struct nfcs_ndef_text {
  *
  * The checks, in this order:
  * 1. @c -EINVAL: @p text is NULL, or @p payload is NULL with @p len above 0.
- * 2. @c -EPROTO, @ref NFCS_NDEF_WKT_FAULT_EMPTY: @p len is 0.
- * 3. @c -EPROTO, @ref NFCS_NDEF_WKT_FAULT_TEXT_LANG_TRUNCATED: the language
+ * 2. @c -EPROTO, @c NFCS_NDEF_WKT_FAULT_EMPTY: @p len is 0.
+ * 3. @c -EPROTO, @c NFCS_NDEF_WKT_FAULT_TEXT_LANG_TRUNCATED: the language
  *    code length is above @p len - 1.
  *
  * @retval 0       *text holds the fields.
@@ -317,12 +317,12 @@ struct nfcs_ndef_uri {
  *
  * The checks, in this order:
  * 1. @c -EINVAL: @p uri is NULL, or @p payload is NULL with @p len above 0.
- * 2. @c -EPROTO, @ref NFCS_NDEF_WKT_FAULT_EMPTY: @p len is 0.
- * 3. @c -EPROTO, @ref NFCS_NDEF_WKT_FAULT_URI_CONTROL: an octet of the URI
+ * 2. @c -EPROTO, @c NFCS_NDEF_WKT_FAULT_EMPTY: @p len is 0.
+ * 3. @c -EPROTO, @c NFCS_NDEF_WKT_FAULT_URI_CONTROL: an octet of the URI
  *    field is 0x00 to 0x1F; the offset of the first one is given. The whole
  *    field is checked for this before check 4 (CHOSEN), so a field with both
  *    faults reports this one.
- * 4. @c -EPROTO, @ref NFCS_NDEF_WKT_FAULT_URI_UTF8: the URI field is not valid
+ * 4. @c -EPROTO, @c NFCS_NDEF_WKT_FAULT_URI_UTF8: the URI field is not valid
  *    UTF-8 (RFC 3629 section 4); the offset is as the fault states.
  *
  * @retval 0       *uri holds the fields.
