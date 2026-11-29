@@ -238,14 +238,17 @@ static int cmd_radios(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-/* Parses the decimal number in @p arg into @p out; false when it is not one. */
+/* Parses the decimal number in @p arg into @p out; false when it is not one or out of range. */
 static bool parse_uint(const char *arg, unsigned long *out)
 {
 	char *end = NULL;
+	bool in_range;
 
+	errno = 0;
 	*out = strtoul(arg, &end, 10);
+	in_range = errno == 0;
 
-	return (end != arg) && (*end == '\0');
+	return in_range && (end != arg) && (*end == '\0');
 }
 
 static int cmd_start(const struct shell *sh, size_t argc, char **argv)
