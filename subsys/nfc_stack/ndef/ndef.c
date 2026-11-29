@@ -467,7 +467,7 @@ bool nfcs_ndef_is_wkt(const struct nfcs_ndef_record *rec, const char *name)
 	}
 
 	/* With case: RTD 3.3. */
-	return memcmp(rec->type, name, n) == 0;
+	return memcmp(rec->type, (const uint8_t *)name, n) == 0;
 }
 
 bool nfcs_ndef_is_ext(const struct nfcs_ndef_record *rec, const char *name)
@@ -543,7 +543,8 @@ static bool id_taken(const uint8_t *buf, size_t len, const char *id, size_t id_l
 	for (size_t pos = 0U; pos < len; pos = r.end) {
 		/* Cannot fail: the message passed check_msg() in the same call. */
 		(void)raw_read(buf, len, pos, &r);
-		if ((r.id_len == id_len) && (memcmp(&buf[r.id_at], id, id_len) == 0)) {
+		if ((r.id_len == id_len) &&
+		    (memcmp(&buf[r.id_at], (const uint8_t *)id, id_len) == 0)) {
 			return true;
 		}
 	}
