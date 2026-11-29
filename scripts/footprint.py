@@ -6,7 +6,8 @@
 
 For each profile (tests/footprint/profiles/<name>.conf, with <name>.overlay when
 there is one) the script builds tests/footprint for mps2/an385 with
-`nfcs build`, runs the build's `rom_report` and `ram_report` targets (they write
+`west build` (run from the west workspace of $ZEPHYR_BASE; tests/footprint adds
+this repository as a module itself), runs the build's `rom_report` and `ram_report` targets (they write
 rom.json and ram.json into the build directory) and prints one row:
 
   profile  flash_image flash_stack flash_stack_x  ram_image ram_stack ram_stack_x  frame
@@ -54,9 +55,18 @@ def profile_names():
     return sorted(f[:-5] for f in os.listdir(PROFILES) if f.endswith(".conf"))
 
 
+def workspace():
+    """The west workspace: the directory above $ZEPHYR_BASE, where `west build` runs."""
+    base = os.environ.get("ZEPHYR_BASE")
+    if not base:
+        sys.exit("footprint: ZEPHYR_BASE is not set")
+    return os.path.dirname(os.path.abspath(base))
+
+
 def run(cmd):
     """Run a command, without a shell. Its output is shown only when it fails."""
-    done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          cwd=workspace())
     if done.returncode != 0:
         sys.stderr.write(done.stdout)
         sys.exit("footprint: %s failed with status %d" % (" ".join(cmd[:3]), done.returncode))
@@ -64,15 +74,15 @@ def run(cmd):
 
 def build(profile, build_root):
     """Build the profile and run the two report targets; the build directory."""
-    bdir = os.path.join(build_root, profile)
+    bdir = os.path.abspath(os.path.join(build_root, profile))
     conf = os.path.join(PROFILES, profile + ".conf")
     overlay = os.path.join(PROFILES, profile + ".overlay")
-    cmd = ["nfcs", "build", "-b", BOARD, "-d", bdir, "-p", "auto", "--extra-conf", conf]
+    cmd = ["west", "build", "-b", BOARD, "-d", bdir, "-p", "auto", "--extra-conf", conf]
     if os.path.exists(overlay):
         cmd += ["--extra-dtc-overlay", overlay]
     run(cmd + ["-o=-j2", APP])
     for target in ("rom_report", "ram_report"):
-        run(["nfcs", "build", "-d", bdir, "-t", target])
+        run(["west", "build", "-d", bdir, "-t", target])
     return bdir
 
 
