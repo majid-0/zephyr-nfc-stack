@@ -7,7 +7,8 @@
  *          NFC Forum Digital Protocol 2.3 (2021-08-03) sections 6.3.2 (Short Frame), 6.3.4 (Bit
  *          Oriented SDD Frame), 6.3.3 (Standard Frame), 6.4 (CRC_A), Tables 7 and 8 (ALL_REQ,
  *          SENS_REQ), Tables 22 and 23 (FDT_A,LISTEN,MIN); DS12484 Table 27 and DS13541 Table 28
- *          (no_tx_par, no_rx_par, reader modes only)
+ *          (no_tx_par, no_rx_par, reader modes only); DS12484 and DS13541 section 4.4.5 (NFC
+ *          field ON commands), Tables 14 (B 15) and 83
  */
 
 /*
@@ -37,9 +38,9 @@
  * flags becoming its EoD flags (for NFC-F tx starts with LEN, as rf.h has
  * it, sent as given with CRC_F made by the chip layer); NFCS_RF_ISOLATED_EOF
  * is the chip layer's Isolated EoF Frame; NFCS_RF_SPECIAL_FRAME is not
- * carried (rf.c refuses it before the provider). The wait is fwt_fc as given. NFC-V runs on the chip's stream
- * mode, which has not been run on a chip (the chip layer's header says what
- * that rests on).
+ * carried (rf.c refuses it before the provider). The wait is fwt_fc as given. NFC-V runs on the
+ * chip's stream mode, which has not been run on a chip (the chip layer's header says what that
+ * rests on).
  *
  * Mapping of struct nfcs_rf_frame onto struct st25r3916_nfca_frame:
  * - NFCS_RF_SHORT_FRAME: only the 7-bit SENS_REQ (26h) and ALL_REQ (52h) of
@@ -89,7 +90,15 @@
  *
  * Known departures from rf.h, besides the two above: the field goes on with
  * no initial RF collision avoidance (Activity 2.3 section 3.3), as the chip
- * layer does none; nfcs_rf_field(true) never returns -EAGAIN.
+ * layer does none; nfcs_rf_field(true) never returns -EAGAIN. The chip has
+ * the means: the direct command NFC initial field ON with the external field
+ * detector at its collision avoidance threshold (en_fd_c 01b), which waits
+ * TIDT + n x TRFW (n from nfc_n), then raises I_cac and leaves the field off
+ * if RFI1 sees another field, else sets tx_en and raises I_apon, then I_cat
+ * after the guard time (DS12484 and DS13541 section 4.4.5, Tables 14 (B 15)
+ * and 21 (B 22)). Not used yet: the threshold (Table 83 rfe_t) has not been
+ * set or measured on a bench antenna, and a wrong one would refuse every
+ * field on.
  *
  * Power: claim takes a runtime PM reference, release gives it back; without
  * runtime PM the chip stays in Ready mode with the field off between claims,
