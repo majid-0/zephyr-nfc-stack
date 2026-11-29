@@ -1198,10 +1198,10 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 			if (parse_attrib(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, c) < 0) {
 				return -EIO;
 			}
-		} else if (parse_rats(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, ats) < 0) {
-			return -EIO;
 		} else {
-			/* ISO-DEP over NFC-A: the ATS parsed. */
+			if (parse_rats(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, ats) < 0) {
+				return -EIO;
+			}
 		}
 	}
 

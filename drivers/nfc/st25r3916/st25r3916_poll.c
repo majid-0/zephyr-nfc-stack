@@ -674,10 +674,10 @@ static int frame_check(const struct st25r3916_poll_frame *frame, enum poll_kind 
 		if ((kind != POLL_KIND_V) || ((frame->flags & ST25R3916_POLL_TX_CRC) != 0U)) {
 			return -EINVAL;
 		}
-	} else if ((frame->tx == NULL) || (frame->tx_len == 0U)) {
-		return -EINVAL;
 	} else {
-		/* A frame with data: checked below. */
+		if ((frame->tx == NULL) || (frame->tx_len == 0U)) {
+			return -EINVAL;
+		}
 	}
 	if (!no_rx && ((frame->rx == NULL) || (frame->rx_cap == 0U))) {
 		return -EINVAL;
@@ -698,11 +698,11 @@ static int frame_check(const struct st25r3916_poll_frame *frame, enum poll_kind 
 		if (frame->tx_len + POLL_CRC_LEN > ST25R3916_FRAME_IMAGE_SIZE) {
 			return -EMSGSIZE;
 		}
-	} else if (frame->tx_len > ST25R3916_FIFO_SIZE) {
-		/* NFC-B is loaded from the caller's buffer. */
-		return -EMSGSIZE;
 	} else {
-		/* NFC-B within the FIFO. */
+		if (frame->tx_len > ST25R3916_FIFO_SIZE) {
+			/* NFC-B is loaded from the caller's buffer. */
+			return -EMSGSIZE;
+		}
 	}
 
 	return 0;

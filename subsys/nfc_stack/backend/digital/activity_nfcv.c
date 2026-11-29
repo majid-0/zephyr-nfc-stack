@@ -265,10 +265,10 @@ int nfcs_act_nfcv_resolve(const struct nfcs_rf *rf, size_t limit, struct nfcs_ac
 					LOG_DBG("collision at mask length %u not resolved",
 						cur.len);
 				}
-			} else if (ret != -ETIMEDOUT) {
-				return ret;
 			} else {
-				/* No answer in this slot. */
+				if (ret != -ETIMEDOUT) {
+					return ret;
+				}
 			}
 		}
 

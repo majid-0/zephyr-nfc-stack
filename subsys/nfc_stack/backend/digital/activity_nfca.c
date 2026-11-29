@@ -382,11 +382,11 @@ int nfcs_act_nfca_activate(const struct nfcs_rf *rf, const atomic_t *cancel,
 			LOG_DBG("activate: SEL_RES %02x is not Type 2 (Protocol Error)", sel_res);
 			return -EPROTO;
 		}
-	} else if (!nfcs_dig_isodep_sel_res(sel_res)) {
-		LOG_DBG("activate: SEL_RES %02x is not ISO-DEP (Protocol Error)", sel_res);
-		return -EPROTO;
 	} else {
-		/* ISO-DEP as kept. */
+		if (!nfcs_dig_isodep_sel_res(sel_res)) {
+			LOG_DBG("activate: SEL_RES %02x is not ISO-DEP (Protocol Error)", sel_res);
+			return -EPROTO;
+		}
 	}
 
 	dev->sel_res = sel_res;

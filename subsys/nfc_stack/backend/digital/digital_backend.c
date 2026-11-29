@@ -1370,12 +1370,13 @@ static int dig_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_pr
 				(int)data->other.protocol, (int)protocol);
 			return -EINVAL;
 		}
-	} else if (((unsigned int)protocol >= (unsigned int)BITS_PER_BYTE) ||
-		   ((protocols_of(&data->devs[index]) & BIT(protocol)) == 0U)) {
-		LOG_DBG("select: candidate %u does not offer protocol %d", index, (int)protocol);
-		return -EINVAL;
 	} else {
-		/* The candidate offers the protocol. */
+		if (((unsigned int)protocol >= (unsigned int)BITS_PER_BYTE) ||
+		    ((protocols_of(&data->devs[index]) & BIT(protocol)) == 0U)) {
+			LOG_DBG("select: candidate %u does not offer protocol %d", index,
+				(int)protocol);
+			return -EINVAL;
+		}
 	}
 
 	data->index = index;
@@ -1865,11 +1866,11 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 			LOG_DBG("deactivate: no clean S(DESELECT) response (%d), released all the "
 				"same",
 				ret);
-		} else if (ret != 0) {
-			LOG_DBG("deactivate: S(DESELECT) failed (%d), still active", ret);
-			return ret;
 		} else {
-			/* S(DESELECT) answered. */
+			if (ret != 0) {
+				LOG_DBG("deactivate: S(DESELECT) failed (%d), still active", ret);
+				return ret;
+			}
 		}
 		/* An abort() during the S(DESELECT): state unchanged, stop() follows. */
 		if (atomic_get(&data->cancelled) != 0) {
