@@ -85,7 +85,11 @@
  * - A tag that needs the Special Frame for writes (CC byte 3, b4) is read
  *   and not written (@c -ENOTSUP).
  * - A write never changes a TLV after the NDEF Message TLV (Req 14.4): the
- *   room ends there (@c -ENOSPC).
+ *   room ends there (@c -ENOSPC). Type 2 differs (below).
+ * - @c -ENOENT: CC byte 0 is neither magic number, CC byte 1 does not grant
+ *   read access, or (read) the message is shorter than 4 bytes, an empty
+ *   NDEF message. @c -EACCES (write): CC byte 1 does not grant write
+ *   access, or the tag refused a write command with an error flag.
  * - The INITIALIZED and READ-ONLY transitions of Req 43 are not
  *   implemented: no LOCK, SELECT or SLPV_REQ is sent.
  * - nfcs_rw_ndef_len() and nfcs_rw_read_ndef_range() are not implemented
@@ -101,7 +105,11 @@
  * the smallest limit that covers what the capability container can state;
  * the specification sets none). Bytes beyond the first 1024 are reached with
  * SECTOR SELECT (section 5.3); a tag whose data lie in its first 1024 bytes
- * is never sent one. The transition to READ-ONLY is not implemented.
+ * is never sent one. The transition to READ-ONLY is not implemented. A
+ * write may overwrite TLVs stored after the NDEF Message TLV: its room runs
+ * to the end of the data area, as the NDEF write procedure allows (Type 2
+ * Tag Operation 1.1 section 6.4.3, NOTE), unlike Type 5, where it ends at the
+ * next TLV.
  *
  * Sectors, on a Type 2 tag. An NDEF call takes the tag to be in sector 0
  * when it starts, and before it returns it selects sector 0 again, unless it
