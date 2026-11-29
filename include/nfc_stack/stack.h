@@ -659,6 +659,11 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg);
  * call returns once no thread is inside the chip backend and the chip is
  * idle. An active target is dropped.
  *
+ * The wait has no time limit of its own: it lasts until the thread inside
+ * the backend has left it. Each backend bounds that by its abort (its header
+ * states how a blocked op ends), and a card-emulation handler or a frame tap
+ * that does not return blocks the stop for as long; they must return.
+ *
  * Card emulation: the radio's claim belongs to the pump thread (rf.h). A
  * pump blocked in nfcs_process() stops the listener and releases the radio
  * before it returns @c -ECANCELED; a stop from the pump does it in the
