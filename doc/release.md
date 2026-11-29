@@ -45,66 +45,60 @@ list on the commit that is to be tagged; a step that fails stops the release.
 - [ ] **Close the changelog.** The Unreleased entries of `CHANGELOG.md` move
   under a heading with the version and the date; Unreleased says "Nothing
   yet."
-- [ ] **Check the published tree.** The next section holds: `git ls-files` lists
-  none of those paths.
+- [ ] **Check the published tree.** "What the published tree holds", below:
+  `git ls-files` lists nothing else.
 - [ ] **Check the commit messages.** The rule below holds for every commit that
   is published.
 - [ ] **Tag.** `git tag -a v<version> -m "zephyr-nfc-stack <version>"` on the
   commit that passed every step above, and `doc/west-snippet.yml` pins that tag.
-  The tag is pushed by the owner (see "For the owner").
+  The tag is pushed in the last step of "Publishing".
 
-## What must never be in the published tree
+## What the published tree holds
 
 Nothing but code, tests and user documentation (`CONTRIBUTING.md`, rule 7):
 
-- plans and tickets: the directories `plans/`, `drafts/` and `backlog/`;
-- the tooling of the agents that wrote the code: `aw/`, `workflow.toml`,
-  `opencode.json` and `.claude/` (a skill the public tree keeps is
-  `doc/skills/<name>/SKILL.md`);
-- datasheets, standards and vendor material.
+- no datasheets, standards or vendor material;
+- no planning notes, drafts or local tool configuration;
+- no file that names a path outside the repository, such as a home directory;
+- every file starts with the copyright, SPDX and `Sources:` lines
+  (`scripts/check_headers.sh`).
 
 ## Commit messages
 
 A published commit message:
 
-- cites no working document (no plan, ticket, draft or review);
-- names no change by a working label (a ticket or step number);
-- gives no credit to a tool or to an AI;
-- ends with no trailer.
+- says what the change does and why, in plain words;
+- cites no document that is not in the repository;
+- ends with the `Signed-off-by:` line of its author (the developer certificate
+  of origin, `CONTRIBUTING.md`), and no other trailer.
 
 `scripts/check_gates.sh` rejects the citations it can recognise; the rest is
 review.
 
-## For the owner
+## Publishing
 
-The steps only the owner takes. Nothing above does them, and no ticket acts on
-them without the owner.
+The steps that need the maintainer's rights on the repository.
 
-- [ ] **Decide the history.** 56 commits already pushed to the public `main`
-  cite the private plan in their messages. The option proposed is a fresh
-  history; if it is the one taken, the steps are:
+- [ ] **Decide the history.** If earlier commits carry messages that must not
+  be public, publish from a new repository or a new root:
   - [ ] Make the release a new repository, or a new root, with one commit per
-    logical part of the tree as it stands after the last check above, authored
-    `majid-0`, each message following the rule above.
+    logical part of the tree as it stands after the last check above, each
+    message following the rule above.
   - [ ] Archive the old repository or make it private, so that no published
     commit id is rewritten under a user.
-  - [ ] Check the new history: `git log --format=%B` shows no working document,
-    no working label, no tool or AI credit and no trailer.
+  - [ ] Check the new history: `git log --format=%B` shows no internal
+    document, no working label and no unexpected trailer.
   - [ ] If instead the history is rewritten (`git filter-repo` on the messages,
     force-pushed) or left as it is, say so here, and add the steps of that
-    option in place of the three above. A rewrite breaks every existing clone;
-    leaving it keeps the citations.
-- [ ] **Decide the wording of `PROVENANCE.md`.** It describes how the code was
-  written; the owner approves its text before the release.
-- [ ] **Strip what is not the published tree's.** Remove `aw/`, `backlog/`,
-  `plans/`, `drafts/`, `workflow.toml`, `opencode.json` and `.claude/`, and
-  remove every reference to them. Then check what remains:
-  `git grep -n -e "plans/" -e "notes" -e "T-[0-9]" -- . ':!doc/release.md'`
-  prints nothing that cites a plan or a ticket.
+    option in place of the three above. A rewrite breaks every existing clone.
+- [ ] **Approve the wording of `PROVENANCE.md`.** It describes how the code was
+  written; the maintainers approve its text before the release.
 - [ ] **Check the repository address.** `doc/west-snippet.yml` names the host and
-  project of the published repository; confirm it, and the version it pins.
+  project of the published repository; confirm it, and that the tag it pins
+  exists after the tag step below.
 - [ ] **Turn the CI triggers on.** `.github/workflows/verify.yml` starts by hand
   only (`workflow_dispatch`). Add the triggers for a push to `main` and for a
-  pull request when the repository is public, and run the workflow once; it has
-  not run yet.
+  pull request when the repository is public, and run the workflow once.
+- [ ] **Enable private vulnerability reporting** in the repository settings, as
+  `SECURITY.md` says.
 - [ ] **Push the tag** and publish the release.

@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sources: none
 
-# The checks of a change that need no private tool: the header and gate scripts,
+# The checks of a change that need no extra tool: the header and gate scripts,
 # and Twister on the QEMU boards for the suites that finish in minutes (the
 # codec and tag layers, the core and card emulation, the NCI core). The full
 # check, with format and style, is scripts/verify.sh on a developer's machine.
 #
-# Started by hand only: nothing here runs on a change until the owner adds
-# those triggers (doc/release.md, "For the owner").
+# Started by hand only: nothing here runs on a change until the maintainers add
+# those triggers (doc/release.md, "Publishing").
 
 name: verify
 

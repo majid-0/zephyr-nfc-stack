@@ -4,13 +4,41 @@ SPDX-License-Identifier: Apache-2.0
 Sources: none
 -->
 
-# Working in this repository
+# Contributing
 
-**Start here.** This file is the one place that says how code in this
-repository must be written. Everyone who changes the repository reads it
-first, and a task description adds only the task: what to
-do, and which files it may read and change. If a task description and this
-file disagree, this file wins; change it here, not there.
+Thank you for helping. This file is the one place that says how code in this
+repository must be written and how to send a change. Read it before you open
+a pull request.
+
+## Sending a change
+
+1. **Open an issue first for anything large** (a new feature, a new chip, a
+   change to the public API), so the design can be agreed before the work.
+   Small fixes can go straight to a pull request.
+2. **Fork the repository and branch from `main`.** One change per pull
+   request; keep unrelated clean-ups out of it.
+3. **Write the test first** in the suite for the area you change
+   (`doc/testing.md` says which), then the change.
+4. **Run the checks** (see "Commands" below). While you work, run the suites
+   of the directories you touched:
+   `scripts/verify.sh --scope <dir> [--scope <dir>...]`. Before you open the
+   pull request, run `scripts/check_headers.sh`, `scripts/check_gates.sh` and,
+   when you touched the public API, `python3 scripts/check_api.py`.
+5. **Sign off every commit** (`git commit -s`). The `Signed-off-by:` line
+   certifies the [Developer Certificate of Origin](https://developercertificate.org/):
+   you wrote the change, or have the right to submit it under the Apache
+   License 2.0 of this repository.
+6. **Write a commit message** with a short subject in the imperative
+   (`ndef: reject a record with a zero type length`), and a body that says
+   what changed and why. Squash fixup commits before review.
+7. **Open the pull request** against `main`. It must say what it changes,
+   which tests cover it, and what was not run (for example, on which boards
+   it has not been tried). Maintainers review it; a change is merged when the
+   checks pass and a maintainer approves it.
+
+A change that touches how the code is derived (a new constant, a new chip
+behaviour) also follows the rules below: public documents only, and every
+constant cites its document and section.
 
 `zephyr-nfc-stack` is a layered NFC stack for Zephyr: reader/writer and card
 emulation over a chip backend, for the ST25R3916(B) and the PN7160. It is one
@@ -21,13 +49,13 @@ Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
 
 1. **Write from public documents only.** Allowed inputs: chip datasheets, user
    manuals and application notes; the ISO/IEC, JIS and NFC Forum documents the
-   owner holds; the IETF RFC that defines a format those documents name
+   maintainers hold; the IETF RFC that defines a format those documents name
    without defining it (UTF-8: RFC 3629); Zephyr's own source and
    documentation for API usage; this repository.
 2. **Code and tests are written from the specifications and data sheets,
    never from another implementation.** Other implementations are NXP's NCI
    example library, ST's RFAL and its ports, the Flipper Zero firmware, any
-   other driver or stack for these chips, and the owner's two earlier private
+   other driver or stack for these chips, and the maintainers' two earlier private
    implementations, which follow such code. Nobody who writes code or tests
    here opens any of them, or reproduces them from memory. Only a separate
    reader, who writes no code or tests here, ever looks at them, and
