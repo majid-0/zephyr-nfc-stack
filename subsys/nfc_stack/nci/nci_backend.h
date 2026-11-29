@@ -866,7 +866,8 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *   "DH request failed due to error" (Table 81, the interface stays active,
  *   section 5.2.5): RF_DEACTIVATE_CMD (Discovery) -> DISCOVERY. The NFCID1
  *   goes on the sleep list either way. Not ACTIVE (the controller already
- *   deactivated the target): 0, nothing sent; from IDLE (an Idle Mode
+ *   deactivated the target): 0, nothing sent, whatever @p mode (with
+ *   NFCS_RELEASE_FIELD_RESET no field reset either); from IDLE (an Idle Mode
  *   deactivation by the controller) discovery is started again with
  *   RF_DISCOVER_CMD. Messages left from the target are dropped. With
  *   NFCS_RELEASE_FIELD_RESET: RF_DEACTIVATE_CMD (Idle Mode) and its
@@ -930,7 +931,10 @@ extern const struct nfcs_backend_api nfcs_nci_backend_api;
  *
  * stop(be)
  *   nfcs_nci_abort_clear(); outside IDLE, RF_DEACTIVATE_CMD (Idle Mode),
- *   and from ACTIVE and LISTEN_ACTIVE its RF_DEACTIVATE_NTF awaited for rsp; the candidates
+ *   and from ACTIVE and LISTEN_ACTIVE its RF_DEACTIVATE_NTF awaited for rsp
+ *   (not from SELECTING: a notification of an activation under way is not
+ *   awaited, the controller is counted idle all the same, and a late one is
+ *   read by the next run); the candidates
  *   and the sleep list are forgotten; the session ended and the runtime PM
  *   reference given back at once (Power above). -> IDLE. Safe
  *   in IDLE. Bound: two waits of rsp (the command may first wait for a

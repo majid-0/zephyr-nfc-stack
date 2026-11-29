@@ -824,7 +824,9 @@ void nfcs_nci_power_lost(const struct device *dev);
  *         vendor_init() met a full receive ring.
  * @retval -ECANCELED if nfcs_nci_abort() was called and not cleared.
  * @retval -ENOTSUP if CORE_RESET_NTF reports an NCI major version other
- *         than 2 (NCI 2.0 section 4.1).
+ *         than 2 (NCI 2.0 section 4.1). An NCI 1.x controller sends no
+ *         CORE_RESET_NTF (its version is in CORE_RESET_RSP): it fails with
+ *         -EIO, no CORE_RESET_NTF within the bound.
  * @retval -EIO if the controller did not answer within a bound above; on a
  *         transport error; a write still refused after the resends; a status
  *         other than STATUS_OK in CORE_RESET_RSP or CORE_INIT_RSP; a

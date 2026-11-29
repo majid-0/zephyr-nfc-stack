@@ -923,7 +923,11 @@ static int send_pkt(const struct device *dev, size_t len, bool fail_on_reset, bo
 		LOG_DBG("%s: packet refused; sent again in %u ms", dev->name,
 			desc->write_retry_delay_ms);
 
-		/* Wait before the resend, reading if the controller asks meanwhile. */
+		/*
+		 * Wait before the resend, reading if the controller asks meanwhile. The delay is
+		 * not checked while packets keep coming: the wait ends when the controller stops
+		 * offering, or when a read fails (-EBUSY once the ring is full).
+		 */
 		end = deadline_ms(desc->write_retry_delay_ms);
 
 		for (;;) {
