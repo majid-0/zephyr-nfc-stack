@@ -350,8 +350,7 @@ static bool starred(enum st25r3916_emul_pta s)
 }
 
 /* Copy an answer of @p n bytes to the reader, if the chip can modulate. */
-static void answer(const uint8_t *regs, const uint8_t *buf, size_t n, uint8_t *resp,
-		   size_t resp_cap, size_t *resp_bits)
+static void answer(const uint8_t *buf, size_t n, uint8_t *resp, size_t resp_cap, size_t *resp_bits)
 {
 	if (resp != NULL) {
 		(void)memcpy(resp, buf, MIN(n, resp_cap));
@@ -382,7 +381,7 @@ static int ready_frame(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size
 	regs[ST25R3916_REG_PASSIVE_TARGET_INTERRUPT] |= ST25R3916_BIT_I_RXE_PTA;
 
 	if (sound && bits == 16U && f[0] == sel && f[1] == NVB_SDD) {
-		answer(regs, cl, SDD_RES, resp, resp_cap, resp_bits);
+		answer(cl, SDD_RES, resp, resp_cap, resp_bits);
 		return 0;
 	}
 	if (sound && bits == 8U * (SEL_LEN + CRC_LEN) && f[0] == sel && f[1] == NVB_SEL &&
@@ -391,7 +390,7 @@ static int ready_frame(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size
 
 		/* SEL_RES goes with CRC_A (Digital 2.3 section 6.8.2); the reader gets SEL_RES. */
 		res[0] = pt[(level == 0U) ? PT_SELR_L1 : PT_SELR_L2];
-		answer(regs, res, 1U, resp, resp_cap, resp_bits);
+		answer(res, 1U, resp, resp_cap, resp_bits);
 		if (!last) {
 			state_set(in, regs,
 				  star ? ST25R3916_EMUL_PTA_READY_L2_STAR
@@ -462,7 +461,7 @@ static int send_locked(struct lt_inst *in, uint8_t *regs, const uint8_t *f, size
 		if (bits == SHORT_BITS &&
 		    (v == ALL_REQ || (v == SENS_REQ && in->state == ST25R3916_EMUL_PTA_IDLE))) {
 			regs[ST25R3916_REG_PASSIVE_TARGET_INTERRUPT] |= ST25R3916_BIT_I_RXE_PTA;
-			answer(regs, st25r3916_emul_lt_pt_memory(in->target) + PT_SENS, 2U, resp,
+			answer(&st25r3916_emul_lt_pt_memory(in->target)[PT_SENS], 2U, resp,
 			       resp_cap, resp_bits);
 			state_set(in, regs,
 				  (in->state == ST25R3916_EMUL_PTA_HALT)
