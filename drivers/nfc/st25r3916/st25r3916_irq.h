@@ -118,9 +118,11 @@ int st25r3916_irq_clear(const struct device *dev);
  * back up to ST25R3916_IRQ_MAX_READS times in a row, then once every
  * ST25R3916_IRQ_REREAD_US (less often, up to ST25R3916_IRQ_REREAD_MAX_US,
  * while the reads find nothing) until the time is over. A pin that stays high
- * (a source that sets again as fast as it is read, or a pin that does not
- * follow the chip) is no fault: it is logged once per episode, with what
- * the reads found, and the wait goes on.
+ * while the reads find bits (a source that sets again as fast as it is read)
+ * is no fault: it is logged once per episode, with what the reads found, and
+ * the wait goes on. A pin that stays high while every read finds nothing does
+ * not follow the chip (DS13541 section 4.3.1): after ST25R3916_IRQ_STUCK_MS
+ * of that, counted across waits, the wait returns -EIO.
  *
  * The interrupts returned in @p seen are consumed. Other interrupts read
  * along the way stay collected for a later wait. The status registers also
@@ -137,7 +139,8 @@ int st25r3916_irq_clear(const struct device *dev);
  * @retval 0 if at least one of @p irqs happened.
  * @retval -EINVAL if @p irqs is 0.
  * @retval -EAGAIN if the time is over and none happened. Nothing is consumed.
- * @retval -EIO on a bus error, or if the pin cannot be read.
+ * @retval -EIO on a bus error, if the pin cannot be read, or if it stayed high
+ *         with nothing read for ST25R3916_IRQ_STUCK_MS.
  */
 int st25r3916_irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout,
 		       uint32_t *seen);
@@ -233,5 +236,16 @@ void st25r3916_irq_post(const struct device *dev, uint32_t irqs);
  * A chosen value, not a chip value.
  */
 #define ST25R3916_IRQ_REREAD_MAX_US 1000
+
+/**
+ * How long, in milliseconds, the IRQ pin may stay high while every read of
+ * the status registers finds nothing before a wait reports -EIO. The pin goes
+ * low once the bits that raised it are read (DS13541 section 4.3.1), so such
+ * a pin does not follow the chip: a stuck line. Counted across waits, from the
+ * first read that found nothing with the pin high past ST25R3916_IRQ_MAX_READS,
+ * until a read finds a bit or the pin is low. A chosen value, not a chip
+ * value: far above any frame, so a pin slow to fall is not taken for a fault.
+ */
+#define ST25R3916_IRQ_STUCK_MS 1000
 
 #endif /* NFC_STACK_DRIVERS_NFC_ST25R3916_IRQ_H_ */

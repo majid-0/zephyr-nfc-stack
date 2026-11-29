@@ -143,6 +143,37 @@ static k_timeout_t reread_timeout(k_timepoint_t end, uint32_t step_us)
 	return left;
 }
 
+/*
+ * A read past ST25R3916_IRQ_MAX_READS with the pin still high. A read that
+ * finds a bit is the chip at work: a source that sets again as it is read
+ * keeps the pin high (R-9), and the wait reads on. Reads that find nothing
+ * for ST25R3916_IRQ_STUCK_MS in a row, across waits, are a pin that does not
+ * follow the chip, which drops it once the bits that raised it are read
+ * (DS13541 section 4.3.1): -EIO.
+ */
+static int silent_check(const struct device *dev, uint32_t word)
+{
+	struct st25r3916_data *data = dev->data;
+
+	if (word != 0U) {
+		data->irq_silent = false;
+		return 0;
+	}
+	if (!data->irq_silent) {
+		data->irq_silent = true;
+		data->irq_silent_end = sys_timepoint_calc(K_MSEC(ST25R3916_IRQ_STUCK_MS));
+		return 0;
+	}
+	if (sys_timepoint_expired(data->irq_silent_end)) {
+		LOG_ERR("%s: IRQ pin high for %u ms with nothing in the status registers: the "
+			"line does not follow the chip",
+			dev->name, (unsigned int)ST25R3916_IRQ_STUCK_MS);
+		data->irq_silent = false;
+		return -EIO;
+	}
+	return 0;
+}
+
 int st25r3916_irq_init(const struct device *dev)
 {
 	const struct st25r3916_config *cfg = dev->config;
@@ -151,6 +182,7 @@ int st25r3916_irq_init(const struct device *dev)
 
 	data->dev = dev;
 	data->irq_collected = 0U;
+	data->irq_silent = false;
 	k_sem_init(&data->irq_sem, 0, 1);
 
 	gpio_init_callback(&data->irq_cb, irq_pin_callback, BIT(cfg->irq.pin));
@@ -333,6 +365,10 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 				step_us = (word != 0U)
 						  ? ST25R3916_IRQ_REREAD_US
 						  : MIN(2U * step_us, ST25R3916_IRQ_REREAD_MAX_US);
+				ret = silent_check(dev, word);
+				if (ret < 0) {
+					return ret;
+				}
 			}
 			streak |= word;
 			if (reads < ST25R3916_IRQ_MAX_READS) {
@@ -345,6 +381,7 @@ static int irq_wait(const struct device *dev, uint32_t irqs, k_timeout_t timeout
 		streak = 0U;
 		step_us = ST25R3916_IRQ_REREAD_US;
 		noted = false;
+		data->irq_silent = false;
 
 		/*
 		 * The pin is low: sleep until an edge or the deadline. A wake-up

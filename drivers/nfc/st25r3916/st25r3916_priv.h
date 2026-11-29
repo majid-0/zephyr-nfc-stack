@@ -70,6 +70,14 @@ struct st25r3916_data {
 	struct k_sem irq_sem;
 	/** Interrupts read from the chip and not yet consumed by a wait. */
 	uint32_t irq_collected;
+	/**
+	 * The IRQ pin has stayed high with every status read finding nothing
+	 * since irq_silent_end less ST25R3916_IRQ_STUCK_MS (st25r3916_irq.c); kept
+	 * across waits.
+	 */
+	bool irq_silent;
+	/** When that becomes a stuck line, valid while irq_silent is set. */
+	k_timepoint_t irq_silent_end;
 	/** k_cycle_get_32() when the IRQ pin last went active, written by the callback. */
 	atomic_t irq_edge;
 	/**

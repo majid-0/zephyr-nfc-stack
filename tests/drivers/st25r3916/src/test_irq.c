@@ -738,6 +738,75 @@ TEST_BUS(st25r3916_irq, test_wait_past_a_source_that_sets_again_at_every_read)
 	}
 }
 
+/*
+ * A pin that stays high while every read of the status registers finds
+ * nothing does not follow the chip: the pin goes low once the bits that raised
+ * it are read (DS13541 section 4.3.1). After ST25R3916_IRQ_STUCK_MS of that
+ * the wait reports -EIO, also when the time is spread over many short waits,
+ * as a listen loop makes them (finding 16).
+ */
+TEST_BUS(st25r3916_irq, test_wait_fails_on_a_pin_high_with_nothing_read)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
+		const struct test_chip *chip = test_chips[i];
+		uint32_t seen = UNTOUCHED;
+		int64_t start;
+		int64_t took;
+		int ret;
+
+		irq_start(chip, IRQ_RXE);
+		st25r3916_emul_irq_pin_stuck(chip->emul, true);
+		start = k_uptime_get();
+		ret = st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(ST25R3916_IRQ_STUCK_MS + 500),
+					 &seen);
+		took = k_uptime_get() - start;
+		zassert_equal(ret, -EIO, "%s: %d", chip->name, ret);
+		zassert_equal(seen, UNTOUCHED);
+		zassert_true(took >= ST25R3916_IRQ_STUCK_MS, "%s: after %lld ms", chip->name, took);
+		zassert_true(took < ST25R3916_IRQ_STUCK_MS + 10 + 2 * test_tick_ms(),
+			     "%s: after %lld ms", chip->name, took);
+		st25r3916_emul_irq_pin_stuck(chip->emul, false);
+
+		/* The pin low again ends the episode: the next wait is a plain timeout. */
+		zassert_equal(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(5), &seen), -EAGAIN,
+			      "%s", chip->name);
+
+		/* The same time in short waits, each a timeout until the episode is long enough. */
+		st25r3916_emul_irq_pin_stuck(chip->emul, true);
+		start = k_uptime_get();
+		do {
+			ret = st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(100), &seen);
+		} while ((ret == -EAGAIN) && (k_uptime_get() - start < 2 * ST25R3916_IRQ_STUCK_MS));
+		took = k_uptime_get() - start;
+		zassert_equal(ret, -EIO, "%s: %d after %lld ms", chip->name, ret, took);
+		zassert_true(took < ST25R3916_IRQ_STUCK_MS + 10 + 2 * test_tick_ms(),
+			     "%s: after %lld ms", chip->name, took);
+		st25r3916_emul_irq_pin_stuck(chip->emul, false);
+		zassert_equal(st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(5), &seen), -EAGAIN);
+	}
+}
+
+/*
+ * A source that sets again at every read keeps the pin high with bits found:
+ * the chip behaves (DS13541 section 4.3.1), so past ST25R3916_IRQ_STUCK_MS the
+ * wait still reads on and ends with -EAGAIN (R-9).
+ */
+TEST_BUS(st25r3916_irq, test_wait_reads_on_past_the_cap_while_bits_are_found)
+{
+	const struct test_chip *chip = &test_chip_b;
+	uint32_t seen = UNTOUCHED;
+
+	irq_start(chip, IRQ_RXE | IRQ_TXE);
+	st25r3916_emul_irq_raise(chip->emul, IRQ_TXE);
+	st25r3916_emul_irq_reassert(chip->emul, IRQ_TXE, UINT32_MAX);
+	zassert_equal(
+		st25r3916_irq_wait(chip->dev, IRQ_RXE, K_MSEC(ST25R3916_IRQ_STUCK_MS + 200), &seen),
+		-EAGAIN);
+	zassert_equal(seen, UNTOUCHED);
+	st25r3916_emul_irq_reassert(chip->emul, 0U, 0U);
+	zassert_ok(st25r3916_irq_clear(chip->dev));
+}
+
 TEST_BUS(st25r3916_irq, test_wait_with_k_forever)
 {
 	for (size_t i = 0; i < ARRAY_SIZE(test_chips); i++) {
