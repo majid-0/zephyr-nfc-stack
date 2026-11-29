@@ -1,10 +1,11 @@
 /*
  * Copyright (c) 2026 zephyr-nfc-stack contributors
  * SPDX-License-Identifier: Apache-2.0
- * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.4 (MAXLEN), 8.13.7 (frame timing
- *          controller), 8.13.8 (collision resolution), 8.13.14.57 (FRAMEDELAYMAX), 8.13.14.72 and
- *          8.13.14.73 (SENSRES, SELRES), 8.13.5 and 8.13.6 (frame assembler and
- *          disassembler), 8.13.14.61 and 8.13.14.63 (frame configurations);
+ * Sources: Nordic nRF54LM20A/B Datasheet v1.0, sections 8.13.1 (clock), 8.13.4 (MAXLEN),
+ *          8.13.7 (frame timing controller), 8.13.8 (collision resolution), 8.13.14.57
+ *          (FRAMEDELAYMAX), 8.13.14.72 and 8.13.14.73 (SENSRES, SELRES), 8.13.5 and 8.13.6
+ *          (frame assembler and disassembler), 8.13.14.61 and 8.13.14.63 (frame
+ *          configurations);
  *          NFC Forum Digital Protocol 2.3, sections 6.6.3 (SENS_RES), 6.7.2 (NFCID1),
  *          6.8.2 (SEL_RES), 6.9 (SLP_REQ), 1.11 (RF carrier 13.56 MHz), 6.3.3 (Standard
  *          Frame, parity), 6.10.1 (Table 22, FDTA,LISTEN)
@@ -36,9 +37,11 @@
  * writes the two CRC_A bytes of a frame there too.
  *
  * Power: the peripheral is disabled, its lowest-power state, whenever it does
- * not listen. While it listens without a field it waits in its sense mode
- * with the crystal oscillator off; the oscillator runs from a field detected
- * to that field lost (section 8.13.1).
+ * not listen. While it listens without a field it waits in its sense mode. By
+ * default the crystal oscillator is requested when listening starts and held
+ * until it stops, field or not, so that activation never waits for its
+ * start-up; with CONFIG_NFC_STACK_NFCT_CLOCK_PER_FIELD it is off in the sense
+ * mode and runs from a field detected to that field lost (section 8.13.1).
  */
 
 #ifndef NFC_STACK_DRIVERS_NFCT_H_
