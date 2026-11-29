@@ -241,6 +241,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 - `nfcs_start()` refused with `-ENOTSUP` or `-EINVAL` after the check for a started stack
   (such as a manual selection the backend does not offer) keeps the fault record of the run
   before, as `errors.h` states; it was cleared.
+- Digital backend fault record: the first cause noted is kept (a failed release after a radio
+  fault no longer replaces it), a failed field-off is noted, and a radio that refuses a call of an
+  NFC-B, NFC-F or NFC-V poll (`-EINVAL`, `-ENOTSUP`) is a radio error, not "nothing answered".
 
 ## [1.0.0] - 2026-11-25
 

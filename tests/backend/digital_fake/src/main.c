@@ -239,3 +239,24 @@ ZTEST(digital_fake, test_stack_reads_a_tag_over_the_fake)
 	zassert_ok(nfcs_rf_claim(&radio), "stopped: the radio is free again");
 	zassert_ok(nfcs_rf_release(&radio));
 }
+
+/*
+ * A radio fault and a clean-up that fails after it: fault() hands on the
+ * first cause, the one that showed the -EIO, not the failed release that
+ * followed (errors.h: the layer that first saw it). Findings item 21: the
+ * later note replaced the first.
+ */
+ZTEST(digital_fake, test_fault_keeps_the_first_cause)
+{
+	struct nfcs_backend_event evt;
+	struct nfcs_fault f = {0};
+
+	zassert_ok(be.api->discovery_start(&be, &cfg_a));
+	fake_rf_fail_next(&fake, FAKE_RF_OP_SET_MODE, -EFAULT);
+	fake_rf_fail_next(&fake, FAKE_RF_OP_RELEASE, -ETIMEDOUT);
+	zassert_equal(be.api->wait_event(&be, &evt, K_MSEC(50)), -EIO);
+	zassert_ok(be.api->fault(&be, &f));
+	zassert_equal(f.layer, NFCS_FAULT_RADIO);
+	zassert_equal(f.cause, -EFAULT, "cause %d", f.cause);
+	(void)be.api->stop(&be);
+}

@@ -83,12 +83,18 @@ static void set_state(struct nfcs_digital_data *data, enum nfcs_digital_state st
 }
 
 /*
- * Remember what showed an -EIO, for fault() (backend.h) to hand on. The radio
- * gives no register value, so there is no detail.
+ * Remember what showed an -EIO, for fault() (backend.h) to hand on: the first
+ * cause noted since fault() or stop() last took the note, so that a clean-up
+ * that fails after it (a release) does not replace it (errors.h: the layer
+ * that first saw it). The radio gives no register value, so there is no
+ * detail.
  */
 static void fault_note(struct nfcs_digital_data *data, int cause)
 {
-	data->fault = (struct nfcs_fault){.layer = NFCS_FAULT_RADIO, .cause = cause, .detail = 0U};
+	if (data->fault.layer == NFCS_FAULT_NONE) {
+		data->fault = (struct nfcs_fault){
+			.layer = NFCS_FAULT_RADIO, .cause = cause, .detail = 0U};
+	}
 }
 
 /*
@@ -169,6 +175,10 @@ static int field_off(const struct nfcs_digital_config *cfg, struct nfcs_digital_
 		 */
 		return 0;
 	}
+	if (err != 0) {
+		/* Every caller makes it -EIO. */
+		fault_note(data, err);
+	}
 
 	return err;
 }
@@ -208,7 +218,6 @@ static int release_radio(const struct nfcs_digital_config *cfg, struct nfcs_digi
 
 	err = field_off(cfg, data);
 	if (err != 0) {
-		fault_note(data, err);
 		ret = -EIO;
 	}
 
@@ -778,13 +787,16 @@ static void __maybe_unused fill_b(struct nfcs_backend_event *evt,
 	}
 }
 
-#if defined(CONFIG_NFC_STACK_POLL_B)
-/* An SLPB_REQ that nobody answered, or answered wrongly, is no failure here. */
+/*
+ * Nothing answered, or an answer damaged or wrong on air: no failure of the
+ * radio. An SLPB_REQ so answered is no failure; nor is a poll so ended.
+ */
 static bool air_error(int err)
 {
 	return (err == -ETIMEDOUT) || (err == -EBADMSG) || (err == -EMSGSIZE) || (err == -EPROTO);
 }
 
+#if defined(CONFIG_NFC_STACK_POLL_B)
 /*
  * A device without ISO-DEP: nothing is sent to it, but its frames must reach
  * it alone. One that was put to SLEEP_B is woken with ALLB_REQ (Activity 2.3
@@ -1052,8 +1064,12 @@ static int poll_one_tech(const struct nfcs_digital_config *cfg, struct nfcs_digi
 		set_state(data, NFCS_DIGITAL_ACTIVE, "device of another technology activated");
 		return 0;
 	}
-	if ((ret == -EIO) || (ret == -ECANCELED)) {
-		return (ret == -EIO) ? radio_error(cfg, data, "poll", ret) : ret;
+	if (ret == -ECANCELED) {
+		return ret;
+	}
+	if (!air_error(ret)) {
+		/* The radio refused the activity's call (-EIO, -EINVAL, ...): not "nothing". */
+		return radio_error(cfg, data, "poll", ret);
 	}
 	LOG_DBG("technology %d: nothing reported (%d)", (int)tech, ret);
 
