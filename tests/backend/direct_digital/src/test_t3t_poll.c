@@ -208,3 +208,37 @@ ZTEST(direct_t3t_poll, test_arguments_and_targets)
 	(void)dd_find();
 	zassert_equal(nfcs_rw_t3t_poll(&dd_stack, SC1, 0U, 0U, res, 1U, &n), -ENOTSUP);
 }
+
+/*
+ * A stop with an NFC-F target active, then a start that selects by hand on
+ * NFC-A: the one NFC-A card found is the candidate, with its own NFCID1,
+ * and it is selected as a Type 2 target. Findings item 1: the backend kept
+ * the technology of the run before, so the candidate was the NFC-F device.
+ */
+ZTEST(direct_t3t_poll, test_manual_nfca_after_nfcf_stop)
+{
+	const struct nfcs_discovery_cfg cfg = {.poll_techs = NFCS_TECH_BIT(NFCS_TECH_A),
+					       .flags = NFCS_DISCOVERY_SELECT_MANUAL};
+	const struct nfcs_target *t = NULL;
+	struct nfcs_candidate cand[2];
+	struct nfcs_event evt;
+	size_t count = 0U;
+
+	(void)card_found();
+	zassert_ok(nfcs_stop(&dd_stack));
+	st25r3916_emul_cards_clear(dd_emul);
+
+	dd_card_add(0, 0x5C, NFCA_CARD_SEL_RES_T2T);
+	zassert_ok(nfcs_start(&dd_stack, &cfg));
+	zassert_ok(nfcs_process(&dd_stack, &evt, DD_FIND_TIMEOUT));
+	zassert_equal(evt.type, NFCS_EVT_TARGETS_FOUND);
+	zassert_equal(evt.count, 1U);
+	zassert_ok(nfcs_targets(&dd_stack, cand, ARRAY_SIZE(cand), &count));
+	zassert_equal(count, 1U);
+	zassert_equal(cand[0].tech, NFCS_TECH_A, "candidate of technology %d", cand[0].tech);
+	zassert_equal(cand[0].id_len, 7U);
+	zassert_mem_equal(cand[0].id, dd_cfgs[0].nfcid1, 7U);
+	zassert_ok(nfcs_select(&dd_stack, 0U, NFCS_PROTO_T2T, DD_FIND_TIMEOUT, &t));
+	zassert_equal(t->tech, NFCS_TECH_A);
+	zassert_equal(t->protocol, NFCS_PROTO_T2T);
+}

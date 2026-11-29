@@ -232,6 +232,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
   form of UM11495 Table 51; an answer the chip part still does not understand
   leaves a warning with its length and status octet. This is per the documents;
   the octet was not read on the chip.
+- Digital backend: a stop no longer keeps the technology of the run's last target. A
+  start that then selected by hand on NFC-A reported, and judged `nfcs_select()` by, the
+  NFC-B, NFC-F or NFC-V device of the run before instead of the NFC-A cards found.
 
 ## [1.0.0] - 2026-11-25
 

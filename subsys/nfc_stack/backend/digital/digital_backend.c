@@ -666,6 +666,7 @@ static int poll_a(const struct nfcs_digital_config *cfg, struct nfcs_digital_dat
 	if ((kept > 1U) || data->manual) {
 		data->count = kept;
 		data->index = 0U;
+		data->active_tech = NFCS_TECH_A;
 		set_state(data, NFCS_DIGITAL_CANDIDATES,
 			  (kept > 1U) ? "several devices" : "one device, manual choice");
 		evt->type = NFCS_BE_EVT_DISCOVERED;
@@ -2075,6 +2076,8 @@ static int dig_stop(const struct nfcs_backend *be)
 	(void)atomic_set(&data->cancelled, 0);
 	data->count = 0U;
 	data->index = 0U;
+	/* The devices are gone with the run: only a poll fills another technology's array. */
+	data->active_tech = NFCS_TECH_A;
 	if (data->slept_count != 0U) {
 		LOG_DBG("sleep list: emptied");
 	}
