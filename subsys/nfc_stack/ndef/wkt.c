@@ -30,7 +30,7 @@ LOG_MODULE_DECLARE(nfcs_l4_ndef, CONFIG_NFC_STACK_NDEF_LOG_LEVEL);
 
 /* The status byte of a Text payload: TEXT Table 3. Bit 6 is RFU (TEXT 3.2.1). */
 #define STATUS_UTF16    BIT(7)          /* TEXT Table 3: 1 for UTF-16 */
-#define STATUS_LANG_LEN 0x3FU   /* TEXT Table 3, 3.3: mask 0x3F */
+#define STATUS_LANG_LEN 0x3FU           /* TEXT Table 3, 3.3: mask 0x3F */
 #define LANG_MAX        STATUS_LANG_LEN /* six bits of length: TEXT Table 3, 3.3 */
 #define US_ASCII_MAX    0x7FU           /* the language code is US-ASCII: TEXT Table 2 */
 

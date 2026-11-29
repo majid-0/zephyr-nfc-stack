@@ -148,9 +148,7 @@ LOG_MODULE_DECLARE(nfcs_l0_st25r3916, CONFIG_NFC_STACK_ST25R3916_LOG_LEVEL);
  * the automatic SENSF_RES off, the automatic NFC-A anticollision on; and the
  * same with it off (d_106_ac_a), for ACTIVE and ACTIVE*. Table 32, B 33.
  */
-#define PT_DEF_A                                                                                   \
-	((FDEL_CHOSEN << 4) | ST25R3916_BIT_D_AC_AP2P |                 \
-	 ST25R3916_BIT_D_212_424_1R)
+#define PT_DEF_A      ((FDEL_CHOSEN << 4) | ST25R3916_BIT_D_AC_AP2P | ST25R3916_BIT_D_212_424_1R)
 #define PT_DEF_A_HOST (PT_DEF_A | ST25R3916_BIT_D_106_AC_A)
 
 /* Passive target memory, NFC-A area. DS12484 Table 7; DS13541 Table 8. */

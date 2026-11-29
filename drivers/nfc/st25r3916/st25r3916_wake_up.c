@@ -44,10 +44,8 @@ BUILD_ASSERT(ST25R3916_WAKE_UP_DELTA <= 15U, "am_d and pm_d are 4 bits (Tables 1
  * weight 4 (aew 00), the measurement that raises the interrupt left out of
  * the average (aam 0).
  */
-#define WU_AM_CONFIGURATION                                                                        \
-	((ST25R3916_WAKE_UP_DELTA << 4) | ST25R3916_BIT_AM_AE)
-#define WU_PM_CONFIGURATION                                                                        \
-	((ST25R3916_WAKE_UP_DELTA << 4) | ST25R3916_BIT_PM_AE)
+#define WU_AM_CONFIGURATION ((ST25R3916_WAKE_UP_DELTA << 4) | ST25R3916_BIT_AM_AE)
+#define WU_PM_CONFIGURATION ((ST25R3916_WAKE_UP_DELTA << 4) | ST25R3916_BIT_PM_AE)
 
 /* The interrupts of the two measurements (Table 64). */
 #define WU_IRQS (ST25R3916_IRQ_WAM | ST25R3916_IRQ_WPH)
