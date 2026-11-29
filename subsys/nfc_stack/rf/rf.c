@@ -1257,16 +1257,18 @@ static int listen_start_b_call(const struct nfcs_rf *rf, const struct nfcs_liste
 		LOG_DBG("listen_start_b: no radio or identity");
 		return -EINVAL;
 	}
+	/* The operation, the owner and the state before the arguments (rf.h, Checks). */
+	ret = listen_enter(rf, rf->api->listen_start_b != NULL, NFCS_TECH_B, "listen_start_b");
+	if (ret != 0) {
+		return ret;
+	}
 	if ((id->protocol_info_len != 0U) && (id->protocol_info_len != RF_PI_LEN) &&
 	    (id->protocol_info_len != RF_PI_LEN_EXT)) {
 		/* Protocol Info is 3 bytes, or 4 with the extended byte. Digital 2.3 Table 28. */
 		LOG_DBG("listen_start_b: Protocol Info of %u bytes", id->protocol_info_len);
 		return -EINVAL;
 	}
-	ret = listen_enter(rf, rf->api->listen_start_b != NULL, NFCS_TECH_B, "listen_start_b");
-	if (ret == 0) {
-		ret = check_abort(rf, "listen_start_b");
-	}
+	ret = check_abort(rf, "listen_start_b");
 	if (ret != 0) {
 		return ret;
 	}

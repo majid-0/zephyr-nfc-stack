@@ -247,6 +247,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 - Digital backend: an absolute timeout (`K_TIMEOUT_ABS_*`) on an NFC-B, NFC-F or NFC-V exchange
   is the time left until it, as a relative one is. The raw ticks were read, so the wait was the
   radio's longest (about 20 s on the ST25R3916) or, on NFC-V, the caller's limit was ignored.
+- `nfcs_rf_listen_start_b()` checks the owner and the state before the Protocol Info length,
+  in the order `rf.h` states: a malformed identity on a radio the caller does not own is
+  `-EBUSY`, not `-EINVAL`.
 
 ## [1.0.0] - 2026-11-25
 

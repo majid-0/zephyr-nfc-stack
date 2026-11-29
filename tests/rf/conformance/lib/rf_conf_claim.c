@@ -180,12 +180,30 @@ ZTEST(rf_conf, test_listen_start_b_protocol_info_length_is_einval)
 	const struct nfcs_listen_b *def = rf_conf_default_id(NFCS_TECH_B);
 	struct nfcs_listen_b id = *def;
 	static const uint8_t bad[] = {1U, 2U, 5U};
+	unsigned int calls;
 
+	rf_conf_listen_mode(NFCS_TECH_B);
+	calls = rf_conf_calls();
 	for (size_t i = 0; i < ARRAY_SIZE(bad); i++) {
 		id.protocol_info_len = bad[i];
 		zassert_equal(nfcs_rf_listen_start_b(rf_conf_rf(), &id), -EINVAL, "%u bytes",
 			      bad[i]);
 	}
+	zassert_equal(rf_conf_calls(), calls);
+}
+
+/*
+ * rf.h, Checks: the owner and the state come before the arguments, so a
+ * malformed identity on an unclaimed radio is -EBUSY. Findings item 27: the
+ * Protocol Info length was judged first.
+ */
+ZTEST(rf_conf, test_listen_start_b_checks_the_owner_before_protocol_info)
+{
+	struct nfcs_listen_b id = *(const struct nfcs_listen_b *)rf_conf_default_id(NFCS_TECH_B);
+
+	RF_CONF_NEED(rf_conf_has_op(RF_CONF_OP_LISTEN_START_B));
+	id.protocol_info_len = 2U;
+	zassert_equal(nfcs_rf_listen_start_b(rf_conf_rf(), &id), -EBUSY);
 	zassert_equal(rf_conf_calls(), 0U);
 }
 
