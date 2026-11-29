@@ -496,6 +496,8 @@ static int listen_tx(const struct device *dev, const uint8_t *tx, size_t tx_len,
 	size_t whole;
 	uint64_t us;
 	uint32_t seen = 0U;
+	uint32_t took_us;
+	bool timed;
 	int ret;
 
 	if ((tx == NULL) || (tx_len == 0U) || (tx_len > ST25R3916_FIFO_SIZE) || (last_bits > 7U) ||
@@ -539,15 +541,16 @@ static int listen_tx(const struct device *dev, const uint8_t *tx, size_t tx_len,
 		return (st25r3916_cmd(dev, ST25R3916_CMD_CLEAR_FIFO) < 0) ? -EIO
 									  : answer_refused(dev);
 	}
-	if (data->rx_window) {
-		/* For the bench: how much of the window the host path takes. */
-		LOG_DBG("%s: listen answer: Transmit %u us after its frame", dev->name,
-			k_cyc_to_us_floor32(k_cycle_get_32() - data->rx_stamp));
-	}
+	/* For the bench: how much of the window the host path takes, logged after the Transmit. */
+	timed = data->rx_window;
+	took_us = k_cyc_to_us_floor32(k_cycle_get_32() - data->rx_stamp);
 	data->rx_window = false;
 	if (st25r3916_cmd(dev, crc ? ST25R3916_CMD_TRANSMIT_WITH_CRC
 				   : ST25R3916_CMD_TRANSMIT_WITHOUT_CRC) < 0) {
 		return -EIO;
+	}
+	if (timed) {
+		LOG_DBG("%s: listen answer: Transmit %u us after its frame", dev->name, took_us);
 	}
 
 	us = DIV_ROUND_UP((uint64_t)(tx_len + 2U) * BYTE_BOUND_FC * USEC_PER_SEC,
