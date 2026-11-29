@@ -750,11 +750,7 @@ static int drain(const struct nfcs_backend *be)
 	struct nfcs_nci_msg m;
 	int ret;
 
-	for (size_t count = 0U;; count++) {
-		if (count >= NFCS_NCI_DRAIN_PKTS_MAX) {
-			LOG_DBG("the controller still offers after %zu messages", count);
-			return -EIO;
-		}
+	for (size_t count = 0U; count < NFCS_NCI_DRAIN_PKTS_MAX; count++) {
 		ret = next_msg(be, &m, K_NO_WAIT);
 		if (ret == -EAGAIN) {
 			return 0;
@@ -772,6 +768,9 @@ static int drain(const struct nfcs_backend *be)
 		LOG_DBG("dropped: MT %u GID %u OID 0x%02x, %zu bytes", m.mt, m.gid, m.oid, m.len);
 		nfcs_nci_tracef("backend: dropped: MT %u GID %u OID 0x%02x", m.mt, m.gid, m.oid);
 	}
+	LOG_DBG("the controller still offers after %zu messages", NFCS_NCI_DRAIN_PKTS_MAX);
+
+	return -EIO;
 }
 
 /*

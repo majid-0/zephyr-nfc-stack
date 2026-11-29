@@ -1118,8 +1118,8 @@ static int write_ndef(struct t2t_io *io, const uint8_t *msg, size_t len)
 
 	/* Pass b: the final length, descending, so the block of t + 1 is last. */
 	hi = nfcs_t2t_phys_addr(&tag, (uint16_t)(plan.t + plan.lf)) / NFCS_T2T_BLOCK_SIZE;
-	for (uint32_t blk = hi + 1U; blk-- > lo;) {
-		ret = write_pass_block(io, &tag, &plan, PASS_B, blk);
+	for (uint32_t blk = hi + 1U; blk > lo; blk--) {
+		ret = write_pass_block(io, &tag, &plan, PASS_B, blk - 1U);
 		if (ret != 0) {
 			return ret;
 		}
