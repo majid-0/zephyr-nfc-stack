@@ -45,7 +45,8 @@
  * The hooks the chip cannot give stay NULL, and the cases that need them are
  * skipped: external_field (the chip layer does no RF
  * collision avoidance), advance_us, hold and unhold. fail_next makes the next SPI transfer fail
- * with the error, which covers -EIO; calls counts SPI transfers, every one a
+ * with the error, which covers -EIO; for the chip reset, whose milder steps are best effort, the
+ * next write to Power-down; calls counts SPI transfers, every one a
  * provider operation's. lpcd_change is the emulator's change near the
  * antenna, which a wake-up measurement sees (st25r3916_emul_wake_up_change()).
  */
@@ -506,7 +507,14 @@ static bool peer_sent(size_t i, struct rf_conf_sent *out)
 
 static void peer_fail_next(enum rf_conf_op op, int err)
 {
-	ARG_UNUSED(op);
+	if (op == RF_CONF_OP_CHIP_RESET) {
+		/*
+		 * The chip reset takes its milder steps as best effort and always
+		 * goes through Power-down: it fails when that write does.
+		 */
+		st25r3916_emul_fail_power_down(target_emul, 1U);
+		return;
+	}
 	st25r3916_emul_fail(target_emul, 0U, 1U, err);
 }
 

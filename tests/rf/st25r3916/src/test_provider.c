@@ -918,6 +918,44 @@ ZTEST(rf_st25r3916, test_chip_reset_then_frames_work)
 		      st25r3916_emul_violation_reason(target_emul));
 }
 
+/* Whether Adjust regulators, the bring-up's own step, is among the last @p n commands. */
+static bool adjusted_in_last(uint32_t n)
+{
+	for (uint32_t back = 0U; back < n; back++) {
+		uint8_t cmd = 0U;
+
+		if ((st25r3916_emul_cmd_get(target_emul, back, &cmd) == 0) &&
+		    (cmd == ST25R3916_CMD_ADJUST_REGULATORS)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * The mild steps of the chip reset failing (here the field-off write) do not
+ * stop it: the chip goes through Power-down and Ready mode again, with or
+ * without device PM, and answers its identity (rf.h: the reset steps are tried
+ * until one brings the chip back; finding 6).
+ */
+ZTEST(rf_st25r3916, test_chip_reset_power_cycles_past_a_failed_field_off)
+{
+	uint32_t cmds;
+
+	poll_a(rf);
+	cmds = st25r3916_emul_cmd_count(target_emul);
+	/* Operation control written to en alone: the field off. */
+	st25r3916_emul_fail_write(target_emul, ST25R3916_REG_OPERATION_CONTROL, 0xFFU,
+				  ST25R3916_BIT_EN, 0U, 1U);
+	zassert_ok(nfcs_rf_chip_reset(rf));
+	st25r3916_emul_fail_write(target_emul, ST25R3916_REG_OPERATION_CONTROL, 0U, 0U, 0U, 0U);
+	zassert_true(adjusted_in_last(st25r3916_emul_cmd_count(target_emul) - cmds),
+		     "no power cycle");
+	zassert_false(st25r3916_emul_field_is_on(target_emul));
+	zassert_ok(nfcs_rf_set_mode(rf, NFCS_RF_ROLE_POLL, NFCS_TECH_A, NFCS_BITRATE_106,
+				    NFCS_BITRATE_106));
+}
+
 /* A second user that tries to take the chip all the time, from its own thread. */
 #define THIEF_STACK_SIZE 1024
 #define THIEF_PRIORITY   5

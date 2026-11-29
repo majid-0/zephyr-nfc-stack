@@ -93,13 +93,16 @@
  *
  * Power: claim takes a runtime PM reference, release gives it back; without
  * runtime PM the chip stays in Ready mode with the field off between claims,
- * as the digital backend leaves it. chip_reset's one step is a suspend and
- * resume of the device (Power-down and back to Ready mode, regulators
- * adjusted again), without device PM only the field switched off.
+ * as the digital backend leaves it. chip_reset ends the listener, finishes a
+ * Wake-up mode and switches the field off, best effort, then always takes the
+ * chip through Power-down and back to Ready mode, regulators adjusted again (a
+ * suspend and resume of the device with runtime PM, else
+ * st25r3916_power_cycle()), and reads the identity.
  *
- * Bounds (rf_provider.h asks for them): claim and chip_reset take at most one
- * resume of the chip layer (its oscillator, Adjust regulators and RC
- * calibration timeouts, 120 ms together) and two SPI transfers; release,
+ * Bounds (rf_provider.h asks for them): claim takes at most one resume of the
+ * chip layer (its oscillator, Adjust regulators and RC calibration timeouts,
+ * 120 ms together) and two SPI transfers; chip_reset at most two (one owed by
+ * an aborted Wake-up mode, one of the power cycle) and a few SPI transfers; release,
  * set_mode and reset a few SPI transfers, and after an aborted lpcd_wait
  * the bring-up of a resume as claim (the first of them to run does it).
  * lpcd_wait returns after its timeout
@@ -525,7 +528,14 @@ static int rf_st_reset(const struct nfcs_rf *rf)
 	return 0;
 }
 
-/* The one reset step: the device suspended and resumed, the chip through Power-down. */
+/*
+ * The reset steps. Ending the listener, the bring-up owed by Wake-up mode and
+ * the field off come first, best effort: a chip that does not answer them is
+ * what this call is for (rf.h). Then, always, the one step that resets the
+ * chip: the device suspended and resumed with runtime PM, else the chip layer's
+ * power cycle with the chip held, both through Power-down and back to Ready
+ * mode. Last the identity, as a claim reads it: the chip answers again.
+ */
 static int rf_st_chip_reset(const struct nfcs_rf *rf)
 {
 	const struct device *chip = chip_of(rf);
@@ -534,20 +544,16 @@ static int rf_st_chip_reset(const struct nfcs_rf *rf)
 	data_of(rf)->mode_set = false;
 	data_of(rf)->field_maybe_on = true;
 	ret = listen_end(rf);
-	if (ret == 0) {
-		ret = wake_up_finish(chip);
+	if (wake_up_finish(chip) != 0) {
+		ret = -EIO;
 	}
-	if (ret == 0) {
-		ret = field_off(rf);
+	if (field_off(rf) != 0) {
+		ret = -EIO;
 	}
 	if (ret != 0) {
-		LOG_DBG("chip_reset: bring-up or field off %d", ret);
-		return -EIO;
+		LOG_DBG("chip_reset: listen end, bring-up or field off failed; power cycle next");
 	}
-	if (!IS_ENABLED(CONFIG_PM_DEVICE)) {
-		return 0;
-	}
-	if (pm_device_runtime_is_enabled(chip)) {
+	if (IS_ENABLED(CONFIG_PM_DEVICE) && pm_device_runtime_is_enabled(chip)) {
 		/* The suspend must happen now, whatever delay a release has. */
 		ret = pm_put_now(rf);
 		if (ret == 0) {
@@ -557,10 +563,15 @@ static int rf_st_chip_reset(const struct nfcs_rf *rf)
 		/* Power-down and Ready mode again, the chip held throughout. */
 		ret = st25r3916_power_cycle(chip, rf->data);
 	}
+	if (ret == 0) {
+		ret = st25r3916_check_id(chip);
+	}
 	if (ret != 0) {
-		LOG_DBG("chip_reset: suspend and resume %d", ret);
+		LOG_DBG("chip_reset: power cycle or identity %d", ret);
 		return -EIO;
 	}
+	/* Power-down cleared tx_en, and the bring-up writes en alone (Table 21; B Table 22). */
+	data_of(rf)->field_maybe_on = false;
 	LOG_DBG("chip_reset: %s through Power-down", chip->name);
 	return 0;
 }
