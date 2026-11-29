@@ -331,8 +331,29 @@ static int start_listen(struct nfcs_stack *stack, const struct nfcs_discovery_cf
 #endif
 }
 
+/*
+ * A start refused (errors.h: -EINVAL, -ENOTSUP, -EPERM, -EALREADY) keeps the
+ * record of the earlier run: put back @p old, unless a record of this call
+ * is there.
+ */
+static void fault_keep_on_refusal(struct nfcs_stack *stack, const struct nfcs_fault *old, int ret)
+{
+	k_spinlock_key_t key;
+
+	if ((ret != -EINVAL) && (ret != -ENOTSUP) && (ret != -EPERM) && (ret != -EALREADY)) {
+		return;
+	}
+	key = k_spin_lock(&fault_lock);
+	if (stack->fault.layer == NFCS_FAULT_NONE) {
+		stack->fault = *old;
+	}
+	k_spin_unlock(&fault_lock, key);
+}
+
 int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 {
+	struct nfcs_fault old = {.layer = NFCS_FAULT_NONE};
+	k_spinlock_key_t key;
 	int ret;
 
 	if ((stack == NULL) || (cfg == NULL)) {
@@ -384,6 +405,9 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 	stack->pump = k_current_get();
 	atomic_set_bit_to(&stack->flags, NFCS_FLAG_MANUAL,
 			  (cfg->flags & NFCS_DISCOVERY_SELECT_MANUAL) != 0U);
+	key = k_spin_lock(&fault_lock);
+	old = stack->fault;
+	k_spin_unlock(&fault_lock, key);
 	nfcs_fault_clear(stack);
 
 	if ((stack->backend == NULL) && (stack->rf == NULL)) {
@@ -414,6 +438,7 @@ int nfcs_start(struct nfcs_stack *stack, const struct nfcs_discovery_cfg *cfg)
 	return 0;
 
 fail:
+	fault_keep_on_refusal(stack, &old, ret);
 	/* A concurrent nfcs_stop() owns the flags once it has set STOPPING. */
 	if (!atomic_test_bit(&stack->flags, NFCS_FLAG_STOPPING)) {
 		atomic_clear_bit(&stack->flags, NFCS_FLAG_STARTED);

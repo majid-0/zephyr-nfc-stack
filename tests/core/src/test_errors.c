@@ -585,6 +585,33 @@ ZTEST(errors, test_an_eio_leaves_a_record_until_the_next_start)
 	}
 }
 
+/*
+ * A start refused once it has passed the check for a started stack (the
+ * backend cannot poll the technology: -ENOTSUP; a malformed request it
+ * refuses: -EINVAL) keeps the record of the run before (errors.h,
+ * nfcs_last_fault()). Findings item 19: the record was cleared first.
+ */
+ZTEST(errors, test_a_start_refused_by_the_backend_keeps_the_record)
+{
+	static const int refusals[] = {-ENOTSUP, -EINVAL};
+
+	ARRAY_FOR_EACH(refusals, i) {
+		zassert_equal(eio_from_an_exchange(), -EIO, "case %zu", i);
+		(void)nfcs_stop(&test_stack);
+		zassert_equal(read_fault().layer, NFCS_FAULT_BACKEND, "case %zu", i);
+
+		test_fake->discovery_start_ret = refusals[i];
+		zassert_equal(nfcs_start(&test_stack, &test_poll_a), refusals[i], "case %zu", i);
+		zassert_equal(read_fault().layer, NFCS_FAULT_BACKEND, "case %zu", i);
+		zassert_equal(read_fault().cause, -EIO, "case %zu", i);
+
+		fake_backend_reset(test_fake);
+		zassert_ok(nfcs_start(&test_stack, &test_poll_a));
+		zassert_equal(read_fault().layer, NFCS_FAULT_NONE, "case %zu", i);
+		(void)nfcs_stop(&test_stack);
+	}
+}
+
 /* A backend that has a fault op: the core copies its record. */
 #define FAULT_DETAIL 0x1234U
 

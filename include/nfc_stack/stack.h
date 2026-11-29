@@ -612,7 +612,8 @@ struct nfcs_stack {
  * (@c -EPERM); a started stack (@c -EALREADY); a stack with neither backend nor radio
  * (@c -ENODEV); then the role and the profile. A call that gets past the
  * check for a started stack records the calling thread as the pump and clears
- * the fault record of the earlier run (nfcs_last_fault()).
+ * the fault record of the earlier run (nfcs_last_fault()), unless it is then
+ * refused with @c -EINVAL or @c -ENOTSUP, which keeps that record (errors.h).
  *
  * @param stack The stack.
  * @param cfg   What to discover. Read during the call only; its profile is

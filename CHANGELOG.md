@@ -238,6 +238,9 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 - Digital backend: `nfcs_stop()` during an NFC-B, NFC-F or NFC-V poll ends it at its next
   frame or wait. The abort reached only the NFC-A activities, so the stop waited until an
   NFC-B resolution (up to 31 slots) or an NFC-V inventory (up to 32 rounds) ended by itself.
+- `nfcs_start()` refused with `-ENOTSUP` or `-EINVAL` after the check for a started stack
+  (such as a manual selection the backend does not offer) keeps the fault record of the run
+  before, as `errors.h` states; it was cleared.
 
 ## [1.0.0] - 2026-11-25
 
