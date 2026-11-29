@@ -29,8 +29,8 @@ Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
    example library, ST's RFAL and its ports, the Flipper Zero firmware, any
    other driver or stack for these chips, and the owner's two earlier private
    implementations, which follow such code. Nobody who writes code or tests
-   here opens any of them, or reproduces them from memory. Only a separate,
-   separate reader, who writes no code or tests here, ever looks at them, and
+   here opens any of them, or reproduces them from memory. Only a separate
+   reader, who writes no code or tests here, ever looks at them, and
    passes on what they do in a named case in plain words: no code, names,
    structure or values. That description raises a question; the documents or
    the bench settle it. Anything it suggests, a value included, is a

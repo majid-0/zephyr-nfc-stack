@@ -23,7 +23,7 @@ direction. The owner reads and signs off every file before it is published.
    NCI example library, ST's RFAL and the Flipper Zero firmware, any other
    driver or stack for these chips, and the owner's earlier implementations
    below. Those who write the code and tests do not open them. Since
-   2026-11-16 only a separate, separate reader, who writes no code or tests
+   2026-11-16 only a separate reader, who writes no code or tests
    here, looks at them, and passes on what they do in a named case in plain
    words, with no code, names, structure or values. That raises a question;
    the documents or the bench settle it, and anything it suggests is a
@@ -42,8 +42,8 @@ The owner has two earlier, private implementations for the same chips. One
 follows NXP's NCI example library. The other was taken from the Flipper Zero
 firmware, which is licensed under GPL-3.0, and parts of it follow ST's RFAL.
 They are not published and nothing is imported from them. They serve to
-compare behaviour: on hardware, and since 2026-11-16 through the separate
-reader of rule 2 alone, who describes in plain words what they do in a case
+compare behaviour: on hardware, and since 2026-11-16 through the
+separate reader of rule 2 alone, who describes in plain words what they do in a case
 the documents leave open or where this stack may be wrong. What is found that way is settled
 from the documents, which stay the only source a file names. A value tuned
 on the bench may have been tried first because such code uses it; it is
