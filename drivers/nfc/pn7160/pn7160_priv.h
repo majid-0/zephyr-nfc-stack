@@ -107,7 +107,9 @@
 
 /**
  * TOTAL_DURATION, one discovery period, default 0x03E8: 1000 ms. UM11495
- * section 5.3.5, Table 14.
+ * section 5.3.5, Table 14. The chip description gives this value to the NCI
+ * backend (discovery_period_ms) also when
+ * CONFIG_NFC_STACK_PN7160_TOTAL_DURATION_MS sets another period in the chip.
  */
 #define PN7160_DISCOVERY_PERIOD_MS 1000U
 
@@ -452,7 +454,9 @@ int pn7160_hard_reset(const struct device *dev);
  *      gets the TXLDO output voltage (the highest code at least
  *      PN7160_TXLDO_DROP_UV below VDD(UP), and at most
  *      PN7160_TXLDO_CFG1_MAX_UV with VUP field cfg1; the nibble of the DC/DC
- *      bit of byte 2) and byte 9 the TXLDO check (on only at 5 V or 3.6 V).
+ *      bit of byte 2; below 3.0 V no code is that far below, and the
+ *      lowest, 2.7 V, is taken with no warning) and byte 9 the TXLDO check
+ *      (on only at 5 V or 3.6 V).
  *      If the result differs from what was read, PMU_CFG is written back with
  *      only those fields changed. The derived voltage and the check are
  *      logged once at info level.

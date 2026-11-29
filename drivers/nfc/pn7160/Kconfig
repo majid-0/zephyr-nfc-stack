@@ -78,15 +78,21 @@ config NFC_STACK_PN7160_TOTAL_DURATION_MS
 	  less average current (UM11495 section 2.4, Figure 7), but a card may
 	  wait that long to be found.
 
+	  The chip description still gives the NCI backend the default
+	  period, 1000 ms (PN7160_DISCOVERY_PERIOD_MS), whatever this value:
+	  the backend's sleep list forgets a card absent for a number of
+	  periods of 1000 ms, not of this period.
+
 config NFC_STACK_PN7160_XTAL_RETRY_NTF
 	bool "Ask the chip to report a retried crystal start-up"
 	help
 	  At initialisation, read ENABLE_OTHER_NTF_CFG (UM11495 Table 98) and
 	  set it to 0x01 if it holds another value, so that the chip sends a
 	  notification each time it retries the start-up kick of its crystal
-	  (PN7160 data sheet Rev 4.2 section 6.3). The write is one EEPROM
-	  cycle and takes effect after another reset and initialisation
-	  (UM11495 chapter 11). Firmware 12.50.11 or later; on an older one an
+	  (PN7160 data sheet Rev 4.2 section 6.3). The whole octet is
+	  written, so any other notification it enabled is switched off. The
+	  write is one EEPROM cycle and takes effect after another reset and
+	  initialisation (UM11495 chapter 11). Firmware 12.50.11 or later; on an older one an
 	  info line is logged and nothing is sent. For a bench run.
 
 config NFC_STACK_PN7160_XTAL_KICK_BOOST

@@ -314,7 +314,8 @@ static const struct {
  * byte 9 change.
  *
  * VDD(TX) is the highest code at least PN7160_TXLDO_DROP_UV below VDD(UP) (data
- * sheet Rev 4.2 section 11.4.3.4, Table 20 note 1), and at most
+ * sheet Rev 4.2 section 11.4.3.4, Table 20 note 1); for a VDD(UP) below 3.0 V
+ * none is, and the lowest code, 2.7 V, is taken with no warning. It is at most
  * PN7160_TXLDO_CFG1_MAX_UV in supply configuration 1 (Table 20). The code goes
  * in the nibble of the DC/DC state in reader mode with the device on (byte 2).
  * The TXLDO check stays on only at the VDD(UP) it is made for; at any other it
@@ -783,6 +784,10 @@ static int xtal_cfg_apply(const struct device *dev, unsigned int pass)
 	}
 
 #if defined(CONFIG_NFC_STACK_PN7160_XTAL_RETRY_NTF)
+	/*
+	 * The whole octet, not its one bit: any other notification it enabled is switched off
+	 * (UM11495 Table 98; the option's help says so).
+	 */
 	ret = prop_byte_apply(dev, OTHER_NTF_TAG, "ENABLE_OTHER_NTF_CFG", 0xFFU, OTHER_NTF_XTAL, 0U,
 			      pass);
 	if (ret < 0) {
