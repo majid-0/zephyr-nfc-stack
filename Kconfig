@@ -579,7 +579,7 @@ config NFC_STACK_POLL_F
 	depends on NFC_STACK_DIGITAL
 	help
 	  SENSF_REQ and SENSF_RES and the NFC-F parts of Technology Detection
-	  and Collision Resolution at 212 and 424 kbit/s, run by the digital
+	  and Collision Resolution at 212 kbit/s, run by the digital
 	  backend over a radio that polls NFC-F at the RF tier (rf.h).
 
 if NFC_STACK_POLL_F
