@@ -489,6 +489,8 @@ static int rf_st_set_mode(const struct nfcs_rf *rf, enum nfcs_rf_role role, enum
 		poll = (tx_rate == NFCS_BITRATE_212) ? ST25R3916_POLL_F212 : ST25R3916_POLL_F424;
 	} else if (tech == NFCS_TECH_V) {
 		poll = ST25R3916_POLL_V;
+	} else {
+		/* NFC-A and NFC-B: the mode set above. */
 	}
 
 	/*
@@ -769,6 +771,8 @@ static int rf_st_transceive_bfv(const struct nfcs_rf *rf, struct nfcs_rf_frame *
 		f.flags |= ST25R3916_POLL_NO_RX;
 	} else if ((frame->flags & NFCS_RF_RX_CRC) != 0U) {
 		f.flags |= ST25R3916_POLL_RX_CRC;
+	} else {
+		/* No CRC check on the answer. */
 	}
 
 	ret = stale_mark(rf, st25r3916_poll_transceive(chip_of(rf), &f));

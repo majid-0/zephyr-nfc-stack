@@ -494,6 +494,8 @@ bool st25r3916_emul_bfv_frame(const struct emul *target, const uint8_t *regs, ui
 		rx.data = in->rx;
 		rx.eod_ok = eod_ok(tech, in->rx, (size_t)len);
 		rx.len = rx.eod_ok ? (size_t)len - BFV_EOD_LEN : (size_t)len;
+	} else {
+		/* An EoF alone: no data to pass on. */
 	}
 	in->frames++;
 
@@ -518,6 +520,8 @@ bool st25r3916_emul_bfv_frame(const struct emul *target, const uint8_t *regs, ui
 			at_first = 1;
 		} else if (tx->delay_fc == first) {
 			at_first++;
+		} else {
+			/* A later answer: the first one stays. */
 		}
 	}
 	if (answered == 0U) {

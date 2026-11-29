@@ -1314,6 +1314,8 @@ static int dig_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 		out[0].id_len = data->other.id_len;
 		out[0].protocols = (uint8_t)BIT(data->other.protocol);
 		n = 0U;
+	} else {
+		/* NFC-A, or no candidate: listed below. */
 	}
 	for (uint8_t i = 0U; i < n; i++) {
 		const struct nfcs_act_nfca_device *dev = &data->devs[i];
@@ -1372,6 +1374,8 @@ static int dig_select(const struct nfcs_backend *be, uint8_t index, enum nfcs_pr
 		   ((protocols_of(&data->devs[index]) & BIT(protocol)) == 0U)) {
 		LOG_DBG("select: candidate %u does not offer protocol %d", index, (int)protocol);
 		return -EINVAL;
+	} else {
+		/* The candidate offers the protocol. */
 	}
 
 	data->index = index;
@@ -1864,6 +1868,8 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 		} else if (ret != 0) {
 			LOG_DBG("deactivate: S(DESELECT) failed (%d), still active", ret);
 			return ret;
+		} else {
+			/* S(DESELECT) answered. */
 		}
 		/* An abort() during the S(DESELECT): state unchanged, stop() follows. */
 		if (atomic_get(&data->cancelled) != 0) {
@@ -1882,6 +1888,8 @@ static int dig_deactivate(const struct nfcs_backend *be, enum nfcs_release mode)
 			LOG_DBG("deactivate: cancelled during SLP_REQ, still active");
 			return -ECANCELED;
 		}
+	} else {
+		/* Release by dropping the field: nothing to send. */
 	}
 
 	/*

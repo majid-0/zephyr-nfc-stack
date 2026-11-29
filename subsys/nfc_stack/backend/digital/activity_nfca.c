@@ -385,6 +385,8 @@ int nfcs_act_nfca_activate(const struct nfcs_rf *rf, const atomic_t *cancel,
 	} else if (!nfcs_dig_isodep_sel_res(sel_res)) {
 		LOG_DBG("activate: SEL_RES %02x is not ISO-DEP (Protocol Error)", sel_res);
 		return -EPROTO;
+	} else {
+		/* ISO-DEP as kept. */
 	}
 
 	dev->sel_res = sel_res;

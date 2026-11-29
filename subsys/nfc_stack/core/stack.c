@@ -923,6 +923,8 @@ static int process_one(struct nfcs_stack *stack, struct nfcs_event *event, k_tim
 			} else {
 				ret = set_active(stack, &be_evt);
 			}
+		} else {
+			/* An error, or another event: handled below. */
 		}
 
 		nfcs_backend_leave(stack, ret);

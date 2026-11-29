@@ -837,6 +837,8 @@ static int parity_answer_check(const struct device *dev, uint32_t reports, uint8
 	} else if ((rx_stream_bits(fifo_st2, count) % PAR_BYTE_BITS) == 8U) {
 		LOG_DBG("%s: last byte without its parity bit", dev->name);
 		bad |= (uint8_t)ST25R3916_NFCA_DAMAGE_FRAMING;
+	} else {
+		/* A whole answer with its parity bits. */
 	}
 
 	*damage = bad;

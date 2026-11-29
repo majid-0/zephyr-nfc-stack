@@ -505,6 +505,8 @@ static void trigger(uint32_t off)
 			m.state = (off == NFCT_TASKS_GOIDLE) ? NFCT_MODEL_IDLE : NFCT_MODEL_SLEEP;
 			m.level = 0U;
 			m.rx_armed = false;
+		} else {
+			/* Not activated: the task changes nothing. */
 		}
 		break;
 	default:

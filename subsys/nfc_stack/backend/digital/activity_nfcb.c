@@ -283,6 +283,8 @@ int nfcs_act_nfcb_resolve(const struct nfcs_rf *rf, struct nfcs_act_nfcb_pace *p
 			ni++;
 		} else if (*count >= lim) {
 			return 0;
+		} else {
+			/* A slot that answered, below the limit: go on. */
 		}
 
 		/* Symbols 21 to 23. */

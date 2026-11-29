@@ -1201,6 +1201,8 @@ static int parse_activated(const struct nfcs_nci_msg *m, struct nfcs_nci_backend
 			}
 		} else if (parse_rats(&p[ACT_TECH + tl + ACT_TAIL_LEN], al, ats) < 0) {
 			return -EIO;
+		} else {
+			/* ISO-DEP over NFC-A: the ATS parsed. */
 		}
 	}
 
@@ -2523,6 +2525,8 @@ static int nci_candidates(const struct nfcs_backend *be, struct nfcs_candidate *
 		} else if (c->tech == (uint8_t)NFCS_TECH_B) {
 			(void)memcpy(out[i].nfcb.sensb_res, c->sensb_res, c->sensb_res_len);
 			out[i].nfcb.sensb_res_len = c->sensb_res_len;
+		} else {
+			/* NFC-F and NFC-V: the identifier only. */
 		}
 	}
 	*count = d->report_count;
@@ -2652,6 +2656,8 @@ static void tap_frame_answer(const struct nfcs_nci_backend_data *d, const struct
 	} else if ((st == ST_OK) || (st == ST_FRAME_CORRUPTED)) {
 		d->tap(d->tap_user, false, m->payload, (m->len - 1U) * 8U,
 		       (st == ST_OK) ? 0U : NFCS_RF_RX_CRC_ERR);
+	} else {
+		/* Any other status: nothing to tap. */
 	}
 }
 
@@ -2900,6 +2906,8 @@ static int vendor_xfer(const struct nfcs_backend *be, struct nfcs_xfer *xfer)
 			m.payload[m.len - 1U]);
 	} else if (ret == -EIO) {
 		LOG_WRN("vendor answer not understood: 0 octets");
+	} else {
+		/* The answer was understood. */
 	}
 
 	return ret;

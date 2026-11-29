@@ -350,6 +350,8 @@ static int t4t_exchange(struct t4t_io *io, enum nfcs_t4t_cmd cmd, int built, uin
 		tx = io->buf;
 		rx = io->cmd;
 		rx_cap = NFCS_T4T_SW_LEN;
+	} else {
+		/* SELECT: the buffers as set above. */
 	}
 
 	io->xfer = (struct nfcs_xfer){

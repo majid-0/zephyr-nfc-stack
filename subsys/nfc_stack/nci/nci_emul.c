@@ -350,6 +350,8 @@ static void cmd_init(struct nfcs_nci_emul *e, const uint8_t *p, size_t len)
 	} else if (p[0] != 0U || p[1] != 0U) {
 		/* Every Feature Enable bit is RFU. NCI 2.0 Table 9. */
 		violate_locked(e, "CORE_INIT_CMD Feature Enable not 0x0000");
+	} else {
+		/* A valid CORE_INIT_CMD. */
 	}
 	ii = e->init_info;
 	k_spin_unlock(&e->lock, key);
@@ -896,6 +898,8 @@ int nfcs_nci_emul_host_write(struct nfcs_nci_emul *emul, const uint8_t *pkt, siz
 			/* Every segment but the last carries exactly that size (NCI 2.0 3.5). */
 			violate_locked(e, "segment other than the last not of Max Control Packet "
 					  "Payload Size");
+		} else {
+			/* A valid segment. */
 		}
 		e->cmd_open = true;
 		k_spin_unlock(&e->lock, key);

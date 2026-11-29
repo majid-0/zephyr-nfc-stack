@@ -676,6 +676,8 @@ static int frame_check(const struct st25r3916_poll_frame *frame, enum poll_kind 
 		}
 	} else if ((frame->tx == NULL) || (frame->tx_len == 0U)) {
 		return -EINVAL;
+	} else {
+		/* A frame with data: checked below. */
 	}
 	if (!no_rx && ((frame->rx == NULL) || (frame->rx_cap == 0U))) {
 		return -EINVAL;
@@ -699,6 +701,8 @@ static int frame_check(const struct st25r3916_poll_frame *frame, enum poll_kind 
 	} else if (frame->tx_len > ST25R3916_FIFO_SIZE) {
 		/* NFC-B is loaded from the caller's buffer. */
 		return -EMSGSIZE;
+	} else {
+		/* NFC-B within the FIFO. */
 	}
 
 	return 0;
@@ -1070,6 +1074,8 @@ int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_fr
 		ret = answer_read(dev, frame, kind, reports, img, data->poll_dec);
 	} else if (ret == -EBADMSG) {
 		frame->damage = ST25R3916_NFCA_DAMAGE_FRAMING;
+	} else {
+		/* Any other error leaves the damage as it is. */
 	}
 	if (ret == -ECANCELED) {
 		return frame_cancel(dev);
@@ -1079,6 +1085,8 @@ int st25r3916_poll_transceive(const struct device *dev, struct st25r3916_poll_fr
 	} else if (kind == POLL_KIND_B) {
 		LOG_DBG("NFC-B frame: reports 0x%08x", (unsigned int)reports);
 		frame_log(dev, "B", ret);
+	} else {
+		/* NFC-F frames are not logged here. */
 	}
 
 	return ret;

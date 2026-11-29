@@ -145,6 +145,8 @@ static int fail(const struct shell *sh, const char *what, int ret)
 		shell_error(sh, "not the pump thread: use one shell for start, poll, read, stop");
 	} else if (ret == -EIO) {
 		shell_error(sh, "the chip misbehaved: nfc stop, then nfc start");
+	} else {
+		/* No hint for the other errors. */
 	}
 
 	return ret;

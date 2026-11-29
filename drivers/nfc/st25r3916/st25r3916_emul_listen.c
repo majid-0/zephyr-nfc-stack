@@ -294,6 +294,8 @@ static void sync(struct lt_inst *in, uint8_t *regs)
 	} else if (!det && in->detected && det_on) {
 		/* The field dropped under a working detector. */
 		regs[ST25R3916_REG_TIMER_AND_NFC_INTERRUPT] |= ST25R3916_BIT_I_EOF;
+	} else {
+		/* The detector reports no change. */
 	}
 	in->detected = det;
 	if (det) {
@@ -309,6 +311,8 @@ static void sync(struct lt_inst *in, uint8_t *regs)
 		state_set(in, regs, ST25R3916_EMUL_PTA_IDLE);
 	} else if (!lis && in->state != ST25R3916_EMUL_PTA_POWER_OFF) {
 		state_set(in, regs, ST25R3916_EMUL_PTA_POWER_OFF);
+	} else {
+		/* The listen state is unchanged. */
 	}
 	in->listening = lis;
 }

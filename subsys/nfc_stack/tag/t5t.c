@@ -279,6 +279,8 @@ int nfcs_t5t_resp_check(enum nfcs_t5t_cmd cmd, int ret, const struct nfcs_xfer *
 	} else if (rx_len != 1U) {
 		LOG_DBG("WRITE: answer of %zu bytes", rx_len);
 		return -EPROTO;
+	} else {
+		/* WRITE with its one-byte answer. */
 	}
 
 	return 0;

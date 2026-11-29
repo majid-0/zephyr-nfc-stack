@@ -146,6 +146,8 @@ static int frame_send(const struct nfcs_rf *rf, const uint8_t *tx, size_t tx_len
 		 * wait has used; after a damaged answer FDTV,POLL (Req 9.7.3.1).
 		 */
 		k_busy_wait((ret == -ETIMEDOUT) ? NFCV_NORES_REST_US : NFCS_DIG_NFCV_FDT_POLL_US);
+	} else {
+		/* Any other error: no wait. */
 	}
 
 	return ret;
@@ -265,6 +267,8 @@ int nfcs_act_nfcv_resolve(const struct nfcs_rf *rf, size_t limit, struct nfcs_ac
 				}
 			} else if (ret != -ETIMEDOUT) {
 				return ret;
+			} else {
+				/* No answer in this slot. */
 			}
 		}
 
