@@ -41,7 +41,8 @@ behaviour) also follows the rules below: public documents only, and every
 constant cites its document and section.
 
 `zephyr-nfc-stack` is a layered NFC stack for Zephyr: reader/writer and card
-emulation over a chip backend, for the ST25R3916(B) and the PN7160. It is one
+emulation over a chip backend, for the ST25R3916(B), the PN7160 and the nRF54
+NFCT. It is one
 Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
 `PROVENANCE.md` for how the code is written.
 
@@ -88,7 +89,7 @@ Zephyr module, `nfc_stack`. Read `README.md` for what exists today and
 ## Layout and names
 
 ```
-include/nfc_stack/            public API (stack.h, rw.h, xfer.h, ndef.h, ce.h, rf.h, errors.h, types.h)
+include/nfc_stack/            public API (stack.h, rw.h, xfer.h, ndef.h, ndef_wkt.h, ce.h, rf.h, errors.h, types.h)
 include/nfc_stack/drivers/    chip-specific public headers
 include/nfc_stack/test/       test support for applications (the card model)
 subsys/nfc_stack/core/        discovery pump, stop protocol, reader/writer path
@@ -103,10 +104,10 @@ drivers/nfc/<chip>/           chip layers (st25r3916, pn7160, nfct, and the skel
 dts/bindings/nfc/             devicetree bindings
 tests/support/                fakes and scripts shared by tests
 tests/<area>/                 ztest suites, run on qemu_cortex_m3 and mps2/an385
-tests/hw/                     check applications a person runs on a board; they print a log
+tests/hw/                     for a real board: the hardware suite three_radios and check applications that print a log
 samples/                      applications on the public API
 scripts/                      the checks: verify.sh, check_headers.sh, check_gates.sh, check_api.py, footprint.py, misra_changed.py
-doc/                          status.md, porting.md, testing.md, footprint.md, misra-deviations.md, release.md, api-symbols.txt, west-snippet.yml
+doc/                          status.md, architecture/, configuration.md, porting.md, testing.md, footprint.md, misra-deviations.md, release.md, api-symbols.txt, west-snippet.yml
 doc/skills/                   public skills, one directory per skill with a SKILL.md
 zephyr/                       module.yml
 .github/workflows/            the CI workflow, started by hand
@@ -132,7 +133,7 @@ zephyr/                       module.yml
   split from mutable state (`config` and `data`, as in the device model).
   Buffers belong to the caller and are borrowed for the call.
 - **Errors.** `0` or a negative `errno`, with one meaning per code. The table
-  is at the top of `include/nfc_stack/stack.h`. In short: `-EBADMSG` is damage
+  is `include/nfc_stack/errors.h`. In short: `-EBADMSG` is damage
   on air (retry), `-EIO` is the chip misbehaving (restart the stack),
   `-ETIMEDOUT` is no answer, `-EAGAIN` is a wait with nothing to report,
   `-ECANCELED` is a stop.
