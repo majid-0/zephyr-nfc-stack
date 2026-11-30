@@ -280,7 +280,7 @@ the three declarations.
 ## Deviations of the stack's own code
 
 These are required rules that a part of the stack breaks by its design. Each needs the
-owner's acceptance as a deviation.
+maintainers' acceptance as a deviation.
 
 ### Rule 17.1 in the NCI trace
 

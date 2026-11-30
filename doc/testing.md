@@ -26,10 +26,10 @@ yet says "none yet".
 | unit | A codec or a tag layer, against the documents | `tests/ndef`, `tests/ndef_wkt`, `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t` | QEMU |
 | core | States, errors, stop and events on a fake backend; the NCI core on a stub chip | `tests/core`, `tests/ce`, `tests/nci` | QEMU |
 | conformance, radios | One contract of `rf.h`, one test body, run once per radio provider | `tests/rf/conformance` (a fake radio) with the library in `tests/rf/conformance/lib`; the library is also built into `tests/rf/st25r3916`, `tests/rf/nfct` and `tests/rf/skelfe` | QEMU |
-| conformance, backends | One contract of the backend interface, run once per backend | the library in `tests/backend/conformance/lib` (`be_conf.cmake`), with no suite of its own: `tests/backend/digital`, `tests/nci_backend` and `tests/drivers/skelnci` build it. The NCI backend's own cases are `tests/nci_backend/src/test_conformance.c`, which `tests/drivers/skelnci` also compiles. The digital backend has its own suites: `tests/backend/digital`, `tests/backend/digital_fake`, `tests/backend/nfcbf`, `tests/backend/nfcv`. `tests/backend/direct_digital` and `tests/backend/direct_nci` run the direct-use calls of `stack.h` and `rw.h` on the digital and the NCI backend | QEMU |
+| conformance, backends | One contract of the backend interface, run once per backend | the library in `tests/backend/conformance/lib` (`be_conf.cmake`), with no suite of its own: `tests/backend/digital`, `tests/nci_backend` and `tests/drivers/skelnci` build it. The NCI backend's own cases are `tests/nci_backend/src/test_conformance.c`. The digital backend has its own suites: `tests/backend/digital`, `tests/backend/digital_fake`, `tests/backend/nfcbf`, `tests/backend/nfcv`. `tests/backend/direct_digital` and `tests/backend/direct_nci` run the direct-use calls of `stack.h` and `rw.h` on the digital and the NCI backend | QEMU |
 | chip | A chip layer against its emulated chip | `tests/drivers/st25r3916`, `tests/drivers/pn7160`, `tests/drivers/skelnci`, `tests/drivers/nfct` | QEMU |
 | integration | A whole path on emulated chips and modelled cards | `tests/integration/*` (`bfv_poll`, `card_model`, `pn7160_ce`, `pn7160_ndef`, `st25r_ce`, `t2t_ndef`, `t4t_ndef`, `three_radios`), `tests/card_model`; `tests/build/pn7160` and `tests/build/three_radios` only build | QEMU |
-| robustness | Every parser of received bytes, against mutated input with a fixed seed | the `test_mutate.c` of `tests/ndef`, `tests/ndef_wkt`, `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t`, `tests/nci`, `tests/nci_backend`, `tests/backend/digital`, `tests/backend/nfcbf` and `tests/backend/nfcv`, with the helpers of `tests/support/mutate.c` | QEMU |
+| robustness | Every parser of received bytes, against mutated input with a fixed seed | the `test_mutate.c` of `tests/ndef`, `tests/ndef_wkt`, `tests/tag/t2t`, `tests/tag/t4t`, `tests/tag/t5t`, `tests/nci`, `tests/nci_backend`, `tests/ce`, `tests/backend/digital`, `tests/backend/nfcbf` and `tests/backend/nfcv`, with the helpers of `tests/support/mutate.c` | QEMU |
 | hardware | The three radios against each other, hands-free | `tests/hw/three_radios`, on the nRF54LM20 DK with the three radios stacked; Twister only builds it, the bench runs it. `tests/hw/nfct_check` only builds. `tests/hw/st25r3916_check` runs on the emulated chip in QEMU, and a person runs it by hand on a board | a development kit |
 
 `tests/integration/three_radios` puts the three radios in one image, but on
@@ -220,6 +220,7 @@ option holds.
 | `tests/support/fake_backend.c` | `tests/core`, `tests/ce` |
 | `tests/support/isodep_card.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/integration/t4t_ndef` |
 | `tests/support/isodep_card_emul.c` | `tests/backend/digital`, `tests/backend/direct_digital`, `tests/integration/t4t_ndef` |
+| `tests/support/mutate.c` | the suites with a `test_mutate.c` (robustness, above) and `tests/rf/st25r3916` |
 | `tests/support/log_capture.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci`, `tests/nci_backend` (if `CONFIG_NFC_STACK_NCI_TRACE`), `tests/backend/digital` (if `CONFIG_NFC_STACK_DIGITAL_FIELD_TRACE`) |
 | `tests/support/nci_be_conf.c` | `tests/nci_backend`, `tests/drivers/skelnci`: the fixture of the backend conformance library for the NCI backend; a chip part defines its `struct nci_be_chip` and its `be_conf_target` with `NCI_BE_CONF_COMMON` |
 | `tests/support/nci_rf_tags.c` | `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/three_radios` |
@@ -229,11 +230,12 @@ option holds.
 | `tests/support/nfcb_card.c` | `tests/backend/nfcbf`, `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_B` and `_POLL_F`), `tests/integration/bfv_poll` |
 | `tests/support/nfcf_card.c` | `tests/backend/nfcbf`, `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_B` and `_POLL_F`), `tests/backend/direct_digital`, `tests/backend/direct_nci`, `tests/integration/bfv_poll` |
 | `tests/support/nfcv_tag.c` | `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_V`), `tests/integration/bfv_poll` |
-| `tests/support/t2t_card.c` | `tests/integration/t2t_ndef`, `tests/integration/three_radios` |
-| `tests/support/t2t_tag.c` | `tests/core`, `tests/tag/t2t`, `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/t2t_ndef`, `tests/integration/three_radios` |
-| `tests/support/t4t_isodep_app.c` | `tests/integration/t4t_ndef` |
-| `tests/support/t4t_tag.c` | `tests/core`, `tests/tag/t4t`, `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/t4t_ndef`, `tests/integration/three_radios` |
-| `tests/support/t5t_tag.c` | `tests/core`, `tests/tag/t5t`, `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_V`), `tests/integration/bfv_poll` |
+| `tests/support/rf_fake.c` | `tests/rf/conformance`, `tests/backend/digital_fake`, `tests/ce` |
+| `tests/support/t2t_card.c` | `tests/backend/digital`, `tests/integration/t2t_ndef`, `tests/integration/three_radios` |
+| `tests/support/t2t_tag.c` | `tests/core`, `tests/tag/t2t`, `tests/backend/digital`, `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/t2t_ndef`, `tests/integration/three_radios` |
+| `tests/support/t4t_isodep_app.c` | `tests/backend/digital`, `tests/integration/t4t_ndef` |
+| `tests/support/t4t_tag.c` | `tests/core`, `tests/tag/t4t`, `tests/backend/digital`, `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/t4t_ndef`, `tests/integration/three_radios` |
+| `tests/support/t5t_tag.c` | `tests/core`, `tests/tag/t5t`, `tests/backend/nfcv` (if `CONFIG_NFC_STACK_POLL_V`), `tests/nci_backend`, `tests/backend/direct_nci`, `tests/drivers/skelnci`, `tests/integration/pn7160_ndef`, `tests/integration/three_radios`, `tests/integration/bfv_poll` |
 | `tests/support/xfer_script.c` | `tests/core`, `tests/ce` |
 
 ### `tests/rf/conformance/lib`
@@ -273,5 +275,6 @@ are on (`CONFIG_NFC_STACK_PN7160_I2C` and `_SPI`).
 | `tests/nci/src/test_emul.c` | `tests/nci` |
 | `tests/nci/src/test_init.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
 | `tests/nci/src/test_msg.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
+| `tests/nci/src/test_mutate.c` | `tests/nci` |
 | `tests/nci/src/test_state.c` | `tests/nci`, `tests/drivers/pn7160`, `tests/drivers/skelnci` |
 | `tests/nci/src/test_vendor.c` | `tests/nci` |

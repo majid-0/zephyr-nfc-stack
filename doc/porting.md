@@ -75,7 +75,7 @@ has such a node, so they are built only by their own tests.
 | Binding | `dts/bindings/nfc/vnd,skelfe.yaml` | `dts/bindings/nfc/vnd,skelnci.yaml` |
 | Kconfig, CMake | `drivers/nfc/skelfe/`, `NFC_STACK_RF_SKELFE` in `subsys/nfc_stack/rf/Kconfig` | `drivers/nfc/skelnci/` |
 | Registered in | the `vnd_skelfe` lines of `include/nfc_stack/rf.h` | `nci_dt.c` |
-| Suites (the whole directory, `pm_runtime.overlay` included) | `tests/rf/skelfe`: suite `rf_conf`, 63 cases run, 57 skip, without PM, with PM, with runtime PM | `tests/drivers/skelnci`: suites `nci_core` (63 cases) and `conformance` (18 cases), all run, without PM, with PM, with runtime PM |
+| Suites (the whole directory, `pm_runtime.overlay` included) | `tests/rf/skelfe`: suite `rf_conf` without PM, 130 cases, 66 run and 64 skip; suite `rf_skelfe_power` without PM, with PM, with runtime PM and with asynchronous runtime PM | `tests/drivers/skelnci`: suite `nci_core` (66 cases) without PM; the backend conformance suites `be_conf`, `be_conf_errors` and `be_conf_activation` (33 cases, 2 skip) and `skelnci_session` without PM, with PM, with runtime PM |
 | Not covered | the chip layer's own cases (`tests/drivers/<chip>`), when the chip has behaviour the provider does not reach | end-to-end NDEF and `NFCS_STACK_DT_DEFINE()` on the node: write them in the shape of `tests/integration/pn7160_ndef` and `tests/integration/three_radios` |
 
 Every `skelfe` skip is something the chip cannot do (listen, low-power card
@@ -264,7 +264,7 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
    hide. NFC-A cards are in `tests/support/nfca_card*`.
 7. **Conformance.** Add `tests/rf/<chip>/`:
    - `CMakeLists.txt` including `tests/rf/conformance/lib/rf_conf.cmake`
-     (the 120 cases of suite `rf_conf`);
+     (the 130 cases of suite `rf_conf`);
    - a `const struct rf_conf_target rf_conf_target` (`.rf =
      NFCS_RF_DT_GET(node)`, `.peer`, `.flags` and the others in
      `rf_conf.h`) and a `struct rf_conf_peer` with the far-end hooks your
@@ -282,7 +282,7 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
    `tests/rf/nfct/src/nfct_target.c`.
 8. **Green suites.** `tests/drivers/<chip>` (the chip layer, without device
    PM, with it, and with runtime PM; for a chip layer that only serves the
-   provider, as `skelfe`'s, the three scenarios of `tests/rf/<chip>` stand
+   provider, as `skelfe`'s, the power scenarios of `tests/rf/<chip>` stand
    for it), `tests/rf/<chip>`,
    `tests/rf/conformance` (the fake, unchanged), and the whole of
    `scripts/verify.sh`.
@@ -344,12 +344,14 @@ words) in `include/nfc_stack/` outside `drivers/`, in `subsys/`, or in
    - End-to-end NDEF: `tests/integration/pn7160_ndef`, also PN7160-only;
      a new chip needs its own of the same shape.
 
-   `tests/drivers/skelnci` runs the first two in one application, on three
-   nodes: the core suite on two, the backend cases on the third through the
+   `tests/drivers/skelnci` runs the core suite and the backend conformance
+   library (`tests/backend/conformance/lib`, with the NCI fixture
+   `tests/support/nci_be_conf.c`) in one application, on three nodes: the
+   core suite on two, the conformance cases on the third through the
    backend `nci_dt.c` defines for it. Its `src/fixture.c` fills both
-   `nci_targets[]` and the `struct conf_desc`, and declares the core suite
-   (`ZTEST_SUITE(nci_core, ...)`), which the shared cases leave to the
-   application.
+   `nci_targets[]` and `be_conf_target` (`NCI_BE_CONF_COMMON`), and declares
+   the suites (`ZTEST_SUITE(nci_core, ...)`, `be_conf`, `be_conf_errors`,
+   `be_conf_activation`), which the shared cases leave to the application.
 
 ### Declaring the supply voltage
 

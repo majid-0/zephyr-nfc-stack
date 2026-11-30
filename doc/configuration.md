@@ -6,14 +6,14 @@ Sources: none
 
 # Configuration: what a user decides
 
-A user decides five things. Everything below them follows by default (`default y if`,
+A user decides seven things. Everything below them follows by default (`default y if`,
 `depends on`, `select`, `imply`): a normal build sets no other symbol by hand, and the
 internal symbols of a component have no prompt. In `menuconfig` the symbols sit in menus that
 carry the same names as the rows below.
 
 | Decision | Where | Symbols | Default | What follows |
 |---|---|---|---|---|
-| The radio | the devicetree: enable the node of the chip | `NFC_STACK_ST25R3916` (`st,st25r3916`, `st,st25r3916b`), `NFC_STACK_PN7160` (`nxp,pn7160`), `NFC_STACK_NFCT` (`nordic,nrf-nfct`) | on with its enabled node | the radio interface (`NFC_STACK_RF`) or the NCI core (`NFC_STACK_NCI`), the bus, the digital or NCI backend, and the chip's provider |
+| The radio | the devicetree: enable the node of the chip | `NFC_STACK_ST25R3916` (`st,st25r3916`, `st,st25r3916b`), `NFC_STACK_PN7160` (`nxp,pn7160`), `NFC_STACK_NFCT` (`nordic,nrf-nfct`, `nordic,nrf-nfct-v2`) | on with its enabled node | the radio interface (`NFC_STACK_RF`) or the NCI core (`NFC_STACK_NCI`), the bus, the digital or NCI backend, and the chip's provider |
 | Read and write | menu "Reader and writer" | `NFC_STACK_POLL`, `NFC_STACK_RW` | on | the digital backend over a register-level radio, the reader/writer calls, `NFC_STACK_TARGETS_MAX` |
 | Tag layers and NDEF | menu "Reader and writer" | `NFC_STACK_TAG_T2T`, `NFC_STACK_TAG_T4T`, `NFC_STACK_TAG_T5T`, `NFC_STACK_NDEF` | on | each layer's write half (`_WRITE`), Type 2 dynamic memory, Type 5 extended commands, the NDEF builders and the Text and URI records |
 | Card emulation | menu "Card emulation" | `NFC_STACK_CE` | on | the kinds `NFC_STACK_CE_T2T`, `NFC_STACK_CE_T4T`, `NFC_STACK_CE_APDU`, and the listen side of the radio's chip layer |

@@ -29,9 +29,10 @@ list on the commit that is to be tagged; a step that fails stops the release.
   and the deviations are recorded in `doc/misra-deviations.md`.
 - [ ] **Build the documentation without a warning.** `doxygen doc/Doxyfile`
   prints no warning.
-- [ ] **Run the hardware suite.** Build and run `tests/hw/st25r3916_check`,
-  `tests/hw/nfct_check` and the two samples on the boards, as their READMEs
-  say. Put each result in `doc/status.md`: path, date, board, Zephyr tree,
+- [ ] **Run the hardware suite.** Build and run `tests/hw/three_radios`,
+  `tests/hw/st25r3916_check`, `tests/hw/nfct_check` and the samples
+  `tag_scan` and `ndef_rw` on the boards, as `doc/testing.md`, their READMEs and
+  the sample bench procedures of `doc/status.md` say. Put each result in `doc/status.md`: path, date, board, Zephyr tree,
   commit, result. A row that was not run says `not run`.
 - [ ] **Check the licence.** `scripts/check_headers.sh` passes (every file has
   its copyright, SPDX and `Sources:` lines), `LICENSE` is the Apache License
