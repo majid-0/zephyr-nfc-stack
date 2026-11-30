@@ -89,7 +89,7 @@ Path column.
 | NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail on 2026-11-25: `nfcs_start()` returns -EIO (finding 1); pass on 2026-11-26 at 6afe06f, 2 of 2 runs; fail again on 2026-11-26 at 5129540, 2 of 2 runs: the raw case's card stop gives `fault: layer 1, cause -5` and every start after it -EIO, as finding 1 |
 | NFCT | none | a Type 2 card started and stopped with no reader polling, 20 rounds, every other one stopped after 2 s; no fault recorded (`test_zzzzz_nfct_stops_without_a_field`) | 2026-11-26 at 6afe06f: pass, 20 of 20 in each of the 2 runs above, no `fault: layer 1` line in either console |
 | ST25R3916 | an ISO 15693 tag | NFC-V inventory and read | not possible hands-free: no radio on the kit presents NFC-V; not run |
-| each | NFCT | soak, 60 minutes | not run with this suite; the shell bench of 2026-11-30 (below) ran a soak of 20 loops |
+| each | NFCT | soak, 60 minutes | not run with this suite; the shell bench of 2026-11-30 (below) ran a soak of 40 loops, 760 runs, 88 minutes, passed |
 
 The caller's TA(1) (ce.h, `NFCS_CE_APDU_A_ATS_DEFINE()`): with a TA(1) that offers 212 kbit/s
 both ways (91h) neither reader of the kit, the ST25R3916 with this stack nor the PN7160, lost
@@ -248,7 +248,7 @@ without ISO-DEP), were skipped as expected.
 |---|---|---|---|---|---|
 | Functional: 216 cases, 226 runs (NTAG and Ultralight, MIFARE Classic, DESFire, Type 4, ISO-DEP on NFC-A and NFC-B, FeliCa, EMV and Aliro samples) | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 1a9fdd1c | pass: 226 of 226 runs, no new failure |
 | Stress: 137 cases, repeated | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 1a9fdd1c | pass: 1579 of 1579 runs, identical to the previous run of the published versions |
-| Soak: 18 read cases and one write case in a loop (DESFire, FeliCa, MIFARE Classic, NTAG215, ISO-DEP, Type 4) | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 1a9fdd1c | 20 loops, 398 of 398 runs passed, uptime rising, mean read time steady (-0.1%); stopped early, before its planned end, so the soak is not complete |
+| Soak: 18 read cases and one write case in a loop (DESFire, FeliCa, MIFARE Classic, NTAG215, ISO-DEP, Type 4) | 2026-11-30 | as above | NCS v3.4.1 | stack v1.1.0 c75d1713, mimc v0.1.0 f7b56b10 (fresh clone of the release) | pass: 40 loops, 760 of 760 runs passed, every radio and protocol 100%, uptime rising, mean read time +2.4% |
 
 Shown here and not in the matrix: the PN7160 activates and reads the ST25R3916B's NFC-F listen
 (finding 4), writes the Type 2 tags the ST25R3916B presents (finding 3), and the ST25R3916B
