@@ -375,7 +375,8 @@ cards of similar strength, the three option groups, an SDD_REQ after a
 collision, step 7b as it now is (at most 32 NFCID1 bits, a SEL_REQ for a
 collision in the BCC), Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM; step 2 ran
 the chip layer's suspend and resume, called directly), and the ST25R3916
-(without B).
+(without B). Two later runs of the same day, with both tags side by side
+(commits 3dae432 and 98b8251), are in `doc/status.md`.
 
 Run the app five times, with a reset between runs, and keep each log. Use two
 different NFC-A cards (ISO/IEC 14443 A, for example Type 2 tags), called A and
@@ -401,6 +402,7 @@ For each run:
 - what was on the antenna, and which cards (type or name printed on them);
 - the board, how the chip is supplied (VDD, VDD_IO), and the overlay used.
 
-What ran on the bench on 2026-11-17 is said under "Five runs"; everything
+What ran on the bench on 2026-11-17 is said under "Five runs" and in
+`doc/status.md`; everything
 else in this app has only run against the emulated chip (on `native_sim`
 until 2026-11-23, on `mps2/an385` in QEMU since).
