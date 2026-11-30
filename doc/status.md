@@ -18,7 +18,7 @@ means it was run and the record does not say.
 | Tree | Suites on QEMU | Samples build | Hardware: ST25R3916B | Hardware: PN7160 | Hardware: NFCT | Date | Commit |
 |---|---|---|---|---|---|---|---|
 | Upstream Zephyr 4.5.0-rc2 (the VERSION file of the tree the suites were built with) | every suite, through `scripts/verify.sh` | built and run in QEMU with the suites, in one Twister call (`scripts/verify.sh`) | not run | not run | not run: the image builds, the flash fails (below) | 2026-11-25 | 85c3475 |
-| NCS v3.4.1 (Zephyr 4.4.2) | not run | not run | the baseline rows below (2026-11-17) and the matrix of 2026-11-25 | the 2026-11-24 rows and the matrix of 2026-11-25 | 20 rounds per reader, 0 failed (matrix); a start failed after a raw NFC-A case (finding 1, fixed 2026-11-26) | 2026-11-25 | 85c3475 |
+| NCS v3.4.1 (Zephyr 4.4.2) | not run | not run | the baseline rows below (2026-11-17), the matrix of 2026-11-25 and the shell bench of 2026-11-30 | the 2026-11-24 rows, the matrix of 2026-11-25 and the shell bench of 2026-11-30 | 20 rounds per reader, 0 failed (matrix); a start failed after a raw NFC-A case (finding 1, fixed 2026-11-26); the shell bench of 2026-11-30 | 2026-11-25 | 85c3475 |
 
 Every footprint number (`doc/footprint.md`) comes from the upstream tree. The
 rows of the baseline on hardware come from NCS v3.4.1.
@@ -39,8 +39,7 @@ two runs at 6afe06f show it gone.
 Board of every row: nRF54LM20 DK (`nrf54lm20dk/nrf54lm20b/cpuapp`) with the three radios
 stacked and no card or tag on the antenna; the PN7160 is an OM27160 (firmware 12.50.11)
 at VBAT 5 V, TOTAL_DURATION 100 ms, CLOCK_SEL_CFG 0x18; Zephyr tree NCS v3.4.1; commit
-85c3475 (the board ran it as c7c0807, before the branch was rebased onto main; the files are the
-same); date 2026-11-25. Run on `tests/hw/three_radios` (built with Twister, flashed and run by hand): the
+85c3475 (the board ran the same files as c7c0807); date 2026-11-25. Run on `tests/hw/three_radios` (built with Twister, flashed and run by hand): the
 image with the digital backend (`CONFIG_NFC_STACK_POLL_B=y`) and the image without it
 (`CONFIG_NFC_STACK_DIGITAL=n`, `CONFIG_NFC_STACK_ST25R3916_LISTEN_F=y`), each a run of
 its own. Each run's console starts with the chip's settings as read from the PN7160
@@ -67,7 +66,7 @@ Path column.
 | PN7160 | NFCT | presence check of a Type 4 tag three times while it is there, then three times after it has gone, each printed with its return and time (`test_pn7160_presence_there_and_gone`) | 2026-11-27: before the fix -128 six times, 2 to 3 ms there, 246 to 247 ms gone; at a5b2e6c 0, 0, 0 (2 to 3 ms) then -128, -128, -128 (246 to 247 ms), 2 of 2 runs |
 | both | NFCT | stop from another thread during a run of exchanges (`test_stop_during_exchange_*`) | pass: -ECANCELED after 300 ms and 303 ms |
 | ST25R3916 | PN7160 | Type 4 emulation through the controller, the reader's write reaches the emulated message (`test_pn7160_presents_type4_to_st25r`) and an APDU card (`test_apdu_card_of_pn7160_read_by_st25r`) | pass, both; 2026-11-26 at 5129540 the APDU card with TA(1) 80h and 4 historical bytes: the reader reports `78 80 40 00` and the 4 bytes, the historical bytes the profile's (LI_A_HIST_BY) and TA(1) 80h formed by the controller |
-| PN7160 | ST25R3916, listening NFC-A | Type 2, Type 4, APDU and frame cards, automatic discovery (`test_st25r_listens_type2_while_pn7160_polls`, `_type4_`, `test_apdu_card_of_st25r_read_by_pn7160`, `test_frame_card_of_st25r_read_by_pn7160`) | fail, 4 of 4 (finding 3): the Type 2 tag is found and its write fails; the other three are not found in 15 s. 2026-11-27 at 358a0eb, image without the digital backend: pass, 4 of 4, in 2 of 2 runs; then read-only, its case expecting the write to fail. 2026-11-28 at b930d92 the chip sends the 4-bit ACK (finding 3) and the case expects the write to pass and the image to hold the new message; not yet rerun |
+| PN7160 | ST25R3916, listening NFC-A | Type 2, Type 4, APDU and frame cards, automatic discovery (`test_st25r_listens_type2_while_pn7160_polls`, `_type4_`, `test_apdu_card_of_st25r_read_by_pn7160`, `test_frame_card_of_st25r_read_by_pn7160`) | fail, 4 of 4 (finding 3): the Type 2 tag is found and its write fails; the other three are not found in 15 s. 2026-11-27 at 358a0eb, image without the digital backend: pass, 4 of 4, in 2 of 2 runs; then read-only, its case expecting the write to fail. 2026-11-28 at b930d92 the chip sends the 4-bit ACK (finding 3) and the case expects the write to pass and the image to hold the new message; the case not rerun since. 2026-11-30, shell bench (below): the PN7160 wrote the NTAG and Ultralight images the ST25R3916B presented, each write case passed |
 | PN7160 | ST25R3916, listening NFC-A | a Type 2 tag and a frame card by turns, 24 rounds, a new NFCID1 each, automatic and manual discovery two rounds each in turn; find within 10 s, read (ten READs, or the NDEF message); the tag's write must fail and leave its image (`test_st25r_plain_card_found_every_round`) | 2026-11-27: before the fix 0 of 15 and 1 of 24, 0 of 24 after a power cycle; after it 24 of 24 in 4 of 4 runs, two per image (at 8ce971e and 358a0eb); found in 41 to 105 ms. 2026-11-27 at a5b2e6c, digital image, the first run after a power cycle: 23 of 24, round 8 (manual, frame card) failed its READ after `st25r3916b@0: IRQ pin still high after 8 status reads` and `fault: layer 1, cause -5` on the card's side; 24 of 24 in the run after it and in every earlier run of that day: an intermittent, not read |
 | PN7160 | ST25R3916 alone, manual discovery | list and choose its Type 4 tag, read, write, read back (`test_pn7160_lists_a_lone_st25r_card`) | pass |
 | ST25R3916 | NFCT and PN7160 together | list both (the first list held 2), choose each in turn, read and write each, release to sleep (`test_st25r_lists_nfct_and_pn7160_and_chooses_each`) | pass |
@@ -79,14 +78,14 @@ Path column.
 | PN7160 | NFCT | warm start: ten stops and starts, each finds and reads (`test_pn7160_starts_after_stop`) | pass, 10 of 10; no NCI initialisation, so no CORE_RESET, between the cycles (the log has none); start call 26 to 27 ms |
 | PN7160 | NFCT | VEN pulsed low for 20 ms in a session, then stop and start (`test_pn7160_reset_through_ven_in_a_session`) | pass: the read after the reset gives -EIO after the 5 s credit timeout (layer 3, `no credit back within 5000 ms`), stop returns 0, the restart finds and reads |
 | each | n/a | current per state | not possible: no current measurement hands-free |
-| PN7160 | ST25R3916 listening NFC-F | the find (`test_pn7160_finds_st25r_listening_nfcf`) | fail (finding 4): the PN7160 reports ten times that a target answered and its activation failed; no find in 15 s |
+| PN7160 | ST25R3916 listening NFC-F | the find (`test_pn7160_finds_st25r_listening_nfcf`) | fail (finding 4): the PN7160 reports ten times that a target answered and its activation failed; no find in 15 s. 2026-11-30, shell bench (below): the PN7160 read the ST25R3916B's FeliCa cards in every round |
 | ST25R3916 | PN7160 presenting a Type 4 tag over NFC-B | (`test_st25r_reads_pn7160_type4_over_nfcb`) | failed before 2026-11-26 (nothing found in 15 s, finding 5: the wait); pass on 2026-11-26 at ac3434b, 3 of 3 runs: SENSB_RES `08 11 22 33 5a 6b 7c 8d 80 81 70` (the profile's NFCID0 and Application Data; Protocol Info 80h, FSCI 8, Type 4B, FWI 7, ADC 0, no DID), found in the first poll round, one APDU answered |
 | ST25R3916 | PN7160 with an NFC-A APDU profile, polled on NFC-B | the NFCID0 it presents with LB_NFCID0 written back to 00000000h, notes only (`test_st25r_reads_nfcb_nfcid0_of_an_nfca_card`) | 2026-11-26 at ac3434b, the same in each of the 3 runs above: the NFC-A profile is found on NFC-B too and presents NFCID0 `00000000`, twice in one boot; the NFC-B card `08112233`; the NFC-A profile after it `00000000` again. In these readings the PN7160 presented 00000000h as written, not an NFCID0 of its own |
 | each reader | NFCT | 20 rounds per tree, failed rounds counted | NCS v3.4.1: 0 of 20 for the ST25R3916 (find 30 to 1128 ms), 0 of 20 for the PN7160 (16 to 17 ms); upstream Zephyr: not run (flash fails, above) |
 | NFCT | n/a | starts a card again after the raw NFC-A case (`test_zzzz_nfct_starts_again_after_raw_a`) | fail on 2026-11-25: `nfcs_start()` returns -EIO (finding 1); pass on 2026-11-26 at 6afe06f, 2 of 2 runs; fail again on 2026-11-26 at 5129540, 2 of 2 runs: the raw case's card stop gives `fault: layer 1, cause -5` and every start after it -EIO, as finding 1 |
 | NFCT | none | a Type 2 card started and stopped with no reader polling, 20 rounds, every other one stopped after 2 s; no fault recorded (`test_zzzzz_nfct_stops_without_a_field`) | 2026-11-26 at 6afe06f: pass, 20 of 20 in each of the 2 runs above, no `fault: layer 1` line in either console |
-| ST25R3916 | the owner's ISO 15693 tag | NFC-V inventory and read | not possible hands-free: no radio on the kit presents NFC-V; left to a later release check |
-| each | NFCT | soak, 60 minutes | not run here: the final verification's |
+| ST25R3916 | an ISO 15693 tag | NFC-V inventory and read | not possible hands-free: no radio on the kit presents NFC-V; not run |
+| each | NFCT | soak, 60 minutes | not run with this suite; the shell bench of 2026-11-30 (below) ran a soak of 20 loops |
 
 The caller's TA(1) (ce.h, `NFCS_CE_APDU_A_ATS_DEFINE()`): with a TA(1) that offers 212 kbit/s
 both ways (91h) neither reader of the kit, the ST25R3916 with this stack nor the PN7160, lost
@@ -136,7 +135,7 @@ reads none of them (the row above).
 3. The PN7160 with automatic discovery does not find the cards the ST25R3916 presents, except
    a Type 2 tag whose write then fails; with manual discovery it lists and reads the Type 4 tag
    of the ST25R3916 (rows above). The baseline had the Type 4 tag found in 20 ms and the
-   Type 2 tag not found at all (BASELINE.md, `A:123`), so the Type 4 result is worse than the
+   Type 2 tag not found at all, so the Type 4 result is worse than the
    baseline's, and the Type 2 tag is now found but cannot be written.
    Cause, found 2026-11-27: the ST25R3916B sends no 4-bit frame in passive target mode
    (DS13541 Table 71: nbtx applies to a bit oriented anticollision frame or to Tx without parity
@@ -171,6 +170,8 @@ reads none of them (the row above).
    the write to pass.
 4. NFC-F: the ST25R3916's listen answers the PN7160's polling (the NCI backend logs `a target
    answered and its activation failed`, once per discovery round) but no target is activated.
+   2026-11-30, shell bench (below), with `CONFIG_NFC_STACK_ST25R3916_LISTEN_F`: the PN7160
+   activated and read the ST25R3916B's FeliCa cards in every round.
 5. The NCI backend serves an NFC-B ISO-DEP card (`NFCS_CE_APDU_B_DEFINE()`): the PN7160 starts
    it with the profile's NFCID0, Application Data and Protocol Info fields (`nfcs_start` 0, 2026-11-26), and a phone reads it: Android NFC Tools shows an
    NFC-B tag, 7 activations in 5 minutes, no fault (the bench aid
@@ -227,6 +228,28 @@ reads none of them (the row above).
    ccecfb3 and the other files of the listen change (ce_engine.c, ce_t2t.c, rf_st25r3916.c) do to it; none of them
    was taken out.
 
+## Shell bench (three radios)
+
+Board: the nRF54LM20 DK (`nrf54lm20dk/nrf54lm20b/cpuapp`) of the hardware matrix, with the
+ST25R3916B on SPI, the SoC's NFCT and the PN7160 at I2C address 28h; Zephyr tree NCS v3.4.1
+(Zephyr 4.4.2). The image is the `nfc` shell of the card library
+[mimc](https://github.com/majid-0/mimc) (`apps/nfc_shell`, three-radio overlay), built on this
+stack with `CONFIG_NFC_STACK_POLL_B`, `_POLL_F`, `_POLL_V` and
+`CONFIG_NFC_STACK_ST25R3916_LISTEN_F`, and driven over the shell: one radio emulates a card from
+a `.nfc` file, another reads it, writes it or has a write refused. A pass is the case's own pass;
+cases that need an operator, or a pair of radios the kit does not have (NFC-V, ISO 14443-3B
+without ISO-DEP), were skipped as expected.
+
+| Path | Date | Board | Zephyr tree | Commit | Result |
+|---|---|---|---|---|---|
+| Functional: 216 cases once each (NTAG and Ultralight, MIFARE Classic, DESFire, Type 4, ISO-DEP on NFC-A and NFC-B, FeliCa, EMV and Aliro samples) | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 4ff5d90 | pass: 226 of 226 runs, no new failure |
+| Stress: 137 cases, repeated | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 4ff5d90 | pass: 1579 of 1579 runs, identical to the previous run of the published versions |
+| Soak: 18 read cases in a loop (DESFire, FeliCa, MIFARE Classic, NTAG215, ISO-DEP, Type 4) | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 4ff5d90 | 20 loops, 398 of 398 runs passed, uptime rising, mean read time steady (-0.1%); stopped by hand before its planned end, so the soak is not complete |
+
+Shown here and not in the matrix: the PN7160 activates and reads the ST25R3916B's NFC-F listen
+(finding 4), writes the Type 2 tags the ST25R3916B presents (finding 3), and the ST25R3916B
+reads the PN7160's NFC-A DESFire cards ("PN7160" below).
+
 ## Timing (measured)
 
 Source: the TIMING lines of `tests/hw/three_radios` on the image with the digital backend,
@@ -246,7 +269,7 @@ a stop.
 Over the six runs of the day with the digital backend the ST25R3916's largest find was
 907 ms (its finds above 200 ms were 247, 253, 468, 472, 480, 697, 893 and 907 ms). No limit of
 a standard is claimed for the time to find a card; the suite's find budget is 15 s. The
-baseline's finds were 17 to 49 ms (BASELINE.md, rows 31 to 49 ms, `A:121`, `A:122`).
+baseline's finds were 17 to 49 ms.
 
 Reply time per emulating radio, from the stack's latency record (ce.h, Latency): the time
 from the radio handing the stack the reader's frame to the stack's call to send the answer.
@@ -327,7 +350,8 @@ NFC-A card on NFC-B (2026-11-28, a DESFire card with two applications, emulated,
 after a DK reset the read failed (-5) in 5 of 6 runs, warm runs passed. Cold runs showed one
 RF_INTF_ACTIVATED_NTF in mode 81h (NFC-B listen) and then about 86 NFC-A activations, each
 ended by RF_DEACTIVATE_NTF with RF link loss and no data. An NFC-A profile now listens and
-routes on NFC-A alone (nci_backend.h, Listen); not yet run on hardware since. The
+routes on NFC-A alone (nci_backend.h, Listen). 2026-11-30, shell bench (below): the ST25R3916B
+read the PN7160's DESFire cards in every round of the three runs. The
 `test_st25r_reads_nfcb_nfcid0_of_an_nfca_card` row above predates this: the NFC-A profile is
 no longer found on NFC-B.
 
@@ -458,7 +482,7 @@ and a record in RAM printed only at a failed stop, so no failing run printed
 the state or the path. In those passing images the new case `test_zzzzzz_nfct_stop_provoked`, 200
 rounds of a raw NFC-A listen of 1 s under the ST25R3916 and the PN7160 in turn, passed 200 of 200.
 
-First change (1803683, run on the bench as 2367936 and a13fa1c before a rebase): with the crystal
+First change (1803683, run on the bench as 2367936 and a13fa1c, the same change): with the crystal
 held and no activation delay, the FIELDDETECTED_ACTIVATE shortcut activates the peripheral at the
 field (datasheet section 8.13.1). The shortcut is on only in the sense mode: the interrupt handler
 clears it at the activation and arms it again at the field loss. The raw NFC-A case passed in 5 of
@@ -531,7 +555,7 @@ run on 2026-11-27: the ST25R3916B with the digital backend found none of twelve 
 cards that the NFCT presented as raw NFC-A cards, and the PN7160 found the same cards. That run's
 commit predates fea64ee; why its reader missed the card there was not read here.
 
-On this branch before the fix (b575f17, the way back of fea64ee), `test_zzzzzzz_nfct_raw_card_found_by_st25r`:
+Before the fix (b575f17, the way back of fea64ee), `test_zzzzzzz_nfct_raw_card_found_by_st25r`:
 the ST25R3916 found the raw card in no round, with SEL_RES 00h and 08h and with a 7- and a 4-byte
 NFCID1; it found the frame card with the same identity and answer in every round, and the PN7160
 found and read both. So the card kind decides it, not
