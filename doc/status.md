@@ -242,9 +242,9 @@ without ISO-DEP), were skipped as expected.
 
 | Path | Date | Board | Zephyr tree | Commit | Result |
 |---|---|---|---|---|---|
-| Functional: 216 cases, 226 runs (NTAG and Ultralight, MIFARE Classic, DESFire, Type 4, ISO-DEP on NFC-A and NFC-B, FeliCa, EMV and Aliro samples) | 2026-11-30 | as above | NCS v3.4.1 | 8da6ef16/4ff5d90 | pass: 226 of 226 runs, no new failure |
-| Stress: 137 cases, repeated | 2026-11-30 | as above | NCS v3.4.1 | 8da6ef16/4ff5d90 | pass: 1579 of 1579 runs, identical to the previous run of the published versions |
-| Soak: 18 read cases and one write case in a loop (DESFire, FeliCa, MIFARE Classic, NTAG215, ISO-DEP, Type 4) | 2026-11-30 | as above | NCS v3.4.1 | 8da6ef16/4ff5d90 | 20 loops, 398 of 398 runs passed, uptime rising, mean read time steady (-0.1%); stopped early, before its planned end, so the soak is not complete |
+| Functional: 216 cases, 226 runs (NTAG and Ultralight, MIFARE Classic, DESFire, Type 4, ISO-DEP on NFC-A and NFC-B, FeliCa, EMV and Aliro samples) | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 1a9fdd1c | pass: 226 of 226 runs, no new failure |
+| Stress: 137 cases, repeated | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 1a9fdd1c | pass: 1579 of 1579 runs, identical to the previous run of the published versions |
+| Soak: 18 read cases and one write case in a loop (DESFire, FeliCa, MIFARE Classic, NTAG215, ISO-DEP, Type 4) | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 1a9fdd1c | 20 loops, 398 of 398 runs passed, uptime rising, mean read time steady (-0.1%); stopped early, before its planned end, so the soak is not complete |
 
 Shown here and not in the matrix: the PN7160 activates and reads the ST25R3916B's NFC-F listen
 (finding 4), writes the Type 2 tags the ST25R3916B presents (finding 3), and the ST25R3916B
