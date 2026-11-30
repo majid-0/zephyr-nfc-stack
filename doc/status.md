@@ -17,7 +17,7 @@ means it was run and the record does not say.
 
 | Tree | Suites on QEMU | Samples build | Hardware: ST25R3916B | Hardware: PN7160 | Hardware: NFCT | Date | Commit |
 |---|---|---|---|---|---|---|---|
-| Upstream Zephyr 4.5.0-rc2 (the VERSION file of the tree the suites were built with) | every suite, through `scripts/verify.sh` | built and run in QEMU with the suites, in one Twister call (`scripts/verify.sh`) | not run | not run | not run: the image builds, the flash fails (below) | 2026-11-25 | 85c3475 |
+| Upstream Zephyr 4.5.0-rc2 (the VERSION file of the tree the suites were built with) | every suite, through `scripts/verify.sh`: 12425 of 12425 cases in 192 configurations | built and run in QEMU with the suites, in one Twister call (`scripts/verify.sh`) | not run | not run | not run: the image builds, the flash fails (below) | 2026-11-29 | 7b40b96c |
 | NCS v3.4.1 (Zephyr 4.4.2) | not run | not run | the baseline rows below (2026-11-17), the matrix of 2026-11-25 and the shell bench of 2026-11-30 | the 2026-11-24 rows, the matrix of 2026-11-25 and the shell bench of 2026-11-30 | 20 rounds per reader, 0 failed (matrix); a start failed after a raw NFC-A case (finding 1, fixed 2026-11-26); the shell bench of 2026-11-30 | 2026-11-25 | 85c3475 |
 
 Every footprint number (`doc/footprint.md`) comes from the upstream tree. The
@@ -242,9 +242,9 @@ without ISO-DEP), were skipped as expected.
 
 | Path | Date | Board | Zephyr tree | Commit | Result |
 |---|---|---|---|---|---|
-| Functional: 216 cases once each (NTAG and Ultralight, MIFARE Classic, DESFire, Type 4, ISO-DEP on NFC-A and NFC-B, FeliCa, EMV and Aliro samples) | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 4ff5d90 | pass: 226 of 226 runs, no new failure |
-| Stress: 137 cases, repeated | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 4ff5d90 | pass: 1579 of 1579 runs, identical to the previous run of the published versions |
-| Soak: 18 read cases in a loop (DESFire, FeliCa, MIFARE Classic, NTAG215, ISO-DEP, Type 4) | 2026-11-30 | as above | NCS v3.4.1 | stack 8da6ef16, mimc 4ff5d90 | 20 loops, 398 of 398 runs passed, uptime rising, mean read time steady (-0.1%); stopped by hand before its planned end, so the soak is not complete |
+| Functional: 216 cases, 226 runs (NTAG and Ultralight, MIFARE Classic, DESFire, Type 4, ISO-DEP on NFC-A and NFC-B, FeliCa, EMV and Aliro samples) | 2026-11-30 | as above | NCS v3.4.1 | 8da6ef16/4ff5d90 | pass: 226 of 226 runs, no new failure |
+| Stress: 137 cases, repeated | 2026-11-30 | as above | NCS v3.4.1 | 8da6ef16/4ff5d90 | pass: 1579 of 1579 runs, identical to the previous run of the published versions |
+| Soak: 18 read cases and one write case in a loop (DESFire, FeliCa, MIFARE Classic, NTAG215, ISO-DEP, Type 4) | 2026-11-30 | as above | NCS v3.4.1 | 8da6ef16/4ff5d90 | 20 loops, 398 of 398 runs passed, uptime rising, mean read time steady (-0.1%); stopped early, before its planned end, so the soak is not complete |
 
 Shown here and not in the matrix: the PN7160 activates and reads the ST25R3916B's NFC-F listen
 (finding 4), writes the Type 2 tags the ST25R3916B presents (finding 3), and the ST25R3916B
@@ -350,8 +350,9 @@ NFC-A card on NFC-B (2026-11-28, a DESFire card with two applications, emulated,
 after a DK reset the read failed (-5) in 5 of 6 runs, warm runs passed. Cold runs showed one
 RF_INTF_ACTIVATED_NTF in mode 81h (NFC-B listen) and then about 86 NFC-A activations, each
 ended by RF_DEACTIVATE_NTF with RF link loss and no data. An NFC-A profile now listens and
-routes on NFC-A alone (nci_backend.h, Listen). 2026-11-30, shell bench (below): the ST25R3916B
-read the PN7160's DESFire cards in every round of the three runs. The
+routes on NFC-A alone (nci_backend.h, Listen). 2026-11-30, shell bench (above): the ST25R3916B
+read the PN7160's DESFire cards in every round of the three runs; whether a round followed a DK
+reset is not recorded. The
 `test_st25r_reads_nfcb_nfcid0_of_an_nfca_card` row above predates this: the NFC-A profile is
 no longer found on NFC-B.
 
