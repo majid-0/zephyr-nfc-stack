@@ -274,10 +274,11 @@ Third-party material included: none besides the licence text.
 
 ## What has been checked on hardware
 
-Three bench runs, all on 2026-11-17, on the same board: an nRF54LM20 DK
+The first three bench runs, all on 2026-11-17, on the same board: an nRF54LM20 DK
 (`nrf54lm20dk/nrf54lm20b/cpuapp`) with an ST25R3916B (IC type 06h,
 revision 1) on ST's antenna board MB1749-B, with an NTAG213 card and an
-ST25TN01K sticker (both Type 2). `README.md` lists what ran there. The
+ST25TN01K sticker (both Type 2). `doc/status.md` lists what ran there, and
+every run since. The
 first, at commit 60949db: `tests/hw/st25r3916_check` runs 1 to 4,
 `samples/tag_scan` and `samples/ndef_rw` with Type 2 tags, ISO-DEP
 switched off. The second, at commit 3dae432, the samples in their default
@@ -334,15 +335,15 @@ header); and Receiver configuration 1 after Set default (above).
   the existing tag models. Its tests and the backend's were written in the
   same pass, and the whole was then reviewed once against the documents.
 
-Not verified on hardware: a physical Type 4 tag, ISO-DEP's error recovery
+Not verified on hardware in those three runs: a physical Type 4 tag, ISO-DEP's error recovery
 (waiting-time extensions, R-blocks, retransmission), a device resolved
 twice in one poll, the
 check application's three option groups and its corrected step 7b, a tag above 1 KB (SECTOR SELECT
 and the backend's selection again before a resend have run against models only), a physical locked or read-only tag and a tag that refuses a WRITE, a tag at a distance, two tags of similar
 strength, Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM; the chip
 layer's suspend and resume ran, called directly by the check application),
-the ST25R3916 (without B), the PN7160, and the NFCT radio (`drivers/nfc/nfct/`, built for the nRF54LM20 DK only). What
-`README.md` does not name as run there has run on `qemu_cortex_m3` and `mps2/an385` only.
+the ST25R3916 (without B), the PN7160, and the NFCT radio (`drivers/nfc/nfct/`, built for the nRF54LM20 DK only). What has run
+on hardware since is in `doc/status.md`; the rest has run on `qemu_cortex_m3` and `mps2/an385` only.
 
 ## Tools
 
