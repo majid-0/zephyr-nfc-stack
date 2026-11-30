@@ -63,7 +63,7 @@ extern "C" {
 /** Major version of the API. */
 #define NFCS_VERSION_MAJOR 1
 /** Minor version of the API. */
-#define NFCS_VERSION_MINOR 0
+#define NFCS_VERSION_MINOR 1
 /** Patch version of the API. */
 #define NFCS_VERSION_PATCH 0
 /** @} */

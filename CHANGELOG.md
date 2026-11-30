@@ -19,6 +19,8 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-30
+
 ### Added
 
 - ST25R3916 and ST25R3916B devicetree properties `st,receiver-configuration`

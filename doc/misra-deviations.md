@@ -279,8 +279,8 @@ the three declarations.
 
 ## Deviations of the stack's own code
 
-These are required rules that a part of the stack breaks by its design. Each needs the
-maintainers' acceptance as a deviation.
+These are required rules that a part of the stack breaks by its design. The maintainers
+accepted each of them as a deviation on 2026-11-30.
 
 ### Rule 17.1 in the NCI trace
 
@@ -313,7 +313,8 @@ come from the same name macro and the same type. Scope: the lines that expand
 ## Disapplied advisory guidelines
 
 MISRA Compliance:2020 lets a project re-categorise an advisory guideline as disapplied, with
-the reason recorded; a disapplied guideline is not checked. Each line below is a whole-tree
+the reason recorded; a disapplied guideline is not checked. The maintainers accepted this
+list on 2026-11-30. Each line below is a whole-tree
 entry of `misra-suppressions.txt`.
 
 - **2.5 (no unused macro).** The headers carry the constants of the documents they implement
