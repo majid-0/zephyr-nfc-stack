@@ -53,7 +53,7 @@ another chip, a header or a word of the NCI core.
    `PROVENANCE.md`.
 7. Format the copied files with `clang-format -i --style=file:$ZEPHYR_BASE/.clang-format <files>`.
 8. Run the copied suite before you change anything else. It must give the
-   skeleton's counts (63 cases run, 57 skip, in three scenarios):
+   skeleton's counts (`rf_conf`: 66 cases run, 64 skip; four scenarios):
    `scripts/verify.sh --scope tests/rf/<chip>`. Then run `scripts/check_gates.sh` and
    `scripts/check_headers.sh`.
 9. Replace `skelfe_reg.h` with the chip's own register map. Rewrite every
@@ -94,8 +94,9 @@ another chip, a header or a word of the NCI core.
    builds with it off. Add the chip's rows to `README.md` and
    `PROVENANCE.md`.
 7. Format the copied files with `clang-format -i --style=file:$ZEPHYR_BASE/.clang-format <files>`.
-8. Run the copied suites before you change anything else (`nci_core`: 63
-   cases, `conformance`: 18 cases, in three scenarios):
+8. Run the copied suites before you change anything else (`nci_core`: 66
+   cases; `be_conf`, `be_conf_errors` and `be_conf_activation`: 33 cases, 2
+   skip; three scenarios):
    `scripts/verify.sh --scope tests/drivers/<chip>`. Then run `scripts/check_gates.sh` and
    `scripts/check_headers.sh`.
 9. Replace `skelnci.h` with the chip's own facts. Chip description: fill
