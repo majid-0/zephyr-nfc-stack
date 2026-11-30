@@ -58,7 +58,7 @@ Construct: `LOG_DBG`, `LOG_INF`, `LOG_WRN`, `LOG_ERR`, `LOG_HEXDUMP_*`, `LOG_MOD
 conversion, a compound-literal descriptor and a section-placed static object; the module name is
 pasted into the names of the state it declares.
 
-Why: the stack carries one log module per component (Architecture section 9) and every debug
+Why: the stack carries one log module per component (doc/architecture/run-context.md, timing rules) and every debug
 line goes through these macros. Zephyr has no function-call form of them.
 
 Scope: every line that begins with one of the calls, in `drivers/nfc/*` and `subsys/nfc_stack/*`.

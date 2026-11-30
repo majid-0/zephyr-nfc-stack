@@ -620,7 +620,8 @@ static int on_frame(struct nfcs_stack *stack, size_t rx_bits, uint32_t t0)
 	const uint8_t *rx = stack->ce.rx;
 	int ret;
 
-	/* The frame is dumped once its answer is out (Architecture section 9). */
+	/* The frame is dumped once its answer is out (doc/architecture/run-context.md, timing
+	 * rules). */
 	if (stack->ce.profile->kind == NFCS_CE_RAW_A) {
 		ret = raw_frame(stack, rx_bits, t0);
 		LOG_HEXDUMP_DBG(rx, DIV_ROUND_UP(rx_bits, 8U), "received");

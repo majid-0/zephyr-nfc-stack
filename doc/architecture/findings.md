@@ -496,11 +496,8 @@ documented rules; neither is enforced.
 - Card emulation has two parallel implementations (radio engine and backend path) with no shared
   test body, unlike the radio and backend contracts. Items 9 and 23 are differences between
   them.
-- Code comments cite "Architecture section 9" of the old `doc/architecture.md`
-  (for example `subsys/nfc_stack/ce/ce_engine.c:610`), and `doc/Doxyfile:16-20` uses that file as
-  its main page. The file is kept as a pointer with a section table so these still resolve.
-- Two contributor guides (`doc/skills/add-ce-kind/SKILL.md:23`,
-  `doc/skills/add-nfc-technology/SKILL.md:21`) cite section 14 of that file for one statement:
+- The two contributor guides (`doc/skills/add-ce-kind/SKILL.md`,
+  `doc/skills/add-nfc-technology/SKILL.md`) state that
   a card-emulation kind or a technology has no single place where it plugs in. That is still
   true: a new kind touches `ce.h`, both card-emulation paths and the start checks.
 - The generated API documentation does not build with the Doxygen found on this machine: it

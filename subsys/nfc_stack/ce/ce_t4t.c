@@ -287,7 +287,7 @@ size_t nfcs_ce_t4t_apdu(const struct nfcs_ce_profile *p, size_t len, bool overfl
 {
 	uint8_t *apdu = p->t4t->apdu;
 
-	/* Not dumped here, before its answer (Architecture section 9). */
+	/* Not dumped here, before its answer (doc/architecture/run-context.md, timing rules). */
 	*written = false;
 	if (overflow || (len < HDR_LEN)) {
 		return sw_only(apdu, SW_WRONG_LENGTH);

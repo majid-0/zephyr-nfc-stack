@@ -17,8 +17,8 @@ own frames, its own collision resolution, its own tag layer (Type 5) and its
 own radio frame kinds. Read its files beside this page; each step names them.
 
 There is no single place where a technology plugs in. The steps below are
-every place a contributor must touch today (finding, in
-[doc/architecture.md](../../architecture.md) section 14).
+every place a contributor must touch today (a finding in
+[doc/architecture/findings.md](../../architecture/findings.md)).
 
 Write from the technology's NFC Forum and ISO/IEC documents only, and cite the
 document and section next to every constant, as `activity_nfcv.h` does

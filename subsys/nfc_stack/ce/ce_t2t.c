@@ -176,7 +176,7 @@ static bool write_block(const struct nfcs_ce_profile *p, size_t bno, const uint8
 
 /*
  * Nothing is logged before a NACK: it goes out within the reply time, and the
- * engine dumps the frame after it (Architecture section 9).
+ * engine dumps the frame after it (doc/architecture/run-context.md, timing rules).
  */
 static enum nfcs_ce_t2t_result nack(uint8_t *rsp, size_t *rsp_bits)
 {

@@ -409,7 +409,9 @@ static int block_frame(const struct nfcs_rf *rf, const atomic_t *cancel, uint8_t
 	int ret;
 
 	ret = nfcs_dig_nfca_frame(rf, cancel, &frame);
-	/* The block is dumped after the transmit, not before it (Architecture section 9). */
+	/* The block is dumped after the transmit, not before it
+	 * (doc/architecture/run-context.md, timing rules).
+	 */
 	LOG_HEXDUMP_DBG(buf, tx_len, "isodep tx");
 	LOG_DBG("isodep: waited %u fc for the answer", frame.fwt_fc);
 	if (ret != 0) {

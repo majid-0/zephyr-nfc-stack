@@ -195,7 +195,9 @@ static int exchange_once(const struct nfcs_rf *rf, const atomic_t *cancel, struc
 	}
 
 	ret = nfcs_dig_nfca_frame(rf, cancel, &frame);
-	/* The frame is dumped after the transmit, not before it (Architecture section 9). */
+	/* The frame is dumped after the transmit, not before it
+	 * (doc/architecture/run-context.md, timing rules).
+	 */
 	LOG_HEXDUMP_DBG(xfer->tx, xfer->tx_len, "t2t tx");
 
 	if (no_rx || (nrt == 0U)) {

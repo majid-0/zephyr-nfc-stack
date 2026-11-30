@@ -19,8 +19,8 @@ listen engine, a need on the radio, its own symbol and its own suite. The Type
 image, with no handler.
 
 There is no single place where a kind plugs in. The steps below are every
-place a contributor must touch today (finding, in
-[doc/architecture.md](../../architecture.md) section 14).
+place a contributor must touch today (a finding in
+[doc/architecture/findings.md](../../architecture/findings.md)).
 
 Write from the card's NFC Forum and ISO/IEC documents only, and cite the
 document and section next to every constant. A kind adds no card-family name,

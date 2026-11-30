@@ -838,7 +838,9 @@ static int rf_st_transceive(const struct nfcs_rf *rf, struct nfcs_rf_frame *fram
 	}
 
 	ret = stale_mark(rf, st25r3916_nfca_transceive(chip, &f));
-	/* The frame is dumped after the transmit, not before it (Architecture section 9). */
+	/* The frame is dumped after the transmit, not before it
+	 * (doc/architecture/run-context.md, timing rules).
+	 */
 	if (f.kind == ST25R3916_NFCA_TX_DATA) {
 		LOG_HEXDUMP_DBG(frame->tx, f.tx_len, "tx");
 	}
@@ -1365,7 +1367,8 @@ static int rf_st_listen_send(const struct nfcs_rf *rf, const struct nfcs_rf_fram
 	int ret;
 
 	ret = listen_air(rf, frame);
-	/* The frame is dumped after the answer is out (Architecture section 9). */
+	/* The frame is dumped after the answer is out (doc/architecture/run-context.md, timing
+	 * rules). */
 	LOG_HEXDUMP_DBG(frame->tx, DIV_ROUND_UP(frame->tx_bits, 8U), "listen tx");
 	if ((ret == -ECANCELED) || (ret == -ENOTSUP) || (ret == -ETIMEDOUT)) {
 		/*
