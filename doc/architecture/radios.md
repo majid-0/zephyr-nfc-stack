@@ -205,7 +205,8 @@ Other listen facts:
 - The field detector is automatic; field-on and field-off arrive as interrupts and become FIELD
   events.
 - NFC-F listen exists behind `CONFIG_NFC_STACK_ST25R3916_LISTEN_F` (off by default). It works
-  on the emulated chip; the one recorded bench attempt failed (`doc/status.md:84`).
+  on the emulated chip; on the bench the first attempt failed and the shell bench of 2026-11-30,
+  a PN7160 as reader, passed (`doc/status.md`, "Shell bench").
 
 ### Wake-up (LPCD)
 

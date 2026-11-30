@@ -152,7 +152,7 @@ These three are off by default.
 
 ## Exchanges with a non-ISO-DEP target
 
-**Type 2** (`subsys/nfc_stack/backend/digital/digital_t2t.c:273-296`). The command goes out with
+**Type 2** (`subsys/nfc_stack/backend/digital/digital_t2t.c:275-298`). The command goes out with
 CRC. The answer is either a 4-bit ACK/NACK with no CRC, or data with CRC, so the CRC is checked in
 software. ACK is Ah. A NACK is `-EPROTO`. Waits: READ about 24 ms, WRITE about 29 ms
 (`subsys/nfc_stack/backend/digital/digital_t2t.h:97-122`).
@@ -185,7 +185,7 @@ once. The ATS is parsed (`subsys/nfc_stack/backend/digital/digital_isodep.c:99-1
 | TC(1), historical bytes | Not used by the reader. The raw ATS is given to the application. |
 
 After the ATS the reader waits SFGT: a busy-wait under 1 ms, otherwise an abortable sleep
-(`subsys/nfc_stack/backend/digital/digital_isodep.c:445-464`).
+(`subsys/nfc_stack/backend/digital/digital_isodep.c:447-466`).
 
 For NFC-B the ATTRIB answer supplies FWT and FSC; the same block engine then runs.
 
@@ -202,16 +202,16 @@ For NFC-B the ATTRIB answer supplies FWT and FSC; the same block engine then run
 ```
 
 - **Block numbers** start at 0 and toggle on each valid exchange
-  (`subsys/nfc_stack/backend/digital/digital_isodep.c:677-681`).
+  (`subsys/nfc_stack/backend/digital/digital_isodep.c:679-683`).
 - **Chaining out.** A command longer than FSC - 3 bytes is cut into chained I-blocks; the card
   acknowledges each with R(ACK).
 - **Chaining in.** Answer bytes are copied straight into the caller's buffer, with no reassembly
   buffer. If the buffer is too small the reader follows the chain to its end and returns
   `-EMSGSIZE`; the session survives
-  (`subsys/nfc_stack/backend/digital/digital_isodep.c:684-719`).
+  (`subsys/nfc_stack/backend/digital/digital_isodep.c:686-721`).
 - **Errors.** After a damaged frame or a timeout the reader sends R(NAK), at most 3 in a row;
   inside a chained answer it repeats R(ACK). A frame that breaks the protocol is `-EPROTO` at
-  once (`subsys/nfc_stack/backend/digital/digital_isodep.c:918-986`).
+  once (`subsys/nfc_stack/backend/digital/digital_isodep.c:920-988`).
 - **WTX.** The reader echoes the multiplier and waits FWT x multiplier, capped at the FWT of
   FWI 14 (`subsys/nfc_stack/backend/digital/digital_isodep.c:91-97`). There is no limit on the
   number of WTX requests except the caller's budget.
@@ -221,7 +221,7 @@ For NFC-B the ATTRIB answer supplies FWT and FSC; the same block engine then run
 ### The caller's timeout is a budget
 
 `xfer->timeout` is checked *between* frames, never during a wait
-(`subsys/nfc_stack/backend/digital/digital_isodep.c:737-746`). A wait that has started runs to
+(`subsys/nfc_stack/backend/digital/digital_isodep.c:739-748`). A wait that has started runs to
 its end. With a slow card (FWI 14, about 5 s) a 100 ms timeout can still block for seconds. The
 header gives the exact bound.
 
@@ -230,7 +230,7 @@ header gives the exact bound.
 Any exchange that failed after a frame went out marks the session dead (the one exception is an
 answer too long for the caller's buffer, above); every later exchange
 returns `-EPROTO` until the target is released
-(`subsys/nfc_stack/backend/digital/digital_isodep.c:1107-1112`). Why
+(`subsys/nfc_stack/backend/digital/digital_isodep.c:1109-1114`). Why
 (`subsys/nfc_stack/backend/digital/digital_isodep.h:992-1011`): the card may answer the next
 command with its old, pending block, and the reader cannot tell that from a fresh answer.
 

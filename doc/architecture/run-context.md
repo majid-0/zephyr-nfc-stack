@@ -183,7 +183,7 @@ controller raises its IRQ pin; the controller polls by itself
 ## One listen session, by context
 
 Radio run (ST25R3916 or NFCT), all in the pump inside `nfcs_process()`
-(`subsys/nfc_stack/ce/ce_engine.c:648-735`):
+(`subsys/nfc_stack/ce/ce_engine.c:649-736`):
 
 ```
  nfcs_rf_listen_wait()     blocks on the chip's semaphore

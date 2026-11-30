@@ -228,11 +228,11 @@ Items are ranked by impact inside each group.
 
 ### 14. Selectable paths with no passing hardware run
 
-**Status (2026-11-29):** partly fixed. The PN7160 SPI transport and NFCT with collision resolution off now select EXPERIMENTAL; NFC-V polling and NFC-F listen on the ST25R3916 and tests/hw/nfct_check are unchanged. (38974977)
+**Status (2026-11-29):** partly fixed. The PN7160 SPI transport and NFCT with collision resolution off now select EXPERIMENTAL; NFC-V polling and NFC-F listen on the ST25R3916 and tests/hw/nfct_check are unchanged. (38974977) On 2026-11-30 NFC-F listen on the ST25R3916 passed on the bench, a PN7160 as reader (`doc/status.md`, "Shell bench").
 
 - **Where**: `drivers/nfc/pn7160/pn7160_bus_spi.c:15` (the SPI transport ran on the emulated chip
-  only); NFC-V polling on the ST25R3916 (`doc/status.md:90`: no radio on the kit presents NFC-V);
-  NFC-F listen on the ST25R3916 (`doc/status.md:84`: the PN7160 saw a target and its activation
+  only); NFC-V polling on the ST25R3916 (`doc/status.md`, hardware matrix: no radio on the kit presents NFC-V);
+  NFC-F listen on the ST25R3916 (`doc/status.md`, hardware matrix: the PN7160 saw a target and its activation
   failed); `drivers/nfc/nfct/Kconfig:57-79` (the collision-resolution-off path "did not work on
   the bench"); `tests/hw/nfct_check` (build only).
 - **Impact**: these are in the tree and selectable. Their only passing evidence is against
@@ -393,10 +393,10 @@ than what it does. Other error-status bits than the frame-delay timeout are clea
 **Status (2026-11-29):** partly fixed. LPCD return mode, same-mode listen, the CRC_A bytes and the owner check in listen_start_b are fixed; the detach point is left. (6a1169fd, 255dfa0b, a8aca7cc, bb6ef14a)
 
 - After LPCD the ST25R3916 provider always sets up NFC-A again, whatever poll mode was set
-  (`subsys/nfc_stack/rf/rf_st25r3916.c:926`). The digital backend sets the mode before every
+  (`subsys/nfc_stack/rf/rf_st25r3916.c:928`). The digital backend sets the mode before every
   poll, so only a direct `rf.h` user is affected. Checked.
 - A same-mode `set_mode(listen)` while listening stops the provider's listener but `rf.c` still
-  records "listening" (`subsys/nfc_stack/rf/rf_st25r3916.c:1027-1036`).
+  records "listening" (`subsys/nfc_stack/rf/rf_st25r3916.c:1029-1038`).
 - `listen_start_b` checks an argument before the owner (`subsys/nfc_stack/rf/rf.c:1260-1266`).
 - `detach` runs the provider's clean-up without the in-call bit
   (`subsys/nfc_stack/rf/rf.c:600-602`).
@@ -484,7 +484,8 @@ documented rules; neither is enforced.
 - Wake-up measurements are not modelled, so LPCD is tested for entry and exit only
   (`drivers/nfc/st25r3916/st25r3916_emul.h:905-908`).
 - `subsys/nfc_stack/test/README.md` says NFC-B/F/V card models exist on the ST25R3916 only; the
-  header says both emulated chips have them.
+  header says both emulated chips have them. Checked 2026-11-30: the README's section "NFC-B,
+  NFC-F and NFC-V cards" says both chips too; no gap.
 
 ### 34. Structure notes
 

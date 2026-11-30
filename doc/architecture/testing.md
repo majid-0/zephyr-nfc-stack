@@ -180,7 +180,7 @@ Not run by `verify.sh`: the MISRA check (`scripts/misra_changed.py`), the footpr
 - **Hardware evidence is narrow.** It is three radios talking to each other on one board, run by
   hand. Phones and commercial readers are outside the tree.
 - **No passing hardware run**, by the repository's own statements: the PN7160 SPI transport
-  (emulated chip only), NFC-V polling on the ST25R3916 (no radio on the kit presents NFC-V), and
-  NFC-F listen on the ST25R3916 (the one recorded bench attempt, a PN7160 as reader, failed;
-  `doc/status.md:84`). The NFCT driver, by contrast, has run on the kit many times in
+  (emulated chip only) and NFC-V polling on the ST25R3916 (no radio on the kit presents NFC-V).
+  NFC-F listen on the ST25R3916 failed its first bench attempt, a PN7160 as reader, and passed
+  in the shell bench of 2026-11-30 (`doc/status.md`, "Shell bench"). The NFCT driver, by contrast, has run on the kit many times in
   `tests/hw/three_radios`; `doc/status.md` holds the record. No automated run covers any of it.

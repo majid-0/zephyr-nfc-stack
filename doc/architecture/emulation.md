@@ -84,7 +84,7 @@ The flag `ON_RADIO` records the choice for the run. The two paths share the Type
                       otherwise loop
 ```
 
-Source: `subsys/nfc_stack/ce/ce_engine.c:648-735`.
+Source: `subsys/nfc_stack/ce/ce_engine.c:649-736`.
 
 The loop does not return to the application for each frame. A whole NDEF read by a phone happens
 inside one `nfcs_process()` call. Why: returning per frame would add the application's latency to
