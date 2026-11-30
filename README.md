@@ -21,7 +21,8 @@ does, not what a bench run saw.
   write on Type 2, Type 4 (mapping 2.x) and Type 5 tags, an NDEF record codec,
   and the payloads of Text and URI records.
 - **Card emulation.** A Type 2 tag answered from a memory image, a Type 4A tag
-  answered from an NDEF message buffer, or a handler that gets every frame.
+  answered from an NDEF message buffer, an ISO-DEP card whose command APDUs go
+  to a handler, or a handler that gets every frame.
 - **No thread of its own, no allocation at run time.** The stack runs in the
   thread that calls `nfcs_process()`; a stack is one static object; buffers
   belong to the caller. `nfcs_stop()` may come from any thread.
@@ -34,13 +35,14 @@ does, not what a bench run saw.
 
 | Radio | Bus | Role | Technologies and tags |
 |---|---|---|---|
-| ST25R3916, ST25R3916B (`st,st25r3916`, `st,st25r3916b`) | SPI | Reader through the digital backend; card emulation through the radio of `rf.h` | Poll NFC-A at 106 kbit/s: Type 2 tags and ISO-DEP (Type 4A) cards, up to four resolved in one poll. NFC-B, NFC-F and NFC-V poll with `CONFIG_NFC_STACK_POLL_B`, `_POLL_F` and `_POLL_V` (off by default): Type 4B as ISO-DEP, Type 3, Type 5. Listen as NFC-A: Type 2 and Type 4 tag profiles. |
-| PN7160, PN7161 (`nxp,pn7160`) | I2C or SPI | Reader through the NCI backend; card emulation through its ISO-DEP listen side | Poll NFC-A, NFC-B, NFC-F and NFC-V: Type 2 on the Frame RF Interface, ISO-DEP, Type 3 on NFC-F. Listen: the Type 4 tag profile, on NFC-A and NFC-B. |
-| nRF54 NFCT (`nordic,nrf-nfct`, `nordic,nrf-nfct-v2`) | on chip | Card emulation through the radio of `rf.h` | Listen NFC-A at 106 kbit/s: Type 2 tag, Type 4A tag, or the frame handler. No poll. |
+| ST25R3916, ST25R3916B (`st,st25r3916`, `st,st25r3916b`) | SPI | Reader through the digital backend; card emulation through the radio of `rf.h` | Poll NFC-A at 106 kbit/s: Type 2 tags and ISO-DEP (Type 4A) cards, up to four resolved in one poll. NFC-B, NFC-F and NFC-V poll with `CONFIG_NFC_STACK_POLL_B`, `_POLL_F` and `_POLL_V` (off by default): Type 4B as ISO-DEP, Type 3, Type 5. Listen as NFC-A: Type 2 and Type 4 tags, APDU and frame cards; as NFC-F, frame cards with `CONFIG_NFC_STACK_ST25R3916_LISTEN_F` (off by default). |
+| PN7160, PN7161 (`nxp,pn7160`) | I2C or SPI | Reader through the NCI backend; card emulation through its ISO-DEP listen side | Poll NFC-A, NFC-B, NFC-F and NFC-V: Type 2 on the Frame RF Interface, ISO-DEP, Type 3 on NFC-F. Listen: the Type 4 tag and the APDU card on NFC-A, the APDU card on NFC-B. |
+| nRF54 NFCT (`nordic,nrf-nfct`, `nordic,nrf-nfct-v2`) | on chip | Card emulation through the radio of `rf.h` | Listen NFC-A at 106 kbit/s: Type 2 tag, Type 4A tag, APDU card, or the frame or raw frame handler. No poll. |
 
 Not built: Type 4B card emulation on a radio, the extended length fields and
-mapping 3.0 of a Type 4 tag, bit rates above 106 kbit/s, NFC-F and NFC-V card
-emulation, a thread of the stack's own for emulation, a Type 2 tag or a frame
+mapping 3.0 of a Type 4 tag, NFC-A and NFC-B bit rates above 106 kbit/s, NFC-V
+card emulation on a chip, NFC-F card emulation other than the ST25R3916's frame
+cards, a thread of the stack's own for emulation, a Type 2 tag or a frame
 handler on an NCI controller, field events from an NCI controller, making a
 Type 2 tag read-only and formatting a blank tag, record types other than Text
 and URI, and Initial RF Collision Avoidance (the field goes on without checking
