@@ -43,9 +43,9 @@ config NFC_STACK_ST25R3916_LISTEN_F
 	  Table 25) and the calls st25r3916_listen_setup_f(),
 	  st25r3916_listen_start_f() and st25r3916_listen_send_f() of
 	  <nfc_stack/drivers/st25r3916.h>. The radio provider offers listen
-	  NFC-F at the RF tier with it. Off by default: on a chip it has one
-	  passing bench run so far, a PN7160 as reader (doc/status.md). Without
-	  it the capability table has no listen NFC-F.
+	  NFC-F at the RF tier with it. Off by default; what has run on a chip
+	  is in doc/status.md. Without it the capability table has no listen
+	  NFC-F.
 
 config NFC_STACK_ST25R3916_LISTEN_REPLY_US
 	int "Latest NFC-A listen answer after the frame it answers (us)"

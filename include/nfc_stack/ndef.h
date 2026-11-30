@@ -53,7 +53,7 @@
  * each call that returns 0 the buffer holds a complete message. The codec
  * writes no chunked payloads.
  *
- * Error codes, with the meaning of the table in stack.h:
+ * Error codes, with the meaning of the table in errors.h:
  * - @c -EINVAL: an argument is wrong, which includes a record to add that
  *   NDEF or RTD does not allow.
  * - @c -EPROTO: a message given to the codec breaks NDEF.

@@ -75,10 +75,10 @@
  * with that record whatever they return, and nfcs_rf_set_mode() on every
  * return but 0 and @c -ENOTSUP. (Chosen.)
  *
- * Errors keep the meanings of the table in stack.h. Here in particular:
+ * Errors keep the meanings of the table in errors.h. Here in particular:
  * @c -EBUSY also means "not the owner" and "not in a state for that call";
- * @c -ECANCELED means nfcs_rf_abort() (on a session handle also nfcs_abort()
- * or nfcs_stop()); @c -ETIMEDOUT from nfcs_rf_listen_send() means the reply
+ * @c -ECANCELED means nfcs_rf_abort() (on a session handle also
+ * nfcs_stop()); @c -ETIMEDOUT from nfcs_rf_listen_send() means the reply
  * time had passed; @c -EIO leaves recovery to the caller: nothing is retried
  * or reset at this level, nfcs_rf_chip_reset() is the way out.
  *
@@ -1205,7 +1205,7 @@ int nfcs_rf_listen_wait(const struct nfcs_rf *rf, struct nfcs_rf_listen_evt *evt
  * Chosen: after @c -EIO and @c -ECANCELED the frame still waits, in the
  * radio's record and in the provider. Why: "After -EIO" above keeps the
  * record of every call but the listed ones as before the call, recovery
- * (nfcs_rf_chip_reset() or nfcs_reset()) runs in the owner thread, which must
+ * (nfcs_rf_chip_reset(), or nfcs_stop() for a stack) runs in the owner thread, which must
  * be able to leave the frame or stop, and nfcs_rf_set_mode() of the same mode
  * clears an abort and keeps the record. Cost if wrong: a caller that answers again after @c -EIO
  * may send late; the reply time check turns that into @c -ETIMEDOUT, one

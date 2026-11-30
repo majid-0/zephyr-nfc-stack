@@ -44,7 +44,7 @@
  * caller's payload buffer, and is valid only while that buffer is unchanged
  * and in scope; the one exception is the URI prefix, a constant string.
  *
- * Error codes, with the meaning of the table in stack.h:
+ * Error codes, with the meaning of the table in errors.h:
  * - @c -EINVAL: an argument is wrong, which includes a payload to build that
  *   TEXT or URI does not allow, or one longer than one record's
  *   PAYLOAD_LENGTH holds (NDEF 3.2.9).
