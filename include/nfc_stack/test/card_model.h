@@ -43,8 +43,9 @@
  *   application's APDU function. nfcs_card_model_t4t_apdu() is a ready-made
  *   one: a Type 4 tag with one NDEF file. Its SEL_RES must say ISO-DEP (b6
  *   set).
- * Card-family logic stays in the application: the model knows only NFC-A,
- * Type 2 memory, ISO-DEP and the NDEF Tag Application.
+ * Card-family logic stays in the application: the model knows only the
+ * detection and selection of the four technologies, Type 2 memory, ISO-DEP
+ * and the NDEF Tag Application.
  *
  * Which cards are on the antenna. The reader is named by its device
  * (DEVICE_DT_GET() of the chip node). nfcs_card_model_place() puts one card in

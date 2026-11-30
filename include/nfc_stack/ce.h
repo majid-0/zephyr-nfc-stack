@@ -84,8 +84,8 @@
  * technology is empty. The stack listens at the lowest bit rate of that mask
  * (chosen; on NFC-F that is 212 kbit/s where it is offered). Of
  * the radios of this repository rf_nfct listens on NFC-A, and rf_st25r3916 on
- * NFC-A and, with CONFIG_NFC_STACK_ST25R3916_LISTEN_F (off by default; run on
- * the emulated chip only), on NFC-F at 212 and 424 kbit/s, for the frame kind
+ * NFC-A and, with CONFIG_NFC_STACK_ST25R3916_LISTEN_F (off by default; one
+ * passing bench run, doc/status.md), on NFC-F at 212 and 424 kbit/s, for the frame kind
  * of NFCS_CE_FRAME_F_DEFINE(); the scripted fake radio of the tests listens
  * on all four. On a
  * backend the profile's technology must be one it listens on (an NCI
