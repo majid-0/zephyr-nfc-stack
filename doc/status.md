@@ -13,6 +13,10 @@ limit. Bench counts and dates belong here, not in the README, the sample READMEs
 or Kconfig help. A cell holds only what was run, else `not run`; `not recorded`
 means it was run and the record does not say.
 
+Commit ids in these records are those of this repository where the commit is in its
+history. A few records name a commit of the development history before publication; that id
+is kept as the record wrote it and has no commit here.
+
 ## Supported Zephyr versions
 
 | Tree | Suites on QEMU | Samples build | Hardware: ST25R3916B | Hardware: PN7160 | Hardware: NFCT | Date | Commit |
@@ -66,7 +70,7 @@ Path column.
 | PN7160 | NFCT | presence check of a Type 4 tag three times while it is there, then three times after it has gone, each printed with its return and time (`test_pn7160_presence_there_and_gone`) | 2026-11-27: before the fix -128 six times, 2 to 3 ms there, 246 to 247 ms gone; at a5b2e6c 0, 0, 0 (2 to 3 ms) then -128, -128, -128 (246 to 247 ms), 2 of 2 runs |
 | both | NFCT | stop from another thread during a run of exchanges (`test_stop_during_exchange_*`) | pass: -ECANCELED after 300 ms and 303 ms |
 | ST25R3916 | PN7160 | Type 4 emulation through the controller, the reader's write reaches the emulated message (`test_pn7160_presents_type4_to_st25r`) and an APDU card (`test_apdu_card_of_pn7160_read_by_st25r`) | pass, both; 2026-11-26 at 5129540 the APDU card with TA(1) 80h and 4 historical bytes: the reader reports `78 80 40 00` and the 4 bytes, the historical bytes the profile's (LI_A_HIST_BY) and TA(1) 80h formed by the controller |
-| PN7160 | ST25R3916, listening NFC-A | Type 2, Type 4, APDU and frame cards, automatic discovery (`test_st25r_listens_type2_while_pn7160_polls`, `_type4_`, `test_apdu_card_of_st25r_read_by_pn7160`, `test_frame_card_of_st25r_read_by_pn7160`) | fail, 4 of 4 (finding 3): the Type 2 tag is found and its write fails; the other three are not found in 15 s. 2026-11-27 at 358a0eb, image without the digital backend: pass, 4 of 4, in 2 of 2 runs; then read-only, its case expecting the write to fail. 2026-11-28 at b930d92 the chip sends the 4-bit ACK (finding 3) and the case expects the write to pass and the image to hold the new message; the case not rerun since. 2026-11-30, shell bench (below): the PN7160 wrote the NTAG and Ultralight images the ST25R3916B presented, each write case passed |
+| PN7160 | ST25R3916, listening NFC-A | Type 2, Type 4, APDU and frame cards, automatic discovery (`test_st25r_listens_type2_while_pn7160_polls`, `_type4_`, `test_apdu_card_of_st25r_read_by_pn7160`, `test_frame_card_of_st25r_read_by_pn7160`) | fail, 4 of 4 (finding 3): the Type 2 tag is found and its write fails; the other three are not found in 15 s. 2026-11-27 at 358a0eb, image without the digital backend: pass, 4 of 4, in 2 of 2 runs; then read-only, its case expecting the write to fail. 2026-11-28 at 200be4c the chip sends the 4-bit ACK (finding 3) and the case expects the write to pass and the image to hold the new message; the case not rerun since. 2026-11-30, shell bench (below): the PN7160 wrote the NTAG and Ultralight images the ST25R3916B presented, each write case passed |
 | PN7160 | ST25R3916, listening NFC-A | a Type 2 tag and a frame card by turns, 24 rounds, a new NFCID1 each, automatic and manual discovery two rounds each in turn; find within 10 s, read (ten READs, or the NDEF message); the tag's write must fail and leave its image (`test_st25r_plain_card_found_every_round`) | 2026-11-27: before the fix 0 of 15 and 1 of 24, 0 of 24 after a power cycle; after it 24 of 24 in 4 of 4 runs, two per image (at 8ce971e and 358a0eb); found in 41 to 105 ms. 2026-11-27 at a5b2e6c, digital image, the first run after a power cycle: 23 of 24, round 8 (manual, frame card) failed its READ after `st25r3916b@0: IRQ pin still high after 8 status reads` and `fault: layer 1, cause -5` on the card's side; 24 of 24 in the run after it and in every earlier run of that day: an intermittent, not read |
 | PN7160 | ST25R3916 alone, manual discovery | list and choose its Type 4 tag, read, write, read back (`test_pn7160_lists_a_lone_st25r_card`) | pass |
 | ST25R3916 | NFCT and PN7160 together | list both (the first list held 2), choose each in turn, read and write each, release to sleep (`test_st25r_lists_nfct_and_pn7160_and_chooses_each`) | pass |
@@ -164,7 +168,7 @@ reads none of them (the row above).
    a phone accepted (an NDEF write of pages 4 to 7): it sent the same ACK (ntx 0, nbtx 4,
    parity generation on, Transmit without CRC) but switched the NFC-A automaton off
    (d_106_ac_a) at selection, which this driver did not. The driver now does the same and
-   sends the 4-bit answer again (4cd7e91, b930d92). On the bench, 2026-11-28: the PN7160 wrote an
+   sends the 4-bit answer again (fc7b179, 200be4c). On the bench, 2026-11-28: the PN7160 wrote an
    NTAG215 image to the chip's Type 2 tag, pages 4 to 129 read back the same, and a phone wrote
    an NDEF Text record. The Type 2 tag of this chip is writable; the hardware cases now expect
    the write to pass.
@@ -221,11 +225,11 @@ reads none of them (the row above).
    (DISCOVERY_TARGET_ACTIVATION_FAILED, NCI 2.0 Table 129) every 120 ms and selects neither.
    Each card alone is listed and read in every run. Cell 3
    of `test_pn7160_two_cards_cells` failed in 9 of 9 boots, among them one with each suspect taken
-   out: the NFCT's activation shortcut, its clock per field, its driver as before d26652a and the ST25R3916 listen change. The chip's PA_DEVICES_LIMIT reads 02h, its default (UM11495 Table
+   out: the NFCT's activation shortcut, its clock per field, its driver as before bcf0fb7 and the ST25R3916 listen change. The chip's PA_DEVICES_LIMIT reads 02h, its default (UM11495 Table
    14). The same pair was listed by the PN7160 up to 2026-11-26, before
    the bench was rewired. Not read: whether the NFCID1s of the cards matter (cell 3 and the older
-   case differ in them and in their place in the boot), and what fdef4b0, 546ef54, 19311d8,
-   ccecfb3 and the other files of the listen change (ce_engine.c, ce_t2t.c, rf_st25r3916.c) do to it; none of them
+   case differ in them and in their place in the boot), and what ba729fe, 26cd0fb, 3c37563,
+   fd22223 and the other files of the listen change (ce_engine.c, ce_t2t.c, rf_st25r3916.c) do to it; none of them
    was taken out.
 
 ## Shell bench (three radios)

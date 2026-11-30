@@ -32,7 +32,7 @@ Items are ranked by impact inside each group.
 
 ### 1. Digital backend keeps the last technology across a stop
 
-**Status (2026-11-29):** fixed. A stop now resets the technology to NFC-A; tested with an NFC-F target, stop, manual NFC-A start. (da9eb9e5)
+**Status (2026-11-29):** fixed. A stop now resets the technology to NFC-A; tested with an NFC-F target, stop, manual NFC-A start. (5b2979b1)
 
 - **Where**: `subsys/nfc_stack/backend/digital/digital_backend.c:2070-2082`,
   `subsys/nfc_stack/backend/digital/digital_backend.c:1004-1006`,
@@ -54,7 +54,7 @@ Items are ranked by impact inside each group.
 
 ### 2. A damaged listen frame can be delivered as good (ST25R3916)
 
-**Status (2026-11-29):** fixed. Damage bits read with another event are kept for the next frame. (6f1d236e)
+**Status (2026-11-29):** fixed. Damage bits read with another event are kept for the next frame. (07d43bec)
 
 - **Where**: `drivers/nfc/st25r3916/st25r3916_listen.c:788-805`,
   `drivers/nfc/st25r3916/st25r3916_listen.c:727-758`.
@@ -73,7 +73,7 @@ Items are ranked by impact inside each group.
 
 ### 3. Type 2 NDEF write can overwrite TLVs that follow the NDEF TLV
 
-**Status (2026-11-29):** documented (behaviour unchanged). The write may overwrite TLVs after the NDEF TLV, as the Type 2 specification allows; code and rw.h now say so. (56b99c41, 4228efb0)
+**Status (2026-11-29):** documented (behaviour unchanged). The write may overwrite TLVs after the NDEF TLV, as the Type 2 specification allows; code and rw.h now say so. (95da3b39, 4228efb0)
 
 - **Where**: `subsys/nfc_stack/tag/t2t.c:1096-1099`; compare
   `subsys/nfc_stack/tag/t5t.c:762-774`.
@@ -87,7 +87,7 @@ Items are ranked by impact inside each group.
 
 ### 4. An abort is not seen during NFC-B, NFC-F and NFC-V activities
 
-**Status (2026-11-29):** fixed. A stop now reaches NFC-B, NFC-F and NFC-V activities; tested at the first NFC-B frame. (876395c8)
+**Status (2026-11-29):** fixed. A stop now reaches NFC-B, NFC-F and NFC-V activities; tested at the first NFC-B frame. (42992b23)
 
 - **Where**: `subsys/nfc_stack/backend/digital/digital_backend.c:1981-1998`,
   `subsys/nfc_stack/backend/digital/activity_wait.h:38-55`.
@@ -104,7 +104,7 @@ Items are ranked by impact inside each group.
 
 ### 5. `nfcs_stop()` has no upper bound
 
-**Status (2026-11-29):** documented (behaviour unchanged). The wait stays unbounded; it is stated as a requirement on backends and callbacks. (d2a59677)
+**Status (2026-11-29):** documented (behaviour unchanged). The wait stays unbounded; it is stated as a requirement on backends and callbacks. (d5240e59)
 
 - **Where**: `subsys/nfc_stack/core/stack.c:502-504`.
 - **Evidence**: the loop waits for `in_backend == 0` with no limit.
@@ -116,7 +116,7 @@ Items are ranked by impact inside each group.
 
 ### 6. Recovery reset of the ST25R3916 gives up before its real step
 
-**Status (2026-11-29):** fixed. The chip reset always reaches its power cycle; the mild steps are best effort. (bd82e693)
+**Status (2026-11-29):** fixed. The chip reset always reaches its power cycle; the mild steps are best effort. (2857e4c6)
 
 - **Where**: `subsys/nfc_stack/rf/rf_st25r3916.c:536-546`.
 - **Evidence**: `chip_reset` first ends the listener, finishes wake-up and switches the field
@@ -131,7 +131,7 @@ Items are ranked by impact inside each group.
 
 ### 7. The ST25R3916 never checks for another reader's field
 
-**Status (2026-11-29):** documented (behaviour unchanged). Rf.h says the collision check is optional per radio; the ST25R3916 still switches the field on at once, and the provider names the chip mechanism it leaves out. (59ace0d9, d9e613b0)
+**Status (2026-11-29):** documented (behaviour unchanged). Rf.h says the collision check is optional per radio; the ST25R3916 still switches the field on at once, and the provider names the chip mechanism it leaves out. (59ace0d9, 8de5fae6)
 
 - **Where**: `drivers/nfc/st25r3916/st25r3916_rf.c:222-231`,
   `subsys/nfc_stack/rf/rf_st25r3916.c:90-92`.
@@ -158,7 +158,7 @@ Items are ranked by impact inside each group.
 
 ### 9. Emulated Type 4 tag: data is written before the answer, and the "written" event differs by path
 
-**Status (2026-11-29):** fixed. One rule for both paths: the write is carried out on arrival and the written event comes once the answer went out. (8f14e43e)
+**Status (2026-11-29):** fixed. One rule for both paths: the write is carried out on arrival and the written event comes once the answer went out. (713ea7ee)
 
 - **Where**: `subsys/nfc_stack/ce/ce_t4t.c:235-284`, `subsys/nfc_stack/ce/ce_engine.c:497-500`,
   `subsys/nfc_stack/core/listen_be.c:253-259`.
@@ -174,7 +174,7 @@ Items are ranked by impact inside each group.
 
 ### 10. PN7160 listen: an Idle-type deactivation leaves the card unreachable
 
-**Status (2026-11-29):** fixed. An Idle deactivation the controller made on its own now restarts discovery; the exchange-path point was not real. (4c8f530e)
+**Status (2026-11-29):** fixed. An Idle deactivation the controller made on its own now restarts discovery; the exchange-path point was not real. (213b05bd)
 
 - **Where**: `subsys/nfc_stack/nci/nci_backend.c:2145-2157`.
 - **Evidence**: in listen, any RF_DEACTIVATE_NTF sets the backend state back to LISTEN without
@@ -189,7 +189,7 @@ Items are ranked by impact inside each group.
 
 ### 11. NCI core: an abort can orphan a response that has already been read
 
-**Status (2026-11-29):** fixed. A response already read is dropped and nothing is owed after an abort. (61c44e9d)
+**Status (2026-11-29):** fixed. A response already read is dropped and nothing is owed after an abort. (03d5b153)
 
 - **Where**: `subsys/nfc_stack/nci/nci.c:805-815`, `subsys/nfc_stack/nci/nci.c:1005-1009`.
 - **Evidence**: the wait loop tests the abort flag before it tests "response complete". An abort
@@ -203,7 +203,7 @@ Items are ranked by impact inside each group.
 
 ### 12. A tag the controller cannot fully describe faults the stack
 
-**Status (2026-11-29):** fixed. A tag with another NFCID1 length is left out of range instead of faulting the stack. (b42c3396)
+**Status (2026-11-29):** fixed. A tag with another NFCID1 length is left out of range instead of faulting the stack. (933e596a)
 
 - **Where**: `subsys/nfc_stack/nci/nci_backend.c:943-956`.
 - **Evidence**: NFC-A parameters with an NFCID1 length other than 4, 7 or 10 return `-EIO` from
@@ -216,7 +216,7 @@ Items are ranked by impact inside each group.
 
 ### 13. PN7160 crystal settings are skipped on newer firmware
 
-**Status (2026-11-29):** fixed. The three firmware bytes are compared as one version against 12.50.11. (55abaa45)
+**Status (2026-11-29):** fixed. The three firmware bytes are compared as one version against 12.50.11. (8f4ff50e)
 
 - **Where**: `drivers/nfc/pn7160/pn7160_vendor.c:367-371`.
 - **Evidence**: the test is "major 12h, minor 50h, patch at least 11h". Comments and Kconfig say
@@ -242,7 +242,7 @@ Items are ranked by impact inside each group.
 
 ### 15. ST25R3916: RF-shaping registers are left at reset values; no declared settings
 
-**Status (2026-11-29):** fixed. Receiver, transmitter driver and field detector thresholds can be declared in devicetree, read, written only when different and logged; the regulator control register and the NFC-B correlator value are not covered. (38a3ea12)
+**Status (2026-11-29):** fixed. Receiver, transmitter driver and field detector thresholds can be declared in devicetree, read, written only when different and logged; the regulator control register and the NFC-B correlator value are not covered. (57a61f3f)
 
 - **Where**: `drivers/nfc/st25r3916/st25r3916_power.c:109-129`,
   `drivers/nfc/st25r3916/st25r3916_bus.c:151-168`.
@@ -257,7 +257,7 @@ Items are ranked by impact inside each group.
 
 ### 16. A stuck interrupt line is never reported as a fault (ST25R3916)
 
-**Status (2026-11-29):** fixed. A pin high with nothing read for 1 s is now a stuck line and the wait returns -EIO. (c4ede5e6)
+**Status (2026-11-29):** fixed. A pin high with nothing read for 1 s is now a stuck line and the wait returns -EIO. (c667bfd8)
 
 - **Where**: `drivers/nfc/st25r3916/st25r3916_irq.c:301-324`.
 - **Evidence**: when the pin stays high and the status registers read zero, the wait warns once
@@ -270,7 +270,7 @@ Items are ranked by impact inside each group.
 
 ### 17. NFCT header describes the opposite of the default crystal behaviour
 
-**Status (2026-11-29):** fixed. The header now describes the default crystal behaviour. (e1a169ba)
+**Status (2026-11-29):** fixed. The header now describes the default crystal behaviour. (a46ac59a)
 
 - **Where**: `include/nfc_stack/drivers/nfct.h:38-41` against
   `drivers/nfc/nfct/nfct.c:1627-1634` and `drivers/nfc/nfct/Kconfig:87-96`.
@@ -282,7 +282,7 @@ Items are ranked by impact inside each group.
 
 ### 18. Stale documentation and comments
 
-**Status (2026-11-29):** fixed. Every row corrected in code comments, Kconfig help, headers, footprint.py and doc/testing.md. (8292b020, 2ae165c4, 892f24bf, 79835113, 0795c85d, fa68d856, 9f7dc4e0)
+**Status (2026-11-29):** fixed. Every row corrected in code comments, Kconfig help, headers, footprint.py and doc/testing.md. (e9c05c95, 3b58fe56, 892f24bf, 79835113, 0795c85d, 759eaaf0, 0eaf4d59)
 
 Each of these says something the code no longer does.
 
@@ -308,7 +308,7 @@ Each of these says something the code no longer does.
 
 ### 19. Fault record lost on a refused start
 
-**Status (2026-11-29):** fixed. A refused start puts the earlier fault record back. (a65f545a)
+**Status (2026-11-29):** fixed. A refused start puts the earlier fault record back. (6237dac6)
 
 `nfcs_fault_clear()` runs before the checks that can still refuse the start
 (`subsys/nfc_stack/core/stack.c:383-393`). `errors.h` says a refused start keeps the record
@@ -317,7 +317,7 @@ Each of these says something the code no longer does.
 
 ### 20. A failed stop after a fault is not recorded
 
-**Status (2026-11-29):** documented (behaviour unchanged). The first record of a run is kept, as errors.h says; stack.h now says so. (89ec278b)
+**Status (2026-11-29):** documented (behaviour unchanged). The first record of a run is kept, as errors.h says; stack.h now says so. (407e06a2)
 
 `stack.h` says the failed step is in `nfcs_last_fault()`, but only the first record of a run is
 kept (`subsys/nfc_stack/core/stack.c:57-80`). The usual case of a failing stop is a stop after a
@@ -335,7 +335,7 @@ it". Some field-off failures return `-EIO` with no note. Radio refusals of NFC-B
 
 ### 22. NCI backend: listen parameter buffer is one byte short in the worst case
 
-**Status (2026-11-29):** fixed. The buffer is sized from the parameters that can be sent, with build-time checks. (3b59be81)
+**Status (2026-11-29):** fixed. The buffer is sized from the parameters that can be sent, with build-time checks. (291eb590)
 
 `LISTEN_VALS` counts 42 value bytes (`subsys/nfc_stack/nci/nci_backend.c:1609-1614`); with a
 caller TB(1) the worst case is 43 (`subsys/nfc_stack/nci/nci_backend.c:1767-1769`). A guard
@@ -345,7 +345,7 @@ once. Confidence: shown by arithmetic, checked.
 
 ### 23. Late S(DESELECT) answer puts the card to sleep
 
-**Status (2026-11-29):** fixed. A late S(DESELECT) answer keeps the card activated. (5f0fa0c5)
+**Status (2026-11-29):** fixed. A late S(DESELECT) answer keeps the card activated. (704acbab)
 
 `ce.h` and a comment in `ce_isodep.c` say a DESELECT answer that is too late leaves the state so
 the reader's next DESELECT is answered. The engine's own late path calls
@@ -354,7 +354,7 @@ a reader that is leaving anyway. Confidence: shown, checked.
 
 ### 24. Debug logging before the answer on two listen paths
 
-**Status (2026-11-29):** fixed. Nothing is logged before a Type 2 NACK, a Type 4 answer or an ST25R3916 listen answer. (8c8ff0ef, fd55dad0)
+**Status (2026-11-29):** fixed. Nothing is logged before a Type 2 NACK, a Type 4 answer or an ST25R3916 listen answer. (2754ed83, e61c5ac0)
 
 `subsys/nfc_stack/ce/ce_t4t.c:291` dumps the command before the answer is built, and the Type 2
 refusal paths log before the NACK. Only at debug level. It contradicts the rule the engine
@@ -362,7 +362,7 @@ follows. Confidence: shown.
 
 ### 25. PN7160 driver details
 
-**Status (2026-11-29):** documented (behaviour unchanged). The discovery period, supply voltage and retry-notification points are stated where the code is; behaviour unchanged. (b27f5522)
+**Status (2026-11-29):** documented (behaviour unchanged). The discovery period, supply voltage and retry-notification points are stated where the code is; behaviour unchanged. (9bcdce75)
 
 - `discovery_period_ms` is fixed at 1000 while `CONFIG_NFC_STACK_PN7160_TOTAL_DURATION_MS` can
   change the chip's real period (`drivers/nfc/pn7160/pn7160.c:124`); the backend's sleep list
@@ -380,7 +380,7 @@ Confidence: shown for the code; impact inferred.
 
 ### 26. NFCT: interrupt and thread both write the shortcut register
 
-**Status (2026-11-29):** partly fixed. The shortcut bit of SHORTS is now the handler's and the comment lists what it writes; the other error-status bits are still cleared unread. (af359bf2)
+**Status (2026-11-29):** partly fixed. The shortcut bit of SHORTS is now the handler's and the comment lists what it writes; the other error-status bits are still cleared unread. (51168d7f)
 
 `go()` rewrites SHORTS and re-arms the field shortcut under `irq_lock` only at its end
 (`drivers/nfc/nfct/nfct.c:825-915`). A field that returns in between is missed until it cycles;
@@ -390,7 +390,7 @@ than what it does. Other error-status bits than the frame-delay timeout are clea
 
 ### 27. Radio layer contract mismatches
 
-**Status (2026-11-29):** partly fixed. LPCD return mode, same-mode listen, the CRC_A bytes and the owner check in listen_start_b are fixed; the detach point is left. (6a1169fd, 255dfa0b, a8aca7cc, bb6ef14a)
+**Status (2026-11-29):** partly fixed. LPCD return mode, same-mode listen, the CRC_A bytes and the owner check in listen_start_b are fixed; the detach point is left. (1d2468d7, 9dfad17f, 47e3e698, a4472949)
 
 - After LPCD the ST25R3916 provider always sets up NFC-A again, whatever poll mode was set
   (`subsys/nfc_stack/rf/rf_st25r3916.c:928`). The digital backend sets the mode before every
@@ -407,7 +407,7 @@ Confidence: shown for the code; impacts inferred.
 
 ### 28. NCI details
 
-**Status (2026-11-29):** documented (behaviour unchanged). The retry wait, NCI 1.x error, stop in SELECTING and field reset on a gone target are stated in the code; the unserved-protocol point stays inferred and unchanged. (65a135e5)
+**Status (2026-11-29):** documented (behaviour unchanged). The retry wait, NCI 1.x error, stop in SELECTING and field reset on a gone target are stated in the code; the unserved-protocol point stays inferred and unchanged. (a5f008f8)
 
 - The write-retry wait has no deadline check while packets keep arriving
   (`subsys/nfc_stack/nci/nci.c:927-940`); it is bounded only by the ring filling up. Checked.
@@ -438,7 +438,7 @@ Confidence: shown for the code; impacts inferred.
 
 ### 30. Timeouts that read `.ticks` directly
 
-**Status (2026-11-29):** fixed. Absolute timeouts are taken through a time point on NFC-B, NFC-F, NFC-V and in the NCI wait. (6443a102, a41a2acd)
+**Status (2026-11-29):** fixed. Absolute timeouts are taken through a time point on NFC-B, NFC-F, NFC-V and in the NCI wait. (6d672507, 508e6744)
 
 The raw NFC-B and NFC-F exchanges convert `xfer->timeout.ticks`
 (`subsys/nfc_stack/backend/digital/digital_backend.c:1595`,
@@ -457,7 +457,7 @@ documented rules; neither is enforced.
 
 ### 32. Dead or unused code
 
-**Status (2026-11-29):** partly fixed. The unreachable special-frame branch is removed; the other items remain. (bb625c5d)
+**Status (2026-11-29):** partly fixed. The unreachable special-frame branch is removed; the other items remain. (e8c8ee42)
 
 - `NFCS_CALL_STOP` and its table row; the entry and exit hooks of the state table
   (`subsys/nfc_stack/core/state.c:54-57`).
@@ -474,7 +474,7 @@ documented rules; neither is enforced.
 
 ### 33. Test and tooling gaps
 
-**Status (2026-11-29):** partly fixed. Mutated reader frames and APDUs for card emulation now exist and found no defect; the other gaps remain. (bdb12c01)
+**Status (2026-11-29):** partly fixed. Mutated reader frames and APDUs for card emulation now exist and found no defect; the other gaps remain. (9f564476)
 
 - `subsys/nfc_stack/shell/nfc_shell.c` is built by one scenario and executed by none.
 - Parsers of received bytes without a mutation case: card emulation (reader frames and APDUs)
@@ -489,7 +489,7 @@ documented rules; neither is enforced.
 
 ### 34. Structure notes
 
-**Status (2026-11-29):** partly fixed. The Doxygen stop in nfct.h and the undocumented items are fixed; the structure notes are unchanged. (f08410f0, 9f7dc4e0, 867a0510)
+**Status (2026-11-29):** partly fixed. The Doxygen stop in nfct.h and the undocumented items are fixed; the structure notes are unchanged. (320bfaf9, 0eaf4d59, a4268f6b)
 
 - `subsys/nfc_stack/core/listen_be.c` is card-emulation code that lives in the core directory and
   logs as the card-emulation module (`subsys/nfc_stack/core/listen_be.c:50`). The include rules
