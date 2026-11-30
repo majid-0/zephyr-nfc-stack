@@ -84,13 +84,13 @@ modelling choice is a question for the bench (`drivers/nfc/nfct/nfct_model.h:36-
 
 `include/nfc_stack/test/card_model.h`. A test creates a card (Type 2, frame, APDU, on A, B, F or
 V) and *places* it on a reader's antenna, named by the reader's device
-(`include/nfc_stack/test/card_model.h:459-521`). Up to four cards per antenna; placing works
+(`include/nfc_stack/test/card_model.h:460-522`). Up to four cards per antenna; placing works
 while the reader polls. The ST25R3916 emulator superposes the answers of several cards bit by
 bit, so collisions appear as they would on air
 (`drivers/nfc/st25r3916/st25r3916_emul_card.h:12-16`).
 
 Where the protocol runs differs, as on real hardware
-(`include/nfc_stack/test/card_model.h:79-91`): on the ST25R3916 the model answers SENS_REQ,
+(`include/nfc_stack/test/card_model.h:80-92`): on the ST25R3916 the model answers SENS_REQ,
 anticollision and ISO-DEP blocks; on the NCI emulator the controller does those and the model
 sees Type 2 frames or whole APDUs.
 

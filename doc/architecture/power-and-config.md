@@ -146,7 +146,7 @@ follow the devicetree), `NFC_STACK_NCI` (hidden, selected by a controller chip),
 |---|---|---|
 | `NFC_STACK_ST25R3916` | y with a node | The chip layer. |
 | `NFC_STACK_ST25R3916_LISTEN` | y | Passive target mode. |
-| `NFC_STACK_ST25R3916_LISTEN_F` | n | NFC-F listen; one passing bench run (2026-11-30, `doc/status.md`). |
+| `NFC_STACK_ST25R3916_LISTEN_F` | n | NFC-F listen; its bench runs are in `doc/status.md`. |
 | `NFC_STACK_ST25R3916_LISTEN_REPLY_US` | 4000 (500..77000) | Latest start of an NFC-A listen answer after its frame. Also sets the FWI floor of the ATS. |
 | `NFC_STACK_ST25R3916_WAKE_UP` | y | Wake-up mode for LPCD. |
 | `NFC_STACK_ST25R3916_LISTEN_TRACE` | n | Bench trace of the listen side. |
