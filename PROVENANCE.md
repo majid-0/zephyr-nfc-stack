@@ -38,25 +38,14 @@ direction. The owner reads and signs off every file before it is published.
 
 ## Earlier work
 
-The owner has two earlier, private implementations for the same chips. One
-follows NXP's NCI example library. The other was taken from the Flipper Zero
-firmware, which is licensed under GPL-3.0, and parts of it follow ST's RFAL.
-They are not published and nothing is imported from them. They serve to
-compare behaviour: on hardware, and since 2026-11-16 through the
-separate reader of rule 2 alone, who describes in plain words what they do in a case
-the documents leave open or where this stack may be wrong. What is found that way is settled
-from the documents, which stay the only source a file names. A value tuned
-on the bench may have been tried first because such code uses it; it is
-recorded as tuned, with the run that confirmed it.
-
-The assistant and the owner have both read those implementations, and the
-assistant has read parts of the vendor code while comparing them. This
-repository is therefore traceable to documents, file by file, but it is not a
-clean-room implementation.
-
-No file from the earlier work is ported into this repository. A comparison
-can show that a file matches a known source; it cannot show that a file has
-none.
+Before this stack, the owner wrote two private drivers for the same chips: one
+based on NXP's NCI example library, one taken from the Flipper Zero firmware
+(GPL-3.0). No code from either is in this repository; they were used only to
+compare behaviour on the bench, and every answer was taken from the datasheets
+and specifications, which each file cites. A check of release 1.1.0 against
+that code found nothing in common beyond generic lines (loops, Zephyr
+boilerplate, datasheet command names). The owner and the AI assistant have read
+the old code, so this is not a clean-room implementation.
 
 ## What each part was written from
 

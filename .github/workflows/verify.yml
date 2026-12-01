@@ -7,12 +7,14 @@
 # codec and tag layers, the core and card emulation, the NCI core). The full
 # check, with format and style, is scripts/verify.sh on a developer's machine.
 #
-# Started by hand only: nothing here runs on a change until the maintainers add
-# those triggers (doc/release.md, "Publishing").
+# Runs on every push to main, on every pull request, and by hand.
 
 name: verify
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 env:
@@ -29,6 +31,12 @@ jobs:
         with:
           path: nfc_stack
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          # The version these steps were last run with end to end (2026-12-01).
+          python-version: "3.13"
+
       - name: Install host tools
         run: |
           sudo apt-get update
@@ -43,8 +51,11 @@ jobs:
           west init -m https://github.com/zephyrproject-rtos/zephyr --mr "$ZEPHYR_VERSION" ws
           cd ws
           west update --narrow -o=--depth=1
+          # Twister needs the build and run test requirements besides the base ones.
+          pip install -r zephyr/scripts/requirements-base.txt \
+            -r zephyr/scripts/requirements-build-test.txt \
+            -r zephyr/scripts/requirements-run-test.txt
           west zephyr-export
-          pip install -r zephyr/scripts/requirements-base.txt
           west sdk install --toolchains arm-zephyr-eabi
 
       - name: Header and gate checks
