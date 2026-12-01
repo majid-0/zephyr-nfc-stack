@@ -19,6 +19,26 @@ record. The version is `NFCS_VERSION_MAJOR`, `NFCS_VERSION_MINOR` and
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [1.1.1] - 2026-12-02
+
+The first public release. The public API is that of 1.1.0; only the patch
+version changes.
+
+### Changed
+
+- Tested against upstream Zephyr v4.5.0 (was v4.5.0-rc2); the README and the
+  workflow use that version.
+- Documentation: a trademark notice in the README and `NOTICE`; comments that
+  quoted datasheet or specification sentences now paraphrase them, with the
+  table or section number.
+- The ST25R3916 driver logs the chip's IC type and revision at debug level,
+  not info: the line came at every power-up of the chip, every poll period in
+  `samples/tag_scan`.
+- README: the Python requirements are installed before `west zephyr-export`,
+  which needs them on a fresh workspace.
+
 ## [1.1.0] - 2026-11-30
 
 ### Added

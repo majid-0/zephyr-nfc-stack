@@ -17,21 +17,22 @@
  *
  * - Listening (section 4.2.14, Tables 21 and 24): Mode definition targ 1 with
  *   om 0001b, Bit rate definition 00h, and in Operation control en, rx_en and
- *   en_fd_c 11b ("must be used in ... Passive target modes", Table 21). Any
+ *   en_fd_c 11b (required for the passive target modes, Table 21). Any
  *   other setting and the reader's frames are not heard.
  * - tx_en in a target mode with the passive target modulation register's
- *   pt_res not High Z: "the pt_res setting is used to generate the RF field
- *   (high ohmic setting of pt_res can prevent RF field generation)" (Table
+ *   pt_res not High Z: pt_res sets the driver resistance that makes the RF
+ *   field, and only its high-impedance setting keeps the field off (Table
  *   24 note 2). The chip then drives a field of its own: a violation, and
  *   while it lasts the reader's field is not detected and its frames are not
  *   heard (ASSUMED: the two fields jam each other, as seen on the bench,
  *   where a PN7160 found no tag at all while an ST25R3916B
  *   listened with tx_en set). Target communication is set up with en and
- *   rx_en (section 4.2.14, Low power field detection: "setting en and rx_en
- *   option bits").
+ *   rx_en (section 4.2.14, Low power field detection, names these two
+ *   bits).
  * - The chip's answers need no tx_en: in passive target mode the TX driver
- *   load-modulates "when the extracted clock is available (during PT data
- *   transmission, including FDT)" (section 2.2.1, DS13541 wording).
+ *   load-modulates while the clock extracted from the reader's field is
+ *   present, which covers the answer and the FDT before it (section 2.2.1,
+ *   DS13541).
  * - The external field detector (section 4.2.10, Table 63): with en and
  *   en_fd_c not 00b, a reader field going on raises I_eon and sets efd_o in
  *   the Auxiliary display register; going off raises I_eof and clears it.
@@ -52,19 +53,19 @@
  *   byte 2 at 11 ("SENS_RES2:1", Table 7); NFCID1 nfcid10 first at location
  *   0; the chip adds the cascade tag and BCC itself and sends SELR_L1 and
  *   SELR_L2 as stored (the cascade bit included).
- * - A frame the chip answers itself raises I_rxe_pta only ("IRQ due to end
- *   of receive, the device is handling the response", Table 65), with no
+ * - A frame the chip answers itself raises I_rxe_pta only (the end-of-receive
+ *   interrupt for a frame the chip answers on its own, Table 65), with no
  *   I_rxe and nothing in the FIFO (ASSUMED). The SEL_REQ that selects raises
  *   I_wu_a, or I_wu_a* from a starred state (Table 65).
- * - In ACTIVE and ACTIVE* every frame is the host's (Table 69: "the MCU
- *   must handle all commands, including SENSE/IDLE and SLEEP/HALT"): I_rxs,
+ * - In ACTIVE and ACTIVE* every frame is the host's (Table 69: the host
+ *   answers every command there, the sense and sleep commands included): I_rxs,
  *   the FIFO emptied and loaded with the frame as received, CRC_A included
  *   (ASSUMED, as in reader mode the CRC bytes stay in the FIFO), fifo_lb for
  *   a partial last byte, then I_rxe; I_crc when the CRC is checked (no_crc_rx
  *   0) and a frame of 8 bits or more does not end in a correct CRC_A, I_par
  *   for a wrong parity bit, both with I_rxe.
  * - The receiver (ASSUMED from section 4.4.6, which has Unmask receive data
- *   prepare it "if no further transmission ... is planned"): armed at
+ *   prepare it when the host does not transmit next): armed at
  *   selection, after the end of every transmission of the host and by
  *   Unmask receive data; a frame for the host disarms it. A frame that comes
  *   while it is not armed is lost and counted.
@@ -74,14 +75,14 @@
  *   ACTIVE*; elsewhere a violation. The reader receives the frame at I_txe.
  * - Go to sense puts the chip in IDLE, Go to sleep in HALT (Table 13); Set
  *   default ends listening (targ 0).
- * - d_106_ac_a set (NFCIP-1 passive target definition, Table 32: "Disables
- *   the automatic responses in passive target mode"): outside ACTIVE and
+ * - d_106_ac_a set (NFCIP-1 passive target definition, Table 32: it turns
+ *   off the chip's own answers in passive target mode): outside ACTIVE and
  *   ACTIVE* no frame is answered and none reaches the host (ASSUMED: the
  *   datasheets do not say where such a frame goes). In ACTIVE and ACTIVE* it
  *   changes nothing. The state is not changed by the write itself.
  * - Writing the Passive target modulation register while targ is 1 is a
- *   violation: ptm_res and pt_res "must be set before the Mode definition
- *   register is set to passive target mode" (Table 80).
+ *   violation: ptm_res and pt_res are to be written first, and the Mode
+ *   definition register switched to passive target mode after (Table 80).
  */
 
 #include <errno.h>

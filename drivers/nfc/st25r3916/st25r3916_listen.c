@@ -82,14 +82,14 @@
  * - An answer (st25r3916_listen_send()): Clear FIFO, the number of bytes
  *   (Tables 70, 71), the FIFO, then Transmit with or without CRC (section
  *   4.4.4). A partial last byte (a 4-bit ACK or NACK) is ntx whole bytes and
- *   nbtx bits, Transmit without CRC ("Transmission of short or incomplete
- *   messages only works for ISO-A/B using the command Transmit without CRC",
- *   Table 71 note 2), parity generation as set: no_tx_par is for reader modes
- *   only (Table 27, B 28, note 1), and with it the bench saw no better ACK.
+ *   nbtx bits, Transmit without CRC (a frame with a partial last byte can be
+ *   sent only that way, and only in ISO-A/B, Table 71 note 2), parity
+ *   generation as set: no_tx_par is for reader modes only (Table 27, B 28,
+ *   note 1), and with it the bench saw no better ACK.
  *   No Stop all activities before it: in passive target mode the frame
  *   follows a received one and the datasheets name no such step (4.2.13 is
- *   the reader's sequence). The chip places the answer: "Nominal FDT time is
- *   produced in logic" (Table 32, B 33). Where it is placed when the host
+ *   the reader's sequence). The chip places the answer: its logic produces the
+ *   nominal FDT (Table 32, B 33). Where it is placed when the host
  *   loads it late the datasheets do not say: a bench point.
  * - Guards on an answer (st25r3916_listen_send()), CHOSEN, the earlier
  *   library's on the same chip, which its bench runs with phones relied on:

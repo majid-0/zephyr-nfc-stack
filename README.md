@@ -147,17 +147,17 @@ ST25R3916.
 
 ### From a fresh clone
 
-The module is built and tested against upstream Zephyr v4.5.0-rc2, the
+The module is built and tested against upstream Zephyr v4.5.0, the
 version the workflow in `.github/workflows/verify.yml` uses. Make a Zephyr
 workspace, clone the module beside it and name it as an extra module:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install west
-west init -m https://github.com/zephyrproject-rtos/zephyr --mr v4.5.0-rc2 ws
+west init -m https://github.com/zephyrproject-rtos/zephyr --mr v4.5.0 ws
 cd ws
 west update --narrow -o=--depth=1
-west zephyr-export
 pip install -r zephyr/scripts/requirements-base.txt
+west zephyr-export
 west sdk install --toolchains arm-zephyr-eabi
 git clone https://github.com/majid-0/zephyr-nfc-stack.git nfc_stack
 
@@ -267,6 +267,16 @@ the suites are built.
 | [CHANGELOG.md](CHANGELOG.md) | Changes to the public API; the version is in `include/nfc_stack/types.h` |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Layout, commands, rules for a change |
 | [PROVENANCE.md](PROVENANCE.md) | How this code is written: from public documents, and every file names the documents it was written from |
+
+## Trademarks
+
+Zephyr is a trademark of The Linux Foundation. MIFARE, MIFARE Classic, MIFARE
+DESFire, MIFARE Ultralight and NTAG are trademarks of NXP B.V. FeliCa is a
+registered trademark or a trademark of Sony Group Corporation or its
+affiliates. NFC Forum and the NFC Forum logo are trademarks of the Near Field
+Communication Forum. Other names are the trademarks of their owners. This
+project is not affiliated with or endorsed by any of them; a card or chip is
+named only to say what the code works with.
 
 ## Licence
 

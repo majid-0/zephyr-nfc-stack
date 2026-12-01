@@ -29,7 +29,7 @@ static void after(void *f)
 }
 
 /* NCI_PROPRIETARY_ACT_CMD: GID 1111b, OID 0x02, no payload. UM11495 section 6.3.1, Table 36. */
-static const uint8_t prop_act_cmd[] = {0x2FU, 0x02U, 0x00U};
+static const uint8_t nci_prop_act[] = {0x2FU, 0x02U, 0x00U};
 
 /*
  * Data sheet Table 36: VEN low at least tWL(VEN) = 10 us resets the chip;
@@ -108,8 +108,8 @@ ZTEST(pn7160_chip, test_chip_init_sequence_and_version)
 				      nfcs_nci_emul_pkt_count(chip_nci(c)) - n0);
 			zassert_ok(nfcs_nci_emul_pkt_get(chip_nci(c), n0 + 2U, pkt, sizeof(pkt),
 							 &len, NULL));
-			zassert_equal(len, sizeof(prop_act_cmd));
-			zassert_mem_equal(pkt, prop_act_cmd, sizeof(prop_act_cmd));
+			zassert_equal(len, sizeof(nci_prop_act));
+			zassert_mem_equal(pkt, nci_prop_act, sizeof(nci_prop_act));
 			pn7160_emul_stats_get(c->emul, &s);
 			zassert_equal(s.prop_acts, (uint32_t)keep + 1U);
 

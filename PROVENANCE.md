@@ -92,258 +92,38 @@ none.
 | `tests/build/three_radios/`, `tests/integration/three_radios/`, `tests/support/three_radios.dtsi` | None for the build and the devicetree; for the run test, NFC Forum Digital Protocol 2.3 (2021-08-03) Req 6.8.2.3 (SEL_RES of a Type 2 tag) and Type 2 Tag Operation 1.1 (2011-05-31) section 5.1 (READ), as its Sources line names them |
 | `LICENSE` | The Apache License 2.0 text, as distributed with Zephyr 4.5.0 |
 
-### How the ST25R3916 chip layer was written
+## How it is written
 
-- The register tables and the host-interface sections of the two datasheets
-  were first extracted into structured notes: names, addresses, bit positions,
-  default values, command codes, each with its table number. The notes are not
-  in this repository.
-- `st25r3916_reg.h` and `st25r3916_emul_regs.h` were produced from those notes
-  by a script and are maintained by hand from here on. Register and bit names
-  are the datasheets' own titles and bit names in upper case, so each can be
-  looked up there.
-- Each part of the chip layer is written in two halves by separate assistant
-  sessions that cannot see each other's files, each from the datasheets and
-  the shared interface headers: the driver (`st25r3916.c`, `st25r3916_bus.c`,
-  `st25r3916_irq.c`, `st25r3916_power.c`, `st25r3916_rf.c`) on one side,
-  the emulated chip and the tests (`st25r3916_emul.c`,
-  `tests/drivers/st25r3916/`) on the other.
-  The interface headers (`st25r3916_bus.h`, `st25r3916_irq.h`,
-  `st25r3916_priv.h`, `<nfc_stack/drivers/st25r3916.h>`) are written first.
-- A third session then reviews the result against the datasheet text, and
-  its findings are applied before the next part starts. So far: SPI frames
-  and identity check; interrupt service, bring-up and power management;
-  field and NFC-A frames as a reader.
-- The protocol code above the chip layer is written the same way from the
-  NFC Forum Digital Protocol 1.0 and Activity 1.0 specifications. A cited
-  digest of the sections is made first, then the contract headers
-  (`subsys/nfc_stack/backend/digital/*.h`), then two halves that cannot see
-  each other's files: the implementation, written from the poller's side,
-  and a model of a card (`tests/support/nfca_card.c`) with the tests,
-  written from the listener's side of the same documents. So far: NFC-A
-  discovery, collision resolution, activation and Type 2 exchange. A
-  further session reviewed it against the specification text, reading the
-  flow charts and state tables from the page images, and its findings are
-  applied.
-- Its NFC-A, activity and Type 2 parts were then moved to Digital Protocol
-  2.3 and Activity 2.3. A review mapped every citation of the old versions
-  to its place in the new ones and listed what changed; the code was
-  re-cited from that map and changed where the new versions ask for it (the
-  wait after SLP_REQ, the SLP_REQ and ALL_REQ that frame collision
-  resolution, the SENS_RES check, the retry and recovery of a Type 2
-  command, the non-unique identifier). The Type 2 waits and the ACK and
-  NACK values keep their Digital Protocol 1.0 citation, since the Type 2
-  Tag specification that now holds them is on hand only in version 1.1,
-  which refers back to Digital Protocol for them.
-- ISO-DEP for Type 4A cards was added to that backend the same way, from
-  Digital Protocol 1.0 sections 11 and 13: the implementation on one side,
-  a model of a card (`tests/support/isodep_card.c`) and the tests on the
-  other. Further sessions reviewed it for correctness, against the
-  specification's pages and against Zephyr's rules, and the findings are
-  applied. A run of deliberate faults was then used to find what the tests
-  did not cover, and tests were added for what it found. The ISO-DEP code
-  (`digital_isodep.*`) was then moved to Digital Protocol 2.3 from a review
-  of what changed between the two versions: its waits, the checks of a
-  card's blocks and the retry after an extension request follow 2.3, and
-  every citation names 2.3. Its activation and release steps were then
-  re-cited to Activity 2.3.
-- The tag layers follow the same order. So far: the Type 2 tag layer
-  (`subsys/nfc_stack/tag/t2t.c`), with a model of a tag's memory
-  (`tests/support/t2t_tag.c`) and the tests on the other side. Further
-  sessions reviewed it for correctness, against the specification's pages
-  and against Zephyr's rules, and a run of deliberate faults was used to
-  find what the tests did not cover; the findings are applied. And the
-  Type 4 tag layer (`subsys/nfc_stack/tag/t4t.c`), with a model of a tag's
-  files (`tests/support/t4t_tag.c`): reviewed for correctness, against the
-  specification's pages and against Zephyr's rules, findings applied, and
-  covered by the same run of deliberate faults. Type 2 tags above 1 KB
-  (SECTOR SELECT in the tag layer, and the backend selecting the sector
-  again before it resends a READ or WRITE after its recovery) were added
-  the same way: the contract headers first, with the points they left open
-  settled from the documents' pages, then the implementation and, on the
-  other side, the sectors in the tag and card models with the tests. ISO-DEP and the
-  Type 4 tag layer are tested together in `tests/integration/t4t_ndef/`,
-  through the chip layer down to the emulated chip.
-- The length of the NDEF message and the read of a byte range of it
-  (`nfcs_rw_ndef_len()` and `nfcs_rw_read_ndef_range()` in `rw.h`, and the
-  calls below them in `t2t.*` and `t4t.*`) were added the same way, from
-  Type 2 Tag Operation 1.1 (the L field, section 2.3; detection and the
-  read procedure, sections 6.4.1 and 6.4.2) and Type 4 Tag Operation 3.0
-  (NLEN, Table 8; detection and the read procedure, sections 5.5.1 and
-  5.5.6; the ReadBinary offsets, Tables 17 and 18): a cited digest, then
-  the contract headers with the open points settled, then the
-  implementation on one side and the tests on the other, written without
-  sight of each other's files. The implementation reuses the detection and
-  the read loop of the existing read, so that a range from offset 0 into a
-  buffer that holds the message sends the same commands. Not run on a real
-  tag.
-- The Type 5 tag layer (`subsys/nfc_stack/tag/t5t.c`) was written the same
-  way: a cited digest of Type 5 Tag 1.0, Digital Protocol 2.3 chapter 9 and
-  ISO/IEC 15693-3:2019, then the contract header (`t5t.h`) with its open
-  points settled, then the implementation on one side and a model of a tag
-  with the tests on the other, neither seeing the other's files.
-- The NFC-B, NFC-F and NFC-V reader frames of the ST25R3916 chip layer
-  (`drivers/nfc/st25r3916/st25r3916_poll.c`), the cards of its emulated
-  chip (`st25r3916_emul_bfv.*`), and the NFC-V poll over `rf.h`
-  (`subsys/nfc_stack/backend/digital/activity_nfcv.*`) were written from
-  DS12484 and DS13541, NFC Forum Digital Protocol 2.3 chapters 7 to 9 and
-  18, Activity 2.3 section 9.3.7, Type 5 Tag 1.0 and ISO/IEC 15693-2 and -3
-  (2019), in one pass without a digest or separate halves. The chip layer
-  and the emulated chip share one reading of the datasheets' stream mode,
-  marked CHOSEN where the datasheets are silent; neither has run on a chip.
-- The NDEF record codec (`subsys/nfc_stack/ndef/ndef.c`) was written the
-  same way from NFC Forum NDEF 1.0 and RTD 1.0: a cited digest of both,
-  then the contract header (`include/nfc_stack/ndef.h`), then two halves
-  that cannot see each other's files: the codec on one side, and on the
-  other the tests (`tests/ndef/`), which make their input with a record
-  writer of their own, not with the codec's builder. Further sessions
-  reviewed it for correctness, against the pages of both documents and
-  against Zephyr's rules; the findings are applied, and a run of deliberate
-  faults was used to find what the tests did not cover.
-- The Text and URI payloads (`subsys/nfc_stack/ndef/wkt.c`) were written
-  the same way from NFC Forum Text RTD 1.0 and URI RTD 1.0, with RFC 3629
-  section 4 as the definition of valid UTF-8: a cited digest, then the
-  contract header (`include/nfc_stack/ndef_wkt.h`), then the code on one
-  side and the tests on the other, written without sight of each other's
-  files. The table of URI identifier codes was typed from the URI RTD's
-  pages.
-- After the move to the current documents (Digital Protocol 2.3, Activity
-  2.3, Type 4 Tag 3.0), further sessions reviewed the changed code against
-  the pages of those documents and for correctness, twice where a round of
-  fixes changed behaviour again, and a run of deliberate faults over the
-  whole stack was used to find what the tests did not cover; the findings
-  are applied.
-- Collision resolution was then changed after the second bench run below
-  (2026-11-17, commit 3dae432), in which `samples/tag_scan` reported one of
-  two tags lying still side by side again and again. One explanation the
-  run allows, not confirmed, is that the backend forgot that tag in polls
-  in which the chip reported no collision; another, that the tag missed
-  whole polls, is not excluded. The change was written from Activity 2.3
-  (Collision
-  Resolution, Symbol 19 onwards, and Device Activation from sleep) and
-  Digital Protocol 2.3 (the anticollision frame and the check byte), in the
-  same order: the contract text in the headers first, then the
-  implementation, and the model of the chip and cards with the tests on the
-  other side, written without sight of each other's files. The poll now
-  goes on after each device until nothing answers; it also ends after four
-  resolutions, on an error on air, or on an answer that shows no
-  anticollision, and only a poll that ended with nothing answering, and in
-  which no device was resolved twice, counts as complete. A device resolved
-  a second time in one poll is put to sleep again and not stored twice. A
-  collision first reported in the check byte is followed by SEL_REQ. The
-  check application's step 7b was corrected in the
-  same change to send no anticollision frame longer than Digital Protocol
-  2.3 allows.
-- The frame-level radio interface (`include/nfc_stack/rf.h`) and its
-  internal provider interface (`subsys/nfc_stack/rf/rf_provider.h`) were
-  written first as contract headers from the documents above, with the
-  points they left open settled by the owner. Then two halves that cannot
-  see each other's files: the dispatch layer (`subsys/nfc_stack/rf/rf.c`)
-  on one side, and a fake radio provider and a conformance suite every
-  later provider runs on the other.
-- The ST25R3916 radio provider (`subsys/nfc_stack/rf/rf_st25r3916.c`) was
-  written against the conformance suite and the chip layer's public header
-  only, with its own cases and a far end of scripted NFC-A cards in
-  `tests/rf/st25r3916/`. For it the chip layer gained a holder and an
-  abort mark (`st25r3916_take()`, `st25r3916_give()`, `st25r3916_abort()`,
-  `st25r3916_abort_clear()`), the `ST25R3916_NFCA_RX_SHORT` option and the
-  damage causes of `-EBADMSG`, each with cases in
-  `tests/drivers/st25r3916/src/test_rf_share.c`; the digital backend takes
-  and gives the chip through the same holder.
-- Caller parity on the ST25R3916 (`ST25R3916_NFCA_CALLER_PARITY` in the chip
-  layer, `NFCS_RF_FEAT_POLL_CALLER_PARITY` in the provider) was written from
-  DS12484 Table 27 and DS13541 Table 28 (no_tx_par, no_rx_par and their
-  footnote, reader modes only), Tables 67, 68 and 71 and section 4.4.4, and
-  NFC Forum Digital 2.3 sections 6.3.2 and 6.3.3 for the bit stream; the
-  emulated chip models the two bits and the stream, and the cases in
-  `tests/drivers/st25r3916/src/test_rf_parity.c` use streams worked out by
-  hand from section 6.3.3. Whether the chip raises a bit collision with
-  no_rx_par set is not in either datasheet and is assumed.
-- Where the datasheets are silent or contradict themselves, the emulated chip
-  had to pick a behaviour. Those choices are listed under "Assumptions" at
-  the top of `st25r3916_emul.c`; they are assumptions until checked on a chip.
-  One of them, where the chip counts a collision position from, has since
-  been seen on a chip and is marked so there. One reset value of the
-  ST25R3916B model, Receiver configuration 1, is the value read on a chip
-  after Set default (08h), not the 00h DS13541 Table 40 prints; it is marked
-  so in `st25r3916_emul_regs.h`.
+Every part follows the same order:
+
+1. A cited digest of the document's sections is made first. The digests are
+   not in this repository.
+2. The contract comes next: the public or internal header, Kconfig and
+   bindings, with the points the documents leave open settled and marked
+   as chosen.
+3. Then two halves that cannot see each other's files: the implementation on
+   one side, and on the other a model of the far end (the emulated chip, a
+   card or tag model, a fake radio) with the tests, written from the other
+   side of the same documents.
+4. The result is reviewed against the documents' pages, for correctness and
+   against Zephyr's rules, and the findings are applied. Some parts also had
+   a run of deliberate faults to find what the tests did not cover.
+
+A few parts were written in one pass without separate halves: the NFC-B, NFC-F and NFC-V frames of the ST25R3916 chip
+layer and its emulated cards, and the NCI backend with the RF side of the
+emulated controller.
+
+Where the datasheets are silent or contradict themselves, the emulated chips
+pick a behaviour and list it as an assumption (for the ST25R3916, under
+"Assumptions" at the top of `st25r3916_emul.c`). An assumption later seen on a
+chip is marked so where it is stated. Values tuned on the bench are marked as
+tuned, with the run that confirmed them. What has run on hardware, and on which
+Zephyr tree, is in [doc/status.md](doc/status.md); everything else has run on
+`qemu_cortex_m3` and `mps2/an385` only.
 
 Files ported from the earlier work: none, and none will be.
 
 Third-party material included: none besides the licence text.
-
-## What has been checked on hardware
-
-The first three bench runs, all on 2026-11-17, on the same board: an nRF54LM20 DK
-(`nrf54lm20dk/nrf54lm20b/cpuapp`) with an ST25R3916B (IC type 06h,
-revision 1) on ST's antenna board MB1749-B, with an NTAG213 card and an
-ST25TN01K sticker (both Type 2). `doc/status.md` lists what ran there, and
-every run since. The
-first, at commit 60949db: `tests/hw/st25r3916_check` runs 1 to 4,
-`samples/tag_scan` and `samples/ndef_rw` with Type 2 tags, ISO-DEP
-switched off. The second, at commit 3dae432, the samples in their default
-build (ISO-DEP on): `samples/tag_scan` with both tags side by side, which
-reported the ST25TN01K 155 times in about six minutes while both lay still
-and the NTAG213 once per placement, every read complete and equal and no
-error counted (the change above follows from it); `samples/ndef_rw`
-reading the NTAG213; and ISO-DEP and the Type 4 tag layer against an NFC-A
-listener emulated by the DK's own nRF54 NFCT peripheral, not a physical
-tag: found as ISO-DEP, a 46-byte message read, 61 bytes written and read
-back equal, the result read by a phone, with no waiting-time extension,
-R-block or retransmission in those exchanges. The third, at commit
-98b8251, which has the changed collision resolution above but not the
-Type 2 sector selection, the samples in their default build:
-`samples/tag_scan` with both tags side by side and stacked, which reported
-each tag once at each placement (the NTAG213 once twice within 0.75 s,
-as it was put down), every read complete and equal and no
-error counted; its debug build, in which the poll sent an SDD_REQ after a
-collision and SEL_REQ after a collision first reported in the check byte;
-`tests/hw/st25r3916_check` with both tags side by side, step 7b skipped
-for want of a collision; and, against the same emulated listener and
-emulated Type 2 tags, ISO-DEP and both tag layers: a Type 4 message read,
-written and read back equal, a write refused with `-EACCES` and no WRITE
-sent to a Type 2 tag whose capability container grants no write access,
-and a Type 2 message written and read back equal. Facts from the first run are recorded as seen
-on the bench, with its date and board, next to the code they concern: the mask
-receive time of 768 carrier periods, marked as tuned
-(`subsys/nfc_stack/backend/digital/digital_nfca.h`); that the chip's
-start-detection delay of 512 carrier periods is needed
-(`<nfc_stack/drivers/st25r3916.h>`); the origin of the collision position
-and what two stacked tags gave at the chip's reset collision level (the same
-header); and Receiver configuration 1 after Set default (above).
-
-### How the NCI core and the PN7160 chip part were written
-
-- A cited digest of the PN7160 data sheet, UM11495 and NCI 2.0 was made
-  first; it is not in this repository. Then the contract: the core's
-  internal header (`subsys/nfc_stack/nci/nci.h`) and the chip part's
-  headers, Kconfig and bindings, with the points the documents leave open
-  settled before any code.
-- Then two halves that cannot see each other's files: the core and the
-  chip part on one side; the emulated NCI controller, the PN7160's
-  emulated buses and pins, and the tests on the other, from the same
-  contract and documents.
-- The core is split from the chip part so that a second NCI controller
-  needs only a thin part of its own: the core includes no chip header and
-  names no chip, and its suite is written to run it on a test chip part with no vendor steps.
-- The NCI backend and the RF side of the emulated controller were then
-  written in one pass, contract first, from NCI 2.0 sections 5.2 and 6 to 8
-  and UM11495 sections 5.3, 5.5 and 7 for what the PN7160 does differently
-  (the device limit, the coding of the presence notification, the
-  deactivation of a tag on the Frame RF Interface). The emulated controller
-  is written from the controller's side of NCI 2.0; the tags in its field are
-  the existing tag models. Its tests and the backend's were written in the
-  same pass, and the whole was then reviewed once against the documents.
-
-Not verified on hardware in those three runs: a physical Type 4 tag, ISO-DEP's error recovery
-(waiting-time extensions, R-blocks, retransmission), a device resolved
-twice in one poll, the
-check application's three option groups and its corrected step 7b, a tag above 1 KB (SECTOR SELECT
-and the backend's selection again before a resend have run against models only), a physical locked or read-only tag and a tag that refuses a WRITE, a tag at a distance, two tags of similar
-strength, Zephyr's device PM (`CONFIG_PM_DEVICE`, runtime PM; the chip
-layer's suspend and resume ran, called directly by the check application),
-the ST25R3916 (without B), the PN7160, and the NFCT radio (`drivers/nfc/nfct/`, built for the nRF54LM20 DK only). What has run
-on hardware since is in `doc/status.md`; the rest has run on `qemu_cortex_m3` and `mps2/an385` only.
 
 ## Tools
 

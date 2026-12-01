@@ -17,7 +17,7 @@ on:
 
 env:
   # The upstream Zephyr version that doc/status.md lists.
-  ZEPHYR_VERSION: v4.5.0-rc2
+  ZEPHYR_VERSION: v4.5.0
 
 jobs:
   verify:

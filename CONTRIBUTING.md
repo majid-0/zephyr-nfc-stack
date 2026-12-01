@@ -24,7 +24,8 @@ a pull request.
    `scripts/verify.sh --scope <dir> [--scope <dir>...]`. Before you open the
    pull request, run `scripts/check_headers.sh`, `scripts/check_gates.sh` and,
    when you touched the public API, `python3 scripts/check_api.py`.
-5. **Sign off every commit** (`git commit -s`). The `Signed-off-by:` line
+5. **Sign off every commit** (`git commit -s`); every commit from release
+   1.1.1 on carries it. The `Signed-off-by:` line
    certifies the [Developer Certificate of Origin](https://developercertificate.org/):
    you wrote the change, or have the right to submit it under the Apache
    License 2.0 of this repository.

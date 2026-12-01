@@ -9,7 +9,8 @@ Sources: none
 A report, not a list of fixes. The items were written by reading the source before a round of
 fixes; nothing in them was run. Under each heading, the line starting **Status (2026-11-29)** says
 what the fix round did with the item. The text of an item is the finding as it was written, and
-its line numbers are those of the code before the fixes.
+its line numbers are those of the code before the fixes. A few commit ids in this file name a commit
+of the earlier development history, which is not published.
 
 How to read an item:
 

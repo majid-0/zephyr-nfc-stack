@@ -49,18 +49,18 @@ devicetree overlay that turns off the radios it does not use,
 
 | Profile | What it is |
 |---|---|
-| `reader_t2t` | ST25R3916B reader: NFC-A poll, Type 2 tags read and written. No ISO-DEP, no Type 4 or 5 tag layer, no card emulation. |
-| `reader_ndef` | ST25R3916B reader: NFC-A and NFC-V, Type 2, 4 and 5 tags with the NDEF codec and the Text and URI helpers. |
-| `ce_t4t` | Card emulation of a Type 4 tag on the NFCT, no reader. |
-| `nci_reader` | PN7160 reader: Type 2 and Type 4 tags. |
-| `all` | Everything, on the three radios. |
-| `ce_only` | Card emulation of one kind, a Type 2 tag, on the NFCT, no reader. |
-| `reader_ro` | A reader that reads one tag type (Type 2, static memory structure) and writes nothing. |
-| `single_target` | `reader_t2t` with `CONFIG_NFC_STACK_TARGETS_MAX=1`. |
+| `reader_t2t` | 60,144 | 36,710 | 24,849 | 97,764 | 91,107 | 1,231 | 200 |
+| `reader_ndef` | 67,560 | 43,620 | 31,759 | 98,260 | 91,603 | 1,727 | 408 |
+| `ce_t4t` | 38,384 | 18,027 | 15,463 | 14,649 | 7,444 | 436 | 192 |
+| `nci_reader` | 63,148 | 39,511 | 26,460 | 45,659 | 37,794 | 3,126 | 680 |
+| `all` | 126,260 | 96,635 | 69,159 | 145,857 | 136,852 | 5,300 | 680 |
+| `ce_only` | 36,148 | 15,824 | 13,260 | 14,333 | 7,444 | 436 | 192 |
+| `reader_ro` | 56,396 | 33,494 | 21,633 | 97,764 | 91,107 | 1,231 | 200 |
+| `single_target` | 59,812 | 36,428 | 24,567 | 97,540 | 90,883 | 1,007 | 200 |
 
 ## Measured
 
-Zephyr v4.5.0-rc2, GCC of Zephyr SDK 1.0.1, `-Os`, 2026-11-29.
+Zephyr v4.5.0, GCC of Zephyr SDK 1.0.1, `-Os`, 2026-12-01.
 
 | Profile | flash_img | flash_stk | flash_stk_x | ram_img | ram_stk | ram_stk_x | frame |
 |---|---:|---:|---:|---:|---:|---:|---:|

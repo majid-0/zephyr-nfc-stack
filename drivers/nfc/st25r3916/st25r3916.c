@@ -67,7 +67,7 @@ int st25r3916_check_id(const struct device *dev)
 		return -ENODEV;
 	}
 
-	LOG_INF("%s: IC type 0x%02x, revision %u", dev->name, type,
+	LOG_DBG("%s: IC type 0x%02x, revision %u", dev->name, type,
 		(unsigned int)FIELD_GET(ST25R3916_FIELD_IC_REV, id));
 
 	return 0;

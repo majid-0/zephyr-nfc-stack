@@ -829,9 +829,9 @@ int nfcs_t2t_read_ndef_range(nfcs_exchange_fn fn, void *ctx, size_t offset, uint
  *    D - t bytes (T2TOP Appendix C.4, C.10); when 1 + Lf + @p len exceeds
  *    it: -ENOSPC. A TLV after the NDEF Message TLV (a Proprietary TLV, say)
  *    does not end the room: the message may be written over it, as the NOTE
- *    at the end of T2TOP section 6.4.3 has it ("overwrites the first NDEF
- *    Message TLV and makes unusable the TLV blocks that were stored after
- *    it"). Type 5 differs: T5T Req 14.4 forbids changing such a TLV.
+ *    at the end of T2TOP section 6.4.3 allows: the new message replaces the
+ *    first NDEF Message TLV, and the TLVs after it are lost. Type 5 differs:
+ *    T5T Req 14.4 forbids changing such a TLV.
  * Nothing has been written when any of these returns. Each WRITE below is
  * sent in its block's sector (T2TOP RQ_T2T_NDA_023); a SECTOR SELECT
  * changes nothing in the memory. Last, the return to sector 0 (file

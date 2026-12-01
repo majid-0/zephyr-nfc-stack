@@ -80,18 +80,12 @@ review.
 
 The steps that need the maintainer's rights on the repository.
 
-- [ ] **Decide the history.** If earlier commits carry messages that must not
-  be public, publish from a new repository or a new root:
-  - [ ] Make the release a new repository, or a new root, with one commit per
-    logical part of the tree as it stands after the last check above, each
-    message following the rule above.
-  - [ ] Archive the old repository or make it private, so that no published
-    commit id is rewritten under a user.
-  - [ ] Check the new history: `git log --format=%B` shows no internal
-    document, no working label and no unexpected trailer.
-  - [ ] If instead the history is rewritten (`git filter-repo` on the messages,
-    force-pushed) or left as it is, say so here, and add the steps of that
-    option in place of the three above. A rewrite breaks every existing clone.
+- [ ] **Keep the history.** The history of `main` is published as it is and
+  never rewritten. Its commits before release 1.1.1 carry no `Signed-off-by:`
+  line; every commit from 1.1.1 on does.
+- [ ] **Check the new commits.** `git log --format=%B` over the commits since
+  the last tag shows no internal document, no working label and no trailer
+  but `Signed-off-by:`.
 - [ ] **Approve the wording of `PROVENANCE.md`.** It describes how the code was
   written; the maintainers approve its text before the release.
 - [ ] **Check the repository address.** `doc/west-snippet.yml` names the host and
